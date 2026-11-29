@@ -37,6 +37,9 @@ export const WRITERS_BY_FILE = {
   'SwitchEngineDialog.jsx': ['switchEngine'],
 }
 const SOCKET_OWNER = 'useChatSession.js'
+// E-5: the one file allowed to touch web storage (the per-browser Cards / List preference of the Workspaces
+// screen). Same per-file permission as E-1 of readOnlyGuard.test.js; every other file stays banned.
+export const WEB_STORAGE_FILES = ['workspacesViewMode.js']
 
 const CHAT_API_MODULE = /(?:^|\/)services\/chatApi(?:\.js)?$/
 const CHAT_SOCKET_MODULE = /(?:^|\/)services\/chatSocket(?:\.js)?$/
@@ -82,7 +85,7 @@ export function scanChatSource(file, source) {
   }
 
   if (/\bfetch\s*\(/.test(code)) problems.push('calls fetch( directly')
-  if (/\b(?:localStorage|sessionStorage)\b/.test(code)) problems.push('uses web storage')
+  if (!WEB_STORAGE_FILES.includes(name) && /\b(?:localStorage|sessionStorage)\b/.test(code)) problems.push('uses web storage')
 
   const usesSocket = [...code.matchAll(/\bimport\s+[^'"();]*?\s*from\s*['"]([^'"]+)['"]/g)].some((match) => CHAT_SOCKET_MODULE.test(match[1]))
     || dynamicImports(code).some((specifier) => CHAT_SOCKET_MODULE.test(specifier))
@@ -188,6 +191,16 @@ describe('scanChatSource (fixtures prove the detector goes red)', () => {
     expect(scan('const list = await chatApi.fetchModels()\nchatApi.health()', 'ModelCard.jsx')).toEqual([])
     expect(scan("import { connect } from '../../../../services/chatSocket.js'", 'useChatSession.js')).toEqual([])
     expect(scan("import { chatApi } from '../../../../services/chatApi.js'", 'ModelCard.jsx')).toEqual([])
+  })
+
+  it('allows web storage only inside workspacesViewMode.js (E-5)', () => {
+    const storage = "window.localStorage.setItem('tasknexus.v3.workspacesView', 'list')"
+    expect(scan(storage, 'Some.jsx').join(' ')).toMatch(/web storage/)
+    expect(scan(storage, 'useChatSession.js').join(' ')).toMatch(/web storage/)
+    expect(scan(storage, 'workspacesViewMode.js')).toEqual([])
+    // the permission is for storage only: the other bans still hold in that file.
+    expect(scan("await fetch('/x')", 'workspacesViewMode.js')).not.toEqual([])
+    expect(scan('chatApi.terminateSession(k)', 'workspacesViewMode.js')).not.toEqual([])
   })
 
   it('ignores a forbidden word that is only in a comment', () => {

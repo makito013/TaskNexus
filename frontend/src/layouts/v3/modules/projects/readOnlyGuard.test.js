@@ -24,8 +24,11 @@ const WRITE_WORKSPACES_API = [
 ]
 
 // File name -> extra calls that file (and only it) may make.
+//   workspacesApi: registry writes (useRegistryMutations.js only)
+//   webStorage:    the per-browser Cards / Lista preference of the Workspaces screen (workspacesViewMode.js only)
 const RULES_BY_FILE = {
   'useRegistryMutations.js': { workspacesApi: WRITE_WORKSPACES_API },
+  'workspacesViewMode.js': { webStorage: true },
 }
 
 const FORBIDDEN_IMPORTS = [
@@ -109,7 +112,7 @@ export function scanProjectsModuleSource(file, source) {
   if (/\bfetch\s*\(/.test(code)) problems.push('calls fetch( directly')
   if (/\bnew\s+Notification\b/.test(code)) problems.push('constructs a Notification')
   if (/\bAudioContext\b/.test(code)) problems.push('uses AudioContext')
-  if (/\b(?:localStorage|sessionStorage)\b/.test(code)) problems.push('uses web storage')
+  if (!extra.webStorage && /\b(?:localStorage|sessionStorage)\b/.test(code)) problems.push('uses web storage')
 
   for (const match of code.matchAll(/document\.title\s*=\s*([^\n;]*)/g)) {
     const assigned = match[1].trim()
@@ -240,6 +243,16 @@ describe('scanProjectsModuleSource (fixtures prove the detector goes red)', () =
       '// api.ackSession(key) and localStorage in a comment are ignored',
     ].join('\n')
     expect(scan(source)).toEqual([])
+  })
+
+  it('allows web storage only inside workspacesViewMode.js', () => {
+    const storage = "window.localStorage.setItem('tasknexus.v3.workspacesView', 'list')"
+    expect(scan(storage, 'Some.jsx').join('\n')).toMatch(/web storage/)
+    expect(scan(storage, 'useRegistryMutations.js').join('\n')).toMatch(/web storage/)
+    expect(scan(storage, 'workspacesViewMode.js')).toEqual([])
+    // ...and even there, every other rule stays on
+    expect(scan('api.ackSession(key)', 'workspacesViewMode.js')).not.toEqual([])
+    expect(scan("await fetch('/x')", 'workspacesViewMode.js')).not.toEqual([])
   })
 
   it('allows the registry writes only inside useRegistryMutations.js', () => {

@@ -493,6 +493,18 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+/* The title of a session is a link, drawn as text: the ink colour of the theme, the Kan accent and an
+   underline on hover. The focus ring is the global one (theme/base.css); never the browser's link blue. */
+.v3-sessions__link {
+  color: var(--v3-ink);
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: var(--v3-radius-sm);
+}
+.v3-sessions__link:hover {
+  color: var(--v3-kan-ink);
+  text-decoration: underline;
+}
 .v3-sessions__agent {
   display: flex;
   align-items: center;
