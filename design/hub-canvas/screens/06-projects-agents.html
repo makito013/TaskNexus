@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8">
+<title>Hub · Projetos e agentes com o Kan</title>
+<script src="2784c362-4cf9-4faf-a859-7ac390a6fd95"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>/* vietnamese */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGHInHEVA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGGInHEVA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("ec838433-fd14-457a-942e-87b0eefd60cf") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGHInHEVA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGGInHEVA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("ec838433-fd14-457a-942e-87b0eefd60cf") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl1FgtIU.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwlRFgtIU.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* symbols2 */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwupkp-8tFQ.woff2) format('woff2');
+  unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl9FgtIU.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl5FgtIU.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwlBFgg.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+</style>
+<style>
+body{margin:0;background:#F3F4F1}
+a{color:#2F45C8}
+button,input,select{font:inherit;color:inherit}
+input::placeholder{color:#7A808A}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</helmet>
+<div style="min-height: 1000px; background: #F3F4F1; background-image: radial-gradient(#D9DCD5 1px, transparent 1px); background-size: 22px 22px; color: #16181D; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-wrap: wrap">
+
+<nav aria-label="Módulos" style="flex: 0 0 84px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 20px 0; background: #FFFFFF; border-right: 1px solid #E1E3DF; box-sizing: border-box">
+  <a href="Inicio.dc.html" aria-label="Início" style="width: 40px; height: 40px; border-radius: 12px; background: #14171A; display: grid; place-items: center; margin-bottom: 14px; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 16px; color: #FFFFFF; text-decoration: none">H</a>
+  <sc-for list="{{team}}" as="m" hint-placeholder-count="5">
+    <a href="{{m.href}}" aria-label="{{m.mod}} · {{m.name}}" style="width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; background: {{m.navBg}}; text-decoration: none">
+      <svg width="34" height="34" sc-camel-view-box="0 0 48 48" aria-hidden="true">
+        <sc-if value="{{m.isBit}}" hint-placeholder-val="{{false}}"><path d="M24 13V6" stroke="{{m.c}}" stroke-width="2" stroke-linecap="round"></path><circle cx="24" cy="4.5" r="2.6" fill="{{m.c}}"></circle></sc-if>
+        <sc-if value="{{m.isTiq}}" hint-placeholder-val="{{false}}"><rect x="18" y="8" width="12" height="9" rx="2.5" fill="{{m.dark}}"></rect><rect x="21" y="5" width="6" height="5" rx="1.5" fill="{{m.c}}"></rect></sc-if>
+        <sc-if value="{{m.isFin}}" hint-placeholder-val="{{false}}"><rect x="18.5" y="12.5" width="11" height="3" rx="1.5" fill="{{m.dark}}"></rect></sc-if>
+        <sc-if value="{{m.isKan}}" hint-placeholder-val="{{false}}"><rect x="9" y="9" width="8" height="9" rx="2" fill="{{m.dark}}"></rect><rect x="20" y="6" width="8" height="12" rx="2" fill="{{m.dark}}"></rect><rect x="31" y="11" width="8" height="7" rx="2" fill="{{m.dark}}"></rect></sc-if>
+        <sc-if value="{{m.isNavi}}" hint-placeholder-val="{{false}}"><path d="M24 13V9" stroke="{{m.c}}" stroke-width="2" stroke-linecap="round"></path><circle cx="24" cy="5.5" r="3.5" fill="none" stroke="{{m.c}}" stroke-width="2"></circle></sc-if>
+        <path d="{{m.body}}" fill="{{m.c}}"></path>
+        <rect x="{{m.vx}}" y="20" width="{{m.vw}}" height="11" rx="5.5" fill="#14171A"></rect>
+        <rect x="18" y="24" width="12" height="3" rx="1.5" fill="#FFFFFF"></rect>
+      </svg>
+    </a>
+  </sc-for>
+  <div style="flex-grow: 1"></div>
+  <a href="Config.dc.html" aria-label="Configurações e módulos" style="width: 48px; height: 48px; border-radius: 14px; color: #5B616B; display: grid; place-items: center"><svg width="22" height="22" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg></a>
+  <div aria-label="Perfil" style="width: 40px; height: 40px; border-radius: 50%; background: #E1E3DF; display: grid; place-items: center; font-size: 13px; font-weight: 600">BR</div>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 20px; padding: 0 32px 32px; box-sizing: border-box">
+
+  <section aria-label="Equipe" style="align-self: center; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; padding: 10px 14px 12px 12px; max-width: 100%; box-sizing: border-box; background: #14171A; color: #FFFFFF; border-radius: 0 0 28px 28px; box-shadow: 0 16px 36px rgba(20,23,26,0.22)">
+    <svg width="60" height="60" sc-camel-view-box="0 0 48 48" role="img" aria-label="Kan falando">
+      <ellipse cx="24" cy="45.5" rx="12" ry="1.8" fill="#8B5CF6" opacity="0.35"></ellipse>
+      <g><animateTransform sc-camel-attribute-name="transform" type="translate" values="0 0;0 -1.5;0 0" dur="0.6s" sc-camel-repeat-count="indefinite"></animateTransform>
+        <rect x="9" y="9" width="8" height="9" rx="2" fill="#4C2A9E"></rect><rect x="20" y="6" width="8" height="12" rx="2" fill="#4C2A9E"></rect><rect x="31" y="11" width="8" height="7" rx="2" fill="#4C2A9E"></rect>
+        <path d="M6 17h36a4 4 0 0 1 4 4v13a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V21a4 4 0 0 1 4-4z" fill="#8B5CF6"></path>
+        <rect x="10" y="20" width="28" height="11" rx="5.5" fill="#14171A"></rect>
+        <path d="M18 24.5q6 4.5 12 0" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"><animate sc-camel-attribute-name="d" values="M18 24.5q6 4.5 12 0;M18 23.5q6 7 12 0;M18 24.5q6 4.5 12 0" dur="0.6s" sc-camel-repeat-count="indefinite"></animate></path>
+      </g>
+    </svg>
+    <div style="display: flex; flex-direction: column; gap: 2px; max-width: 400px">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #C4B5FD">Kan</span>
+      <span style="font-size: 15px; line-height: 1.4">O revisor terminou o P8 e quer fazer o push do staging. Dois pedidos esperam sua aprovação.</span>
+    </div>
+    <button style="height: 40px; padding: 0 14px; border-radius: 20px; border: 0; background: #8B5CF6; color: #FFFFFF; font-weight: 600; font-size: 13px">Ver pedidos</button>
+    <span style="width: 1px; height: 36px; background: #2E343C"></span>
+    <span style="display: flex; gap: 6px"><span style="width: 9px; height: 9px; border-radius: 50%; background: #39B8D8"></span><span style="width: 9px; height: 9px; border-radius: 50%; background: #3B55D9"></span><span style="width: 9px; height: 9px; border-radius: 50%; background: #E8A317"></span><span style="width: 9px; height: 9px; border-radius: 50%; background: #2DA27A"></span></span>
+    <button aria-label="Falar com o Kan" style="width: 44px; height: 44px; border-radius: 12px; border: 0; background: #22272E; color: #FFFFFF; display: grid; place-items: center"><svg width="20" height="20" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>
+  </section>
+
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px">
+    <h1 style="margin: 0 8px 0 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 32px; letter-spacing: -0.02em">Projetos e agentes</h1>
+    <nav aria-label="Seções" style="display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 14px; background: #FFFFFF; border: 1px solid #E1E3DF">
+      <sc-for list="{{tabs}}" as="tb" hint-placeholder-count="4">
+        <a href="{{tb.href}}" style="height: 40px; padding: 0 14px; border-radius: 10px; display: flex; align-items: center; font-size: 14px; text-decoration: none; color: {{tb.fg}}; background: {{tb.bg}}; font-weight: {{tb.fw}}">{{tb.n}}</a>
+      </sc-for>
+    </nav>
+    <div style="flex-grow: 1"></div>
+    <label for="cli" class="sr">Cliente</label>
+    <sc-raw-select id="cli" style="height: 44px; padding: 0 12px; border-radius: 12px; background: #FFFFFF; border: 1px solid #E1E3DF; font-size: 14px"><option>Todos os clientes</option><option>Pessoal</option><option>RD_Station</option><option>podesubir</option><option>recycle</option></sc-raw-select>
+    <button style="height: 44px; padding: 0 16px; border-radius: 12px; border: 0; background: #8B5CF6; color: #FFFFFF; font-size: 14px; font-weight: 500">+ Delegar trabalho</button>
+  </header>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+
+    <section aria-label="Mesas dos agentes" style="flex: 999 1 560px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px">
+      <sc-for list="{{agents}}" as="a" hint-placeholder-count="6">
+        <article style="display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 16px; background: #FFFFFF; border: 1px solid {{a.bd}}">
+          <div style="display: flex; align-items: center; gap: 10px">
+            <span style="width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 500; background: {{a.ab}}; color: {{a.ac}}">{{a.ini}}</span>
+            <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{a.name}}</span><span style="font-size: 12px; color: #5B616B">{{a.role}} · {{a.model}}</span></div>
+            <span style="display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 12px; font-size: 11px; font-weight: 500; background: {{a.sb}}; color: {{a.sc}}"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{a.sd}}"></span>{{a.st}}</span>
+          </div>
+          <p style="margin: 0; font-size: 14px; line-height: 1.45; min-height: 40px">{{a.task}}</p>
+          <div style="display: flex; align-items: center; gap: 10px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5B616B">
+            <span>{{a.client}}</span><span>·</span><span>{{a.meta}}</span>
+            <span style="flex-grow: 1"></span>
+            <a href="Escritorio-Sessao.dc.html" style="font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; text-decoration: none; color: #4C2A9E; font-weight: 500; min-height: 32px; display: flex; align-items: center">Abrir sessão</a>
+          </div>
+        </article>
+      </sc-for>
+    </section>
+
+    <aside style="flex: 1 1 320px; max-width: 400px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+      <section aria-label="Pedidos de aprovação" style="display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-radius: 16px; background: #FFFFFF; border: 1px solid #E1E3DF">
+        <div style="display: flex; align-items: center; gap: 8px"><h2 style="margin: 0; font-size: 15px; font-weight: 600; flex-grow: 1">Esperando você</h2><span style="font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 10px; background: #FBF1DB; color: #6B4A06">2 pedidos</span></div>
+        <sc-for list="{{approvals}}" as="p" hint-placeholder-count="2">
+          <div style="display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; background: #F3F4F1">
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #5B616B"><span style="font-weight: 600; color: #16181D">{{p.who}}</span><span>quer</span><code style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #16181D">{{p.tool}}</code></div>
+            <span style="font-size: 14px; line-height: 1.45">{{p.what}}</span>
+            <div style="display: flex; gap: 8px"><button style="height: 40px; padding: 0 14px; border-radius: 10px; border: 0; background: #14171A; color: #FFFFFF; font-size: 13px; font-weight: 500">Permitir</button><button style="height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid #C9CDC6; background: transparent; font-size: 13px">Negar</button><button style="height: 40px; padding: 0 10px; border-radius: 10px; border: 0; background: transparent; color: #5B616B; font-size: 13px">Ver diff</button></div>
+          </div>
+        </sc-for>
+      </section>
+
+      <section aria-label="Board" style="display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-radius: 16px; background: #FFFFFF; border: 1px solid #E1E3DF">
+        <div style="display: flex; align-items: center; gap: 8px"><h2 style="margin: 0; font-size: 15px; font-weight: 600; flex-grow: 1">Board · resumo</h2><a href="Escritorio-Board.dc.html" style="font-size: 13px; text-decoration: none; color: #4C2A9E; font-weight: 500; min-height: 32px; display: flex; align-items: center">Abrir board</a></div>
+        <sc-for list="{{cols}}" as="c" hint-placeholder-count="5">
+          <div style="display: flex; align-items: center; gap: 10px; min-height: 36px"><span style="width: 120px; font-size: 14px">{{c.n}}</span><div style="flex-grow: 1; height: 8px; border-radius: 4px; background: #EEF0EC; overflow: hidden"><div style="height: 8px; width: {{c.w}}; background: {{c.col}}"></div></div><span style="width: 28px; text-align: right; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #5B616B">{{c.k}}</span></div>
+        </sc-for>
+      </section>
+    </aside>
+  </div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:1000}}">
+class Component extends DCLogic {
+  renderVals() {
+    const dome = 'M8 29a16 16 0 0 1 32 0v5a6 6 0 0 1-6 6H14a6 6 0 0 1-6-6z';
+    const square = 'M9 14h30a4 4 0 0 1 4 4v16a6 6 0 0 1-6 6H11a6 6 0 0 1-6-6V18a4 4 0 0 1 4-4z';
+    const coin = 'M24 10a17 17 0 1 1 0 34a17 17 0 1 1 0-34z';
+    const wide = 'M6 17h36a4 4 0 0 1 4 4v13a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V21a4 4 0 0 1 4-4z';
+    const pet = (o) => ({ ...o, isBit: o.id === 'bit', isTiq: o.id === 'tiq', isFin: o.id === 'fin', isKan: o.id === 'kan', isNavi: o.id === 'navi', navBg: o.active ? '#F3F4F1' : 'transparent' });
+    const tab = (n, href, on) => ({ n, href, fg: on ? '#16181D' : '#5B616B', bg: on ? '#F3F4F1' : 'transparent', fw: on ? 500 : 400 });
+    const ST = {
+      run: { st: 'rodando', sb: '#F0EAFE', sc: '#4C2A9E', sd: '#8B5CF6', bd: '#E1E3DF' },
+      you: { st: 'precisa de você', sb: '#FBF1DB', sc: '#6B4A06', sd: '#E8A317', bd: '#E8A317' },
+      idle: { st: 'livre', sb: '#F3F4F1', sc: '#5B616B', sd: '#B4B2A9', bd: '#E1E3DF' },
+      done: { st: 'concluído', sb: '#E2F0E6', sc: '#1E6B3A', sd: '#2DA27A', bd: '#E1E3DF' }
+    };
+    const CL = { podesubir: ['#E2F0E6', '#1E6B3A'], RD_Station: ['#E6F1FB', '#185FA5'], Pessoal: ['#F0EAFE', '#4C2A9E'], terminal: ['#F3F4F1', '#5B616B'] };
+    const ag = (ini, name, role, model, s, task, client, meta) => ({ ini, name, role, model, task, client, meta, ...ST[s], ab: CL[client][0], ac: CL[client][1] });
+    return {
+      team: [
+        pet({ id: 'bit', name: 'Bit', mod: 'Início', c: '#39B8D8', dark: '#1D6E82', body: dome, vx: 12, vw: 24, href: 'Inicio.dc.html' }),
+        pet({ id: 'tiq', name: 'Tiq', mod: 'Tarefas', c: '#3B55D9', dark: '#1F2F86', body: square, vx: 12, vw: 24, href: 'Tarefas.dc.html' }),
+        pet({ id: 'fin', name: 'Fin', mod: 'Finanças', c: '#E8A317', dark: '#8A5F08', body: coin, vx: 12, vw: 24, href: 'Financas.dc.html' }),
+        pet({ id: 'kan', name: 'Kan', mod: 'Projetos e agentes', c: '#8B5CF6', dark: '#4C2A9E', body: wide, vx: 10, vw: 28, href: '#', active: true }),
+        pet({ id: 'navi', name: 'Navi', mod: 'Navegador', c: '#2DA27A', dark: '#175A43', body: dome, vx: 12, vw: 24, href: '#' })
+      ],
+      tabs: [tab('Agentes', '#', true), tab('Board', 'Escritorio-Board.dc.html'), tab('Sessões', 'Escritorio-Sessao.dc.html'), tab('Artefatos', '#')],
+      agents: [
+        ag('CP', 'Claude Podesubir', 'orquestrador', 'Opus', 'run', 'Pendências do Bruno: 5 pacotes em paralelo, todos no Dev.', 'podesubir', '10 agentes · 2m 18s'),
+        ag('RV', 'Revisor', 'revisor de código', 'Fable', 'you', 'P8 aprovado. Quer fazer o push do staging — precisa de você.', 'podesubir', 'worktree p8-deploy-simplify'),
+        ag('CW', 'Claude Work', 'orquestrador', 'Opus', 'run', 'RDCBOT-1563: observability no automation-api, fase 1.', 'RD_Station', '2 agentes · 41 min'),
+        ag('CU', 'cursor-agent', 'orquestrador', 'Cursor', 'you', 'Investigação do 403 na API interna. Fez uma pergunta e parou.', 'RD_Station', 'aguardando há 1 h'),
+        ag('AG', 'antigravity', 'assistente', 'Gemini', 'done', 'Coleta do spread da AvaTrade em horário líquido.', 'Pessoal', 'ontem · 19:40'),
+        ag('>_', 'terminal', 'terminal', 'PowerShell', 'idle', 'Nenhum comando em execução.', 'terminal', 'D:\\projetos')
+      ],
+      approvals: [
+        { who: 'Revisor', tool: 'git_push staging', what: 'Enviar o worktree p8-deploy-simplify para o remoto. Nada vai para o remoto sem o seu pedido.' },
+        { who: 'Claude Podesubir', tool: 'db_reset test', what: 'Resetar o banco de testes antes de rodar a suíte completa de novo (card #146).' }
+      ],
+      cols: [
+        { n: 'A fazer', k: '84', w: '100%', col: '#D9DCD5' },
+        { n: 'Prioridade', k: '4', w: '5%', col: '#B4B2A9' },
+        { n: 'Em andamento', k: '11', w: '13%', col: '#8B5CF6' },
+        { n: 'Em revisão', k: '17', w: '20%', col: '#E8A317' },
+        { n: 'Feito', k: '26', w: '31%', col: '#2DA27A' }
+      ]
+    };
+  }
+}
+</script>
+
+
+</body></html>
