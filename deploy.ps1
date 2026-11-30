@@ -6,7 +6,10 @@
 #      .\deploy.ps1 -Port 8000   # porta única explícita, sem TLS (o modo antigo)
 #      .\deploy.ps1 -HookPort 0  # sem canal de hooks (desliga a notificação)
 #      $env:SESSIONS_DB = 'C:/tmp/tn-v3/sessions-v3.db'   # cópia do banco (obrigatória com -V3)
-#      .\deploy.ps1 -V3 -Port 8010 -HookPort 8766   # layout V3 experimental, instância paralela
+#      .\deploy.ps1 -V3 -Port 8010 -HookPort 8766   # instância paralela de teste
+#
+# O build é um só: abre na V3 por padrão e a V2 continua disponível por aba,
+# pelo botão "Voltar para a V2" (e "Ir para a V3" para voltar).
 #
 # Equivalente ao deploy.sh (macOS/Linux): builda o frontend e sobe o uvicorn
 # em primeiro plano, num terminal que você deixa aberto. Sem supervisão de
@@ -46,11 +49,12 @@ param(
     # do backend). 0 desliga o canal. Ver a seção "Canal de hooks" abaixo.
     [int]$HookPort = 8765,
 
-    # Layout V3 experimental: builda `npm run build:v3` em frontend\dist-v3 (NÃO
-    # toca frontend\dist, que a produção serve ao vivo) e serve esse dist via
-    # FRONTEND_DIST. Não grava nada no banco. Sem a flag, tudo igual a antes.
-    # Exige SESSIONS_DB apontando para uma CÓPIA do banco e não roda pip (o
-    # .venv é o mesmo da produção). Com a produção no ar, use também
+    # Instância paralela de teste (o nome da flag é histórico: o build é o
+    # mesmo do deploy normal, V3 por padrão com a V2 por aba). Builda
+    # `npm run build:v3` em frontend\dist-v3 (NÃO toca frontend\dist, que a
+    # produção serve ao vivo) e serve esse dist via FRONTEND_DIST. Exige
+    # SESSIONS_DB apontando para uma CÓPIA do banco e não roda pip (o .venv é o
+    # mesmo da produção). Com a produção no ar, use também
     # -Port 8010 -HookPort 8766.
     [switch]$V3
 )
@@ -70,7 +74,7 @@ if ($Port -gt 0) { $NoTls = $true }
 
 # -V3 sem -Port binda na porta da produção (443/80): só avisa, não bloqueia.
 if ($V3 -and $Port -eq 0) {
-    Write-Warning "V3 na porta da produção; use -Port 8010 -HookPort 8766 enquanto a produção estiver no ar."
+    Write-Warning "Instância de teste (-V3) na porta da produção; use -Port 8010 -HookPort 8766 enquanto a produção estiver no ar."
 } elseif ($V3 -and $Port -gt 0 -and -not $PSBoundParameters.ContainsKey('HookPort')) {
     Write-Warning "-V3 -Port $Port sem -HookPort: o canal de hooks usa a 8765, que a produção pode estar ocupando. Sugestão: -HookPort 8766."
 }
@@ -121,7 +125,7 @@ try {
 if ($V3) {
     $env:FRONTEND_DIST = Join-Path $FrontendDir 'dist-v3'
     $LogFile = 'uvicorn-v3.log'
-    Write-Host "==> Layout V3 (experimental) ativo — servindo frontend\dist-v3 (board indisponível nesta versão)"
+    Write-Host "==> Instância de teste (-V3) — servindo frontend\dist-v3 (abre na V3; V2 pelo botão, por aba)"
 } else {
     $env:FRONTEND_DIST = $null
     $LogFile = 'uvicorn.log'
@@ -135,13 +139,13 @@ if (-not (Test-Path $VenvUvicorn)) {
 }
 
 # O .venv é o mesmo da produção: um pip install com ela no ar pode trocar uma
-# lib embaixo do processo vivo (e no Windows falha em .pyd carregado). A V3 traz
-# uma dependência nova de backend (claude-agent-sdk, do chat), mas -V3 continua
-# pulando o pip pelo mesmo motivo: o pacote entra no .venv no deploy normal
-# (sem -V3) ou num pip install -r requirements.txt manual. Enquanto não entrar,
-# o chat da V3 responde engine_unavailable e a V2 segue normal.
+# lib embaixo do processo vivo (e no Windows falha em .pyd carregado). Por isso
+# -V3 pula o pip: dependências novas (ex.: claude-agent-sdk, do chat da V3)
+# entram no .venv no deploy normal (sem -V3) ou num pip install -r
+# requirements.txt manual. Enquanto não entrar, o chat da V3 responde
+# engine_unavailable e o resto segue normal.
 if ($V3) {
-    Write-Host "==> V3: pulando pip install (o .venv é compartilhado com a produção)"
+    Write-Host "==> Instância de teste (-V3): pulando pip install (o .venv é compartilhado com a produção)"
     & $VenvPython -c "import claude_agent_sdk" *> $null
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "O chat da V3 fica indisponível (engine_unavailable) até um deploy normal ou pip install -r requirements.txt."

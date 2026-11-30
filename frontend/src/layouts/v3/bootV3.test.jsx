@@ -84,6 +84,31 @@ describe('bootV3', () => {
     }
   })
 
+  it('renders the V2 switch only when the boot provides it, and wires it to the rail', async () => {
+    vi.spyOn(api, 'fetchAppearance').mockResolvedValue({ theme_mode: 'light' })
+    const onSwitchToV2 = vi.fn()
+    await act(async () => {
+      await bootV3({ onSwitchToV2 })
+    })
+    await flush()
+    const button = [...document.querySelectorAll('nav[aria-label="Módulos"] button')]
+      .find((element) => element.textContent === 'Voltar para a V2')
+    expect(button).toBeTruthy()
+    await act(async () => {
+      button.click()
+    })
+    expect(onSwitchToV2).toHaveBeenCalledTimes(1)
+  })
+
+  it('has no V2 switch when booted without one', async () => {
+    vi.spyOn(api, 'fetchAppearance').mockResolvedValue({ theme_mode: 'light' })
+    await act(async () => {
+      await bootV3()
+    })
+    await flush()
+    expect(document.querySelector('.v3-rail__switch')).toBeNull()
+  })
+
   it('does not register the service worker', async () => {
     const register = vi.fn()
     Object.defineProperty(navigator, 'serviceWorker', { value: { register }, configurable: true })

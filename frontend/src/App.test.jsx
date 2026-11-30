@@ -100,3 +100,13 @@ describe('App routing', () => {
     expect(await screen.findByText(/Nenhuma tarefa pendente em nenhum projeto\. Tudo em dia\./)).toBeTruthy();
   });
 });
+
+describe('App layout switch', () => {
+  it('hands the boot switch down to the V2 shell as the "Ir para a V3" button', () => {
+    window.history.pushState({}, '', '/');
+    const onSwitchToV3 = vi.fn();
+    render(<App onSwitchToV3={onSwitchToV3} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Ir para a V3' })[0]);
+    expect(onSwitchToV3).toHaveBeenCalledTimes(1);
+  });
+});

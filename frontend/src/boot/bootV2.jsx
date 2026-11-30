@@ -12,7 +12,8 @@ import { registerServiceWorker } from '../hooks/useServiceWorker.js'
 // ar), cai pro default v2/light, o comportamento já validado em produção.
 const DEFAULT_APPEARANCE = { layout_version: 'v2', theme_mode: 'light' }
 
-export function bootV2() {
+// onSwitchToV3: the transitional "Ir para a V3" switch (see boot/layoutChoice.js).
+export function bootV2({ onSwitchToV3 } = {}) {
   return api.fetchAppearance()
     .catch(() => DEFAULT_APPEARANCE)
     .then((appearance) => {
@@ -23,7 +24,7 @@ export function bootV2() {
 
       ReactDOM.createRoot(document.getElementById('root')).render(
         <React.StrictMode>
-          <App initialAppearance={appearance} />
+          <App initialAppearance={appearance} onSwitchToV3={onSwitchToV3} />
         </React.StrictMode>
       )
 

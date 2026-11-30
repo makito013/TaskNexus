@@ -3798,6 +3798,13 @@ if os.path.isdir(FRONTEND_DIST):
             media_type="text/javascript",
         )
 
+    # no-cache (revalidate, 304 when unchanged) on the SPA shell: without it a
+    # browser may reuse a heuristically cached index.html after a deploy, whose
+    # hashed /assets no longer exist (the build empties dist/), and boot a blank
+    # page. The hashed assets themselves keep the default caching.
     @app.get("/{full_path:path}")
     async def spa_fallback(full_path: str):
-        return FileResponse(os.path.join(FRONTEND_DIST, "index.html"))
+        return FileResponse(
+            os.path.join(FRONTEND_DIST, "index.html"),
+            headers={"Cache-Control": "no-cache"},
+        )

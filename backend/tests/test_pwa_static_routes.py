@@ -154,3 +154,19 @@ def test_boot_without_frontend_dist_does_not_crash(client_without_frontend_dist)
     # confirms the app still serves its API routes normally.
     r = client_without_frontend_dist.get("/manifest.webmanifest")
     assert r.status_code == 404
+
+
+def test_v3_deep_route_reload_falls_back_to_index_html(client):
+    # The default build boots the V3, whose routes (e.g. a workspace) are
+    # client-side: a reload on one of them must get the SPA shell back.
+    r = client.get("/projects/w/some-workspace")
+    assert r.status_code == 200
+    assert "spa shell" in r.text
+
+
+def test_spa_shell_is_revalidated_on_every_load(client):
+    # After a deploy the shell must not come from a stale cache entry pointing
+    # at hashed assets that the new build removed.
+    for path in ("/", "/tasks", "/projects/w/some-workspace"):
+        r = client.get(path)
+        assert r.headers["cache-control"] == "no-cache"

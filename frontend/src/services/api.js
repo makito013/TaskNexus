@@ -433,12 +433,12 @@ export const api = {
   // -- Aparência (Milestone 1, plano Layout v2, 05-TL.md) --
 
   async fetchAppearance() {
-    // Consumido pelo bootstrap síncrono-com-fetch em main.jsx ANTES do
+    // Consumido pelo bootstrap síncrono-com-fetch em boot/bootV2.jsx ANTES do
     // primeiro render — layout_version/theme_mode precisam estar resolvidos
     // antes de montar <App/>, não depois. Timeout explícito (achado do QA,
     // Milestone 1): sem ele, uma requisição pendurada (rede instável via
     // Tailscale) nunca resolve nem rejeita e trava o boot indefinidamente —
-    // o `.catch()` em main.jsx só cobre rejeição, não travamento.
+    // o `.catch()` em boot/bootV2.jsx só cobre rejeição, não travamento.
     const r = await fetch(`${BASE}/settings/appearance`, { signal: AbortSignal.timeout(3000) })
     if (!r.ok) throw new Error('Falha ao buscar configuração de aparência')
     return r.json()

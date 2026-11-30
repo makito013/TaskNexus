@@ -53,7 +53,7 @@ function PushLinkRedirect({ sessionKey, replace }) {
 // The island is ONE element for the whole session (never keyed by module), so
 // its role="status" phrase is announced when it changes. Modules with live data
 // drive it through IslandContext; the others show their static phrase.
-export default function AppV3({ initialTheme }) {
+export default function AppV3({ initialTheme, onSwitchToV2 }) {
   const { theme, toggleTheme } = useV3Theme({ initialTheme })
   const [path, navigate, replace] = useRoute()
   const [islandReport, setIslandReport] = useState(null)
@@ -158,6 +158,7 @@ export default function AppV3({ initialTheme }) {
                   onSelect={openModule}
                   theme={theme}
                   onToggleTheme={toggleTheme}
+                  onSwitchToV2={onSwitchToV2}
                 />
                 <div className="v3-main-column v3-shell__column">
                   <Island

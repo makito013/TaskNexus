@@ -16,6 +16,7 @@
 import { AppearanceSwitch } from '../../components/AppearanceSwitch.jsx';
 import { NavTabs } from './NavTabs.jsx';
 import { ClienteList } from './ClienteList.jsx';
+import { SwitchToV3Button } from './SwitchToV3Button.jsx';
 
 const styles = {
   screen: {
@@ -72,6 +73,7 @@ export function MobileMenuScreen({
   onEnterProjeto,
   onBack,
   initialAppearance,
+  onSwitchToV3,
 }) {
   return (
     <div style={styles.screen} className="v2-mobile-menu-enter" data-testid="mobile-menu-screen">
@@ -104,6 +106,7 @@ export function MobileMenuScreen({
 
       <div style={styles.footer}>
         <AppearanceSwitch initialAppearance={initialAppearance} />
+        {onSwitchToV3 && <SwitchToV3Button onSwitch={onSwitchToV3} />}
       </div>
     </div>
   );

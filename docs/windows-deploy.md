@@ -73,26 +73,34 @@ mesmo assim, sem o canal — nenhuma falha desse listener derruba o app.
 .\deploy.ps1 -NoTls          # HTTP puro na 80, sem certificado
 .\deploy.ps1 -Port 8000       # Porta única explícita, sem TLS
 .\deploy.ps1 -HookPort 9000   # Canal de hooks na 9000 (padrão: 8765)
-.\deploy.ps1 -V3 -Port 8010 -HookPort 8766   # Layout V3 experimental (ver abaixo)
+.\deploy.ps1 -V3 -Port 8010 -HookPort 8766   # Instância paralela de teste (ver abaixo)
 ```
 
-## Layout V3 experimental
+## V3 por padrão, V2 por aba
 
-`-V3` roda `npm run build:v3` (saída em `frontend\dist-v3`, **sem tocar** em
-`frontend\dist`, que a produção serve ao vivo) e sobe o uvicorn com
-`FRONTEND_DIST` apontando para esse dist; os logs vão para `logs\uvicorn-v3.log`.
-Sem a flag, `FRONTEND_DIST` é zerado e tudo funciona como antes. A flag não
-grava nada no banco (`layout_version` continua `v2`). Nesta versão o terminal, o
-board e o chat não existem.
+O build é um só (`npm run build`, servido de `frontend\dist`): abre na V3 e
+contém a V2, cada uma num chunk carregado sob demanda. Na V3, o botão "Voltar
+para a V2" fica no rodapé da trilha de módulos; na V2, "Ir para a V3" fica no
+rodapé da barra lateral (desktop/tablet) e do menu (celular). A escolha da V2
+vale só para a aba (`sessionStorage`, chave `tasknexus.layout`): recarregar
+mantém, uma aba nova ou o PWA reaberto voltam para a V3. Nada é gravado no banco.
 
-`-V3` protege a produção em dois pontos:
+## Instância paralela de teste (`-V3`)
+
+`-V3` (o nome é histórico) roda `npm run build:v3`, o mesmo build do deploy
+normal com saída em `frontend\dist-v3` (**sem tocar** em `frontend\dist`, que a
+produção serve ao vivo), e sobe o uvicorn com `FRONTEND_DIST` apontando para esse
+dist; os logs vão para `logs\uvicorn-v3.log`. Sem a flag, `FRONTEND_DIST` é
+zerado e a produção serve `frontend\dist`.
+
+`-V3` protege a produção em três pontos:
 
 - **Banco:** exige `SESSIONS_DB` apontando para uma **cópia** do banco e aborta
   antes do build se a variável faltar ou resolver para o `backend\sessions.db`
   real. Dois backends no mesmo SQLite disputam escrita e rodam os mesmos jobs de
   fundo.
-- **venv:** pula o `pip install`. O `backend\.venv` é o mesmo da produção. A V3
-  traz uma dependência nova de backend (`claude-agent-sdk`, do chat), que só entra
+- **venv:** pula o `pip install`. O `backend\.venv` é o mesmo da produção. Uma
+  dependência nova de backend (como o `claude-agent-sdk`, do chat da V3) só entra
   no `.venv` pelo **deploy normal** (`.\deploy.ps1` sem `-V3`, que roda
   `pip install -r requirements.txt`) ou por um `pip install -r requirements.txt`
   manual. Enquanto não entrar, o chat responde `engine_unavailable` e o resto da
@@ -106,7 +114,7 @@ board e o chat não existem.
   (`DELETE FROM push_subscriptions`).
 
 Com a produção no ar, `-V3` sem `-Port` binda a mesma porta dela (443/80); o
-script só **avisa**, não bloqueia. Suba a V3 numa instância paralela:
+script só **avisa**, não bloqueia. Suba a instância de teste em outras portas:
 
 ```powershell
 New-Item -ItemType Directory -Force C:/tmp/tn-v3 | Out-Null
@@ -213,6 +221,7 @@ Nunca rode duas versões diferentes do backend no mesmo banco (a instância `-V3
 sempre usa uma cópia). Ao trocar uma conversa entre o chat e o terminal, feche a
 sessão num dos lados antes de abri-la no outro.
 
-Para desenvolver a V3 com hot reload: `npm run dev:v3` no `frontend` e, se o
+Para desenvolver com hot reload: `npm run dev` no `frontend` (abre na V3; a V2
+pelo botão) e, se o
 backend não estiver na 8000, `$env:API_PORT = "8010"` antes (variável do shell,
 não do `.env`).

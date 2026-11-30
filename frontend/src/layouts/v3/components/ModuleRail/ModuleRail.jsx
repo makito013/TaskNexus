@@ -30,11 +30,22 @@ function SunIcon() {
   )
 }
 
+function BackIcon() {
+  return (
+    <svg {...ICON_PROPS} width={18} height={18}>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+    </svg>
+  )
+}
+
 // The module navigation of the v3 shell. Modules without a screen stay clickable
 // (they lead to the "coming soon" screen) and say so in text, never only by tint.
 //   modules:  entries of modules.js
 //   activeId: id of the open module, or null when none is open
-export default function ModuleRail({ modules, activeId, onSelect, theme, onToggleTheme }) {
+//   onSwitchToV2: the transitional switch back to the V2 (from the boot); the
+//                 button exists only while the boot provides it
+export default function ModuleRail({ modules, activeId, onSelect, theme, onToggleTheme, onSwitchToV2 }) {
   const nextTheme = theme === 'dark' ? 'claro' : 'escuro'
 
   return (
@@ -67,6 +78,18 @@ export default function ModuleRail({ modules, activeId, onSelect, theme, onToggl
       >
         {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
       </button>
+
+      {onSwitchToV2 && (
+        <button
+          type="button"
+          className="v3-rail__switch"
+          title="Abre a versão anterior do TaskNexus nesta aba"
+          onClick={onSwitchToV2}
+        >
+          <BackIcon />
+          <span>Voltar para a V2</span>
+        </button>
+      )}
     </nav>
   )
 }
