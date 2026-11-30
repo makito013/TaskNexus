@@ -158,6 +158,23 @@ def test_create_refusals(env, body, status, code):
     assert env.engine.spawns == 0
 
 
+def test_creating_and_starting_a_chat_never_walks_the_projects_root(env, monkeypatch):
+    # The walk of PROJECTS_ROOT took 15 to 30 s on a real root and ran on the event loop, four times per chat.
+    def no_scan(*_args, **_kwargs):
+        raise AssertionError("PROJECTS_ROOT was walked")
+
+    monkeypatch.setattr(env.main, "scan_projects", no_scan)
+
+    key = env.create()
+    wait_until(lambda: env.engine.spawns == 1)
+    missing = env.client.post("/api/chat/sessions", json={"project_ref": "nope/x", "agent_id": "claude"})
+    ghost_connectors = env.client.get("/api/chat/agents/ghost/connectors")
+
+    assert env.session(key)["project_ref"] == PROJECT
+    assert missing.status_code == 404 and missing.json()["detail"]["code"] == "project_not_found"
+    assert ghost_connectors.status_code == 404
+
+
 def test_a_codex_agent_has_no_chat(env):
     env.add_agent(id="codex-agent", ia="codex", cmd=["codex"])
 

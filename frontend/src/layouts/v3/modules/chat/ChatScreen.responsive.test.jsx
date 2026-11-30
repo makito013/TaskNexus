@@ -341,6 +341,21 @@ describe('a "Novo chat" answer belongs to the opening that asked (Revisor C5, re
     expect(view.openChat).toHaveBeenCalledWith('Pessoal/tn-sandbox::claude::novo02')
     expect(screen.queryByRole('dialog')).toBeNull()
   })
+
+  it('leaving the screen while the request is out counts as cancelled: the late answer does not navigate', async () => {
+    const finishers = []
+    vi.spyOn(chatApi, 'createSession').mockImplementation(() => new Promise((resolve) => { finishers.push(resolve) }))
+    const view = await renderScreen({ width: 1440 })
+
+    const dialog = await openDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Iniciar chat' }))
+    view.unmount()
+    await act(async () => finishers[0]({ session_key: 'Pessoal/tn-sandbox::claude::saiu01', status: 'new' }))
+
+    expect(view.openChat).not.toHaveBeenCalled()
+    expect(view.registerCreated).toHaveBeenCalledWith('Pessoal/tn-sandbox::claude::saiu01')
+    expect(view.refresh).toHaveBeenCalled()
+  })
 })
 
 describe('the shell of the chat route (AppV3)', () => {

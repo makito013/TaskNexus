@@ -182,6 +182,9 @@ function ChatView({ sessionKey, session, engineOverrides, setEngineOverride }) {
   const [newChatToken, setNewChatToken] = useState(null)
   const activeNewChatRef = useRef(null)
   const newChatSeqRef = useRef(0)
+  // Leaving the screen cancels the opening in flight, like useNewChatLauncher: a late answer is listed, never
+  // navigated to (the token is only set in openNewChat, after mount: StrictMode-safe).
+  useEffect(() => () => { activeNewChatRef.current = null }, [])
   const previousViewRef = useRef('chat')
   const phone = useMediaQuery(PHONE_QUERY)
   const [view, setView] = useState('chat') // phone only: 'chat' | 'list'
