@@ -2,8 +2,10 @@
 
 import pytest
 import os
+import sys
 from pathlib import Path
 from app.agent_discovery import (
+    find_project,
     scan_projects,
     cliente_id_from_projeto_id,
     resolve_projeto_alvo,
@@ -300,3 +302,80 @@ def test_resolve_projeto_alvo_other_cliente_raises():
     inegociável)."""
     with pytest.raises(ValueError, match="outro cliente"):
         resolve_projeto_alvo("cliente_projeto_1/subprojeto_1", "podesubir", _PROJECTS_FIXTURE)
+
+
+# -- find_project: one project id without walking the whole root ------------------------------------
+
+
+@pytest.fixture
+def lookup_tree(tmp_path):
+    root = tmp_path / "root"
+    (root / "Client" / "app" / ".claude").mkdir(parents=True)  # eligible, under a parent-only folder
+    (root / "Client" / "app" / "nested" / ".codex").mkdir(parents=True)  # eligible inside an eligible one
+    (root / "Client" / "docs").mkdir()  # no marker, no eligible descendant
+    (root / "Solo" / ".gemini").mkdir(parents=True)  # eligible at the first level
+    (root / "Deep" / "a" / "b" / ".claude").mkdir(parents=True)  # parent-only chain of two levels
+    (root / "Empty").mkdir()
+    (root / "node_modules" / "pkg" / ".claude").mkdir(parents=True)  # excluded by the scan
+    (root / "Client" / ".hidden" / ".claude").mkdir(parents=True)  # dot folders are pruned
+    (root / "Client" / "build" / ".claude").mkdir(parents=True)  # excluded at a deeper level
+    (root / "file.txt").write_text("x", encoding="utf-8")
+    if sys.platform == "win32":
+        # A junction is followed by the walk (it is not a symlink for `os.path.islink`).
+        import _winapi
+
+        target = tmp_path / "elsewhere"
+        (target / "inner" / ".claude").mkdir(parents=True)
+        _winapi.CreateJunction(str(target), str(root / "Linked"))
+    return root
+
+
+LOOKUP_IDS = [
+    "Client", "Client/app", "Client/app/nested", "Client/docs", "Solo", "Deep", "Deep/a", "Deep/a/b",
+    "Empty", "node_modules", "node_modules/pkg", "Client/.hidden", "Client/build", "file.txt", "missing",
+    "Client/missing", "", "Client/", "/Client", "Client//app", "Client/app/", "client", "CLIENT/app",
+    "Client\\app", "Client/../Solo", ".", "..", "Client.", "Solo ", "node_modules.", "NODE_MODULES",
+    "Linked", "Linked/inner",
+]
+
+
+@pytest.mark.parametrize("project_id", LOOKUP_IDS)
+def test_find_project_matches_the_full_scan(lookup_tree, project_id):
+    agents = [Agent(id="a1", nome="A1", papel="p", ia="claude", cmd=["claude"])]
+    scanned = {p.id: p for p in scan_projects(str(lookup_tree), global_agents=agents)}
+    expected = scanned.get(project_id)
+
+    found = find_project(str(lookup_tree), project_id, global_agents=agents)
+
+    if expected is None:
+        assert found is None
+    else:
+        assert found is not None
+        # sub_projetos is the one field the single lookup does not fill: it needs the whole tree.
+        assert found.model_dump(exclude={"sub_projetos"}) == expected.model_dump(exclude={"sub_projetos"})
+
+
+def test_find_project_does_not_walk_the_root(lookup_tree, monkeypatch):
+    import app.agent_discovery as discovery
+
+    def no_walk(*_args, **_kwargs):
+        raise AssertionError("the whole root was walked")
+
+    monkeypatch.setattr(discovery.os, "walk", no_walk)
+
+    assert find_project(str(lookup_tree), "Client/app").elegivel is True
+    assert find_project(str(lookup_tree), "missing") is None
+
+
+def test_find_project_lists_a_parent_only_folder_and_refuses_another_case(lookup_tree):
+    parent = find_project(str(lookup_tree), "Deep/a")
+
+    assert parent is not None and parent.elegivel is False and parent.agentes == []
+    assert find_project(str(lookup_tree), "Client/docs") is None
+    assert find_project(str(lookup_tree), "client/app") is None  # the scan's ids carry the on-disk case
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are a Windows folder link")
+def test_find_project_follows_a_junction_like_the_scan(lookup_tree):
+    assert "Linked/inner" in {p.id for p in scan_projects(str(lookup_tree))}
+    assert find_project(str(lookup_tree), "Linked/inner").elegivel is True

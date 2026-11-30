@@ -54,7 +54,7 @@ from app.push_payload import build_push_payload
 from app.push_service import send_push_to_all
 from app.vapid_keys import load_or_create_vapid_keys
 from app.image_validation import sniff_image_type, UploadTooLargeError, validate_upload_stream
-from app.agent_discovery import scan_projects, resolve_projeto_alvo
+from app.agent_discovery import find_project, scan_projects, resolve_projeto_alvo
 from app.asyncio_patches import install_proactor_connection_lost_patch
 from app.attachments import list_attachments, save_attachments, delete_attachment
 from app import card_attachment_files, file_serving
@@ -782,8 +782,9 @@ def _resolve_agent(project_id: str, agent_id: str | None):
     if is_synthetic_key(project_id):
         proj = _registry_project(project_id)
     else:
-        projects = scan_projects(PROJECTS_ROOT, global_agents=_global_agents_cache)
-        proj = next((p for p in projects if p.id == project_id), None)
+        # The project the scan would list under this id, found by its own path: walking the whole
+        # PROJECTS_ROOT here took 15 to 30 s and ran on the event loop (chat creation, PTY spawn).
+        proj = find_project(PROJECTS_ROOT, project_id, global_agents=_global_agents_cache)
     if not proj:
         return None, None, PROJECTS_ROOT
     cwd = proj.path
@@ -3457,10 +3458,9 @@ def _chat_resolve_project(project_ref: str, agent_id: str | None):
 
 
 def _chat_agent_exists(agent_id: str) -> bool:
-    if any(a.id == agent_id for a in _global_agents_cache):
-        return True
-    projects = scan_projects(PROJECTS_ROOT, global_agents=_global_agents_cache)
-    return any(a.id == agent_id for p in projects for a in p.agentes)
+    # Every scanned project carries exactly `_global_agents_cache` (or no agent at all), so a walk of
+    # PROJECTS_ROOT could never find an agent this check does not already see.
+    return any(a.id == agent_id for a in _global_agents_cache)
 
 
 async def _chat_pty_evict(session_key: str) -> None:

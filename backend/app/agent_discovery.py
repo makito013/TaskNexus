@@ -81,6 +81,81 @@ def has_project_marker(folder: str | Path) -> bool:
     return any((base / marker).is_dir() for marker in (".claude", ".gemini", ".codex"))
 
 
+def _pruned(name: str) -> bool:
+    """The folders `scan_projects` never descends into."""
+    return name in _EXCLUDED or name.startswith(".")
+
+
+def _child_dir(parent: str, name: str) -> str | None:
+    """The path of `parent/name` when `os.walk(..., followlinks=False)` would visit it from `parent`:
+    an entry with exactly that name (case included: the scan's ids carry the on-disk case) that is a
+    directory and not a symlink (a junction is followed, like the walk does). None otherwise."""
+    try:
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                if entry.name != name:
+                    continue
+                try:
+                    is_dir = entry.is_dir()
+                except OSError:
+                    is_dir = False
+                path = os.path.join(parent, name)
+                return path if is_dir and not os.path.islink(path) else None
+    except OSError:
+        return None
+    return None
+
+
+def _has_eligible_descendant(folder: str) -> bool:
+    """True when the scan would find an eligible project below `folder` (same pruning as the scan),
+    which is what makes the scan list a folder without a marker of its own. Stops at the first one."""
+    for dirpath, dirnames, _ in os.walk(folder):
+        dirnames[:] = [d for d in dirnames if not _pruned(d)]
+        if dirpath != folder and has_project_marker(dirpath):
+            return True
+    return False
+
+
+def find_project(root: str, project_id: str, global_agents: list[Agent] | None = None) -> Project | None:
+    """The project `scan_projects(root, global_agents)` would list under `project_id`, or None,
+    without walking the whole root: it follows the id's own segments only (a few `scandir` calls
+    instead of a walk of every folder under the root, which took 15 to 30 s on a large root).
+
+    Same rules as the scan: no segment may be pruned by it (excluded names, dot folders), every
+    segment must name a directory with that exact case that the walk would enter, and the folder
+    must be readable. A folder with a marker is eligible and carries `global_agents`; one without
+    is listed (with no agents) only when some folder below it is eligible, as the scan's
+    "missing parents" are. `sub_projetos` is left empty: it needs the whole tree."""
+    segments = project_id.split("/")
+    if not project_id or any(not segment or _pruned(segment) for segment in segments):
+        return None
+    current = root
+    for segment in segments:
+        current = _child_dir(current, segment)
+        if current is None:
+            return None
+    try:
+        with os.scandir(current):
+            pass  # the walk does not yield a folder it cannot list
+    except OSError:
+        return None
+
+    path = str(Path(root).joinpath(*segments))
+    project = Project(
+        id=project_id,
+        nome=segments[-1],
+        path=path,
+        cliente_id=cliente_id_from_projeto_id(project_id),
+    )
+    if has_project_marker(current):
+        project.elegivel = True
+        project.agentes = list(global_agents or [])
+        return project
+    if _has_eligible_descendant(current):
+        return project
+    return None
+
+
 def scan_projects(root: str, global_agents: list[Agent] | None = None) -> list[Project]:
     """
     Scan a directory tree and discover all projects, assigning the global
