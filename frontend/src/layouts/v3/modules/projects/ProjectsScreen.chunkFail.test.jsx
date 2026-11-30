@@ -1,11 +1,12 @@
 // A lazy chunk that fails to load (offline, a deploy replaced the files) affects only its own tab:
 // the other tab still tries its own chunk.
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { IslandProvider } from '../../IslandContext.jsx'
 import ProjectsScreen from './ProjectsScreen.jsx'
+import { warmArtifactsChunk } from '../../../../test/warmLazyTabChunks.js'
 
 vi.mock('../board/BoardTab.jsx', () => {
   throw new Error('Failed to fetch dynamically imported module')
@@ -15,6 +16,9 @@ const REGISTRY = {
   seeded: null,
   workspaces: [{ id: 1, key: 'Pessoal', name: 'Pessoal', origin: 'seed', archived: false, projects: [] }],
 }
+
+// Only Artefatos is warmed: the Board module is mocked to fail on purpose and must stay that way.
+beforeAll(() => warmArtifactsChunk())
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})

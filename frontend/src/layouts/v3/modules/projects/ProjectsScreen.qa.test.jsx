@@ -1,10 +1,11 @@
 // Keyboard, ARIA and state coverage of the Projetos e agentes screen.
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { IslandProvider } from '../../IslandContext.jsx'
 import ProjectsScreen from './ProjectsScreen.jsx'
+import { warmArtifactsChunk, warmBoardChunk } from '../../../../test/warmLazyTabChunks.js'
 
 const folder = (id, path, exists = true) => ({ id, path, is_primary: true, position: 0, exists })
 const project = (id, key, name, extra = {}) => ({
@@ -72,6 +73,8 @@ async function renderLoaded(options) {
   await screen.findByRole('region', { name: 'Workspace Pessoal' })
   return { ...utils, reports, lastReport: () => reports.filter(Boolean).at(-1) }
 }
+
+beforeAll(() => Promise.all([warmBoardChunk(), warmArtifactsChunk()]))
 
 describe('Projetos e agentes: tabs', () => {
   beforeEach(() => { document.title = '' })

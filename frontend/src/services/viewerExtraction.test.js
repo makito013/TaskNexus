@@ -58,7 +58,8 @@ describe('extraction by the old and the new path', () => {
   it('the old files only re-export (no logic stays behind)', () => {
     for (const file of OLD_FILES) {
       const code = readFileSync(path.join(SRC, 'features/viewer', file), 'utf8')
-      const lines = code.split('\n').filter((l) => l.trim() && !l.trim().startsWith('//'))
+      // A Windows checkout (core.autocrlf=true) has CRLF endings: split on both so the `$` anchor below sees no stray \r.
+      const lines = code.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('//'))
       expect(lines, file).toHaveLength(1)
       expect(lines[0], file).toMatch(/^export \* from '\.\.\/\.\.\/(services|hooks|utils)\/[A-Za-z]+\.jsx?';?$/)
     }
