@@ -397,7 +397,8 @@ class _DetachedSignalsServer(uvicorn.Server):
     Só o servidor principal pode controlar o ciclo de vida do processo.
 
     Sobrescreve `capture_signals` e não `install_signal_handlers`: este último
-    não existe mais no uvicorn 0.30.6 (virou justamente este context manager),
+    não existe mais desde o uvicorn 0.30.6 (virou justamente este context manager;
+    conferido de novo no 0.55.0),
     então um override daquele nome seria um no-op silencioso.
     """
 

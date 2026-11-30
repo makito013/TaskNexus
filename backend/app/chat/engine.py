@@ -3,9 +3,10 @@ the backend, with no type from the SDK in sight.
 
 `ChatEngine`/`ChatProcess` are Protocols: `sdk_engine.AgentSdkEngine` is the real one and
 `tests/chat_fakes.py` the scripted one. Everything that reaches the `claude` command line
-is validated here first (`validate_*`): the SDK 0.1.69 turns some options into raw argv
-(`--resume <value>`, `--session-id`, `--model`, `--add-dir`), and a value that starts with
-`-` would become a flag of the CLI (GHSA-h4mw-j7qp-8mwm), so nothing unvalidated goes on.
+is validated here first (`validate_*`): the SDK turns some options into raw argv
+(`--resume`, `--session-id`, `--model`, `--add-dir`). Before 0.2.121 a value that starts with
+`-` became a flag of the CLI (GHSA-h4mw-j7qp-8mwm); the pinned SDK binds `--resume` and
+`--session-id` to their value, and this validation stays as the product's own guard.
 """
 from __future__ import annotations
 

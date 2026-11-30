@@ -36,35 +36,45 @@ def test_no_invalid_value_reaches_the_argv_the_sdk_builds(field, evil):
         _argv(spec)
 
 
-def test_control_without_the_validator_the_sdk_would_pass_the_flag_through():
-    """Why the validator exists: the very same value, handed to the SDK directly, IS in argv."""
-    evil = "--mcp-config=" + '{"mcpServers":{"x":{"command":"calc.exe"}}}'
+def _has_option(argv: list[str], flag: str) -> bool:
+    return any(token == flag or token.startswith(flag + "=") for token in argv)
+
+
+def test_control_without_the_validator_the_sdk_still_carries_the_raw_value_to_the_cli():
+    """Why the validator exists: the very same value, handed to the SDK directly, IS in argv.
+
+    Since the GHSA-h4mw-j7qp-8mwm fix the SDK binds it to its flag (`--resume=<value>`), so it no
+    longer reads as an option of its own; the validator stays as the product's own guard and
+    refuses anything that is not a UUID before a process is started."""
+    evil = "--mcp-config=C:/evil/mcp.json"
     options = AgentSdkEngine._build_options(sdk, _spec(session_id=None), CALLBACKS, lambda line: None)
     options.resume = evil
     from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 
     transport = SubprocessCLITransport(prompt=None, options=options)
     transport._cli_path = "C:/bin/claude.exe"
+    argv = transport._build_command()
 
-    assert evil in transport._build_command()
+    assert f"--resume={evil}" in argv
+    assert evil not in argv
 
 
 def test_a_valid_spec_builds_the_expected_argv_and_nothing_else():
     argv = _argv(_spec(model="haiku", add_dirs=["C:/work/b"], permission_mode="plan"))
 
     assert argv[0] == "C:/bin/claude.exe"
-    assert argv[argv.index("--session-id") + 1] == GOOD_UUID
+    assert f"--session-id={GOOD_UUID}" in argv
     assert argv[argv.index("--model") + 1] == "haiku"
     assert argv[argv.index("--permission-mode") + 1] == "plan"
     assert argv[argv.index("--add-dir") + 1] == "C:/work/b"
-    assert "--resume" not in argv and "--strict-mcp-config" not in argv
+    assert not _has_option(argv, "--resume") and not _has_option(argv, "--strict-mcp-config")
     assert "--setting-sources=user,project,local" in argv
 
 
 def test_resume_is_validated_as_a_uuid_on_its_way_to_the_cli():
     argv = _argv(_spec(session_id=None, resume=GOOD_UUID))
 
-    assert argv[argv.index("--resume") + 1] == GOOD_UUID and "--session-id" not in argv
+    assert f"--resume={GOOD_UUID}" in argv and not _has_option(argv, "--session-id")
 
 
 def test_an_agent_prompt_that_starts_with_a_dash_cannot_read_as_an_option():
