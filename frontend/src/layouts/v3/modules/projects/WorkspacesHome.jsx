@@ -92,7 +92,7 @@ export default function WorkspacesHome() {
   const items = summaries ? summaries.items : []
 
   // A plain click enters the workspace inside the app, always on its entry tab.
-  const enter = (path) => internalLinkHandler(goTo, path, () => setTab('agents'))
+  const enter = (path) => internalLinkHandler(goTo, path, () => setTab('chats'))
 
   return (
     <div className="v3-screen v3-projects v3-ws-home">

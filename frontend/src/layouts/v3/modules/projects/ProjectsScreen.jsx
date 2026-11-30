@@ -15,6 +15,7 @@ import {
   stateRank,
 } from './agentBoard.js'
 import BoardSummary from './BoardSummary.jsx'
+import ChatsTab from './ChatsTab.jsx'
 import ProjectDialog from './ProjectDialog.jsx'
 import ProjectTabs, { TABPANEL_ID, tabId } from './ProjectTabs.jsx'
 import { LoadingState, PartialNotices, TotalFailure } from './ProjectsStates.jsx'
@@ -50,8 +51,8 @@ const ArtifactsTab = lazy(() => import('../artifacts/ArtifactsTab.jsx'))
 // context one way only (URL -> context); every change of workspace is a navigation. Without it (tests,
 // isolated use) the scope is the local select, as before. Only the header, the actions, the select and
 // "Ver quem espera" look at `routed`.
-// The tab a workspace opens on when entered from another one (the Chats tab takes its place in the next phase).
-const ENTRY_TAB = 'agents'
+// The tab a workspace opens on when entered from another one.
+const ENTRY_TAB = 'chats'
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 
@@ -101,7 +102,12 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     extraLive: projectsLive,
   })
   const mutations = useRegistryMutations({ onDone: refetch })
-  const { goTo } = useProjectsSessions()
+  const { goTo, chats } = useProjectsSessions()
+  // session_key -> updated_at of the chats (terminal sessions have no time at all).
+  const updatedAtByKey = useMemo(
+    () => Object.fromEntries((chats ?? []).map((chat) => [chat.session_key, chat.updated_at])),
+    [chats],
+  )
 
   useEffect(() => {
     document.title = 'Projetos · TaskNexus'
@@ -374,6 +380,20 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
                   <Panel notice="fin" role="alert">
                     <b>Não foi possível {actionError.archived ? 'arquivar' : 'desarquivar'} {actionError.name}.</b> {actionError.message}
                   </Panel>
+                )}
+                {tab === 'chats' && (
+                  onlyWaiting && visibleSessions.length === 0
+                    ? <FilterEmpty onClear={clearFilters} />
+                    : (
+                      <ChatsTab
+                        rows={visibleSessions}
+                        registry={registry}
+                        workspaceKey={workspaceKey}
+                        updatedAtByKey={updatedAtByKey}
+                        showArchived={showArchived}
+                        showIdle={!onlyWaiting}
+                      />
+                    )
                 )}
                 {tab === 'agents' && (
                   <AgentsBody

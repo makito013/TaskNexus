@@ -92,6 +92,7 @@ describe('ProjectsScreen routed to a workspace', () => {
 
   it('only shows the sessions and projects of that workspace', async () => {
     await renderRouted('Pessoal')
+    fireEvent.click(screen.getByRole('tab', { name: 'Agentes' }))
     expect(screen.getByRole('region', { name: 'Workspace Pessoal' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Workspace Estudos' })).toBeNull()
     expect(screen.getByRole('tablist', { name: 'Seções' })).toBeTruthy()
@@ -141,6 +142,7 @@ describe('ProjectsScreen routed to a workspace', () => {
 
   it('shows an archived workspace of the route without asking to "Mostrar arquivados"', async () => {
     await renderRouted('Velho')
+    fireEvent.click(screen.getByRole('tab', { name: 'Agentes' }))
     expect(screen.getByRole('heading', { level: 1, name: 'Velho' })).toBeTruthy()
     expect(screen.getByRole('region', { name: 'Workspace Velho' })).toBeTruthy()
     expect(screen.getByRole('combobox', { name: 'Workspace' }).value).toBe('Velho')
@@ -154,6 +156,7 @@ describe('ProjectsScreen routed to a workspace', () => {
         '.w9/.p9::claude': { display_name: 'Perdido', needs_attention: false },
       },
     })
+    fireEvent.click(screen.getByRole('tab', { name: 'Agentes' }))
     expect(screen.getByRole('heading', { level: 1, name: 'Sem workspace' })).toBeTruthy()
     expect(screen.getByRole('region', { name: 'Sem workspace' })).toBeTruthy()
     expect(screen.getByRole('region', { name: 'Projeto não encontrado' })).toBeTruthy()
@@ -191,7 +194,7 @@ describe('the route decides the scope, one way (URL to context)', () => {
     seenView.setTab('sessions')
     rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Agentes' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
     expect(screen.getByRole('tab', { name: 'Sessões' }).getAttribute('aria-selected')).toBe('false')
   })
 
@@ -221,7 +224,7 @@ describe('the route decides the scope, one way (URL to context)', () => {
     rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} show={false} />)
     rerender(<Tree workspaceKey="Estudos" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Agentes' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
     expect(seenView.workspaceKey).toBe('Estudos')
   })
 })

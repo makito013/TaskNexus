@@ -4,18 +4,33 @@ export const TABPANEL_ID = 'projects-tabpanel'
 export const tabId = (id) => `projects-tab-${id}`
 
 const TABS = [
+  { id: 'chats', label: 'Chats' },
   { id: 'agents', label: 'Agentes' },
   { id: 'sessions', label: 'Sessões' },
   { id: 'board', label: 'Board' },
   { id: 'artifacts', label: 'Artefatos' },
 ]
 
-// WAI-ARIA tabs, all four enabled. Arrows, Home and End walk them and the
+// Brings a tab fully into the strip's visible area. The browser only scrolls a focused tab when it is entirely
+// out of view, so one that is just partly visible stays clipped. Only the strip's own scrollLeft changes (no
+// scrollIntoView), so the page never scrolls; with no overflow (tablet, desktop) the delta is 0.
+function revealTab(strip, tabNode) {
+  if (!strip || !tabNode) return
+  const bounds = strip.getBoundingClientRect()
+  const box = tabNode.getBoundingClientRect()
+  const left = bounds.left + strip.clientLeft
+  const right = bounds.right - strip.clientLeft
+  if (box.left < left) strip.scrollLeft += box.left - left
+  else if (box.right > right) strip.scrollLeft += box.right - right
+}
+
+// WAI-ARIA tabs, all five enabled. Arrows, Home and End walk them and the
 // selection follows the focus; Enter and Space select the focused one (a native
 // button already does on a real keyboard, the handler makes it explicit).
 export default function ProjectTabs({ tab, onSelect }) {
   const [focusedId, setFocusedId] = useState(null)
   const buttonRefs = useRef({})
+  const stripRef = useRef(null)
   const rovingId = focusedId ?? tab
 
   const moveFocus = (event, index) => {
@@ -46,7 +61,7 @@ export default function ProjectTabs({ tab, onSelect }) {
   }
 
   return (
-    <div role="tablist" aria-label="Seções" className="v3-projects-tabs" onBlur={handleBlur}>
+    <div ref={stripRef} role="tablist" aria-label="Seções" className="v3-projects-tabs" onBlur={handleBlur}>
       {TABS.map((entry, index) => {
         const selected = tab === entry.id
         return (
@@ -60,9 +75,9 @@ export default function ProjectTabs({ tab, onSelect }) {
             aria-selected={selected}
             aria-controls={selected ? TABPANEL_ID : undefined}
             tabIndex={rovingId === entry.id ? 0 : -1}
-            onFocus={() => setFocusedId(entry.id)}
+            onFocus={(event) => { setFocusedId(entry.id); revealTab(stripRef.current, event.currentTarget) }}
             onKeyDown={(event) => handleKeyDown(event, index)}
-            onClick={() => onSelect(entry.id)}
+            onClick={(event) => { revealTab(stripRef.current, event.currentTarget); onSelect(entry.id) }}
           >
             {entry.label}
           </button>

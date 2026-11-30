@@ -14,6 +14,7 @@ const WORKSPACES_CHAIN_SOURCES = [
   './modules/projects/Workspaces.css',
   './modules/projects/WorkspaceHeader.jsx',
   './modules/projects/ProjectsStates.jsx',
+  './modules/projects/ChatsTab.jsx',
 ]
 
 const offendersIn = (source) =>

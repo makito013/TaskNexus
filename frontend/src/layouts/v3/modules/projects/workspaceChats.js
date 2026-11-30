@@ -1,0 +1,108 @@
+// View model of the Chats tab (level 2 of Projetos): the session rows of ONE workspace grouped by project.
+// "Chat" here is any session (a Claude chat or a terminal agent), as in the approved prototype. Pure: no
+// React, no clock, no I/O.
+import { stateRank } from './agentBoard.js'
+import { NO_WORKSPACE_VALUE } from './registryIndex.js'
+
+const COLLATOR = new Intl.Collator('pt-BR')
+
+const timeOf = (updatedAtByKey, key) => {
+  const value = updatedAtByKey[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+// Newest first; a row without a time (terminal sessions carry none) goes after the ones that have one.
+const byNewest = (a, b) => (b ?? -Infinity) - (a ?? -Infinity)
+
+// Which group a row falls in, when the scope is one workspace (or "Sem workspace").
+function groupOfRow(row, workspaceKey) {
+  const { resolved } = row
+  if (workspaceKey === NO_WORKSPACE_VALUE) {
+    return { id: row.projectKey, kind: 'outside', project: null, title: row.location }
+  }
+  if (resolved.kind === 'project') {
+    return { id: resolved.project.key, kind: 'project', project: resolved.project, title: resolved.project.name }
+  }
+  if (resolved.kind === 'workspace') {
+    return { id: `root:${resolved.workspace.key}`, kind: 'root', project: null, title: 'Sem projeto' }
+  }
+  return {
+    id: row.projectKey,
+    kind: 'unregistered',
+    project: null,
+    title: `${row.placeName} (não cadastrada)`,
+  }
+}
+
+// Every scope at once ('', only without a route): one group per project key, titled by its location.
+function groupOfRowAnywhere(row) {
+  const { resolved } = row
+  let kind = 'outside'
+  if (resolved.kind === 'project') kind = 'project'
+  else if (resolved.kind === 'workspace') kind = 'root'
+  else if (resolved.kind === 'unregistered') kind = 'unregistered'
+  return {
+    id: row.projectKey,
+    kind,
+    project: resolved.kind === 'project' ? resolved.project : null,
+    title: row.location,
+  }
+}
+
+/**
+ * @typedef {{
+ *  key: string, title: string, agentName: string, agentKind: string | null, state: string,
+ *  item: object, updatedAt: number | null,
+ * }} ChatRow
+ * @typedef {{
+ *  id: string, kind: 'project' | 'root' | 'unregistered' | 'outside', project: object | null,
+ *  title: string, rows: ChatRow[],
+ * }} ChatGroup
+ */
+
+// rows:     the session rows already filtered by filterSessions (so "Só quem espera você" and
+//           "Mostrar arquivados" apply here as in the Sessões tab)
+// registry: the registry index (only for the projects that have no chat yet)
+// workspaceKey: '' (every scope), NO_WORKSPACE_VALUE or the key of a workspace
+// updatedAtByKey: session_key -> updated_at (epoch seconds), only chats have one
+// -> { groups: ChatGroup[], idleProjects: RegistryProject[], total: number }
+export function buildWorkspaceChats({ rows, registry, workspaceKey, updatedAtByKey = {}, showArchived = false }) {
+  const anywhere = workspaceKey === ''
+  const byId = new Map()
+  for (const row of rows) {
+    const spec = anywhere ? groupOfRowAnywhere(row) : groupOfRow(row, workspaceKey)
+    let group = byId.get(spec.id)
+    if (!group) {
+      group = { ...spec, rows: [] }
+      byId.set(spec.id, group)
+    }
+    group.rows.push({
+      key: row.key,
+      title: row.label,
+      agentName: row.agentName,
+      agentKind: row.agentKind,
+      state: row.state,
+      item: row,
+      updatedAt: timeOf(updatedAtByKey, row.key),
+    })
+  }
+
+  const groups = [...byId.values()]
+  for (const group of groups) {
+    group.rows.sort((a, b) => stateRank(a.state) - stateRank(b.state) || byNewest(a.updatedAt, b.updatedAt))
+  }
+  const bestRank = (group) => Math.min(...group.rows.map((row) => stateRank(row.state)))
+  const newest = (group) => group.rows.reduce((latest, row) => (row.updatedAt !== null && row.updatedAt > (latest ?? -Infinity) ? row.updatedAt : latest), null)
+  groups.sort((a, b) => bestRank(a) - bestRank(b) || byNewest(newest(a), newest(b)) || COLLATOR.compare(a.title, b.title))
+
+  // A project of the workspace with no session at all (the tab offers "Projetos sem chat" for it).
+  let idleProjects = []
+  if (!anywhere && workspaceKey !== NO_WORKSPACE_VALUE && registry) {
+    const withChats = new Set(groups.filter((group) => group.kind === 'project').map((group) => group.id))
+    const workspace = registry.workspaceByKey.get(workspaceKey)
+    idleProjects = (workspace ? workspace.projects : [])
+      .filter((project) => (showArchived || !project.archived) && !withChats.has(project.key))
+  }
+
+  return { groups, idleProjects, total: rows.length }
+}

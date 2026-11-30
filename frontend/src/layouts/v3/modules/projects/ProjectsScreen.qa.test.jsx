@@ -77,36 +77,36 @@ describe('Projetos e agentes: tabs', () => {
   beforeEach(() => { document.title = '' })
   afterEach(() => vi.restoreAllMocks())
 
-  it('exposes four tabs in a labelled tablist, Agentes selected, the panel labelled by it', async () => {
+  it('exposes five tabs in a labelled tablist, Agentes selected, the panel labelled by it', async () => {
     await renderLoaded()
     const tablist = screen.getByRole('tablist', { name: 'Seções' })
     const tabs = within(tablist).getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Agentes', 'Sessões', 'Board', 'Artefatos'])
-    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false'])
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Chats', 'Agentes', 'Sessões', 'Board', 'Artefatos'])
+    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false', 'false', 'false'])
     const panel = screen.getByRole('tabpanel')
-    expect(panel.getAttribute('aria-labelledby')).toBe(tabs[0].id)
-    expect(tabs[0].getAttribute('aria-controls')).toBe(panel.id)
+    expect(panel.getAttribute('aria-labelledby')).toBe(tabs[1].id)
+    expect(tabs[1].getAttribute('aria-controls')).toBe(panel.id)
   })
 
   it('uses a roving tabindex: only the selected tab is a tab stop', async () => {
     await renderLoaded()
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1])
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1, -1])
   })
 
   it('the roving tab stop returns to the selected tab when focus leaves the tablist', async () => {
     await renderLoaded()
     const tabs = screen.getAllByRole('tab')
-    const artifacts = tabs[3]
-    act(() => { tabs[0].focus() })
-    fireEvent.keyDown(tabs[0], { key: 'End' })
+    const artifacts = tabs[4]
+    act(() => { tabs[1].focus() })
+    fireEvent.keyDown(tabs[1], { key: 'End' })
     expect(document.activeElement).toBe(artifacts)
     // End selected Artefatos, so it is the tab stop, focused or not.
     expect(artifacts.getAttribute('aria-selected')).toBe('true')
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, -1, 0])
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, -1, -1, 0])
 
     act(() => { artifacts.blur() })
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, -1, 0])
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, -1, -1, 0])
   })
 
   it('marks the waiting items of an archived project or workspace with the "arquivado" chip, and only those', async () => {
@@ -140,9 +140,9 @@ describe('Projetos e agentes: tabs', () => {
     expect(within(rowOf('Aprovar migração')).queryByText('arquivado')).toBeNull()
   })
 
-  it('arrows walk all four tabs and the selection follows the focus on every one of them', async () => {
+  it('arrows walk all five tabs and the selection follows the focus on every one of them', async () => {
     await renderLoaded()
-    const [agents, sessions, board, artifacts] = screen.getAllByRole('tab')
+    const [chats, agents, sessions, board, artifacts] = screen.getAllByRole('tab')
     agents.focus()
 
     fireEvent.keyDown(agents, { key: 'ArrowRight' })
@@ -160,16 +160,22 @@ describe('Projetos e agentes: tabs', () => {
     expect(document.activeElement).toBe(artifacts)
     expect(artifacts.getAttribute('aria-selected')).toBe('true')
     fireEvent.keyDown(artifacts, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(chats)
+    expect(chats.getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(chats, { key: 'ArrowRight' })
     expect(document.activeElement).toBe(agents)
     expect(agents.getAttribute('aria-selected')).toBe('true')
 
     fireEvent.keyDown(agents, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(chats)
+    expect(chats.getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(chats, { key: 'ArrowLeft' })
     expect(document.activeElement).toBe(artifacts)
     expect(artifacts.getAttribute('aria-selected')).toBe('true')
     fireEvent.keyDown(artifacts, { key: 'Home' })
-    expect(document.activeElement).toBe(agents)
-    expect(agents.getAttribute('aria-selected')).toBe('true')
-    fireEvent.keyDown(agents, { key: 'End' })
+    expect(document.activeElement).toBe(chats)
+    expect(chats.getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(chats, { key: 'End' })
     expect(document.activeElement).toBe(artifacts)
     expect(artifacts.getAttribute('aria-selected')).toBe('true')
     // The lazy Board and Artefatos chunks settle before the test ends.
@@ -178,7 +184,7 @@ describe('Projetos e agentes: tabs', () => {
 
   it('Board and Artefatos are enabled: no aria-disabled, no note, and click, Enter and Space select them', async () => {
     await renderLoaded()
-    const [agents, , board, artifacts] = screen.getAllByRole('tab')
+    const [, agents, , board, artifacts] = screen.getAllByRole('tab')
     for (const tab of [board, artifacts]) {
       expect(tab.getAttribute('aria-disabled')).toBeNull()
       expect(tab.getAttribute('aria-describedby')).toBeNull()
