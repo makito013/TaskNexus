@@ -1,7 +1,7 @@
 // The Board and Artefatos tabs of the Projetos screen: the narrow-window notice, the keyboard,
 // "Abrir board" and the focus, the "Sem workspace" option that only cards can create (C1) and the
 // board request that must not steal the focus on a later mount (C2).
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { useState } from 'react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
@@ -11,6 +11,7 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import { ProjectsViewProvider } from '../../ProjectsViewContext.jsx'
 import { NARROW_WINDOW_QUERY } from '../../components/NarrowNotice/NarrowNotice.jsx'
 import ProjectsScreen from './ProjectsScreen.jsx'
+import { warmArtifactsChunk, warmBoardChunk } from '../../../../test/warmLazyTabChunks.js'
 
 installDialogElementStub()
 
@@ -75,6 +76,8 @@ async function renderLoaded() {
 
 const tab = (name) => screen.getByRole('tab', { name })
 const filters = () => screen.getByRole('group', { name: 'Filtros' })
+
+beforeAll(() => Promise.all([warmBoardChunk(), warmArtifactsChunk()]))
 
 beforeEach(() => {
   resetDialogElementStubState()

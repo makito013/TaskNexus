@@ -2,7 +2,7 @@
 // "Mostrar arquivados") and the "Sem workspace" option that an artifact alone can create (K12): the screen
 // ORs what the Board tab and the Artefatos tab report, and keeps a saved "Sem workspace" while the tab on
 // screen has not answered yet.
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
@@ -12,6 +12,7 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import { ProjectsViewProvider } from '../../ProjectsViewContext.jsx'
 import ProjectsScreen from '../projects/ProjectsScreen.jsx'
 import { ARTIFACTS, REGISTRY_RESPONSE, artifact } from './artifactFixtures.js'
+import { warmArtifactsChunk, warmBoardChunk } from '../../../../test/warmLazyTabChunks.js'
 
 installDialogElementStub()
 
@@ -49,6 +50,8 @@ function Host() {
 const tab = (name) => screen.getByRole('tab', { name })
 const workspaceOptions = () => within(screen.getByRole('combobox', { name: 'Workspace' })).getAllByRole('option').map((option) => option.textContent)
 const gallery = () => screen.findByRole('region', { name: 'Galeria de artefatos' })
+
+beforeAll(() => Promise.all([warmBoardChunk(), warmArtifactsChunk()]))
 
 beforeEach(() => {
   resetDialogElementStubState()
