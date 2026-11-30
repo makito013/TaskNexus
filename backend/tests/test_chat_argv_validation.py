@@ -1,8 +1,9 @@
-"""GHSA-h4mw-j7qp-8mwm / CVE-2026-96620 (claude-agent-sdk < 0.2.121, we pin 0.1.69).
+"""GHSA-h4mw-j7qp-8mwm / CVE-2026-96620 (claude-agent-sdk < 0.2.121).
 
-The SDK turns `resume`, `session_id`, `model` and `add_dirs` into raw argv, so a value that
-starts with `-` becomes a flag of the CLI (`--mcp-config=...` runs a command). Decision of
-the user: keep 0.1.69 and validate every such value before the spawn, with a test.
+Before the fix the SDK turned `resume`, `session_id`, `model` and `add_dirs` into raw argv, so a
+value that starts with `-` became a flag of the CLI (`--mcp-config=...` runs a command). The
+product validated every such value before the spawn while it pinned 0.1.69, and keeps doing so
+on the fixed SDK as its own guard.
 """
 from __future__ import annotations
 

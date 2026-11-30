@@ -57,9 +57,11 @@ class SessionRuleUpdate:
     """What the SDK serialises for one `updated_permissions` entry, in the form the CLI honours.
 
     The SDK only calls `to_dict()` on each entry (`PermissionUpdate` is a type annotation there),
-    so this stands in for it. SDK 0.1.69 serialises a rule without content as
+    so this stands in for it. SDK 0.1.69 serialised a rule without content as
     `{"toolName": "Write", "ruleContent": null}` and the CLI ignores the whole update (observed
     live on 2.1.318: the tool asks again); the same rule without the key is honoured.
+    The pinned SDK (0.2.189) leaves the key out on its own; this stays so the wire form the
+    product relies on does not depend on the SDK version.
     """
 
     def __init__(self, update: dict):

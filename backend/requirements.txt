@@ -1,5 +1,5 @@
 fastapi==0.115.0
-uvicorn[standard]==0.30.6
+uvicorn[standard]==0.55.0
 websockets==13.0
 pyyaml==6.0.2
 python-dotenv==1.0.1
@@ -16,13 +16,17 @@ pywinpty==2.0.14; sys_platform == "win32"
 pywebpush==2.0.3
 py-vapid==1.9.4
 eval_type_backport==0.4.0
-# Chat engine (V3 chat). claude-agent-sdk 0.1.69 is the newest release that still
-# resolves with uvicorn==0.30.6; pydantic 2.14 breaks the SDK / mcp imports.
+# Chat engine (V3 chat). claude-agent-sdk >= 0.2.121 carries the fix for GHSA-h4mw-j7qp-8mwm
+# (dash-leading --resume/--session-id values are bound to their flag); 0.2.189 bundles the same CLI
+# version that was validated live (2.1.332). The SDK needs mcp >= 1.23, and mcp needs uvicorn >= 0.31.1.
 # The SDK is imported lazily and always driven with an explicit cli_path (never the bundled binary).
-claude-agent-sdk==0.1.69
+claude-agent-sdk==0.2.189
+# Not needed by the SDK any more (only SDK 0.1.69 + mcp 1.12.4 broke on pydantic 2.14); kept so the
+# upgrade does not also move pydantic under fastapi 0.115.0.
 pydantic<2.14
-# Pinned to what a fresh resolve produced with the pins above (pip backtracked through many
-# sse-starlette releases because fastapi 0.115 caps starlette at 0.38.x). Keeps the deploy
-# deterministic instead of re-resolving to a different set.
-mcp==1.12.4
+# Pinned to what a fresh resolve produced with the pins above, kept on the 1.x line: mcp 2.x is
+# also accepted by the SDK but pulls in httpx2, httpcore2, mcp-types and opentelemetry-api, and the
+# backend never imports mcp itself. fastapi 0.115 caps starlette at 0.38.x, which holds
+# sse-starlette at 3.0.3. Keeps the deploy deterministic instead of re-resolving to a different set.
+mcp==1.30.0
 sse-starlette==3.0.3
