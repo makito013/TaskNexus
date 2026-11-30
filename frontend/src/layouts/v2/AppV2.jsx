@@ -96,7 +96,7 @@ export function AppV2(props) {
   );
 }
 
-function AppV2Shell({ initialAppearance }) {
+function AppV2Shell({ initialAppearance, onSwitchToV3 }) {
   const {
     sessions,
     activeSessionKey,
@@ -461,6 +461,7 @@ function AppV2Shell({ initialAppearance }) {
             activeScreen={v2Screen}
             onSelectScreen={setV2Screen}
             initialAppearance={initialAppearance}
+            onSwitchToV3={onSwitchToV3}
           />
         )}
 
@@ -643,6 +644,7 @@ function AppV2Shell({ initialAppearance }) {
           onEnterProjeto={handleEnterProjeto}
           onBack={nav.back}
           initialAppearance={initialAppearance}
+          onSwitchToV3={onSwitchToV3}
         />
       )}
 

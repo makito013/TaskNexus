@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import ModuleRail from './ModuleRail.jsx'
 import { MODULES } from '../../modules.js'
 
@@ -83,5 +86,35 @@ describe('ModuleRail', () => {
     expect(document.querySelectorAll('.v3-rail svg[role="img"]')).toHaveLength(0)
     expect(document.querySelectorAll('.v3-rail__item .v3-pet--sleeping')).toHaveLength(3)
     expect(document.querySelectorAll('.v3-rail__item .v3-pet--idle')).toHaveLength(2)
+  })
+
+  it('has no V2 switch when the boot does not provide one', () => {
+    renderRail()
+    expect(screen.queryByRole('button', { name: 'Voltar para a V2' })).toBeNull()
+  })
+
+  it('offers the V2 switch as the last rail control, with a visible label', () => {
+    const onSwitchToV2 = vi.fn()
+    renderRail({ onSwitchToV2 })
+    const button = screen.getByRole('button', { name: 'Voltar para a V2' })
+    expect(button.tagName).toBe('BUTTON')
+    expect(button.textContent).toBe('Voltar para a V2')
+    expect(button.querySelector('svg').getAttribute('aria-hidden')).toBe('true')
+    const buttons = screen.getByRole('navigation', { name: 'Módulos' }).querySelectorAll('button')
+    expect(buttons[buttons.length - 1]).toBe(button)
+    fireEvent.click(button)
+    expect(onSwitchToV2).toHaveBeenCalledTimes(1)
+  })
+
+  it('styles the V2 switch with v3 tokens only, at least 44px tall and 72px wide', () => {
+    const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ModuleRail.css'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+    const rule = css.match(/\.v3-rail__switch\s*\{([^}]*)\}/)[1]
+    expect(rule).toMatch(/min-height:\s*var\(--v3-control\)/)
+    expect(rule).toMatch(/width:\s*72px/)
+    expect(rule).not.toMatch(/position\s*:/)
+    const switchRules = [...css.matchAll(/\.v3-rail__switch[^{]*\{([^}]*)\}/g)].map((match) => match[1]).join('')
+    for (const value of switchRules.matchAll(/var\((--[\w-]+)\)/g)) expect(value[1]).toMatch(/^--v3-/)
+    expect(switchRules).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i)
   })
 })

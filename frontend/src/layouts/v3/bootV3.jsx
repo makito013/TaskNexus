@@ -23,7 +23,9 @@ function fetchAppearanceTheme() {
 // Resolves the theme (localStorage > GET appearance > 'light'), sets
 // data-layout/data-theme, renders <AppV3/>. Never mounts TerminalProvider and
 // never registers the service worker (ADR-04). Never writes the appearance.
-export async function bootV3() {
+// onSwitchToV2: the transitional "Voltar para a V2" switch, owned by the boot
+// (src/boot/layoutChoice.js), which layouts/v3 may not import.
+export async function bootV3({ onSwitchToV2 } = {}) {
   let appearanceTheme = null
   if (!readStoredTheme()) {
     try {
@@ -40,7 +42,7 @@ export async function bootV3() {
 
   ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>
-      <AppV3 initialTheme={theme} />
+      <AppV3 initialTheme={theme} onSwitchToV2={onSwitchToV2} />
     </React.StrictMode>
   )
 }

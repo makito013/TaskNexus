@@ -76,7 +76,8 @@ export function isPushSupported(nav = typeof navigator === 'undefined' ? null : 
 /**
  * The active ServiceWorkerRegistration.
  *
- * main.jsx registers the worker at boot and discards the registration, so
+ * boot/bootV2.jsx registers the worker when the V2 boots (the V3 boot never
+ * does, ADR-04) and discards the registration, so
  * there is no registration held anywhere in the React tree — this awaits
  * `navigator.serviceWorker.ready` instead of threading one through. That
  * promise resolves once the worker is active and never rejects; the timeout

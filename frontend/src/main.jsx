@@ -1,12 +1,14 @@
 import './index.css'
-import { bootV2 } from './boot/bootV2.jsx'
+import { readLayoutChoice, switchLayout } from './boot/layoutChoice.js'
 import { runBoot } from './boot/runBoot.js'
 
-// The mode comparison below MUST stay a literal `import.meta.env.MODE === 'v3'`
-// in this file: Vite replaces it with a constant at build time, which lets
-// Rollup drop the dynamic import (and the whole v3 chunk) from the default
-// build. Routing the comparison through a function would keep the chunk in the
-// production dist. Guarded by main.source.test.js.
-const loadV3 = import.meta.env.MODE === 'v3' ? () => import('./layouts/v3/bootV3.jsx') : null
-
-runBoot({ loadV3, bootV2 })
+// One build holds both layouts and the choice is made at run time (V3 by
+// default, V2 while this tab asked for it). Each layout is its own lazy chunk,
+// reached only through the dynamic imports below, so a tab downloads the layout
+// it boots and not the other one. Guarded by main.source.test.js.
+runBoot({
+  layout: readLayoutChoice(),
+  loadV3: () => import('./layouts/v3/bootV3.jsx'),
+  loadV2: () => import('./boot/bootV2.jsx'),
+  switchLayout,
+})

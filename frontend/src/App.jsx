@@ -6,7 +6,7 @@ import { AppV2 } from './layouts/v2/AppV2.jsx';
 
 const DEFAULT_APPEARANCE = { layout_version: 'v2', theme_mode: 'light' };
 
-export default function App({ initialAppearance = DEFAULT_APPEARANCE } = {}) {
+export default function App({ initialAppearance = DEFAULT_APPEARANCE, onSwitchToV3 } = {}) {
   const [path, navigate] = useRoute();
 
   return (
@@ -28,7 +28,7 @@ export default function App({ initialAppearance = DEFAULT_APPEARANCE } = {}) {
           {path === '/tarefas' ? (
             <TarefasGlobalView navigate={navigate} />
           ) : (
-            <AppV2 initialAppearance={initialAppearance} />
+            <AppV2 initialAppearance={initialAppearance} onSwitchToV3={onSwitchToV3} />
           )}
         </div>
       </div>

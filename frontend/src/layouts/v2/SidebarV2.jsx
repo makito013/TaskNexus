@@ -28,6 +28,7 @@
 import { AppearanceSwitch } from '../../components/AppearanceSwitch.jsx';
 import { NavTabs } from './NavTabs.jsx';
 import { ClienteList } from './ClienteList.jsx';
+import { SwitchToV3Button } from './SwitchToV3Button.jsx';
 import { EXPANDED_WIDTH, COLLAPSED_WIDTH, SIDEBAR_TRANSITION } from './collapseLayout.js';
 
 const styles = {
@@ -104,6 +105,7 @@ export function SidebarV2({
   activeScreen,
   onSelectScreen,
   initialAppearance,
+  onSwitchToV3,
 }) {
   return (
     <div style={styles.sidebar(collapsed)}>
@@ -148,9 +150,12 @@ export function SidebarV2({
         />
       </div>
 
-      {!collapsed && (
+      {/* The V3 switch stays reachable when collapsed too (compact variant);
+          the appearance controls do not fit the 68px column. */}
+      {(!collapsed || onSwitchToV3) && (
         <div style={styles.footer}>
-          <AppearanceSwitch initialAppearance={initialAppearance} />
+          {!collapsed && <AppearanceSwitch initialAppearance={initialAppearance} />}
+          {onSwitchToV3 && <SwitchToV3Button onSwitch={onSwitchToV3} compact={collapsed} />}
         </div>
       )}
     </div>

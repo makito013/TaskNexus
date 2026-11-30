@@ -60,10 +60,13 @@ cd backend && uvicorn app.main:app --reload   # porta 8000
 cd frontend && npm run dev                     # porta 5173, com proxy /api e /ws pro backend
 ```
 
-`npm run dev:v3` sobe o layout V3 em construção no mesmo esquema. Para apontar
+O app abre na V3 por padrão; a V2 continua disponível por aba, pelo botão
+"Voltar para a V2" no rodapé da trilha de módulos (e "Ir para a V3", no rodapé
+da barra lateral ou do menu da V2, para voltar). A escolha vale só para a aba
+(`sessionStorage`): recarregar mantém, uma aba nova abre na V3. Para apontar
 o proxy do Vite para um backend fora da 8000 (por exemplo a instância paralela
 na 8010), use a variável de ambiente do shell `API_PORT` (não vale no `.env`):
-`API_PORT=8010 npm run dev:v3`.
+`API_PORT=8010 npm run dev`.
 
 **Modo produção local** (uma porta só, sem hot reload):
 
@@ -76,16 +79,17 @@ na 8010), use a variável de ambiente do shell `API_PORT` (não vale no `.env`):
 .\deploy.ps1 -NoTls         # Windows — HTTP puro na 80, sem certificado
 .\deploy.ps1 -Port 8000     # Windows — porta única explícita, sem TLS
 .\deploy.ps1 -HookPort 0    # Windows — desliga o canal de hooks
-.\deploy.ps1 -V3 -Port 8010 -HookPort 8766   # Windows — layout V3 experimental (ver abaixo)
+.\deploy.ps1 -V3 -Port 8010 -HookPort 8766   # Windows — instância paralela de teste (ver abaixo)
 ```
 
-`-V3` (`./deploy.sh --v3` no macOS/Linux) builda e serve o layout V3 em
-construção (`frontend/dist-v3`); sem a flag o app é o V2 de sempre, e a flag
-não grava nada no banco. A flag exige `SESSIONS_DB` apontando para uma cópia
-do banco (recusa o `sessions.db` real) e não roda `pip`, porque o venv é o mesmo
-da produção. Com a produção no ar, suba a V3 numa instância paralela
-(`-Port 8010 -HookPort 8766`) para não colidir com as portas dela. A receita
-completa está em [`docs/windows-deploy.md`](docs/windows-deploy.md#layout-v3-experimental).
+O build é um só, com a V3 por padrão e a V2 por aba, com ou sem flag. `-V3`
+(`./deploy.sh --v3` no macOS/Linux; o nome é histórico) sobe uma **instância
+paralela de teste**: builda em `frontend/dist-v3`, sem tocar no `frontend/dist`
+que a produção serve. A flag exige `SESSIONS_DB` apontando para uma cópia do
+banco (recusa o `sessions.db` real) e não roda `pip`, porque o venv é o mesmo da
+produção. Com a produção no ar, use `-Port 8010 -HookPort 8766` para não colidir
+com as portas dela. A receita completa está em
+[`docs/windows-deploy.md`](docs/windows-deploy.md#instância-paralela-de-teste--v3).
 
 Builda o frontend e sobe o backend servindo tudo. `Ctrl+C` pra parar — não há
 supervisão de processo (auto-restart).

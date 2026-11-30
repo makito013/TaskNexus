@@ -6,7 +6,10 @@
 #      ./deploy.sh --no-tls         # serve HTTP sem SSL
 #      ./deploy.sh --hook-port 8765 # porta do canal de hooks
 #      SESSIONS_DB=/tmp/tn-v3/sessions-v3.db ./deploy.sh --v3 --port 8010 --hook-port 8766
-#                                   # layout V3 experimental (cópia do banco obrigatória)
+#                                   # instância paralela de teste (cópia do banco obrigatória)
+#
+# O build é um só: abre na V3 por padrão e a V2 continua disponível por aba,
+# pelo botão "Voltar para a V2" (e "Ir para a V3" para voltar).
 #
 # Suporta macOS, Linux e WSL.
 
@@ -28,7 +31,7 @@ usage() {
   echo "  -p, --port PORT       Porta do servidor backend (default: 8000)"
   echo "  -n, --no-tls          Desliga TLS e serve HTTP puro (default em Linux/WSL)"
   echo "  -hk, --hook-port PORT Porta do canal de hooks (default: 8765, 0 para desligar)"
-  echo "      --v3              Layout V3 experimental (serve frontend/dist-v3; exige SESSIONS_DB com uma cópia do banco)"
+  echo "      --v3              Instância paralela de teste (serve frontend/dist-v3; exige SESSIONS_DB com uma cópia do banco)"
   echo "  -h, --help            Exibe esta ajuda"
   exit 0
 }
@@ -65,7 +68,7 @@ done
 if [[ "$V3" == true ]]; then
   BUILD_SCRIPT="build:v3"
   if [[ "$PORT_SET" == false ]]; then
-    echo "==> AVISO: --v3 sem --port usa a 8000; se a produção estiver nela, use --port 8010 --hook-port 8766"
+    echo "==> AVISO: --v3 (instância de teste) sem --port usa a 8000; se a produção estiver nela, use --port 8010 --hook-port 8766"
   fi
   # --v3 never opens the real sessions.db: two backends on the same SQLite file
   # fight over writes and run the same background jobs. The backend resolves
@@ -104,7 +107,7 @@ echo "==> Buildando frontend (npm run $BUILD_SCRIPT)..."
 if [[ "$V3" == true ]]; then
   export FRONTEND_DIST="$FRONTEND_DIR/dist-v3"
   LOG_FILE="uvicorn-v3.log"
-  echo "==> Layout V3 (experimental) ativo — servindo frontend/dist-v3 (terminal, board e chat indisponíveis nesta versão)"
+  echo "==> Instância de teste (--v3) — servindo frontend/dist-v3 (abre na V3; V2 pelo botão, por aba)"
 else
   unset FRONTEND_DIST || true
   if [[ -n "${SESSIONS_DB:-}" ]]; then
@@ -139,10 +142,11 @@ if [[ -z "$VENV_PYTHON" ]]; then
 fi
 
 # The venv is shared with production: pip under a live process can swap a lib
-# from under it. V3 adds no backend dependency, so --v3 skips pip unless the
-# venv was just created.
+# from under it, so --v3 (the parallel test instance) skips pip unless the venv
+# was just created. New backend dependencies (e.g. claude-agent-sdk for the V3
+# chat) arrive through a normal deploy or a manual pip install.
 if [[ "$V3" == true && "$VENV_CREATED" == false ]]; then
-  echo "==> V3: pulando pip install (o venv é compartilhado com a produção)"
+  echo "==> Instância de teste (--v3): pulando pip install (o venv é compartilhado com a produção)"
 else
   echo "==> Atualizando dependências do backend (pip install -r requirements.txt)..."
   "$VENV_PYTHON" -m pip install -q -r "$BACKEND_DIR/requirements.txt"
