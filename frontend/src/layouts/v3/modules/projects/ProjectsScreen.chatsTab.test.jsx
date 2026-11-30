@@ -142,12 +142,12 @@ describe('Chats tab (level 2)', () => {
     expect(openChat).toHaveBeenCalledWith('Pessoal/tn-sandbox::claude')
   })
 
-  it('lists the projects without a chat in one line, as text', async () => {
+  it('lists the projects without a chat in one line, each with a new-chat button', async () => {
     await renderTab('Pessoal')
     const line = screen.getByText(/Projetos sem chat:/).closest('p')
     expect(line.textContent).toContain('silent')
     expect(line.textContent).not.toContain('tn-sandbox')
-    expect(line.querySelector('button, a')).toBeNull()
+    expect(within(line).getByRole('button', { name: 'Novo chat em silent' })).toBeTruthy()
   })
 
   it('renders project names and titles as text, never as HTML', async () => {

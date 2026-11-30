@@ -3,6 +3,7 @@ import Button from '../../components/Button/Button.jsx'
 import LazyBoundary from '../../components/LazyBoundary/LazyBoundary.jsx'
 import NarrowNotice, { useNarrowWindow } from '../../components/NarrowNotice/NarrowNotice.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
+import NewChatDialog from '../chat/NewChatDialog.jsx'
 import { useIslandReport } from '../../IslandContext.jsx'
 import { PROJECTS_HOME_PATH, workspacePath } from '../../modules.js'
 import { useProjectsView } from '../../ProjectsViewContext.jsx'
@@ -31,6 +32,8 @@ import WorkspaceFilter from './WorkspaceFilter.jsx'
 import WorkspaceGroupView, { WorkspaceHead } from './WorkspaceGroupView.jsx'
 import WorkspaceHeader from './WorkspaceHeader.jsx'
 import { internalLinkHandler } from './internalLink.js'
+import { useNewChatLauncher } from './useNewChatLauncher.js'
+import { buildWorkspaceChats, newChatProjects } from './workspaceChats.js'
 import { CLIENT_DOT } from './workspaceSummaries.js'
 import './ProjectsScreen.css'
 
@@ -103,6 +106,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   })
   const mutations = useRegistryMutations({ onDone: refetch })
   const { goTo, chats } = useProjectsSessions()
+  const newChatLauncher = useNewChatLauncher()
   // session_key -> updated_at of the chats (terminal sessions have no time at all).
   const updatedAtByKey = useMemo(
     () => Object.fromEntries((chats ?? []).map((chat) => [chat.session_key, chat.updated_at])),
@@ -292,6 +296,15 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     () => (routed && ready ? filterSessions(sessions, { workspaceKey, showArchived }) : []),
     [routed, ready, sessions, workspaceKey, showArchived],
   )
+  // Where a new chat can start: the active projects of the workspace, ordered by activity. Read over the sessions
+  // of the whole workspace (not only the waiting ones), so the choices do not vanish with that filter.
+  const newChatChoices = useMemo(() => {
+    if (!routed || !ready || !routeWorkspace) return []
+    const { groups } = buildWorkspaceChats({ rows: scopeSessions, registry, workspaceKey, updatedAtByKey, showArchived })
+    return newChatProjects(routeWorkspace, groups)
+  }, [routed, ready, routeWorkspace, scopeSessions, registry, workspaceKey, updatedAtByKey, showArchived])
+  const canNewChat = newChatChoices.length > 0 && !routeMissing
+  const openNewChat = (projectRef, trigger) => newChatLauncher.openDialog(projectRef, trigger)
   let routedTitle = 'Workspace'
   if (routeMissing) routedTitle = 'Workspace não encontrado'
   else if (workspaceKey === NO_WORKSPACE_VALUE) routedTitle = 'Sem workspace'
@@ -321,6 +334,9 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
                   Adicionar projeto
                 </Button>
               )
+              : null}
+            {canNewChat
+              ? <Button variant="primary" onClick={(event) => openNewChat(null, event.currentTarget)}>Novo chat</Button>
               : null}
           </WorkspaceHeader>
           {!routeMissing && <ProjectTabs tab={tab} onSelect={setTab} />}
@@ -392,6 +408,12 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
                         updatedAtByKey={updatedAtByKey}
                         showArchived={showArchived}
                         showIdle={!onlyWaiting}
+                        newChat={routed && routeWorkspace && !routeWorkspace.archived
+                          ? {
+                            onNewChat: canNewChat ? openNewChat : undefined,
+                            onAddProject: canAddProject ? (trigger) => actions.onAddProject(routeWorkspace, trigger) : undefined,
+                          }
+                          : null}
                       />
                     )
                 )}
@@ -446,6 +468,17 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
         </div>
       )}
 
+      {newChatLauncher.open && routeWorkspace && (
+        <NewChatDialog
+          key={newChatLauncher.open.token}
+          projects={newChatChoices}
+          initialProjectRef={newChatLauncher.open.initialProjectRef}
+          workspaceName={routeWorkspace.name}
+          onClose={newChatLauncher.close}
+          onCreated={(key) => newChatLauncher.onCreated(key, newChatLauncher.open.token)}
+          returnFocusTo={returnFocusTo(newChatLauncher.open.trigger)}
+        />
+      )}
       {dialog && dialog.type === 'workspace' && (
         <WorkspaceDialog
           mutations={mutations}

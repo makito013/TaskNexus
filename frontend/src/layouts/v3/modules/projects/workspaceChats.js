@@ -14,16 +14,21 @@ const timeOf = (updatedAtByKey, key) => {
 // Newest first; a row without a time (terminal sessions carry none) goes after the ones that have one.
 const byNewest = (a, b) => (b ?? -Infinity) - (a ?? -Infinity)
 
+// A workspace's own folder is often registered as a project of the same key ("RD_Station" inside
+// "RD_Station"). It is the root, not a project: it never gets a button or an option for a new chat, and its
+// chats sit in "Sem projeto" (D-04).
+export const isRootProject = (project) => project.key === project.workspaceKey
+
 // Which group a row falls in, when the scope is one workspace (or "Sem workspace").
 function groupOfRow(row, workspaceKey) {
   const { resolved } = row
   if (workspaceKey === NO_WORKSPACE_VALUE) {
     return { id: row.projectKey, kind: 'outside', project: null, title: row.location }
   }
-  if (resolved.kind === 'project') {
+  if (resolved.kind === 'project' && !isRootProject(resolved.project)) {
     return { id: resolved.project.key, kind: 'project', project: resolved.project, title: resolved.project.name }
   }
-  if (resolved.kind === 'workspace') {
+  if (resolved.kind === 'workspace' || resolved.kind === 'project') {
     return { id: `root:${resolved.workspace.key}`, kind: 'root', project: null, title: 'Sem projeto' }
   }
   return {
@@ -101,8 +106,23 @@ export function buildWorkspaceChats({ rows, registry, workspaceKey, updatedAtByK
     const withChats = new Set(groups.filter((group) => group.kind === 'project').map((group) => group.id))
     const workspace = registry.workspaceByKey.get(workspaceKey)
     idleProjects = (workspace ? workspace.projects : [])
-      .filter((project) => (showArchived || !project.archived) && !withChats.has(project.key))
+      .filter((project) => (showArchived || !project.archived) && !isRootProject(project) && !withChats.has(project.key))
   }
 
   return { groups, idleProjects, total: rows.length }
+}
+
+// The projects a new chat can be started in, as the dialog's select wants them ([{ ref, name }]): the ones of
+// the workspace that are not archived and not the root, the ones that already have a chat first (in the order
+// of the Chats tab, so the default is the most active project) and the others by name.
+// groups: the `groups` of buildWorkspaceChats over the rows of the whole workspace (no "only waiting" filter)
+export function newChatProjects(workspace, groups) {
+  if (!workspace || workspace.archived) return []
+  const usable = (project) => !project.archived && !isRootProject(project)
+  const withChats = groups.filter((group) => group.kind === 'project' && usable(group.project)).map((group) => group.project)
+  const seen = new Set(withChats.map((project) => project.key))
+  const others = workspace.projects
+    .filter((project) => usable(project) && !seen.has(project.key))
+    .sort((a, b) => COLLATOR.compare(a.name, b.name))
+  return [...withChats, ...others].map((project) => ({ ref: project.key, name: project.name }))
 }
