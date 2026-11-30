@@ -76,11 +76,37 @@ export function moduleForPath(pathname) {
 }
 
 const CHAT_PREFIX = '/projects/chat/'
+const WORKSPACE_PREFIX = '/projects/w/'
+export const PROJECTS_HOME_PATH = '/projects'
+export const UNASSIGNED_PATH = '/projects/unassigned'
+// Scope value of "outside every workspace" (registryIndex.js NO_WORKSPACE_VALUE), spelled here so that the
+// route table does not import the Projetos module.
+const NO_WORKSPACE_KEY = '__none'
+const MAX_WORKSPACE_KEY_LENGTH = 512
 
-// Route of a pathname: { moduleId, view: 'screen' | 'chat', sessionKey } or null.
+// Path of the workspace screen (level 2 of Projetos). The key is encoded as ONE segment.
+export function workspacePath(workspaceKey) {
+  return workspaceKey === NO_WORKSPACE_KEY ? UNASSIGNED_PATH : `${WORKSPACE_PREFIX}${encodeURIComponent(workspaceKey)}`
+}
+
+// A workspace key the app could never have made is no route (nothing is requested for it): empty, too long,
+// or holding a separator, `?`, `#` or a control character, or exactly `.` / `..` (the key is ONE segment, so
+// `Projetos..antigos` is a legitimate name; same rule as isSafeSessionKey).
+function isSafeWorkspaceKey(key) {
+  return key.length > 0
+    && key.length <= MAX_WORKSPACE_KEY_LENGTH
+    && !/[/\\?#]/.test(key)
+    && key !== '.'
+    && key !== '..'
+    && !/[\u0000-\u001f\u007f]/.test(key)
+}
+
+// Route of a pathname: { moduleId, view: 'screen' | 'chat' | 'workspace', sessionKey, workspaceKey? } or null.
 //   /projects/chat/<encodeURIComponent(session_key)>  -> the chat of that session (module `projects`);
 //                                                        the key is decoded once; an empty or
 //                                                        malformed key is no route
+//   /projects/w/<encodeURIComponent(workspace key)>   -> the screen of that workspace (level 2 of Projetos)
+//   /projects/unassigned                              -> the same screen scoped to "outside every workspace"
 //   anything else                                     -> moduleForPath (a module's own screen)
 export function routeForPath(pathname) {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
@@ -94,6 +120,20 @@ export function routeForPath(pathname) {
     }
     // A key the app could never have made (a `..` segment, `?`, `#`...) is no route: nothing is requested for it.
     return isSafeSessionKey(sessionKey) ? { moduleId: 'projects', view: 'chat', sessionKey } : null
+  }
+  if (normalized === UNASSIGNED_PATH) {
+    return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: NO_WORKSPACE_KEY }
+  }
+  if (normalized.startsWith(WORKSPACE_PREFIX)) {
+    let workspaceKey
+    try {
+      workspaceKey = decodeURIComponent(normalized.slice(WORKSPACE_PREFIX.length))
+    } catch {
+      return null
+    }
+    return isSafeWorkspaceKey(workspaceKey)
+      ? { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey }
+      : null
   }
   const module = moduleForPath(pathname)
   return module ? { moduleId: module.id, view: 'screen', sessionKey: null } : null

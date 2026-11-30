@@ -65,6 +65,20 @@
   cursor: not-allowed;
 }
 
+/* The five tabs are wider than a phone column: the strip scrolls inside itself (every tab stays reachable and
+   a focused one scrolls into view) instead of widening the main column. */
+@media (max-width: 767px) {
+  .v3-projects-tabs {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .v3-projects-tab {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
 /* ---- filters ---- */
 .v3-projects__filters {
   display: flex;
@@ -82,6 +96,13 @@
   background-color: var(--v3-surface);
   color: var(--v3-ink);
   font-family: var(--v3-font-sans);
+}
+/* Declared after the base rule (same specificity): the 220px minimum is wider than the 232px column of a 320px phone. */
+@media (max-width: 767px) {
+  .v3-projects__select {
+    min-width: 0;
+    max-width: 100%;
+  }
 }
 
 .v3-projects__check {
@@ -368,6 +389,26 @@
   outline-offset: 4px;
 }
 
+/* On a 320px phone the 200px minimum of the text block is wider than the strip's content box (232px column minus
+   padding), so it widened the main column. Let the text take a full line, shrink, and wrap (long names break
+   anywhere); the chip and the button wrap to the next line. Phone only. */
+@media (max-width: 767px) {
+  .v3-waiting,
+  .v3-waiting__item {
+    min-width: 0;
+  }
+  /* The agent cards' 290px column minimum is wider than a group's content box on a phone (270px at 320 to 360),
+     so the Agentes tab widened the main column too: one fluid column instead. */
+  .v3-projects__cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .v3-waiting__who {
+    flex: 1 1 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* ---- buckets (unregistered folders, outside any workspace) ---- */
 .v3-bucket {
   display: flex;
@@ -492,6 +533,18 @@
 .v3-sessions__cell-title b {
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+/* The title of a session is a link, drawn as text: the ink colour of the theme, the Kan accent and an
+   underline on hover. The focus ring is the global one (theme/base.css); never the browser's link blue. */
+.v3-sessions__link {
+  color: var(--v3-ink);
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: var(--v3-radius-sm);
+}
+.v3-sessions__link:hover {
+  color: var(--v3-kan-ink);
+  text-decoration: underline;
 }
 .v3-sessions__agent {
   display: flex;

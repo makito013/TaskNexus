@@ -106,7 +106,7 @@ describe('AppV3', () => {
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(screen.getByRole('button', { name: 'Abrir Projetos com Kan' }))
     expect(window.location.pathname).toBe('/projects')
-    expect(screen.getByRole('heading', { level: 1, name: 'Projetos e agentes' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'Workspaces' })).toBeTruthy()
   })
 
   it('does not push a duplicate history entry when the active module is selected again', () => {

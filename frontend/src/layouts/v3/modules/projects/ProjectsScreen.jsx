@@ -3,7 +3,9 @@ import Button from '../../components/Button/Button.jsx'
 import LazyBoundary from '../../components/LazyBoundary/LazyBoundary.jsx'
 import NarrowNotice, { useNarrowWindow } from '../../components/NarrowNotice/NarrowNotice.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
+import NewChatDialog from '../chat/NewChatDialog.jsx'
 import { useIslandReport } from '../../IslandContext.jsx'
+import { PROJECTS_HOME_PATH, workspacePath } from '../../modules.js'
 import { useProjectsView } from '../../ProjectsViewContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import {
@@ -14,8 +16,10 @@ import {
   stateRank,
 } from './agentBoard.js'
 import BoardSummary from './BoardSummary.jsx'
+import ChatsTab from './ChatsTab.jsx'
 import ProjectDialog from './ProjectDialog.jsx'
 import ProjectTabs, { TABPANEL_ID, tabId } from './ProjectTabs.jsx'
+import { LoadingState, PartialNotices, TotalFailure } from './ProjectsStates.jsx'
 import { describeRequestError } from './folderRules.js'
 import { NO_WORKSPACE_VALUE, workspaceOptions } from './registryIndex.js'
 import SessionList from './SessionList.jsx'
@@ -26,9 +30,12 @@ import WaitingStrip from './WaitingStrip.jsx'
 import WorkspaceDialog from './WorkspaceDialog.jsx'
 import WorkspaceFilter from './WorkspaceFilter.jsx'
 import WorkspaceGroupView, { WorkspaceHead } from './WorkspaceGroupView.jsx'
+import WorkspaceHeader from './WorkspaceHeader.jsx'
+import { internalLinkHandler } from './internalLink.js'
+import { useNewChatLauncher } from './useNewChatLauncher.js'
+import { buildWorkspaceChats, newChatProjects } from './workspaceChats.js'
+import { CLIENT_DOT } from './workspaceSummaries.js'
 import './ProjectsScreen.css'
-
-const SKELETON_CARDS = 6
 
 // The Board and Artefatos tabs are separate chunks: the board pulls in the
 // drag-and-drop library, which the other tabs, the chat and the V2-free shell
@@ -41,19 +48,36 @@ const ArtifactsTab = lazy(() => import('../artifacts/ArtifactsTab.jsx'))
 // (the only writes, all through useRegistryMutations). The Board and Artefatos
 // tabs live in modules/board and modules/artifacts and are loaded on demand. The shell (AppV3) moves focus to the h1 when the module changes;
 // this is the only h1, and it renders in every state.
-export default function ProjectsScreen() {
+//
+// Two ways to mount it. With `workspaceKey` (the production way: level 2 of Projetos, the route decides the
+// scope) it is the screen of ONE workspace: the route is the source of truth and is copied to the view
+// context one way only (URL -> context); every change of workspace is a navigation. Without it (tests,
+// isolated use) the scope is the local select, as before. Only the header, the actions, the select and
+// "Ver quem espera" look at `routed`.
+// The tab a workspace opens on when entered from another one.
+const ENTRY_TAB = 'chats'
+
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
+
+export default function ProjectsScreen({ workspaceKey: routeKey }) {
+  const routed = routeKey !== undefined
   // The tab, the workspace filter and "Mostrar arquivados" outlive the screen
   // (a trip to the chat and back finds them as they were).
   const {
-    tab,
+    tab: contextTab,
     setTab,
-    workspaceKey,
+    workspaceKey: contextWorkspaceKey,
     setWorkspaceKey,
-    showArchived,
+    showArchived: contextShowArchived,
     setShowArchived,
     unassignedKnown,
     setUnassignedKnown,
   } = useProjectsView()
+  // Entering a workspace other than the last visited opens on the entry tab, derived here so that the old
+  // tab (the Board, say) never mounts for a frame; the effect below writes the same to the context.
+  const entering = routed && contextWorkspaceKey !== routeKey
+  const tab = entering ? ENTRY_TAB : contextTab
+  const workspaceKey = routed ? routeKey : contextWorkspaceKey
   // What the Artefatos tab last said about artifacts outside every workspace (null = not known yet); the
   // Board tab's answer lives in the view context above.
   const [artifactsUnassigned, setArtifactsUnassigned] = useState(null)
@@ -81,10 +105,30 @@ export default function ProjectsScreen() {
     extraLive: projectsLive,
   })
   const mutations = useRegistryMutations({ onDone: refetch })
+  const { goTo, chats } = useProjectsSessions()
+  const newChatLauncher = useNewChatLauncher()
+  // session_key -> updated_at of the chats (terminal sessions have no time at all).
+  const updatedAtByKey = useMemo(
+    () => Object.fromEntries((chats ?? []).map((chat) => [chat.session_key, chat.updated_at])),
+    [chats],
+  )
 
   useEffect(() => {
     document.title = 'Projetos · TaskNexus'
   }, [])
+
+  // The route is the truth; the context only follows it (URL -> context, never the other way). Both setters:
+  // writing only the key would let the derived tab fall back to the old tab of the context on the next render.
+  useEffect(() => {
+    if (!entering) return
+    setWorkspaceKey(routeKey)
+    setTab(ENTRY_TAB)
+  }, [entering, routeKey, setWorkspaceKey, setTab])
+
+  // The workspace of the route as the registry knows it (null: not registered, or not loaded yet). An archived
+  // one is shown without asking for "Mostrar arquivados": the person navigated to it on purpose.
+  const routeWorkspace = routed && registry ? registry.workspaceByKey.get(workspaceKey) ?? null : null
+  const showArchived = contextShowArchived || Boolean(routeWorkspace?.archived)
 
   const totalFailure = !loading && !registry && Boolean(errors.workspaces)
   const ready = !loading && Boolean(registry && board)
@@ -97,6 +141,7 @@ export default function ProjectsScreen() {
   const keepUnassigned = unassignedKnown === true
     || artifactsUnassigned === true
     || (pendingAnswer && workspaceKey === NO_WORKSPACE_VALUE)
+    || (routed && workspaceKey === NO_WORKSPACE_VALUE)
   const options = useMemo(
     () => (ready
       ? workspaceOptions(registry, { hasUnassigned: hasUnassignedPlaces(board) || keepUnassigned, showArchived })
@@ -105,9 +150,11 @@ export default function ProjectsScreen() {
   )
   // A selected workspace that left the options (archived rows hidden again, the
   // last place outside any workspace gone) falls back to "all".
+  // (Not with a route: the route says which workspace this is, and a missing one has its own state.)
   useEffect(() => {
+    if (routed) return
     if (options.length > 0 && !options.some((option) => option.value === workspaceKey)) setWorkspaceKey('')
-  }, [options, workspaceKey])
+  }, [routed, options, workspaceKey, setWorkspaceKey])
 
   const view = useMemo(
     () => ({ workspaceKey, onlyWaiting, showArchived }),
@@ -117,13 +164,19 @@ export default function ProjectsScreen() {
   const visibleSessions = useMemo(() => filterSessions(sessions, view), [sessions, view])
 
   // "Ver quem espera": the strip follows the workspace filter while the island
-  // counts everything, so the action clears the workspace filter, goes to the
-  // Agentes tab and only then moves focus to the strip.
+  // counts everything. Without a route the action clears the workspace filter, goes to the
+  // Agentes tab and only then moves focus to the strip. In a workspace it stays here when someone waits
+  // here, and otherwise goes up to the Workspaces, where the badges say who does.
+  const waitingHere = filteredBoard ? filteredBoard.waiting.length : 0
   const showWaiting = useCallback(() => {
+    if (routed && waitingHere === 0) {
+      goTo(PROJECTS_HOME_PATH)
+      return
+    }
     setTab('agents')
-    setWorkspaceKey('')
+    if (!routed) setWorkspaceKey('')
     setWaitingFocusRequest((count) => count + 1)
-  }, [setTab, setWorkspaceKey])
+  }, [routed, waitingHere, goTo, setTab, setWorkspaceKey])
   const openBoard = useCallback(() => {
     setTab('board')
     // In a narrow window the tab only says "Abra no computador": there is no
@@ -169,7 +222,7 @@ export default function ProjectsScreen() {
   useIslandReport('projects', islandContent)
 
   const clearFilters = () => {
-    setWorkspaceKey('')
+    if (!routed) setWorkspaceKey('')
     setOnlyWaiting(false)
   }
 
@@ -236,98 +289,196 @@ export default function ProjectsScreen() {
   const workspaceTab = tab === 'board' || tab === 'artifacts'
   const showAside = ready && tab === 'agents' && Boolean(filteredBoard && (filteredBoard.hasContent || filteredBoard.waiting.length > 0))
 
+  // ---- header of a routed workspace ----------------------------------------------
+  // A key of the route that the registry does not know: its own state, no tabs and no filters.
+  const routeMissing = routed && ready && workspaceKey !== NO_WORKSPACE_VALUE && !routeWorkspace
+  const scopeSessions = useMemo(
+    () => (routed && ready ? filterSessions(sessions, { workspaceKey, showArchived }) : []),
+    [routed, ready, sessions, workspaceKey, showArchived],
+  )
+  // Where a new chat can start: the active projects of the workspace, ordered by activity. Read over the sessions
+  // of the whole workspace (not only the waiting ones), so the choices do not vanish with that filter.
+  const newChatChoices = useMemo(() => {
+    if (!routed || !ready || !routeWorkspace) return []
+    const { groups } = buildWorkspaceChats({ rows: scopeSessions, registry, workspaceKey, updatedAtByKey, showArchived })
+    return newChatProjects(routeWorkspace, groups)
+  }, [routed, ready, routeWorkspace, scopeSessions, registry, workspaceKey, updatedAtByKey, showArchived])
+  const canNewChat = newChatChoices.length > 0 && !routeMissing
+  const openNewChat = (projectRef, trigger) => newChatLauncher.openDialog(projectRef, trigger)
+  let routedTitle = 'Workspace'
+  if (routeMissing) routedTitle = 'Workspace não encontrado'
+  else if (workspaceKey === NO_WORKSPACE_VALUE) routedTitle = 'Sem workspace'
+  else if (routeWorkspace) routedTitle = routeWorkspace.name
+  let routedMeta = null
+  if (routed && ready && !routeMissing) {
+    const sessionsText = plural(scopeSessions.length, 'sessão', 'sessões')
+    const projectCount = routeWorkspace ? routeWorkspace.projects.filter((project) => showArchived || !project.archived).length : null
+    routedMeta = projectCount === null ? sessionsText : `${plural(projectCount, 'projeto', 'projetos')} · ${sessionsText}`
+  }
+  const routedDot = routeWorkspace ? CLIENT_DOT[routeWorkspace.key] || '--v3-ink-faint' : (workspaceKey === NO_WORKSPACE_VALUE ? '--v3-ink-faint' : null)
+  // An archived workspace answers 409 to a new project, so it does not offer the button.
+  const canAddProject = ready && !routeMissing && !routeWorkspace?.archived
+  // In a workspace the select is a shortcut that navigates; "Todos os workspaces" is the Workspaces home.
+  const changeWorkspace = routed
+    ? (value) => goTo(value === '' ? PROJECTS_HOME_PATH : workspacePath(value))
+    : setWorkspaceKey
+
   return (
     <div className="v3-screen v3-projects">
-      <header className="v3-projects__header">
-        <h1 ref={h1Ref} tabIndex={-1} className="v3-type-title-lg v3-screen__title">Projetos e agentes</h1>
-        <ProjectTabs tab={tab} onSelect={setTab} />
-        {ready && (
-          <div className="v3-projects__actions">
-            <Button variant="secondary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo workspace</Button>
-            <Button
-              variant="primary"
-              onClick={(event) => actions.onAddProject(registry.workspaceByKey.get(workspaceKey) ?? null, event.currentTarget)}
-            >
-              Adicionar projeto
-            </Button>
-          </div>
-        )}
-      </header>
+      {routed ? (
+        <header className="v3-projects__header v3-projects__header--routed">
+          <WorkspaceHeader title={routedTitle} meta={routedMeta} dot={routedDot} h1Ref={h1Ref}>
+            {canAddProject
+              ? (
+                <Button variant="secondary" onClick={(event) => actions.onAddProject(routeWorkspace, event.currentTarget)}>
+                  Adicionar projeto
+                </Button>
+              )
+              : null}
+            {canNewChat
+              ? <Button variant="primary" onClick={(event) => openNewChat(null, event.currentTarget)}>Novo chat</Button>
+              : null}
+          </WorkspaceHeader>
+          {!routeMissing && <ProjectTabs tab={tab} onSelect={setTab} />}
+        </header>
+      ) : (
+        <header className="v3-projects__header">
+          <h1 ref={h1Ref} tabIndex={-1} className="v3-type-title-lg v3-screen__title">Projetos e agentes</h1>
+          <ProjectTabs tab={tab} onSelect={setTab} />
+          {ready && (
+            <div className="v3-projects__actions">
+              <Button variant="secondary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo workspace</Button>
+              <Button
+                variant="primary"
+                onClick={(event) => actions.onAddProject(registry.workspaceByKey.get(workspaceKey) ?? null, event.currentTarget)}
+              >
+                Adicionar projeto
+              </Button>
+            </div>
+          )}
+        </header>
+      )}
 
-      {showFilters && (
+      {routeMissing && (
+        <div className="v3-state-box">
+          <h2 className="v3-type-title-md v3-state-box__title">Workspace não encontrado</h2>
+          <p className="v3-type-body v3-state-box__text">
+            Não há um workspace com a chave &quot;{workspaceKey}&quot; no cadastro. Ele pode ter sido renomeado ou o endereço está errado.
+          </p>
+          <a href={PROJECTS_HOME_PATH} className="v3-ws-back v3-type-body-sm" onClick={internalLinkHandler(goTo, PROJECTS_HOME_PATH)}>
+            Voltar para Workspaces
+          </a>
+        </div>
+      )}
+
+      {showFilters && !routeMissing && (
         <WorkspaceFilter
           options={options}
           workspaceKey={workspaceKey}
-          onWorkspaceChange={setWorkspaceKey}
+          onWorkspaceChange={changeWorkspace}
           onlyWaiting={onlyWaiting}
           onOnlyWaitingChange={setOnlyWaiting}
-          showArchived={showArchived}
+          showArchived={contextShowArchived}
           onShowArchivedChange={setShowArchived}
           showOnlyWaiting={!workspaceTab}
         />
       )}
 
-      <div role="tabpanel" id={TABPANEL_ID} aria-labelledby={tabId(tab)} className="v3-projects__layout">
-        <div className="v3-projects__main">
-          {loading && <LoadingState />}
-          {totalFailure && <TotalFailure error={errors.workspaces} onRetry={refetch} />}
-          {ready && (
-            <>
-              {!workspaceTab && <PartialNotices errors={errors} liveAvailable={liveAvailable} />}
-              {actionError && (
-                <Panel notice="fin" role="alert">
-                  <b>Não foi possível {actionError.archived ? 'arquivar' : 'desarquivar'} {actionError.name}.</b> {actionError.message}
-                </Panel>
-              )}
-              {tab === 'agents' && (
-                <AgentsBody
-                  filtered={filteredBoard}
-                  onlyWaiting={onlyWaiting}
-                  onClearFilters={clearFilters}
-                  registry={registry}
-                  actions={actions}
-                />
-              )}
-              {tab === 'sessions' && <SessionsBody filtered={filteredBoard} rows={visibleSessions} />}
-              {workspaceTab && narrowWindow && <NarrowNotice />}
-              {workspaceTab && !narrowWindow && (
-                <LazyBoundary key={tab} label={tab === 'board' ? 'Carregando o board…' : 'Carregando os artefatos…'}>
-                  {tab === 'board'
-                    ? (
-                      <BoardTab
+      {!routeMissing && (
+        <div role="tabpanel" id={TABPANEL_ID} aria-labelledby={tabId(tab)} className="v3-projects__layout">
+          <div className="v3-projects__main">
+            {loading && <LoadingState />}
+            {totalFailure && <TotalFailure error={errors.workspaces} onRetry={refetch} />}
+            {ready && (
+              <>
+                {!workspaceTab && <PartialNotices errors={errors} liveAvailable={liveAvailable} />}
+                {actionError && (
+                  <Panel notice="fin" role="alert">
+                    <b>Não foi possível {actionError.archived ? 'arquivar' : 'desarquivar'} {actionError.name}.</b> {actionError.message}
+                  </Panel>
+                )}
+                {tab === 'chats' && (
+                  onlyWaiting && visibleSessions.length === 0
+                    ? <FilterEmpty onClear={clearFilters} />
+                    : (
+                      <ChatsTab
+                        rows={visibleSessions}
                         registry={registry}
                         workspaceKey={workspaceKey}
+                        updatedAtByKey={updatedAtByKey}
                         showArchived={showArchived}
-                        onHasUnassigned={setUnassignedKnown}
-                        focusRequest={boardFocusRequest > servedBoardFocusRef.current ? boardFocusRequest : 0}
-                        onFocusServed={markBoardFocusServed}
+                        showIdle={!onlyWaiting}
+                        newChat={routed && routeWorkspace && !routeWorkspace.archived
+                          ? {
+                            onNewChat: canNewChat ? openNewChat : undefined,
+                            onAddProject: canAddProject ? (trigger) => actions.onAddProject(routeWorkspace, trigger) : undefined,
+                          }
+                          : null}
                       />
                     )
-                    : (
-                      <ArtifactsTab
-                        registry={registry}
-                        workspaceKey={workspaceKey}
-                        showArchived={showArchived}
-                        onHasUnassigned={setArtifactsUnassigned}
-                      />
-                    )}
-                </LazyBoundary>
-              )}
-            </>
+                )}
+                {tab === 'agents' && (
+                  <AgentsBody
+                    filtered={filteredBoard}
+                    onlyWaiting={onlyWaiting}
+                    onClearFilters={clearFilters}
+                    registry={registry}
+                    actions={actions}
+                    nothingOutside={routed && workspaceKey === NO_WORKSPACE_VALUE}
+                  />
+                )}
+                {tab === 'sessions' && <SessionsBody filtered={filteredBoard} rows={visibleSessions} />}
+                {workspaceTab && narrowWindow && <NarrowNotice />}
+                {workspaceTab && !narrowWindow && (
+                  <LazyBoundary key={tab} label={tab === 'board' ? 'Carregando o board…' : 'Carregando os artefatos…'}>
+                    {tab === 'board'
+                      ? (
+                        <BoardTab
+                          registry={registry}
+                          workspaceKey={workspaceKey}
+                          showArchived={showArchived}
+                          onHasUnassigned={setUnassignedKnown}
+                          focusRequest={boardFocusRequest > servedBoardFocusRef.current ? boardFocusRequest : 0}
+                          onFocusServed={markBoardFocusServed}
+                        />
+                      )
+                      : (
+                        <ArtifactsTab
+                          registry={registry}
+                          workspaceKey={workspaceKey}
+                          showArchived={showArchived}
+                          onHasUnassigned={setArtifactsUnassigned}
+                        />
+                      )}
+                  </LazyBoundary>
+                )}
+              </>
+            )}
+          </div>
+          {showAside && (
+            <aside aria-label="Resumo" className="v3-projects__aside">
+              <BoardSummary
+                summary={boardSummary}
+                scopeLabel={scopeLabel}
+                unavailable={Boolean(errors.cards)}
+                onOpenBoard={openBoard}
+              />
+            </aside>
           )}
         </div>
-        {showAside && (
-          <aside aria-label="Resumo" className="v3-projects__aside">
-            <BoardSummary
-              summary={boardSummary}
-              scopeLabel={scopeLabel}
-              unavailable={Boolean(errors.cards)}
-              onOpenBoard={openBoard}
-            />
-          </aside>
-        )}
-      </div>
+      )}
 
+      {newChatLauncher.open && routeWorkspace && (
+        <NewChatDialog
+          key={newChatLauncher.open.token}
+          projects={newChatChoices}
+          initialProjectRef={newChatLauncher.open.initialProjectRef}
+          workspaceName={routeWorkspace.name}
+          onClose={newChatLauncher.close}
+          onCreated={(key) => newChatLauncher.onCreated(key, newChatLauncher.open.token)}
+          returnFocusTo={returnFocusTo(newChatLauncher.open.trigger)}
+        />
+      )}
       {dialog && dialog.type === 'workspace' && (
         <WorkspaceDialog
           mutations={mutations}
@@ -353,62 +504,6 @@ export default function ProjectsScreen() {
   )
 }
 
-function LoadingState() {
-  return (
-    <div role="status" aria-busy="true">
-      <span className="v3-projects__sr-only">Carregando projetos e agentes…</span>
-      <div className="v3-workspace__head v3-projects__loading-head">
-        <span className="v3-workspace__dot v3-workspace__dot--muted" aria-hidden="true" />
-        <h2 className="v3-workspace__name v3-type-title-sm">Carregando projetos…</h2>
-      </div>
-      <div className="v3-projects__cards" aria-hidden="true">
-        {Array.from({ length: SKELETON_CARDS }, (_, index) => (
-          <div key={index} className="v3-skeleton">
-            <i className="v3-skeleton__bar v3-skeleton__bar--wide" />
-            <i className="v3-skeleton__bar" />
-            <i className="v3-skeleton__bar v3-skeleton__bar--short" />
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function TotalFailure({ error, onRetry }) {
-  return (
-    <div className="v3-state-box v3-state-box--error" role="alert">
-      <h2 className="v3-type-title-md v3-state-box__title">Não foi possível carregar o cadastro de projetos</h2>
-      <p className="v3-type-body v3-state-box__text">
-        Sem o cadastro não dá para agrupar os agentes por workspace e projeto. Nada foi alterado.
-      </p>
-      <span className="v3-projects__code v3-type-mono-sm">GET /api/workspaces → {error?.status ?? 'sem resposta'}</span>
-      <Button variant="secondary" onClick={onRetry}>Tentar de novo</Button>
-    </div>
-  )
-}
-
-function PartialNotices({ errors, liveAvailable }) {
-  return (
-    <>
-      {!liveAvailable && (
-        <Panel notice="fin" role="alert">
-          <b>Estado ao vivo indisponível.</b> Não consegui ler as sessões ativas. Mostrando só o que está salvo;
-          &quot;rodando&quot; e &quot;parado&quot; não aparecem até o próximo tick.
-        </Panel>
-      )}
-      {errors.persisted && (
-        <Panel notice="fin" role="status">
-          <b>Sessões salvas indisponíveis.</b> Não consegui ler as sessões salvas; &quot;precisa de você&quot; pode estar
-          desatualizado até o próximo tick.
-        </Panel>
-      )}
-      {errors.agents && (
-        <Panel notice="fin" role="status">Não consegui ler os agentes. Os nomes aparecem como o id de cada um.</Panel>
-      )}
-    </>
-  )
-}
-
 function FilterEmpty({ onClear }) {
   return (
     <div className="v3-state-box">
@@ -421,7 +516,7 @@ function FilterEmpty({ onClear }) {
   )
 }
 
-function AgentsBody({ filtered, onlyWaiting, onClearFilters, registry, actions }) {
+function AgentsBody({ filtered, onlyWaiting, onClearFilters, registry, actions, nothingOutside = false }) {
   const { waiting, groups, unassigned, unknown, hasContent } = filtered
   const allArchived = registry.workspaces.length > 0 && registry.workspaces.every((workspace) => workspace.archived)
   return (
@@ -430,6 +525,15 @@ function AgentsBody({ filtered, onlyWaiting, onClearFilters, registry, actions }
       {!hasContent && waiting.length === 0 && (
         onlyWaiting
           ? <FilterEmpty onClear={onClearFilters} />
+          : nothingOutside
+            ? (
+              <div className="v3-state-box">
+                <h2 className="v3-type-title-md v3-state-box__title">Nada fora dos workspaces</h2>
+                <p className="v3-type-body v3-state-box__text">
+                  Nenhuma sessão ou cartão está fora de um workspace agora.
+                </p>
+              </div>
+            )
           : allArchived
             ? (
               <div className="v3-state-box">

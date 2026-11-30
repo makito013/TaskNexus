@@ -5,14 +5,7 @@ import AgentCard from './AgentCard.jsx'
 import ProjectGroupView from './ProjectGroupView.jsx'
 import SilentProjects from './SilentProjects.jsx'
 import UnregisteredBucket from './UnregisteredBucket.jsx'
-
-// Dot colour of the workspaces the DS already names; any other gets the faint ink.
-const CLIENT_DOT = {
-  podesubir: '--v3-client-podesubir',
-  RD_Station: '--v3-client-rd',
-  Pessoal: '--v3-client-pessoal',
-  recycle: '--v3-client-recycle',
-}
+import { CLIENT_DOT } from './workspaceSummaries.js'
 
 export function WorkspaceHead({ name, dot, meta, archived = false, children = null }) {
   return (

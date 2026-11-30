@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Dialog from '../../components/Dialog/Dialog.jsx'
 import { api } from '../../../../services/api.js'
@@ -7,6 +7,7 @@ import { newPtySessionKey } from './terminal/ptySessionKey.js'
 
 const TITLE_ID = 'dlg-new-chat-title'
 const EMPTY_HINT_ID = 'new-chat-empty'
+const EMPTY_PROJECTS_ID = 'new-chat-no-projects'
 
 // "Novo chat" (Designer 3.3): the project is fixed (the chat opens inside it), the agent is any registered
 // agent, the title is optional. A Claude agent opens in a chat (POST /api/chat/sessions); every other one opens
@@ -14,10 +15,35 @@ const EMPTY_HINT_ID = 'new-chat-empty'
 // /ws/pty connection, so the dialog only mints the session key (ptySessionKey.js) and has no title to keep.
 // Mount it only while it is open: its form starts clean every time.
 //   projectRef / projectName   the project the chat belongs to
+// A second, additive mode lets the person pick the project (level 2 of Projetos, where there is no open chat to
+// borrow one from): `projects` ([{ ref, name }], never archived ones) turns the fixed project into a select,
+// `initialProjectRef` pre-selects one (a ref that is not in the list falls back to the first), and
+// `workspaceName` is shown as the fixed "Workspace" field. Without `projects` nothing of this exists.
 //   onCreated(sessionKey)      after POST /api/chat/sessions, or with the new key of a terminal session (the screen
 //                              registers the grace window and navigates)
 //   onClose()                  Esc, "Cancelar", the backdrop
-export default function NewChatDialog({ projectRef, projectName, onClose, onCreated, returnFocusTo = null }) {
+export default function NewChatDialog({
+  projectRef: fixedProjectRef,
+  projectName,
+  projects = null,
+  initialProjectRef = null,
+  workspaceName = '',
+  onClose,
+  onCreated,
+  returnFocusTo = null,
+}) {
+  const pickable = Array.isArray(projects)
+  const preselected = pickable && projects.some((project) => project.ref === initialProjectRef)
+  const [chosenRef, setChosenRef] = useState(() => (preselected ? initialProjectRef : projects?.[0]?.ref ?? ''))
+  const projectRef = pickable ? chosenRef : fixedProjectRef
+  const agentSelectRef = useRef(null)
+
+  // The dialog's own first focus goes to the first select in the document, which is the project one. With a
+  // project already chosen (the "+" of a group) the next thing to decide is the agent, so the focus moves there.
+  // This effect runs after the Dialog's, which is its child.
+  useEffect(() => {
+    if (preselected) agentSelectRef.current?.focus()
+  }, [preselected])
   const [agents, setAgents] = useState({ status: 'loading', list: [] })
   const [agentId, setAgentId] = useState('')
   const [title, setTitle] = useState('')
@@ -41,7 +67,8 @@ export default function NewChatDialog({ projectRef, projectName, onClose, onCrea
   }, [loadAgents])
 
   const noAgents = agents.status === 'ready' && agents.list.length === 0
-  const blocked = agents.status !== 'ready' || noAgents || !agentId
+  const noProjects = pickable && projects.length === 0
+  const blocked = agents.status !== 'ready' || noAgents || !agentId || !projectRef
   // A terminal session: any agent that is not Claude.
   const terminal = agents.list.some((agent) => agent.id === agentId && agent.ia !== 'claude')
 
@@ -84,7 +111,7 @@ export default function NewChatDialog({ projectRef, projectName, onClose, onCrea
             variant="primary"
             aria-disabled={blocked ? 'true' : undefined}
             aria-busy={submitting ? 'true' : undefined}
-            aria-describedby={noAgents ? EMPTY_HINT_ID : undefined}
+            aria-describedby={noProjects ? EMPTY_PROJECTS_ID : noAgents ? EMPTY_HINT_ID : undefined}
             onClick={submit}
           >
             {submitting ? 'Iniciando…' : terminal ? 'Abrir terminal' : 'Iniciar chat'}
@@ -93,10 +120,37 @@ export default function NewChatDialog({ projectRef, projectName, onClose, onCrea
       )}
     >
       <form className="v3-chat-new" onSubmit={submit}>
-        <div className="v3-field">
-          <span className="v3-field__label">Projeto</span>
-          <p className="v3-chat-new__project">{projectName}</p>
-        </div>
+        {pickable ? (
+          <>
+            <div className="v3-field">
+              <span className="v3-field__label">Workspace</span>
+              <p className="v3-chat-new__project">{workspaceName}</p>
+            </div>
+            <div className="v3-field">
+              <label className="v3-field__label" htmlFor="new-chat-project">Projeto</label>
+              {noProjects ? (
+                <p id={EMPTY_PROJECTS_ID} className="v3-msg v3-msg--warn">Nenhum projeto neste workspace.</p>
+              ) : (
+                <select
+                  id="new-chat-project"
+                  className="v3-input"
+                  data-autofocus={preselected ? undefined : ''}
+                  value={chosenRef}
+                  onChange={(event) => setChosenRef(event.target.value)}
+                >
+                  {projects.map((project) => (
+                    <option key={project.ref} value={project.ref}>{project.name}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="v3-field">
+            <span className="v3-field__label">Projeto</span>
+            <p className="v3-chat-new__project">{projectName}</p>
+          </div>
+        )}
 
         <div className="v3-field">
           <label className="v3-field__label" htmlFor="new-chat-agent">Agente</label>
@@ -105,9 +159,10 @@ export default function NewChatDialog({ projectRef, projectName, onClose, onCrea
           ) : (
             // Never `disabled`: the dialog's initial focus goes to this field and a disabled field cannot take it.
             <select
+              ref={agentSelectRef}
               id="new-chat-agent"
               className="v3-input"
-              data-autofocus
+              data-autofocus={pickable && !preselected ? undefined : ''}
               value={agentId}
               aria-busy={agents.status === 'loading' ? 'true' : undefined}
               onChange={(event) => setAgentId(event.target.value)}

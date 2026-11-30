@@ -20,6 +20,7 @@ import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
 import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
 import { NARROW_SHELL_QUERY } from './modules/chat/viewport.js'
 import ProjectsScreen from './modules/projects/ProjectsScreen.jsx'
+import WorkspacesHome from './modules/projects/WorkspacesHome.jsx'
 import ProjectsSessionsProvider, { chatPath } from './sessions/ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from './sessions/useProjectsSessions.js'
 import TasksScreen from './modules/tasks/TasksScreen.jsx'
@@ -28,7 +29,9 @@ import { ProjectsViewProvider } from './ProjectsViewContext.jsx'
 import { useV3Theme } from './theme/useV3Theme.js'
 import './AppV3.css'
 
-const SCREENS = { tasks: TasksScreen, projects: ProjectsScreen }
+// Projetos has two levels: its own entry is the Workspaces home; a workspace (route view 'workspace') is the
+// ProjectsScreen scoped by the route.
+const SCREENS = { tasks: TasksScreen, projects: WorkspacesHome }
 
 // A push notification opens `/?session=<key>`. Once the first poll answered, a key that is a chat goes
 // to its conversation and any other key goes to Projects (the V2 terminal keys have no screen here).
@@ -62,6 +65,7 @@ export default function AppV3({ initialTheme }) {
   const route = routeForPath(path)
   const routed = route ? moduleById(route.moduleId) : null
   const isChat = route?.view === 'chat'
+  const isWorkspace = route?.view === 'workspace'
   const activeModule = routed || moduleById(DEFAULT_MODULE_ID)
 
   // After the redirect `path` is the replaced one (useRoute.replace updates it),
@@ -88,10 +92,11 @@ export default function AppV3({ initialTheme }) {
   const openModule = useCallback(
     (moduleId) => {
       const target = moduleById(moduleId)
-      // From a chat, the module's own entry leads back to the module's screen.
-      if (target && (target.id !== activeId || isChat)) navigate(target.path)
+      // From a chat or from a workspace, the module's own entry leads back to the module's screen
+      // (for Projetos, the Workspaces home).
+      if (target && (target.id !== activeId || (route && route.view !== 'screen'))) navigate(target.path)
     },
-    [navigate, activeId, isChat],
+    [navigate, activeId, route],
   )
 
   // Move focus to the screen heading when the module changes, not on first load.
@@ -102,14 +107,37 @@ export default function AppV3({ initialTheme }) {
     document.querySelector('.v3-shell__screen h1')?.focus()
   }, [activeId])
 
+  // Inside Projetos, going between the Workspaces home and a workspace (or between two workspaces) moves
+  // focus to the new heading too. Not on the first load, and not from or to a chat, which keeps its own focus.
+  const projectsLevel = activeId === 'projects' && route && route.view !== 'chat'
+    ? (isWorkspace ? `workspace:${route.workspaceKey}` : 'home')
+    : null
+  const previousLevelRef = useRef(projectsLevel)
+  useEffect(() => {
+    const previous = previousLevelRef.current
+    previousLevelRef.current = projectsLevel
+    if (previous === null || projectsLevel === null || previous === projectsLevel) return
+    document.querySelector('.v3-shell__screen h1')?.focus()
+  }, [projectsLevel])
+
   // A report of another module (or from before a module switch) is ignored.
   const liveReport = islandReport && islandReport.moduleId === activeId ? islandReport : null
   const message = liveReport?.message ?? activeModule.islandMessage
   const baseState = liveReport?.state ?? (activeModule.ready ? 'idle' : 'sleeping')
   const petState = useTalkingPulse(baseState, message)
 
-  const Screen = isChat ? ChatScreen : SCREENS[activeModule.id]
-  const screenProps = isChat ? { sessionKey: route.sessionKey } : undefined
+  let Screen = SCREENS[activeModule.id]
+  let screenProps
+  let screenKey
+  if (isChat) {
+    Screen = ChatScreen
+    screenProps = { sessionKey: route.sessionKey }
+  } else if (isWorkspace) {
+    Screen = ProjectsScreen
+    // A key per workspace: each one starts with a clean screen state.
+    screenKey = route.workspaceKey
+    screenProps = { workspaceKey: route.workspaceKey }
+  }
 
   return (
     <IslandProvider value={setIslandReport}>
@@ -141,7 +169,7 @@ export default function AppV3({ initialTheme }) {
                     onColleagueSelect={openModule}
                   />
                   <main className="v3-shell__screen">
-                    {Screen ? <Screen {...screenProps} /> : <ComingSoon key={activeModule.id} module={activeModule} />}
+                    {Screen ? <Screen key={screenKey} {...screenProps} /> : <ComingSoon key={activeModule.id} module={activeModule} />}
                   </main>
                 </div>
               </ViewerShell>
