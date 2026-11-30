@@ -131,6 +131,13 @@ Backend: Python 3 + FastAPI + Uvicorn + aiosqlite + PyYAML.
 Frontend: React 18 + Vite 5 + [`@xterm/xterm`](https://xtermjs.org/) (terminal
 real) + marked/dompurify. Sem TypeScript, sem framework de CSS/UI.
 
+## Design de referência
+
+O design imaginado para a V3 (telas, tokens e componentes) está em
+[`design/`](design/README.md). É referência para quem for mexer na interface,
+pessoa ou agente de IA: leia `design/README.md` e `design/system/` antes de
+criar ou alterar uma tela. Nada dessa pasta entra no build.
+
 ## Notificações de fim de chat (som, aba e push)
 
 Quando um chat termina de responder, o TaskNexus avisa por três caminhos

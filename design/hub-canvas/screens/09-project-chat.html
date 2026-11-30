@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8">
+<title>Hub · Projeto · conversa com o agente</title>
+<script src="a537b02a-e6f0-48ac-afaf-c03e0ee94e64"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>/* vietnamese */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGHInHEVA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGGInHEVA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("b6790365-b09e-43e6-8281-136e0f5fe7e4") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGHInHEVA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGGInHEVA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("b6790365-b09e-43e6-8281-136e0f5fe7e4") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl1FgtIU.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwlRFgtIU.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* symbols2 */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwupkp-8tFQ.woff2) format('woff2');
+  unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl9FgtIU.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl5FgtIU.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwlBFgg.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+</style>
+<style>
+body{margin:0;background:#F3F4F1}
+a{color:#2F45C8}
+button,input,select{font:inherit;color:inherit}
+input::placeholder{color:#7A808A}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</helmet>
+<div style="min-height: 1060px; background: #F3F4F1; background-image: radial-gradient(#D9DCD5 1px, transparent 1px); background-size: 22px 22px; color: #16181D; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-wrap: wrap">
+
+<nav aria-label="Módulos" style="flex: 0 0 84px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 20px 0; background: #FFFFFF; border-right: 1px solid #E1E3DF; box-sizing: border-box">
+  <a href="Inicio.dc.html" aria-label="Início" style="width: 40px; height: 40px; border-radius: 12px; background: #14171A; display: grid; place-items: center; margin-bottom: 14px; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 16px; color: #FFFFFF; text-decoration: none">H</a>
+  <sc-for list="{{team}}" as="m" hint-placeholder-count="5">
+    <a href="{{m.href}}" aria-label="{{m.mod}} · {{m.name}}" style="width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; background: {{m.navBg}}; text-decoration: none">
+      <svg width="34" height="34" sc-camel-view-box="0 0 48 48" aria-hidden="true">
+        <sc-if value="{{m.isBit}}" hint-placeholder-val="{{false}}"><path d="M24 13V6" stroke="{{m.c}}" stroke-width="2" stroke-linecap="round"></path><circle cx="24" cy="4.5" r="2.6" fill="{{m.c}}"></circle></sc-if>
+        <sc-if value="{{m.isTiq}}" hint-placeholder-val="{{false}}"><rect x="18" y="8" width="12" height="9" rx="2.5" fill="{{m.dark}}"></rect><rect x="21" y="5" width="6" height="5" rx="1.5" fill="{{m.c}}"></rect></sc-if>
+        <sc-if value="{{m.isFin}}" hint-placeholder-val="{{false}}"><rect x="18.5" y="12.5" width="11" height="3" rx="1.5" fill="{{m.dark}}"></rect></sc-if>
+        <sc-if value="{{m.isKan}}" hint-placeholder-val="{{false}}"><rect x="9" y="9" width="8" height="9" rx="2" fill="{{m.dark}}"></rect><rect x="20" y="6" width="8" height="12" rx="2" fill="{{m.dark}}"></rect><rect x="31" y="11" width="8" height="7" rx="2" fill="{{m.dark}}"></rect></sc-if>
+        <sc-if value="{{m.isNavi}}" hint-placeholder-val="{{false}}"><path d="M24 13V9" stroke="{{m.c}}" stroke-width="2" stroke-linecap="round"></path><circle cx="24" cy="5.5" r="3.5" fill="none" stroke="{{m.c}}" stroke-width="2"></circle></sc-if>
+        <path d="{{m.body}}" fill="{{m.c}}"></path>
+        <rect x="{{m.vx}}" y="20" width="{{m.vw}}" height="11" rx="5.5" fill="#14171A"></rect>
+        <rect x="18" y="24" width="12" height="3" rx="1.5" fill="#FFFFFF"></rect>
+      </svg>
+    </a>
+  </sc-for>
+  <div style="flex-grow: 1"></div>
+  <a href="Config.dc.html" aria-label="Configurações e módulos" style="width: 48px; height: 48px; border-radius: 14px; color: #5B616B; display: grid; place-items: center"><svg width="22" height="22" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg></a>
+  <div aria-label="Perfil" style="width: 40px; height: 40px; border-radius: 50%; background: #E1E3DF; display: grid; place-items: center; font-size: 13px; font-weight: 600">BR</div>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px; padding: 0 24px 24px; box-sizing: border-box">
+
+  <section aria-label="Equipe" style="align-self: center; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; padding: 8px 14px 10px 10px; max-width: 100%; box-sizing: border-box; background: #14171A; color: #FFFFFF; border-radius: 0 0 28px 28px; box-shadow: 0 16px 36px rgba(20,23,26,0.22)">
+    <svg width="48" height="48" sc-camel-view-box="0 0 48 48" role="img" aria-label="Kan falando">
+      <g><animateTransform sc-camel-attribute-name="transform" type="translate" values="0 0;0 -1.5;0 0" dur="0.6s" sc-camel-repeat-count="indefinite"></animateTransform>
+        <rect x="9" y="9" width="8" height="9" rx="2" fill="#4C2A9E"></rect><rect x="20" y="6" width="8" height="12" rx="2" fill="#4C2A9E"></rect><rect x="31" y="11" width="8" height="7" rx="2" fill="#4C2A9E"></rect>
+        <path d="M6 17h36a4 4 0 0 1 4 4v13a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V21a4 4 0 0 1 4-4z" fill="#8B5CF6"></path>
+        <rect x="10" y="20" width="28" height="11" rx="5.5" fill="#14171A"></rect>
+        <path d="M18 24.5q6 4.5 12 0" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"><animate sc-camel-attribute-name="d" values="M18 24.5q6 4.5 12 0;M18 23.5q6 7 12 0;M18 24.5q6 4.5 12 0" dur="0.6s" sc-camel-repeat-count="indefinite"></animate></path>
+      </g>
+    </svg>
+    <div style="display: flex; flex-direction: column; gap: 2px; max-width: 420px">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #C4B5FD">Kan · acompanhando ymci-backend</span>
+      <span style="font-size: 14px; line-height: 1.4">O Claude Podesubir disparou 5 pacotes. Só o Revisor espera você: push do staging.</span>
+    </div>
+    <button style="height: 38px; padding: 0 14px; border-radius: 19px; border: 0; background: #8B5CF6; color: #FFFFFF; font-weight: 600; font-size: 13px">Ir ao pedido</button>
+    <span style="width: 1px; height: 32px; background: #2E343C"></span>
+    <span style="display: flex; gap: 6px"><span style="width: 9px; height: 9px; border-radius: 50%; background: #39B8D8"></span><span style="width: 9px; height: 9px; border-radius: 50%; background: #3B55D9"></span><span style="width: 9px; height: 9px; border-radius: 50%; background: #E8A317"></span><span style="width: 9px; height: 9px; border-radius: 50%; background: #2DA27A"></span></span>
+  </section>
+
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px">
+    <div style="display: flex; flex-direction: column; gap: 4px; margin-right: 8px">
+      <span style="font-size: 13px; color: #5B616B"><a href="Projetos.dc.html" style="color: #5B616B; text-decoration: none">Projetos e agentes</a> › podesubir</span>
+      <h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 28px; letter-spacing: -0.02em">ymci-backend</h1>
+    </div>
+    <nav aria-label="Seções do projeto" style="display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 14px; background: #FFFFFF; border: 1px solid #E1E3DF">
+      <sc-for list="{{tabs}}" as="tb" hint-placeholder-count="5">
+        <a href="{{tb.href}}" style="height: 40px; padding: 0 14px; border-radius: 10px; display: flex; align-items: center; gap: 8px; font-size: 14px; text-decoration: none; color: {{tb.fg}}; background: {{tb.bg}}; font-weight: {{tb.fw}}">{{tb.n}}<span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5B616B">{{tb.k}}</span></a>
+      </sc-for>
+    </nav>
+    <div style="flex-grow: 1"></div>
+    <span style="display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 12px; background: #FFFFFF; border: 1px solid #E1E3DF; font-family: 'IBM Plex Mono', monospace; font-size: 12px"><svg width="16" height="16" sc-camel-view-box="0 0 24 24" fill="none" stroke="#5B616B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><circle cx="18" cy="9" r="2.5"></circle><path d="M6 8.5v7M18 11.5c0 3-3 4-6 4.5-2 .3-4 1-5 2"></path></svg>staging · b566153</span>
+    <button style="height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid #E1E3DF; background: #FFFFFF; font-size: 14px">Abrir no editor</button>
+    <button style="height: 44px; padding: 0 16px; border-radius: 12px; border: 0; background: #8B5CF6; color: #FFFFFF; font-size: 14px; font-weight: 500">+ Card</button>
+  </header>
+
+  <div style="flex-grow: 1; display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch">
+
+    <aside aria-label="Projetos" style="flex: 1 1 240px; max-width: 272px; display: flex; flex-direction: column; background: #FFFFFF; border: 1px solid #E1E3DF; border-radius: 20px; overflow: hidden">
+      <div style="display: flex; align-items: center; gap: 8px; padding: 12px 10px 10px 16px; border-bottom: 1px solid #E1E3DF">
+        <h2 style="margin: 0; font-size: 15px; font-weight: 600; flex-grow: 1">Projetos</h2>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5B616B">6 · 8 chats</span>
+        <a href="Nova-Sessao.dc.html" aria-label="Adicionar projeto" style="width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; color: #4C2A9E; background: #F0EAFE"><svg width="16" height="16" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></a>
+      </div>
+      <div style="padding: 10px 10px 4px">
+        <label for="pbusca" class="sr">Buscar projeto ou chat</label>
+        <input id="pbusca" type="search" placeholder="Buscar projeto ou chat" style="width: 100%; box-sizing: border-box; height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid #E1E3DF; background: #F3F4F1; font-size: 13px; outline: none">
+      </div>
+      <div style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 10px">
+        <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: #5B616B; padding: 10px 8px 4px; display: flex; align-items: center; gap: 6px"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{g.c}}"></span>{{g.n}}</span>
+          <sc-for list="{{g.projects}}" as="p" hint-placeholder-count="2">
+            <a href="#" aria-current="{{p.cur}}" style="display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px; border-radius: 10px; background: {{p.bg}}; text-decoration: none; color: #16181D">
+              <svg width="14" height="14" sc-camel-view-box="0 0 24 24" fill="none" stroke="#5B616B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform: rotate({{p.rot}}); flex: 0 0 auto"><path d="M9 6l6 6-6 6"></path></svg>
+              <span style="flex-grow: 1; min-width: 0; font-size: 13px; font-weight: {{p.fw}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.n}}</span>
+              <sc-if value="{{p.badge}}" hint-placeholder-val="{{false}}"><span style="width: 8px; height: 8px; border-radius: 50%; background: #E8A317; flex: 0 0 auto"></span></sc-if>
+              <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5B616B">{{p.k}}</span>
+            </a>
+            <sc-if value="{{p.open}}" hint-placeholder-val="{{false}}">
+              <sc-for list="{{p.chats}}" as="ch" hint-placeholder-count="3">
+                <a href="#" aria-current="{{ch.cur}}" style="display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px 0 30px; border-radius: 10px; background: {{ch.bg}}; text-decoration: none; color: #16181D">
+                  <span style="width: 7px; height: 7px; border-radius: 50%; background: {{ch.dot}}; flex: 0 0 auto"></span>
+                  <span style="flex-grow: 1; min-width: 0; font-size: 13px; font-weight: {{ch.fw}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ch.t}}</span>
+                  <span style="font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: #5B616B">{{ch.ag}}</span>
+                </a>
+              </sc-for>
+              <a href="Nova-Sessao.dc.html" style="display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px 0 30px; border-radius: 10px; text-decoration: none; color: #4C2A9E; font-size: 13px; font-weight: 500"><svg width="14" height="14" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>Novo chat</a>
+            </sc-if>
+          </sc-for>
+        </sc-for>
+      </div>
+      <div style="display: flex; align-items: center; gap: 6px; padding: 10px; border-top: 1px solid #E1E3DF">
+        <a href="Nova-Sessao.dc.html" style="flex-grow: 1; display: flex; align-items: center; justify-content: center; gap: 8px; height: 40px; border-radius: 10px; border: 1px dashed #C9CDC6; color: #4C2A9E; font-size: 13px; font-weight: 500; text-decoration: none"><svg width="14" height="14" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>Adicionar projeto</a>
+        <button aria-label="Gerenciar projetos" style="width: 40px; height: 40px; border-radius: 10px; border: 1px solid #E1E3DF; background: transparent; color: #5B616B; display: grid; place-items: center"><svg width="16" height="16" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg></button>
+      </div>
+    </aside>
+
+    <section aria-label="Conversa com o agente" style="flex: 999 1 460px; min-width: 0; display: flex; flex-direction: column; background: #FFFFFF; border: 1px solid #E1E3DF; border-radius: 20px; overflow: hidden">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; border-bottom: 1px solid #E1E3DF">
+        <div style="display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; min-width: 0">
+          <h2 style="margin: 0; font-size: 16px; font-weight: 600">Pendências do Bruno</h2>
+          <span style="font-size: 12px; color: #5B616B">chat com <strong style="font-weight: 600; color: #16181D">Claude Podesubir</strong> · Opus · auto mode · 10 agentes · 3 shells · 412k tokens</span>
+        </div>
+        <div style="display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: #F3F4F1">
+          <button style="height: 36px; padding: 0 12px; border-radius: 9px; border: 0; background: #FFFFFF; font-size: 13px; font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,0.08)">Conversa</button>
+          <button style="height: 36px; padding: 0 12px; border-radius: 9px; border: 0; background: transparent; color: #5B616B; font-size: 13px">Terminal</button>
+          <button style="height: 36px; padding: 0 12px; border-radius: 9px; border: 0; background: transparent; color: #5B616B; font-size: 13px">Arquivos</button>
+        </div>
+      </div>
+
+      <div style="flex-grow: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px">
+
+        <div style="align-self: flex-end; max-width: 80%; padding: 10px 14px; border-radius: 16px 16px 4px 16px; background: #14171A; color: #FFFFFF; font-size: 14px; line-height: 1.5">Respondi as perguntas dos cards 108 e 111. Pode disparar os pacotes.</div>
+
+        <div style="display: flex; gap: 12px">
+          <span style="width: 32px; height: 32px; flex: 0 0 auto; border-radius: 10px; display: grid; place-items: center; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 500; background: #E2F0E6; color: #1E6B3A">CP</span>
+          <div style="display: flex; flex-direction: column; gap: 10px; min-width: 0; flex-grow: 1">
+            <p style="margin: 0; font-size: 14px; line-height: 1.6">Anotei todas as respostas e disparei os 5 pacotes em paralelo, cada um com worktree, banco e porta próprios. Os usuários <code style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; background: #F3F4F1; padding: 1px 5px; border-radius: 4px">ymci_app</code> e <code style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; background: #F3F4F1; padding: 1px 5px; border-radius: 4px">ymci_migrator</code> estão cancelados.</p>
+            <div style="display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 14px; background: #F3F4F1">
+              <div style="display: flex; align-items: baseline; gap: 10px; padding: 0 4px 4px"><span style="font-size: 13px; font-weight: 600">Pacotes em execução</span><span style="font-size: 12px; color: #5B616B">Dev, QA e Segurança em Opus · Revisor em Fable</span></div>
+              <sc-for list="{{pkgs}}" as="p" hint-placeholder-count="5">
+                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; border-radius: 10px; background: #FFFFFF">
+                  <span style="width: 30px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 500; color: #4C2A9E">{{p.code}}</span>
+                  <span style="flex: 1 1 200px; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.t}} <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5B616B">{{p.cards}}</span></span>
+                  <span style="display: flex; gap: 4px">
+                    <span style="display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 11px; font-size: 11px; background: {{p.devBg}}; color: {{p.devFg}}"><span style="width: 5px; height: 5px; border-radius: 50%; background: {{p.devDot}}"></span>Dev</span>
+                    <span style="display: flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 11px; font-size: 11px; border: 1px solid #E1E3DF; color: #5B616B">QA</span>
+                    <span style="display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 11px; font-size: 11px; background: {{p.revBg}}; color: {{p.revFg}}; border: 1px solid {{p.revBd}}">Revisor</span>
+                    <span style="display: flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 11px; font-size: 11px; border: 1px solid #E1E3DF; color: #5B616B">Segurança</span>
+                  </span>
+                  <span style="width: 92px; text-align: right; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5B616B">{{p.time}}</span>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </div>
+
+        <button style="margin-left: 44px; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px dashed #C9CDC6; background: transparent; color: #5B616B; font-size: 13px; text-align: left; cursor: pointer">
+          <svg width="16" height="16" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+          <span style="flex-grow: 1">3 comandos · git worktree add ×5 · npm test (1737 ok, 1 falha) · graphify update pendente</span>
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px">2m 41s</span>
+        </button>
+
+        <div style="margin-left: 44px; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px; background: #FBF1DB; border: 1px solid #F0D9A3">
+          <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #6B4A06"><span style="width: 8px; height: 8px; border-radius: 50%; background: #E8A317"></span><span style="font-weight: 600; color: #16181D">Revisor</span><span>quer</span><code style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #16181D">git push origin staging</code><span style="flex-grow: 1"></span><span>worktree p8-deploy-simplify</span></div>
+          <span style="font-size: 14px; line-height: 1.5; color: #16181D">P8 aprovado pelo Revisor: Procfile removido, migrator simplificado, lock de 3 para 2 tentativas. Testes do pacote passaram.</span>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px"><button style="height: 40px; padding: 0 16px; border-radius: 10px; border: 0; background: #14171A; color: #FFFFFF; font-size: 13px; font-weight: 500">Permitir</button><button style="height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid #C9CDC6; background: #FFFFFF; font-size: 13px">Negar</button><button style="height: 40px; padding: 0 12px; border-radius: 10px; border: 0; background: transparent; color: #6B4A06; font-size: 13px; font-weight: 500">Ver diff no painel →</button></div>
+        </div>
+
+        <div style="display: flex; gap: 12px">
+          <span style="width: 32px; height: 32px; flex: 0 0 auto; border-radius: 10px; display: grid; place-items: center; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 500; background: #E2F0E6; color: #1E6B3A">CP</span>
+          <p style="margin: 0; font-size: 14px; line-height: 1.6">Enquanto isso: a falha em <code style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; background: #F3F4F1; padding: 1px 5px; border-radius: 4px">invitations/status.test.ts:564</code> é a mesma intermitente de antes e passa isolada. Não criei card novo. Aviso quando o primeiro pacote chegar ao fim.</p>
+        </div>
+
+        <div style="margin-left: 44px; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #5B616B"><span style="width: 8px; height: 8px; border-radius: 50%; background: #8B5CF6"></span>Aguardando 10 agentes em segundo plano<a href="#" style="font-size: 13px">abrir terminal</a></div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 16px; border-top: 1px solid #E1E3DF">
+        <div style="display: flex; flex-wrap: wrap; gap: 6px">
+          <span style="height: 28px; padding: 0 10px; border-radius: 14px; display: flex; align-items: center; font-size: 12px; background: #F0EAFE; color: #4C2A9E">auto mode</span>
+          <span style="height: 28px; padding: 0 10px; border-radius: 14px; display: flex; align-items: center; font-size: 12px; border: 1px solid #E1E3DF; color: #5B616B">Opus</span>
+          <span style="height: 28px; padding: 0 10px; border-radius: 14px; display: flex; align-items: center; font-size: 12px; border: 1px solid #E1E3DF; color: #5B616B">3 shells</span>
+          <span style="height: 28px; padding: 0 10px; border-radius: 14px; display: flex; align-items: center; font-size: 12px; border: 1px solid #E1E3DF; color: #5B616B">@kan resume para mim</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 8px; border-radius: 16px; background: #F3F4F1; border: 1px solid #E1E3DF">
+          <button aria-label="Anexar arquivo" style="width: 40px; height: 40px; border-radius: 10px; border: 0; background: transparent; color: #5B616B; display: grid; place-items: center"><svg width="18" height="18" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12l-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8"></path></svg></button>
+          <label for="msg" class="sr">Mensagem para o agente</label>
+          <input id="msg" type="text" placeholder="Peça algo neste projeto — “cria um card pra isso”, “roda os testes do P4”…" style="flex-grow: 1; min-width: 0; height: 44px; border: 0; background: transparent; font-size: 14px; outline: none">
+          <button aria-label="Falar" style="width: 44px; height: 44px; border-radius: 12px; border: 0; background: transparent; color: #5B616B; display: grid; place-items: center"><svg width="20" height="20" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>
+          <button aria-label="Enviar" style="width: 44px; height: 44px; border-radius: 12px; border: 0; background: #8B5CF6; color: #FFFFFF; display: grid; place-items: center"><svg width="20" height="20" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button>
+        </div>
+      </div>
+    </section>
+
+    <aside aria-label="Painel" style="flex: 1 1 340px; max-width: 420px; min-width: 0; display: flex; flex-direction: column; background: #FFFFFF; border: 1px solid #E1E3DF; border-radius: 20px; overflow: hidden">
+      <div style="display: flex; align-items: center; gap: 2px; padding: 8px 8px 0 10px; border-bottom: 1px solid #E1E3DF">
+        <button style="height: 42px; padding: 0 12px; border: 0; border-bottom: 2px solid #8B5CF6; background: transparent; font-size: 13px; font-weight: 500">Diff · P8</button>
+        <button style="height: 42px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #5B616B; font-size: 13px">Card #108</button>
+        <button style="height: 42px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #5B616B; font-size: 13px">Artefato</button>
+        <button style="height: 42px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #5B616B; font-size: 13px">Projeto</button>
+        <div style="flex-grow: 1"></div>
+        <button aria-label="Abrir em janela" style="width: 40px; height: 40px; border: 0; background: transparent; color: #5B616B; display: grid; place-items: center"><svg width="18" height="18" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"></path></svg></button>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #E1E3DF; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #5B616B">
+        <span style="flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">p8-deploy-simplify · 4 arquivos</span>
+        <span style="color: #1E6B3A">+38</span><span style="color: #A3261B">−112</span>
+      </div>
+      <div style="display: flex; flex-direction: column; font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.7">
+        <sc-for list="{{files}}" as="f" hint-placeholder-count="2">
+          <div style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: #F3F4F1; border-bottom: 1px solid #E1E3DF"><span style="font-weight: 500">{{f.n}}</span><span style="flex-grow: 1"></span><span style="color: #1E6B3A">{{f.p}}</span><span style="color: #A3261B">{{f.m}}</span></div>
+          <sc-for list="{{f.lines}}" as="l" hint-placeholder-count="5">
+            <div style="display: flex; gap: 10px; padding: 0 14px; background: {{l.bg}}; color: {{l.fg}}"><span style="width: 28px; text-align: right; color: #B4B2A9; flex: 0 0 auto">{{l.n}}</span><span style="width: 10px; flex: 0 0 auto">{{l.s}}</span><span style="white-space: pre; overflow: hidden; text-overflow: ellipsis">{{l.t}}</span></div>
+          </sc-for>
+        </sc-for>
+      </div>
+      <div style="flex-grow: 1"></div>
+      <div style="display: flex; gap: 8px; padding: 12px 14px; border-top: 1px solid #E1E3DF">
+        <button style="flex-grow: 1; height: 44px; border-radius: 12px; border: 0; background: #14171A; color: #FFFFFF; font-size: 13px; font-weight: 500">Permitir push</button>
+        <button style="height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid #E1E3DF; background: #FFFFFF; font-size: 13px">Comentar no diff</button>
+      </div>
+    </aside>
+  </div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:1060}}">
+class Component extends DCLogic {
+  renderVals() {
+    const dome = 'M8 29a16 16 0 0 1 32 0v5a6 6 0 0 1-6 6H14a6 6 0 0 1-6-6z';
+    const square = 'M9 14h30a4 4 0 0 1 4 4v16a6 6 0 0 1-6 6H11a6 6 0 0 1-6-6V18a4 4 0 0 1 4-4z';
+    const coin = 'M24 10a17 17 0 1 1 0 34a17 17 0 1 1 0-34z';
+    const wide = 'M6 17h36a4 4 0 0 1 4 4v13a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V21a4 4 0 0 1 4-4z';
+    const pet = (o) => ({ ...o, isBit: o.id === 'bit', isTiq: o.id === 'tiq', isFin: o.id === 'fin', isKan: o.id === 'kan', isNavi: o.id === 'navi', navBg: o.active ? '#F3F4F1' : 'transparent' });
+    const tab = (n, k, href, on) => ({ n, k, href, fg: on ? '#16181D' : '#5B616B', bg: on ? '#F3F4F1' : 'transparent', fw: on ? 500 : 400 });
+    const pk = (code, t, cards, time, dev, rev) => ({
+      code, t, cards, time,
+      devBg: dev === 'run' ? '#F0EAFE' : '#E2F0E6', devFg: dev === 'run' ? '#4C2A9E' : '#1E6B3A', devDot: dev === 'run' ? '#8B5CF6' : '#2DA27A',
+      revBg: rev ? '#FBF1DB' : 'transparent', revFg: rev ? '#6B4A06' : '#5B616B', revBd: rev ? '#FBF1DB' : '#E1E3DF'
+    });
+    const ln = (n, s, t) => ({ n, s, t, bg: s === '+' ? '#E2F0E6' : (s === '-' ? '#FCEAEA' : 'transparent'), fg: s === '+' ? '#1E6B3A' : (s === '-' ? '#A3261B' : '#16181D') });
+    const proj = (n, k, open, badge, chats) => ({ n, k, open, badge, chats, cur: open ? 'page' : 'false', bg: open ? '#F3F4F1' : 'transparent', fw: open ? 600 : 500, rot: open ? '90deg' : '0deg' });
+    const chat = (t, dot, ag, cur) => ({ t, dot, ag, cur: cur ? 'page' : 'false', bg: cur ? '#F0EAFE' : 'transparent', fw: cur ? 600 : 400 });
+    return {
+      groups: [
+        { n: 'podesubir', c: '#7BD88F', projects: [
+          proj('ymci-backend', '3', true, true, [
+            chat('Pendências do Bruno', '#8B5CF6', 'CP', true),
+            chat('API interna · 403', '#E8A317', 'CU'),
+            chat('Auditoria W1', '#2DA27A', 'CP')
+          ]),
+          proj('portal_light', '1', false, false, [])
+        ]},
+        { n: 'RD_Station', c: '#8FB4FF', projects: [ proj('automation-api', '1', false, false, []) ] },
+        { n: 'Pessoal', c: '#C9A3FF', projects: [ proj('hub', '1', false, false, []), proj('tasknexus', '1', false, false, []) ] },
+        { n: 'recycle', c: '#B4B2A9', projects: [ proj('recycle-app', '1', false, false, []) ] }
+      ],
+      team: [
+        pet({ id: 'bit', name: 'Bit', mod: 'Início', c: '#39B8D8', dark: '#1D6E82', body: dome, vx: 12, vw: 24, href: 'Inicio.dc.html' }),
+        pet({ id: 'tiq', name: 'Tiq', mod: 'Tarefas', c: '#3B55D9', dark: '#1F2F86', body: square, vx: 12, vw: 24, href: 'Tarefas.dc.html' }),
+        pet({ id: 'fin', name: 'Fin', mod: 'Finanças', c: '#E8A317', dark: '#8A5F08', body: coin, vx: 12, vw: 24, href: 'Financas.dc.html' }),
+        pet({ id: 'kan', name: 'Kan', mod: 'Projetos e agentes', c: '#8B5CF6', dark: '#4C2A9E', body: wide, vx: 10, vw: 28, href: 'Projetos.dc.html', active: true }),
+        pet({ id: 'navi', name: 'Navi', mod: 'Navegador', c: '#2DA27A', dark: '#175A43', body: dome, vx: 12, vw: 24, href: 'Navegador.dc.html' })
+      ],
+      tabs: [tab('Conversa', '', '#', true), tab('Board', '11', 'Escritorio-Board.dc.html'), tab('Arquivos', '', '#'), tab('Artefatos', '3', '#'), tab('Agentes', '10', 'Projetos.dc.html')],
+      wts: [
+        { n: 'p4-login-apidoc', c: '#8B5CF6', s: 'Dev' },
+        { n: 'p1b-backoffice-alert', c: '#8B5CF6', s: 'Dev' },
+        { n: 'p8-deploy-simplify', c: '#E8A317', s: 'push?' },
+        { n: 'p5-fcm-saferemove', c: '#8B5CF6', s: 'Dev' },
+        { n: 'p3-backoffice-env', c: '#8B5CF6', s: 'Dev' }
+      ],
+      cards: ['#132', '#130', '#108', '#111', '#143', '#154'],
+      pkgs: [
+        pk('P4', 'Login do /apidoc com usuário da plataforma', '#132', '2m 18s', 'run', false),
+        pk('P1b', 'Alerta do backoffice e Bearer undefined', '#130', '2m 18s', 'run', false),
+        pk('P8', 'Procfile fora e migrator simplificado', '#108 #111', 'push', 'done', true),
+        pk('P5', 'FCM: safeRemoveArray sem catch', '#143', '1m 10s', 'run', false),
+        pk('P3', 'Backoffice: catchError e .env.development', '#154', '1m 4s', 'run', false)
+      ],
+      files: [
+        { n: 'Procfile', p: '+0', m: '−3', lines: [ln('1', '-', 'release: npm run migrate'), ln('2', '-', 'web: npm run start:staging'), ln('3', '-', 'worker: npm run queue')] },
+        { n: 'src/db/migrator.ts', p: '+12', m: '−41', lines: [ln('18', ' ', 'const LOCK_RETRIES = env.int('), ln('19', '-', "  'MIGRATION_LOCK_RETRIES', 3"), ln('19', '+', "  'MIGRATION_LOCK_RETRIES', 2"), ln('20', ' ', ');'), ln('31', '-', 'if (process.env.MIGRATION_MYSQL_USER) {'), ln('32', '-', '  conn = await separateUser();'), ln('33', '-', '}'), ln('31', '+', 'conn = await appConnection();')] }
+      ]
+    };
+  }
+}
+</script>
+
+
+</body></html>

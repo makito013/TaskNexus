@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8">
+<title>Hub · modo flutuante</title>
+<script src="29d3e61a-bd98-47ca-825b-b61793059499"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>/* vietnamese */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGHInHEVA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGGInHEVA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("184e4f52-ce74-427c-9b2d-57ac053bc04a") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGHInHEVA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGGInHEVA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("184e4f52-ce74-427c-9b2d-57ac053bc04a") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl1FgtIU.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwlRFgtIU.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* symbols2 */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwupkp-8tFQ.woff2) format('woff2');
+  unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl9FgtIU.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl5FgtIU.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwlBFgg.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+</style>
+<style>
+body{margin:0;background:#C9CDC6}
+button,input{font:inherit;color:inherit}
+input::placeholder{color:#7A808A}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; background: #C9CDC6; background-image: linear-gradient(#C0C4BD 1px, transparent 1px), linear-gradient(90deg, #C0C4BD 1px, transparent 1px); background-size: 40px 40px; color: #16181D; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: hidden">
+
+  <section aria-label="Estado mínimo" style="position: relative; display: flex; flex-direction: column; align-items: center; padding: 0 24px">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px 10px 8px; background: #14171A; border-radius: 0 0 22px 22px; box-shadow: 0 12px 28px rgba(20,23,26,0.3)">
+      <svg width="44" height="44" sc-camel-view-box="0 0 48 48" role="img" aria-label="Bit ocioso">
+        <g><animateTransform sc-camel-attribute-name="transform" type="translate" values="0 0;0 -2;0 0" dur="3s" sc-camel-repeat-count="indefinite"></animateTransform>
+          <path d="M24 13V6" stroke="#39B8D8" stroke-width="2" stroke-linecap="round"></path><circle cx="24" cy="4.5" r="2.6" fill="#39B8D8"></circle>
+          <path d="M8 29a16 16 0 0 1 32 0v5a6 6 0 0 1-6 6H14a6 6 0 0 1-6-6z" fill="#39B8D8"></path>
+          <rect x="12" y="20" width="24" height="11" rx="5.5" fill="#14171A"></rect>
+          <rect x="18" y="24" width="12" height="3" rx="1.5" fill="#FFFFFF"><animate sc-camel-attribute-name="height" values="3;3;0.6;3" sc-camel-key-times="0;0.88;0.94;1" dur="4s" sc-camel-repeat-count="indefinite"></animate><animate sc-camel-attribute-name="y" values="24;24;25.2;24" sc-camel-key-times="0;0.88;0.94;1" dur="4s" sc-camel-repeat-count="indefinite"></animate></rect>
+        </g>
+      </svg>
+      <span style="display: flex; gap: 5px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #3B55D9"></span><span style="width: 7px; height: 7px; border-radius: 50%; background: #E8A317"></span><span style="width: 7px; height: 7px; border-radius: 50%; background: #8B5CF6"></span><span style="width: 7px; height: 7px; border-radius: 50%; background: #2DA27A"></span></span>
+    </div>
+    <div style="margin-top: 40px; max-width: 320px; display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border-radius: 14px; background: rgba(255,255,255,0.75); border: 1px solid #E1E3DF">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #5B616B">1 · Mínimo</span>
+      <span style="font-size: 14px; line-height: 1.5">Só o pet de plantão e um ponto por colega. Fica colado no topo da tela, sempre na frente, sem roubar o foco do que você está fazendo. Arraste para mudar de lugar.</span>
+    </div>
+  </section>
+
+  <section aria-label="Estado notificação" style="position: relative; display: flex; flex-direction: column; align-items: center; padding: 0 24px">
+    <div style="display: flex; align-items: center; gap: 12px; padding: 8px 12px 10px 8px; background: #14171A; color: #FFFFFF; border-radius: 0 0 24px 24px; box-shadow: 0 12px 28px rgba(20,23,26,0.3); max-width: 100%">
+      <svg width="52" height="52" sc-camel-view-box="0 0 48 48" role="img" aria-label="Fin em alerta">
+        <circle cx="24" cy="28" r="18" fill="none" stroke="#E8A317" stroke-width="2"><animate sc-camel-attribute-name="r" values="17;24" dur="1.2s" sc-camel-repeat-count="indefinite"></animate><animate sc-camel-attribute-name="opacity" values="0.9;0" dur="1.2s" sc-camel-repeat-count="indefinite"></animate></circle>
+        <g><animateTransform sc-camel-attribute-name="transform" type="translate" values="0 0;0 -6;0 0;0 0" sc-camel-key-times="0;0.15;0.3;1" dur="1.2s" sc-camel-repeat-count="indefinite"></animateTransform>
+          <rect x="18.5" y="12.5" width="11" height="3" rx="1.5" fill="#8A5F08"></rect>
+          <path d="M24 10a17 17 0 1 1 0 34a17 17 0 1 1 0-34z" fill="#E8A317"></path>
+          <rect x="12" y="20" width="24" height="11" rx="5.5" fill="#14171A"></rect>
+          <rect x="19" y="22" width="3" height="7" rx="1.5" fill="#FFFFFF"></rect><rect x="26" y="22" width="3" height="7" rx="1.5" fill="#FFFFFF"></rect>
+        </g>
+      </svg>
+      <div style="display: flex; flex-direction: column; gap: 2px; max-width: 220px">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #E8A317">Fin</span>
+        <span style="font-size: 14px; line-height: 1.4">Fatura fecha amanhã, R$ 1.240. Lembro às 9h?</span>
+      </div>
+      <button style="height: 40px; padding: 0 14px; border-radius: 20px; border: 0; background: #E8A317; color: #2B1D02; font-weight: 600; font-size: 13px">Sim</button>
+      <button style="height: 40px; padding: 0 12px; border-radius: 20px; border: 1px solid #3A414B; background: transparent; color: #FFFFFF; font-size: 13px">Não</button>
+    </div>
+    <div style="margin-top: 40px; max-width: 320px; display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border-radius: 14px; background: rgba(255,255,255,0.75); border: 1px solid #E1E3DF">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #5B616B">2 · Notificação</span>
+      <span style="font-size: 14px; line-height: 1.5">Quando um agente tem algo a dizer, o pet dele vem à frente, pula e a ilha abre com a frase e as ações. Responde com um toque ou fala. Some sozinha em 10 s se você ignorar.</span>
+    </div>
+  </section>
+
+  <section aria-label="Estado expandido" style="position: relative; display: flex; flex-direction: column; align-items: center; padding: 0 24px">
+    <div style="width: 400px; max-width: 100%; display: flex; flex-direction: column; background: #FFFFFF; border-radius: 0 0 24px 24px; box-shadow: 0 20px 48px rgba(20,23,26,0.28); overflow: hidden; box-sizing: border-box">
+      <div style="display: flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 14px 12px; background: #14171A">
+        <sc-for list="{{team}}" as="m" hint-placeholder-count="5">
+          <button aria-label="{{m.name}} · {{m.mod}}" style="width: {{m.sz}}; height: {{m.sz}}; border: 0; padding: 0; background: {{m.bg}}; border-radius: 14px; display: grid; place-items: center">
+            <svg width="{{m.svg}}" height="{{m.svg}}" sc-camel-view-box="0 0 48 48" aria-hidden="true">
+              <g><animateTransform sc-camel-attribute-name="transform" type="translate" values="0 0;0 -2;0 0" dur="{{m.dur}}" sc-camel-repeat-count="indefinite"></animateTransform>
+                <sc-if value="{{m.isBit}}" hint-placeholder-val="{{false}}"><path d="M24 13V6" stroke="{{m.c}}" stroke-width="2" stroke-linecap="round"></path><circle cx="24" cy="4.5" r="2.6" fill="{{m.c}}"></circle></sc-if>
+                <sc-if value="{{m.isTiq}}" hint-placeholder-val="{{false}}"><rect x="18" y="8" width="12" height="9" rx="2.5" fill="{{m.dark}}"></rect><rect x="21" y="5" width="6" height="5" rx="1.5" fill="{{m.c}}"></rect></sc-if>
+                <sc-if value="{{m.isFin}}" hint-placeholder-val="{{false}}"><rect x="18.5" y="12.5" width="11" height="3" rx="1.5" fill="{{m.dark}}"></rect></sc-if>
+                <sc-if value="{{m.isKan}}" hint-placeholder-val="{{false}}"><rect x="9" y="9" width="8" height="9" rx="2" fill="{{m.dark}}"></rect><rect x="20" y="6" width="8" height="12" rx="2" fill="{{m.dark}}"></rect><rect x="31" y="11" width="8" height="7" rx="2" fill="{{m.dark}}"></rect></sc-if>
+                <sc-if value="{{m.isNavi}}" hint-placeholder-val="{{false}}"><path d="M24 13V9" stroke="{{m.c}}" stroke-width="2" stroke-linecap="round"></path><circle cx="24" cy="5.5" r="3.5" fill="none" stroke="{{m.c}}" stroke-width="2"></circle></sc-if>
+                <path d="{{m.body}}" fill="{{m.c}}"></path>
+                <rect x="{{m.vx}}" y="20" width="{{m.vw}}" height="11" rx="5.5" fill="#14171A"></rect>
+                <rect x="18" y="24" width="12" height="3" rx="1.5" fill="#FFFFFF"></rect>
+              </g>
+            </svg>
+          </button>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px 16px">
+        <div style="display: flex; flex-wrap: wrap; gap: 6px">
+          <span style="height: 30px; padding: 0 10px; border-radius: 15px; display: flex; align-items: center; gap: 6px; font-size: 12px; background: #E8ECFA; color: #1F2F86"><span style="width: 6px; height: 6px; border-radius: 50%; background: #3B55D9"></span>3 tarefas hoje</span>
+          <span style="height: 30px; padding: 0 10px; border-radius: 15px; display: flex; align-items: center; gap: 6px; font-size: 12px; background: #FBF1DB; color: #6B4A06"><span style="width: 6px; height: 6px; border-radius: 50%; background: #E8A317"></span>fatura amanhã</span>
+          <span style="height: 30px; padding: 0 10px; border-radius: 15px; display: flex; align-items: center; gap: 6px; font-size: 12px; background: #F0EAFE; color: #4C2A9E"><span style="width: 6px; height: 6px; border-radius: 50%; background: #8B5CF6"></span>revisor precisa de você</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 4px">
+          <div style="align-self: flex-end; max-width: 85%; padding: 8px 12px; border-radius: 14px 14px 4px 14px; background: #14171A; color: #FFFFFF; font-size: 13px">o que tenho hoje?</div>
+          <div style="align-self: flex-start; max-width: 92%; padding: 10px 12px; border-radius: 14px 14px 14px 4px; background: #F3F4F1; font-size: 13px; line-height: 1.5"><span style="color: #1D6E82; font-weight: 600">Bit:</span> 3 tarefas, reunião às 14h e a fatura fecha amanhã. O Kan diz que o revisor de código terminou.</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 14px; background: #F3F4F1; border: 1px solid #E1E3DF">
+          <label for="fl-msg" class="sr">Pergunte à equipe</label>
+          <input id="fl-msg" type="text" placeholder="Pergunte ou dê um comando…" style="flex-grow: 1; min-width: 0; height: 40px; border: 0; background: transparent; font-size: 14px; outline: none">
+          <button aria-label="Falar" style="width: 40px; height: 40px; border-radius: 10px; border: 0; background: #14171A; color: #FFFFFF; display: grid; place-items: center"><svg width="18" height="18" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>
+        </div>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px">
+          <button style="height: 40px; padding: 0 14px; border-radius: 12px; border: 1px solid #E1E3DF; background: #FFFFFF; font-size: 13px; font-weight: 500">Abrir o Hub completo</button>
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5B616B">Esc recolhe · Ctrl Shift Espaço</span>
+        </div>
+      </div>
+    </div>
+    <div style="margin-top: 28px; max-width: 320px; display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border-radius: 14px; background: rgba(255,255,255,0.75); border: 1px solid #E1E3DF">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #5B616B">3 · Expandido</span>
+      <span style="font-size: 14px; line-height: 1.5">Clique no pet ou use o atalho: a ilha desce e vira um mini Hub com a equipe, o resumo do dia e a conversa. Tocar em outro pet troca quem responde. "Abrir o Hub completo" leva à janela principal, no módulo daquele pet.</span>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900}}">
+class Component extends DCLogic {
+  renderVals() {
+    const dome = 'M8 29a16 16 0 0 1 32 0v5a6 6 0 0 1-6 6H14a6 6 0 0 1-6-6z';
+    const square = 'M9 14h30a4 4 0 0 1 4 4v16a6 6 0 0 1-6 6H11a6 6 0 0 1-6-6V18a4 4 0 0 1 4-4z';
+    const coin = 'M24 10a17 17 0 1 1 0 34a17 17 0 1 1 0-34z';
+    const wide = 'M6 17h36a4 4 0 0 1 4 4v13a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V21a4 4 0 0 1 4-4z';
+    const pet = (o) => ({ ...o, isBit: o.id === 'bit', isTiq: o.id === 'tiq', isFin: o.id === 'fin', isKan: o.id === 'kan', isNavi: o.id === 'navi', sz: o.active ? '60px' : '48px', svg: o.active ? '52' : '36', bg: o.active ? '#22272E' : 'transparent' });
+    return {
+      team: [
+        pet({ id: 'tiq', name: 'Tiq', mod: 'Tarefas', c: '#3B55D9', dark: '#1F2F86', body: square, vx: 12, vw: 24, dur: '3.4s' }),
+        pet({ id: 'fin', name: 'Fin', mod: 'Finanças', c: '#E8A317', dark: '#8A5F08', body: coin, vx: 12, vw: 24, dur: '2.8s' }),
+        pet({ id: 'bit', name: 'Bit', mod: 'Início', c: '#39B8D8', dark: '#1D6E82', body: dome, vx: 12, vw: 24, dur: '3s', active: true }),
+        pet({ id: 'kan', name: 'Kan', mod: 'Projetos e agentes', c: '#8B5CF6', dark: '#4C2A9E', body: wide, vx: 10, vw: 28, dur: '3.1s' }),
+        pet({ id: 'navi', name: 'Navi', mod: 'Navegador', c: '#2DA27A', dark: '#175A43', body: dome, vx: 12, vw: 24, dur: '3.6s' })
+      ]
+    };
+  }
+}
+</script>
+
+
+</body></html>

@@ -1,0 +1,33 @@
+<!-- @dsCard height=288 -->
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=IBM+Plex+Sans:wght@400&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;background:var(--ground)}
+.cover{position:relative;width:960px;height:288px;overflow:hidden}
+.name{position:absolute;left:40px;bottom:46px;margin:0;font-family:var(--font-display);font-weight:700;font-size:120px;line-height:.92;letter-spacing:-.03em;color:var(--ink)}
+.tag{position:absolute;left:44px;bottom:24px;margin:0;font-family:var(--font-sans);font-size:14px;color:var(--ink-muted);max-width:440px}
+.kan{fill:var(--kan)}.fin{fill:var(--fin)}.bit{fill:var(--bit)}.navi{fill:var(--navi)}.tiq{fill:var(--tiq)}
+.visor{fill:var(--pet-visor)}.led{fill:var(--pet-led)}
+.r28{rx:28px}.r14{rx:11px}.r3{rx:3px}
+</style></head><body><div class="cover">
+<!--
+blocks: kan 300×88 · fin 124×88 · bit 180×64 · navi 244×64 · tiq 440×56 — five module colours at full value (the island stays out: it vanishes on the dark ground)
+arrangement: staggered stack right of x=480, three rows with space-4 gutters, the wide tiq band bleeding to the right edge
+pattern: the visor — a dark pill with one LED bar, the one shape every pet shares; five of them, one per block, because the README says the expression lives only in the LED
+scales: gutters space-4 (16) and space-2 (8); corners radius-island (28) for blocks, visor pill 22 tall (rx 11), LED bar rx 3 = radius-sm/2
+-->
+<svg width="960" height="288" viewBox="0 0 960 288" aria-hidden="true">
+  <rect class="kan r28" x="496" y="16" width="300" height="88"/>
+  <rect class="fin r28" x="812" y="16" width="124" height="88"/>
+  <rect class="bit r28" x="496" y="120" width="180" height="64"/>
+  <rect class="navi r28" x="692" y="120" width="244" height="64"/>
+  <rect class="tiq r28" x="496" y="200" width="480" height="56"/>
+  <rect class="visor r14" x="622" y="49" width="48" height="22"/><rect class="led r3" x="634" y="57" width="24" height="6"/>
+  <rect class="visor r14" x="850" y="49" width="48" height="22"/><rect class="led r3" x="862" y="57" width="24" height="6"/>
+  <rect class="visor r14" x="562" y="141" width="48" height="22"/><rect class="led r3" x="574" y="149" width="24" height="6"/>
+  <rect class="visor r14" x="790" y="141" width="48" height="22"/><rect class="led r3" x="802" y="149" width="24" height="6"/>
+  <rect class="visor r14" x="712" y="217" width="48" height="22"/><rect class="led r3" x="724" y="225" width="24" height="6"/>
+</svg>
+<h1 class="name">Hub</h1>
+<p class="tag">Uma equipe de agentes com rosto.</p>
+</div></body></html>

@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8">
+<title>Projetos — workspaces primeiro</title>
+<script src="fbd8268f-071f-41a5-bcc3-561faea7ab7e"></script>
+<meta name="hz:slide-selector" content="[data-canvas-width]"><meta name="hz:canvas-width" content="1440"><meta name="hz:canvas-height" content="1180"></head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<style>/* vietnamese */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9H6as8bTXq_nANBjzKo3IeZx8z6up5BeSl5jBNz_19PpbpMXuECpwUxJBOm_OJWiawDFXplDs.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9H6as8bTXq_nANBjzKo3IeZx8z6up5BeSl5jBNz_19PpbpMXuECpwUxJBOm_OJWiawDVXplDs.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("8a207b75-2219-4571-8c9e-facc6af602a2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9H6as8bTXq_nANBjzKo3IeZx8z6up5BeSl5jBNz_19PpbpMXuECpwUxJBOm_OJWiawDFXplDs.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/bricolagegrotesque/v9/3y9H6as8bTXq_nANBjzKo3IeZx8z6up5BeSl5jBNz_19PpbpMXuECpwUxJBOm_OJWiawDVXplDs.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("8a207b75-2219-4571-8c9e-facc6af602a2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F63fjptAgt5VM-kVkqdyU8n1iIq129k.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F63fjptAgt5VM-kVkqdyU8n1isq129k.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* symbols2 */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F63fjptAgt5VM-kVkqdyU8n1pUL8lJdhg.woff2) format('woff2');
+  unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F63fjptAgt5VM-kVkqdyU8n1iAq129k.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F63fjptAgt5VM-kVkqdyU8n1iEq129k.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F63fjptAgt5VM-kVkqdyU8n1i8q1w.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl1FgtIU.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwlRFgtIU.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* symbols2 */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwupkp-8tFQ.woff2) format('woff2');
+  unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl9FgtIU.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwl5FgtIU.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v23/-F6qfjptAgt5VM-kVkqdyU8n3twJwlBFgg.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbABA.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbABA.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbABA.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbABA.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbABA.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+</style>
+<style>
+body{margin:0}
+.tn--escuro{--ground:#0f1114;--surface:#181c21;--surface-2:#20252b;--line:#2a3038;--line-strong:#3a414b;--ink:#eceef1;--muted:#9ba3ae;--faint:#5b636e;--action:#eceef1;--action-ink:#0f1114;--kan:#8b5cf6;--kan-tint:#271d45;--kan-ink:#c4b5fd;--ok-tint:#163322;--ok-ink:#7bd88f;--fin-tint:#2b2216;--fin-ink:#f2b85c;--scrim:rgba(7,9,11,.72);--shadow:0 30px 80px rgba(0,0,0,.7)}
+.tn--claro{--ground:#f3f4f1;--surface:#ffffff;--surface-2:#f3f4f1;--line:#e1e3df;--line-strong:#c9cdc6;--ink:#16181d;--muted:#5b616b;--faint:#b4b2a9;--action:#14171a;--action-ink:#ffffff;--kan:#8b5cf6;--kan-tint:#f0eafe;--kan-ink:#4c2a9e;--ok-tint:#e2f0e6;--ok-ink:#1e6b3a;--fin-tint:#fbf1db;--fin-ink:#6b4a06;--scrim:rgba(154,158,151,.6);--shadow:0 30px 80px rgba(20,23,26,.35)}
+a{color:var(--ink);text-decoration:none}
+.row:hover,.wsrow:hover{background:var(--surface-2)}
+.wscard{transition:border-color .15s,transform .15s}
+.wscard:hover{border-color:var(--line-strong);transform:translateY(-1px)}
+.row:focus-visible,.btn:focus-visible,.tab:focus-visible,.field:focus-visible,.wscard:focus-visible,.wsrow:focus-visible,.seg:focus-visible,.icon-btn:focus-visible{outline:2px solid var(--kan);outline-offset:2px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;font:500 12px/1 "IBM Plex Sans",sans-serif;white-space:nowrap}
+.chip--run{background:var(--ok-tint);color:var(--ok-ink)}
+.chip--wait{background:var(--fin-tint);color:var(--fin-ink)}
+.chip--idle{background:var(--surface-2);color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:999px;background:currentColor}
+.tab{appearance:none;border:0;background:transparent;color:var(--muted);font:500 14px/1 "IBM Plex Sans",sans-serif;padding:0 4px;height:44px;cursor:pointer;border-bottom:2px solid transparent}
+.tab--on{color:var(--ink);border-bottom-color:var(--kan)}
+.btn{appearance:none;cursor:pointer;display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 16px;border-radius:10px;font:500 14px/1 "IBM Plex Sans",sans-serif;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink)}
+.btn--primary{background:var(--action);color:var(--action-ink);border-color:var(--action)}
+.btn--ghost{border-color:transparent;background:transparent;color:var(--muted);padding:0 10px}
+.btn--ghost:hover{color:var(--ink);background:var(--surface-2)}
+.icon-btn{appearance:none;cursor:pointer;display:inline-grid;place-items:center;width:36px;height:36px;border-radius:10px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink)}
+.seg{appearance:none;cursor:pointer;height:36px;padding:0 12px;border:0;background:transparent;color:var(--muted);font:500 13px/1 "IBM Plex Sans",sans-serif;border-radius:8px}
+.seg--on{background:var(--surface-2);color:var(--ink)}
+.field{width:100%;box-sizing:border-box;height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);font:400 14px "IBM Plex Sans",sans-serif}
+.sess-link{color:var(--ink);font-weight:600}
+.sess-link:hover{color:var(--kan-ink);text-decoration:underline}
+.mono{font-family:"IBM Plex Mono",monospace}
+</style>
+</helmet>
+<div class="tn tn--{{themeClass}}" style="min-height: 1180px; background: var(--ground); color: var(--ink); font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-wrap: wrap; position: relative" data-canvas-width="1440" data-canvas-height="1180" data-document-role="page" data-label="Workspaces → projetos com chat → Novo chat">
+
+  <nav aria-label="Módulos" style="flex: 0 0 72px; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 20px 0; border-right: 1px solid var(--line); background: var(--surface)">
+    <span aria-hidden="true" style="width: 40px; height: 40px; border-radius: 12px; background: var(--surface-2)"></span>
+    <span aria-hidden="true" style="width: 40px; height: 40px; border-radius: 12px; background: var(--surface-2)"></span>
+    <span aria-hidden="true" style="width: 40px; height: 40px; border-radius: 12px; background: var(--kan)"></span>
+    <span aria-hidden="true" style="width: 40px; height: 40px; border-radius: 12px; background: var(--surface-2)"></span>
+  </nav>
+
+  <main style="flex: 999 1 560px; min-width: 0; padding: 32px 40px 64px; box-sizing: border-box">
+    <div style="max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px">
+
+      <!-- ============ NÍVEL 1: escolher o workspace ============ -->
+      <sc-if value="{{ atHome }}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 24px">
+          <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+            <div style="display: flex; flex-direction: column; gap: 6px">
+              <h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-size: 32px; font-weight: 700; letter-spacing: -0.01em">Workspaces</h1>
+              <p style="margin: 0; font-size: 14px; color: var(--muted)">{{ homeMeta }}</p>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+              <div role="group" aria-label="Visualização" style="display: inline-flex; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface)">
+                <button class="seg {{ segCards }}" type="button" aria-pressed="{{ isCards }}" sc-camel-on-click="{{ pickCards }}">Cards</button>
+                <button class="seg {{ segList }}" type="button" aria-pressed="{{ isList }}" sc-camel-on-click="{{ pickList }}">Lista</button>
+              </div>
+              <button class="btn" type="button">Novo workspace</button>
+            </div>
+          </header>
+
+          <sc-if value="{{ isCards }}" hint-placeholder-val="{{ true }}">
+            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px">
+              <sc-for list="{{ wsCards }}" as="w" hint-placeholder-count="3">
+                <button class="wscard" type="button" sc-camel-on-click="{{ w.enter }}" aria-label="Abrir workspace {{ w.name }}" style="appearance: none; cursor: pointer; text-align: left; display: flex; flex-direction: column; gap: 16px; padding: 20px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; min-height: 196px">
+                  <span style="display: flex; align-items: center; gap: 10px">
+                    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 999px; background: {{ w.color }}"></span>
+                    <span style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 22px; font-weight: 600">{{ w.name }}</span>
+                    <span style="flex-grow: 1"></span>
+                    <sc-if value="{{ w.hasWait }}" hint-placeholder-val="{{ true }}">
+                      <span class="chip chip--wait"><span class="dot" aria-hidden="true"></span>{{ w.waitLabel }}</span>
+                    </sc-if>
+                  </span>
+                  <span style="display: flex; gap: 20px">
+                    <span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 24px; font-weight: 600">{{ w.projectCount }}</span><span style="font-size: 12px; color: var(--muted)">projetos</span></span>
+                    <span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 24px; font-weight: 600">{{ w.chatCount }}</span><span style="font-size: 12px; color: var(--muted)">chats</span></span>
+                    <span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 24px; font-weight: 600">{{ w.runCount }}</span><span style="font-size: 12px; color: var(--muted)">rodando</span></span>
+                  </span>
+                  <span style="display: flex; flex-wrap: wrap; gap: 6px">
+                    <sc-for list="{{ w.projectTags }}" as="p" hint-placeholder-count="3">
+                      <span class="mono" style="font-size: 12px; padding: 4px 8px; border-radius: 6px; background: var(--surface-2); color: var(--muted)">{{ p }}</span>
+                    </sc-for>
+                  </span>
+                  <span style="margin-top: auto; font-size: 13px; color: var(--muted)">{{ w.last }}</span>
+                </button>
+              </sc-for>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{ isList }}" hint-placeholder-val="{{ false }}">
+            <section style="background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden">
+              <div style="display: grid; grid-template-columns: minmax(0, 2fr) 100px 100px 160px minmax(0, 1.2fr); gap: 16px; padding: 12px 20px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line)">
+                <span>Workspace</span><span>Projetos</span><span>Chats</span><span>Atenção</span><span>Última atividade</span>
+              </div>
+              <sc-for list="{{ wsCards }}" as="w" hint-placeholder-count="3">
+                <button class="wsrow" type="button" sc-camel-on-click="{{ w.enter }}" style="appearance: none; cursor: pointer; width: 100%; text-align: left; display: grid; grid-template-columns: minmax(0, 2fr) 100px 100px 160px minmax(0, 1.2fr); gap: 16px; align-items: center; min-height: 60px; padding: 8px 20px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit">
+                  <span style="display: flex; align-items: center; gap: 10px; min-width: 0">
+                    <span aria-hidden="true" style="flex: 0 0 10px; height: 10px; border-radius: 999px; background: {{ w.color }}"></span>
+                    <span style="font-size: 16px; font-weight: 600">{{ w.name }}</span>
+                  </span>
+                  <span class="mono" style="font-size: 14px">{{ w.projectCount }}</span>
+                  <span class="mono" style="font-size: 14px">{{ w.chatCount }}</span>
+                  <span>
+                    <sc-if value="{{ w.hasWait }}" hint-placeholder-val="{{ true }}"><span class="chip chip--wait"><span class="dot" aria-hidden="true"></span>{{ w.waitLabel }}</span></sc-if>
+                    <sc-if value="{{ w.noWait }}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; color: var(--faint)">—</span></sc-if>
+                  </span>
+                  <span style="font-size: 13px; color: var(--muted)">{{ w.last }}</span>
+                </button>
+              </sc-for>
+            </section>
+          </sc-if>
+        </div>
+      </sc-if>
+
+      <!-- ============ NÍVEL 2: dentro do workspace ============ -->
+      <sc-if value="{{ inWs }}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; flex-direction: column; gap: 24px">
+          <nav aria-label="Caminho" style="display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted)">
+            <button class="btn btn--ghost" type="button" sc-camel-on-click="{{ goHome }}" style="height: 36px">
+              <svg width="16" height="16" sc-camel-view-box="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"></path></svg>
+              Workspaces
+            </button>
+            <span aria-hidden="true">/</span>
+            <span style="color: var(--ink)">{{ cur.name }}</span>
+          </nav>
+
+          <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-top: -12px">
+            <div style="display: flex; flex-direction: column; gap: 6px">
+              <h1 style="margin: 0; display: flex; align-items: center; gap: 12px; font-family: 'Bricolage Grotesque', sans-serif; font-size: 32px; font-weight: 700; letter-spacing: -0.01em">
+                <span aria-hidden="true" style="width: 14px; height: 14px; border-radius: 999px; background: {{ cur.color }}"></span>{{ cur.name }}
+              </h1>
+              <p style="margin: 0; font-size: 14px; color: var(--muted)">{{ cur.meta }}</p>
+            </div>
+            <button class="btn btn--primary" type="button" sc-camel-on-click="{{ openNewWs }}">
+              <svg width="16" height="16" sc-camel-view-box="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"></path></svg>
+              Novo chat
+            </button>
+          </header>
+
+          <div role="tablist" aria-label="Seções do workspace" style="display: flex; gap: 20px; border-bottom: 1px solid var(--line); overflow-x: auto">
+            <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="5">
+              <button role="tab" class="tab {{ t.cls }}" type="button" sc-camel-on-click="{{ t.pick }}">{{ t.label }}</button>
+            </sc-for>
+          </div>
+
+          <sc-if value="{{ showChats }}" hint-placeholder-val="{{ true }}">
+            <div style="display: flex; flex-direction: column; gap: 16px">
+              <sc-for list="{{ projectGroups }}" as="g" hint-placeholder-count="3">
+                <section style="background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden">
+                  <div style="display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 20px; border-bottom: 1px solid var(--line)">
+                    <h2 class="mono" style="margin: 0; font-size: 15px; font-weight: 500">{{ g.name }}</h2>
+                    <span style="font-size: 13px; color: var(--muted)">{{ g.count }}</span>
+                    <span style="flex-grow: 1"></span>
+                    <button class="icon-btn" type="button" sc-camel-on-click="{{ g.openNew }}" aria-label="Novo chat em {{ g.name }}" title="Novo chat em {{ g.name }}">
+                      <svg width="16" height="16" sc-camel-view-box="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"></path></svg>
+                    </button>
+                  </div>
+                  <div role="list">
+                    <sc-for list="{{ g.chats }}" as="c" hint-placeholder-count="2">
+                      <a role="listitem" class="row" href="#chat" style="display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) 150px 80px; align-items: center; gap: 16px; min-height: 56px; padding: 8px 20px; border-bottom: 1px solid var(--line); color: var(--ink)">
+                        <span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ c.title }}</span>
+                        <span style="display: flex; align-items: center; gap: 8px; font-size: 14px; min-width: 0">
+                          <span aria-hidden="true" class="mono" style="flex: 0 0 28px; height: 28px; border-radius: 999px; background: var(--kan-tint); color: var(--kan-ink); display: grid; place-items: center; font-size: 11px; font-weight: 600">{{ c.initials }}</span>
+                          <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ c.agent }}</span>
+                        </span>
+                        <span><span class="chip chip--{{ c.kind }}"><span class="dot" aria-hidden="true"></span>{{ c.state }}</span></span>
+                        <span class="mono" style="font-size: 12px; color: var(--muted); text-align: right">{{ c.when }}</span>
+                      </a>
+                    </sc-for>
+                  </div>
+                </section>
+              </sc-for>
+
+              <sc-if value="{{ noChats }}" hint-placeholder-val="{{ false }}">
+                <div style="background: var(--surface); border: 1px dashed var(--line-strong); border-radius: 16px; padding: 40px 20px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center">
+                  <p style="margin: 0; font-size: 16px; font-weight: 600">Nenhum chat em {{ cur.name }} ainda</p>
+                  <p style="margin: 0; font-size: 14px; color: var(--muted)">Escolha um projeto e um agente para começar.</p>
+                  <button class="btn btn--primary" type="button" sc-camel-on-click="{{ openNewWs }}">Novo chat</button>
+                </div>
+              </sc-if>
+
+              <sc-if value="{{ hasIdle }}" hint-placeholder-val="{{ true }}">
+                <section style="border: 1px solid var(--line); border-radius: 16px; padding: 12px 12px 12px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+                  <span style="font-size: 13px; color: var(--muted); margin-right: 4px">Projetos sem chat</span>
+                  <sc-for list="{{ idleProjects }}" as="p" hint-placeholder-count="2">
+                    <button class="btn" type="button" sc-camel-on-click="{{ p.openNew }}" style="height: 36px; padding: 0 10px; gap: 6px" aria-label="Novo chat em {{ p.name }}">
+                      <span class="mono" style="font-size: 12px">{{ p.name }}</span>
+                      <svg width="14" height="14" sc-camel-view-box="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"></path></svg>
+                    </button>
+                  </sc-for>
+                </section>
+              </sc-if>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{ showSessions }}" hint-placeholder-val="{{ false }}">
+            <section style="background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 8px 20px 16px">
+              <div style="display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1fr) 150px; gap: 16px; padding: 12px 0 8px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line)">
+                <span>Sessão</span><span>Projeto</span><span>Agente</span><span>Estado</span>
+              </div>
+              <sc-for list="{{ sessionRows }}" as="s" hint-placeholder-count="3">
+                <div style="display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1fr) 150px; gap: 16px; align-items: center; min-height: 48px; border-bottom: 1px solid var(--line)">
+                  <a class="sess-link" href="#chat">{{ s.title }}</a>
+                  <span class="mono" style="font-size: 12px; color: var(--muted)">{{ s.project }}</span>
+                  <span style="font-size: 14px">{{ s.agent }}</span>
+                  <span><span class="chip chip--{{ s.kind }}"><span class="dot" aria-hidden="true"></span>{{ s.state }}</span></span>
+                </div>
+              </sc-for>
+              <p style="margin: 12px 0 0; font-size: 13px; color: var(--muted)">Título da sessão na cor do texto (não mais o azul do navegador), roxo no hover.</p>
+            </section>
+          </sc-if>
+
+          <sc-if value="{{ showOther }}" hint-placeholder-val="{{ false }}">
+            <div style="border: 1px dashed var(--line-strong); border-radius: 16px; padding: 48px 20px; text-align: center; color: var(--muted); font-size: 14px">{{ otherLabel }} deste workspace — como já é hoje, só que filtrado por {{ cur.name }}.</div>
+          </sc-if>
+        </div>
+      </sc-if>
+
+    </div>
+  </main>
+
+  <!-- ============ Modal Novo chat ============ -->
+  <sc-if value="{{ dialogOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="position: absolute; inset: 0; background: var(--scrim); display: flex; align-items: flex-start; justify-content: center; padding-top: 140px">
+      <div role="dialog" aria-modal="true" aria-labelledby="dlg-new-chat" style="width: 520px; max-width: calc(100% - 32px); box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); padding: 28px; display: flex; flex-direction: column; gap: 18px">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <h2 id="dlg-new-chat" style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-size: 22px; font-weight: 600">Novo chat</h2>
+          <span style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted)">
+            <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 999px; background: {{ cur.color }}"></span>em {{ cur.name }}
+          </span>
+        </div>
+
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">
+          Projeto
+          <sc-raw-select class="field">
+            <sc-for list="{{ projectOptions }}" as="p" hint-placeholder-count="3">
+              <option selected="{{ p.selected }}">{{ p.name }}</option>
+            </sc-for>
+          </sc-raw-select>
+        </label>
+
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">
+          Agente
+          <sc-raw-select class="field">
+            <option>Claude</option>
+            <option>Codex (terminal)</option>
+            <option>Gemini (terminal)</option>
+          </sc-raw-select>
+        </label>
+
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">
+          Título <span style="font-weight: 400; color: var(--muted)">(opcional)</span>
+          <input class="field" type="text" placeholder="Ex.: revisar o checkout">
+        </label>
+
+        <div style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px">
+          <button class="btn" type="button" sc-camel-on-click="{{ closeDialog }}">Cancelar</button>
+          <button class="btn btn--primary" type="button" sc-camel-on-click="{{ closeDialog }}">Criar chat</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;tema&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;escuro&quot;,&quot;claro&quot;],&quot;default&quot;:&quot;escuro&quot;},&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:1180}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { ws: null, view: 'cards', tab: 'chats', dialog: false, dialogProject: null };
+  }
+  renderVals() {
+    const data = [
+      { id: 'podesubir', name: 'podesubir', color: '#7bd88f', last: 'Última atividade agora', projects: ['site', 'checkout', 'app-mobile', 'blog', 'infra'], chats: [
+        { title: 'Ajustar fluxo do checkout', project: 'checkout', agent: 'Claude', initials: 'CL', state: 'esperando você', kind: 'wait', when: '2 min' },
+        { title: 'Cupom no carrinho', project: 'checkout', agent: 'Codex', initials: 'CX', state: 'rodando', kind: 'run', when: 'agora' },
+        { title: 'Landing da campanha', project: 'site', agent: 'Claude', initials: 'CL', state: 'rodando', kind: 'run', when: 'agora' },
+        { title: 'Revisar build do app', project: 'app-mobile', agent: 'Codex', initials: 'CX', state: 'parado', kind: 'idle', when: '1 h' }
+      ] },
+      { id: 'Pessoal', name: 'Pessoal', color: '#c9a3ff', last: 'Última atividade há 5 min', projects: ['TaskNexus-publico', 'tn-sandbox', 'dotfiles'], chats: [
+        { title: 'V3 trilha 3 — visualizador', project: 'TaskNexus-publico', agent: 'Claude', initials: 'CL', state: 'esperando você', kind: 'wait', when: '5 min' },
+        { title: 'Projetos por workspace', project: 'TaskNexus-publico', agent: 'Claude', initials: 'CL', state: 'parado', kind: 'idle', when: '2 h' },
+        { title: 'Teste de hooks', project: 'tn-sandbox', agent: 'Gemini', initials: 'GM', state: 'parado', kind: 'idle', when: '3 h' }
+      ] },
+      { id: 'RD_Station', name: 'RD_Station', color: '#8fb4ff', last: 'Sem atividade', projects: ['integracao', 'webhooks'], chats: [] }
+    ];
+    const cur = data.find((d) => d.id === this.state.ws) || null;
+    const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+    const totalChats = data.reduce((a, d) => a + d.chats.length, 0);
+    const totalWait = data.reduce((a, d) => a + d.chats.filter((c) => c.kind === 'wait').length, 0);
+    const openNew = (project) => this.setState({ dialog: true, dialogProject: project });
+    const tabDefs = [['chats', 'Chats'], ['agents', 'Agentes'], ['sessions', 'Sessões'], ['board', 'Board'], ['artifacts', 'Artefatos']];
+    const withChats = cur ? cur.projects.filter((p) => cur.chats.some((c) => c.project === p)) : [];
+    const idle = cur ? cur.projects.filter((p) => !withChats.includes(p)) : [];
+    const lastUsed = withChats[0] || (cur ? cur.projects[0] : null);
+    const chosen = this.state.dialogProject || lastUsed;
+    const curView = cur ? {
+      name: cur.name, color: cur.color,
+      meta: plural(cur.projects.length, 'projeto', 'projetos') + ' · ' + plural(cur.chats.length, 'chat', 'chats')
+    } : { name: '', color: 'transparent', meta: '' };
+    return {
+      themeClass: this.props.tema ?? 'escuro',
+      atHome: !cur,
+      inWs: !!cur,
+      homeMeta: plural(data.length, 'workspace', 'workspaces') + ' · ' + plural(totalChats, 'chat', 'chats') + ' · ' + totalWait + ' esperando você',
+      isCards: this.state.view === 'cards',
+      isList: this.state.view === 'list',
+      segCards: this.state.view === 'cards' ? 'seg--on' : '',
+      segList: this.state.view === 'list' ? 'seg--on' : '',
+      pickCards: () => this.setState({ view: 'cards' }),
+      pickList: () => this.setState({ view: 'list' }),
+      wsCards: data.map((d) => {
+        const wait = d.chats.filter((c) => c.kind === 'wait').length;
+        return {
+          name: d.name, color: d.color, last: d.last,
+          projectCount: d.projects.length, chatCount: d.chats.length,
+          runCount: d.chats.filter((c) => c.kind === 'run').length,
+          hasWait: wait > 0, noWait: wait === 0, waitLabel: wait + ' esperando',
+          projectTags: d.projects.slice(0, 4).concat(d.projects.length > 4 ? ['+' + (d.projects.length - 4)] : []),
+          enter: () => this.setState({ ws: d.id, tab: 'chats' })
+        };
+      }),
+      goHome: () => this.setState({ ws: null, dialog: false }),
+      cur: curView,
+      tabs: tabDefs.map(([id, label]) => ({ label, cls: this.state.tab === id ? 'tab--on' : '', pick: () => this.setState({ tab: id }) })),
+      showChats: this.state.tab === 'chats',
+      showSessions: this.state.tab === 'sessions',
+      showOther: ['agents', 'board', 'artifacts'].includes(this.state.tab),
+      otherLabel: ({ agents: 'Cards de agente', board: 'Board', artifacts: 'Artefatos' })[this.state.tab] || '',
+      projectGroups: withChats.map((p) => {
+        const chats = cur.chats.filter((c) => c.project === p);
+        return { name: p, count: plural(chats.length, 'chat', 'chats'), chats, openNew: () => openNew(p) };
+      }),
+      noChats: !!cur && cur.chats.length === 0,
+      hasIdle: idle.length > 0,
+      idleProjects: idle.map((p) => ({ name: p, openNew: () => openNew(p) })),
+      openNewWs: () => openNew(null),
+      dialogOpen: !!cur && this.state.dialog,
+      closeDialog: () => this.setState({ dialog: false, dialogProject: null }),
+      projectOptions: cur ? cur.projects.map((p) => ({ name: p, selected: p === chosen })) : [],
+      sessionRows: cur ? cur.chats.map((c) => ({ title: c.title, project: c.project, agent: c.agent, state: c.state, kind: c.kind })) : []
+    };
+  }
+}
+</script>
+
+
+</body></html>
