@@ -196,11 +196,35 @@ def edit_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dirs: It
     return "ask"
 
 
+def _folded(parts: list[str]) -> list[str]:
+    return [part.rstrip(". ").casefold() for part in parts]
+
+
 def _protected_name(parts: list[str]) -> bool:
     """`.git` (folder or file) or `.claude` as any component, or `.mcp.json` as the last. Windows
     stores `.git.` and `.claude ` as `.git` and `.claude`, so trailing dots and blanks go first."""
-    names = [part.rstrip(". ").casefold() for part in parts]
+    names = _folded(parts)
     return any(name in (".git", ".claude") for name in names) or bool(names and names[-1] == ".mcp.json")
+
+
+def _root_is_protected(root: str) -> bool:
+    """The folder of the chat (or an extra folder) is itself, or sits inside, a configuration or version-control
+    folder, so everything under it is protected (QA finding 1: the check below the root alone missed it).
+
+    Any `.git` component of the root protects it. A `.claude` component protects it too, with ONE exception, the
+    legitimate case of contingency C9: `.claude/worktrees/<name>[/...]`, where a chat opened in a worktree
+    that a tool made under `.claude` edits ordinary files. A root that is `.claude/worktrees` itself (no
+    `<name>`) or `.claude` with any other subfolder (`.claude/agents`) is protected. Inside such a worktree a
+    `.claude` or `.git` folder of its own is still found by the check below the root, and a second `.claude`
+    or `.git` component in the root's own path is judged again by this same rule.
+    """
+    names = _folded([part for part in root.replace("/", os.sep).split(os.sep) if part])
+    for index, name in enumerate(names):
+        if name == ".git":
+            return True
+        if name == ".claude" and not (index + 2 < len(names) and names[index + 1] == "worktrees"):
+            return True
+    return False
 
 
 def protected_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str]) -> str | None:
@@ -208,8 +232,9 @@ def protected_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dir
     `.claude/**` (settings, hooks, agents, commands, skills), `.git` (folder, or the file a worktree
     leaves) and `.mcp.json` at any depth, inside `cwd` or one of `add_dirs`. In every mode.
 
-    The names are looked for in the path RELATIVE to the folder that holds it, never in the folder
-    itself (a `cwd` under `.claude/worktrees/x` is not protected, nor is an ordinary file in it).
+    The names are looked for in the path RELATIVE to the folder that holds it; the folder's own path counts only
+    through `_root_is_protected` (a `cwd` under `.claude/worktrees/x` is not protected, nor is an ordinary file in
+    it; a `cwd` that is `.claude`, `.git` or inside one, is).
     Two readings are checked: the canonical one (`realpath`, which resolves links and junctions, so
     a `lnk` to `.claude` is seen as `.claude`) and the lexical one (`normpath` of the raw text, so a
     link NAMED `.git` that points elsewhere still counts). A path outside the folders is not this
@@ -236,7 +261,7 @@ def protected_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dir
                 parts = _relative_parts(normalise(root), target)
             except (ValueError, OSError):
                 continue  # one unreadable folder cannot hold the target, and must not hide the others
-            if parts is not None and _protected_name(parts):
+            if parts is not None and (_protected_name(parts) or _root_is_protected(normalise(root))):
                 return "ask"
     return None
 

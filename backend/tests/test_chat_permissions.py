@@ -531,14 +531,14 @@ def test_a_cwd_that_is_inside_a_claude_folder_does_not_make_every_file_protected
     assert permissions.edit_gate_reason("Edit", {"file_path": str(cwd / "src" / "app.py")}, str(cwd), []) is None
 
 
-def test_a_cwd_written_another_way_still_counts_only_the_relative_part(tmp_path):
-    base = tmp_path / ".git" / "modules" / "x"
-    base.mkdir(parents=True)
-    roots = [str(base), str(base).replace("\\", "/"), str(base) + os.sep]
+def test_a_cwd_written_another_way_is_judged_by_the_same_rule(tmp_path):
+    ordinary = tmp_path / "plain" / "x"
+    ordinary.mkdir(parents=True)
+    roots = [str(ordinary), str(ordinary).replace("\\", "/"), str(ordinary) + os.sep]
 
     for root in roots:
-        assert permissions.protected_path_verdict("Write", {"file_path": str(base / "file.txt")}, root, []) is None
-        assert permissions.protected_path_verdict("Write", {"file_path": str(base / ".git" / "x")}, root, []) == "ask"
+        assert permissions.protected_path_verdict("Write", {"file_path": str(ordinary / "file.txt")}, root, []) is None
+        assert permissions.protected_path_verdict("Write", {"file_path": str(ordinary / ".git" / "x")}, root, []) == "ask"
 
 
 def test_outside_the_folders_wins_over_protected_and_non_edit_tools_are_not_gated(tmp_path):
@@ -630,3 +630,91 @@ def test_an_unreadable_added_folder_does_not_hide_a_protected_name_under_the_cwd
 
     assert permissions.protected_path_verdict("Write", target, str(cwd), ["\x00bad", str(tmp_path / "elsewhere")]) == "ask"
     assert permissions.protected_path_verdict("Write", {"file_path": str(cwd / "src" / "a.txt")}, str(cwd), ["\x00bad"]) is None
+
+
+# -- a folder of the chat that is itself, or sits inside, a protected folder (QA finding 1) -----------------
+
+
+def _verdict(cwd, target, add_dirs=()):
+    return permissions.protected_path_verdict("Write", {"file_path": str(target)}, str(cwd), [str(d) for d in add_dirs])
+
+
+@pytest.mark.parametrize("parts", [
+    (".claude",), (".claude", "agents"), (".claude", "agents", "deep"), (".claude", "worktrees"),
+    (".git",), (".git", "modules", "x"), (".git", "worktrees", "w"), (".CLAUDE", "hooks"), (".GIT.",),
+])
+def test_a_cwd_that_is_or_sits_inside_a_protected_folder_protects_everything_under_it(tmp_path, parts):
+    cwd = tmp_path.joinpath("repo", *parts)
+    cwd.mkdir(parents=True)
+
+    assert _verdict(cwd, cwd / "file.txt") == "ask"
+    assert _verdict(cwd, cwd / "sub" / "file.txt") == "ask"
+    assert permissions.edit_gate_reason("Write", {"file_path": str(cwd / "file.txt")}, str(cwd), []) == permissions.REASON_PROTECTED
+
+
+@pytest.mark.parametrize("parts", [
+    (".claude", "worktrees", "x"), (".claude", "worktrees", "x", "deep"), ("a", ".claude", "worktrees", "feature-1"),
+])
+def test_a_cwd_inside_a_claude_worktree_keeps_ordinary_files_free_contingency_c9(tmp_path, parts):
+    cwd = tmp_path.joinpath("repo", *parts)
+    cwd.mkdir(parents=True)
+
+    assert _verdict(cwd, cwd / "src" / "app.py") is None
+    assert _verdict(cwd, cwd / "notes.txt") is None
+    assert _verdict(cwd, cwd / ".claude" / "settings.json") == "ask"
+    assert _verdict(cwd, cwd / ".git") == "ask"
+    assert _verdict(cwd, cwd / "sub" / ".mcp.json") == "ask"
+
+
+def test_a_worktree_of_git_whose_dot_git_is_a_file_keeps_ordinary_files_free(tmp_path):
+    cwd = tmp_path / "wt"
+    cwd.mkdir()
+    (cwd / ".git").write_text("gitdir: ../main/.git/worktrees/wt", encoding="utf-8")
+
+    assert _verdict(cwd, cwd / "src" / "a.py") is None
+    assert _verdict(cwd, cwd / ".git") == "ask"
+
+
+def test_a_claude_worktree_whose_own_path_goes_through_git_is_protected(tmp_path):
+    cwd = tmp_path / "repo" / ".git" / "x" / ".claude" / "worktrees" / "w"
+    cwd.mkdir(parents=True)
+
+    assert _verdict(cwd, cwd / "src" / "a.py") == "ask"
+
+
+def test_a_second_claude_in_the_path_is_judged_again(tmp_path):
+    cwd = tmp_path / "repo" / ".claude" / "worktrees" / "w" / ".claude" / "agents"
+    cwd.mkdir(parents=True)
+
+    assert _verdict(cwd, cwd / "a.md") == "ask"
+
+
+@pytest.mark.parametrize("parts,protected", [
+    ((".claude",), True), ((".claude", "agents"), True), ((".claude", "worktrees"), True),
+    ((".claude", "worktrees", "x"), False), ((".git",), True), ((".git", "hooks"), True), (("src",), False),
+])
+def test_an_added_folder_follows_the_same_rule(tmp_path, parts, protected):
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+    extra = tmp_path.joinpath("other", *parts)
+    extra.mkdir(parents=True)
+
+    assert (_verdict(cwd, extra / "f.txt", [extra]) == "ask") is protected
+
+
+def test_an_ordinary_cwd_with_a_protected_added_folder_only_protects_the_added_one(tmp_path):
+    cwd, extra = tmp_path / "proj", tmp_path / "other" / ".claude" / "agents"
+    cwd.mkdir()
+    extra.mkdir(parents=True)
+
+    assert _verdict(cwd, cwd / "a.txt", [extra]) is None
+    assert _verdict(cwd, extra / "a.md", [extra]) == "ask"
+
+
+def test_a_link_into_the_claude_folder_used_as_the_cwd_is_protected_through_its_target(tmp_path):
+    real = tmp_path / "repo" / ".claude" / "agents"
+    real.mkdir(parents=True)
+    link = tmp_path / "alias"
+    _make_link(link, real)
+
+    assert _verdict(link, link / "a.md") == "ask"

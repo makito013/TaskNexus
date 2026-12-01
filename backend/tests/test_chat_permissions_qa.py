@@ -111,21 +111,18 @@ def test_extra_folder_protected_and_outside(proj, tmp_path):
     assert _ask("Write", tmp_path / "nope.txt", proj, [extra]) == permissions.REASON_OUTSIDE
 
 
-@pytest.mark.xfail(strict=True, reason="QA finding: the guard looks only below the root, so a root that is itself .claude/.git (or a hard link) is not protected")
 def test_extra_folder_that_is_itself_a_claude_subfolder(proj, tmp_path):
     target = tmp_path / "other" / ".claude" / "agents"
     target.mkdir(parents=True)
     assert _ask("Write", target / "a.md", proj, [target]) is not None
 
 
-@pytest.mark.xfail(strict=True, reason="QA finding: the guard looks only below the root, so a root that is itself .claude/.git (or a hard link) is not protected")
 def test_cwd_itself_is_a_claude_folder(tmp_path):
     cwd = tmp_path / ".claude"
     cwd.mkdir()
     assert _ask("Write", cwd / "settings.json", cwd) is not None
 
 
-@pytest.mark.xfail(strict=True, reason="QA finding: the guard looks only below the root, so a root that is itself .claude/.git (or a hard link) is not protected")
 def test_cwd_itself_is_a_git_folder(tmp_path):
     cwd = tmp_path / "r" / ".git"
     cwd.mkdir(parents=True)
