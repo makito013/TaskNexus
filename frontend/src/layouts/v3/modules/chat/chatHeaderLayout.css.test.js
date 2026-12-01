@@ -290,6 +290,7 @@ describe('the permission mode control in the header (Designer t5 2)', () => {
     const docked = uncommented(dockBlock)
     for (const [source, entry] of [[tablet, '.v3-chat .v3-chat-header'], [docked, '.v3-chat[data-viewer-dock] .v3-chat-header']]) {
       expect(declarations(`${entry} .v3-chat-mode`, source).width).toBe('var(--v3-control)')
+      expect(declarations(`${entry} .v3-chat-mode`, source).height).toBe('var(--v3-control)')
       expect(declarations(`${entry} .v3-chat-mode__label`, source).display).toBe('none')
       expect(declarations(`${entry} .v3-chat-mode__popup`, source).right).toBe('0')
     }

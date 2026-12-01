@@ -1770,6 +1770,7 @@
   }
   .v3-chat .v3-chat-header .v3-chat-mode {
     width: var(--v3-control);
+    height: var(--v3-control);
     padding: 0;
   }
   .v3-chat .v3-chat-header .v3-chat-mode__label,
@@ -2216,6 +2217,7 @@
 }
 .v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-mode {
   width: var(--v3-control);
+  height: var(--v3-control);
   padding: 0;
 }
 .v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-mode__label,
