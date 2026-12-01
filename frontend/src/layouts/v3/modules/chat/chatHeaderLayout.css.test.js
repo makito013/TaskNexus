@@ -68,7 +68,7 @@ describe('touch targets of the way out (RNF02)', () => {
     const tablet = mediaBody('(min-width: 768px) and (max-width: 1023px)')
     expect(declarations('.v3-chat .v3-chat-header .v3-chat-crumb__link', tablet)['min-height']).toBe('var(--v3-control)')
     const docked = uncommented(dockBlock)
-    expect(declarations('.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-crumb__link', docked)['min-height']).toBe('var(--v3-control)')
+    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb__link', docked)['min-height']).toBe('var(--v3-control)')
   })
 })
 
@@ -114,7 +114,6 @@ describe('only --v3-* tokens or a constant declared in the same sheet', () => {
 
   it('declares the constants of the path, in the places the design gave', () => {
     expect(declarations('.v3-chat')['--chat-crumb-workspace-max']).toBe('24ch')
-    expect(declarations('.v3-chat')['--chat-title-min-docked']).toBe('8ch')
     expect(declarations('.v3-chat')['--chat-crumb-compact-max']).toBe('16ch')
     expect(declarations('.v3-chat')['--chat-title-min']).toBe('14ch')
   })
@@ -146,8 +145,14 @@ describe('the compact header is the same in the tablet and beside the docked vie
 
   it('has the same rules with the same declarations, only the entry selector differs', () => {
     const tablet = normalise(mediaBody('(min-width: 768px) and (max-width: 1023px)'), '.v3-chat .v3-chat-header')
-    const docked = normalise(dockBlock, '.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header')
+    const docked = normalise(dockBlock, '.v3-chat[data-viewer-dock] .v3-chat-header')
     expect(tablet.size).toBeGreaterThan(10)
+    // The dock adds one thing the tablet does not need: the viewer button is open beside the chat, so it is an icon.
+    const viewerButton = [...docked.keys()].filter((key) => key.includes('v3-viewer-button'))
+    expect(viewerButton).toEqual(['@ .v3-viewer-button__label', '@ .v3-viewer-button.v3-button'])
+    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header .v3-viewer-button__label', uncommented(dockBlock)).display).toBe('none')
+    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header .v3-viewer-button.v3-button', uncommented(dockBlock))['min-width']).toBe('var(--v3-control)')
+    for (const key of viewerButton) docked.delete(key)
     expect([...docked.entries()]).toEqual([...tablet.entries()])
   })
 
@@ -164,6 +169,57 @@ describe('the compact header is the same in the tablet and beside the docked vie
     const header = declarations('.v3-chat .v3-chat-header', tablet)
     expect(header.display).toBe('grid')
     expect(header['grid-template-areas'].replace(/\s+/g, ' ')).toBe('"trail trail actions" "avatar title controls"')
+  })
+})
+
+describe('beside the docked viewer every state uses the compact header (RNF05)', () => {
+  // The regular header needs 583px (635px with a turn running); with the dock the panel is 420 to 696px wide at
+  // 1280 and 1440, whether the list is visible or folded away. A profile chosen by the list would let the
+  // actions leave the header again, so the dock block must not depend on it.
+  const docked = uncommented(dockBlock)
+  const ENTRY = '.v3-chat[data-viewer-dock] .v3-chat-header'
+
+  it('the entry rule is the dock attribute alone: no list condition, no :has()', () => {
+    const header = declarations(ENTRY, docked)
+    expect(header.display).toBe('grid')
+    expect(header['grid-template-areas'].replace(/\s+/g, ' ')).toBe('"trail trail actions" "avatar title controls"')
+    expect(docked).not.toMatch(/:has\(|data-list-collapsed|v3-chat-list/)
+  })
+
+  it('every rule of the block hangs from that entry selector', () => {
+    const selectors = [...docked.matchAll(/([^{}@]+)\{[^{}]*\}/g)].flatMap(([, list]) => list.split(',').map((item) => item.trim()))
+    expect(selectors.length).toBeGreaterThan(10)
+    for (const selector of selectors) expect(selector, selector).toMatch(/^\.v3-chat\[data-viewer-dock\] \.v3-chat-header( |$)/)
+  })
+
+  it('drops what does not fit: the secondary chips, the state, the terminal button, the label and the key of "Interromper"', () => {
+    const hidden = (selector) => declarations(`${ENTRY} ${selector}`, docked).display
+    expect(hidden('.v3-chat-chip-secondary')).toBe('none')
+    expect(hidden('.v3-chat-chip-state')).toBe('none')
+    expect(hidden('.v3-chat-terminal-button')).toBe('none')
+    expect(hidden('.v3-chat-stop__label')).toBe('none')
+    expect(hidden('.v3-chat-kbd')).toBe('none')
+    expect(declarations(`${ENTRY} .v3-chat-stop.v3-button`, docked)['min-width']).toBe('var(--v3-control)')
+  })
+
+  it('nothing outside the block narrows the docked header by the title minimum or the workspace floor again', () => {
+    expect(docked).not.toMatch(/chat-title-min/)
+    expect(css).not.toMatch(/chat-title-min-docked/)
+  })
+})
+
+describe('the link "Workspaces" that the compact header hides is still reachable', () => {
+  it('shows itself while it has the focus, in the tablet and beside the dock (no invisible tab stop)', () => {
+    const reveal = (source, selector) => declarations(selector, source)
+    const tablet = reveal(mediaBody('(min-width: 768px) and (max-width: 1023px)'), '.v3-chat .v3-chat-header .v3-chat-crumb[data-has-workspace] .v3-chat-crumb__root:focus')
+    const docked = reveal(uncommented(dockBlock), '.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb[data-has-workspace] .v3-chat-crumb__root:focus')
+    for (const rule of [tablet, docked]) {
+      expect(rule.position).toBe('static')
+      expect(rule.clip).toBe('auto')
+      expect(rule.overflow).toBe('visible')
+      expect(rule.width).toBe('auto')
+      expect(rule.height).toBe('auto')
+    }
   })
 })
 
@@ -187,15 +243,6 @@ describe('the regular header and the phone', () => {
   it('the path cannot be squeezed over the title: the nav keeps the room of "Workspaces" and the workspace link has no minimum of its own', () => {
     expect(declarations('.v3-chat-crumb[data-has-workspace]')['min-width']).toBe('calc(11ch + 2 * var(--v3-space-2))')
     expect(declarations('.v3-chat-crumb__workspace', uncommented(pathBlock))['min-width']).toBeUndefined()
-    // Beside the docked viewer the title may go below its usual minimum rather than push the actions out.
-    const dockPart = uncommented(raw.slice(raw.indexOf('/* ---- file viewer docked')))
-    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header__title', dockPart)['min-width']).toBe('var(--chat-title-min-docked)')
-  })
-
-  it('beside the docked viewer the project and model chips are hidden', () => {
-    const dockPart = uncommented(raw.slice(raw.indexOf('/* ---- file viewer docked')))
-    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header__chips .v3-chat-chip-project', dockPart).display).toBe('none')
-    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header__chips .v3-chat-chip-model', dockPart).display).toBe('none')
   })
 
   it('while a turn runs "Abrir no terminal" is its icon only, and the label class is left to the tablet rule', () => {
@@ -210,5 +257,17 @@ describe('the regular header and the phone', () => {
     expect(declarations('.v3-chat-header .v3-chat-crumb', phone).display).toBe('none')
     expect(declarations('.v3-chat-exit[data-has-back] .v3-chat-crumb', phone).display).toBe('none')
     expect(declarations('.v3-chat-header__top', phone)['flex-wrap']).toBe('wrap')
+  })
+
+  it('on a phone "Abrir no terminal" leaves the strip (it stays in the "..." menu) and the title has its own line', () => {
+    const phone = mediaBody('(max-width: 767px)', css.slice(css.indexOf('.v3-chat-header__trail-sep {')))
+    expect(declarations('.v3-chat-header .v3-chat-terminal-button', phone).display).toBe('none')
+    const title = declarations('.v3-chat-header .v3-chat-header__title', phone)
+    expect(title.order).toBe('3')
+    expect(title.flex).toBe('1 1 100%')
+  })
+
+  it('the chevron of the links is drawn only by the compact profiles', () => {
+    expect(declarations('.v3-chat-crumb__chevron', uncommented(pathBlock)).display).toBe('none')
   })
 })

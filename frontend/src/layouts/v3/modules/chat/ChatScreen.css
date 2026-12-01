@@ -1247,10 +1247,8 @@
 .v3-chat {
   --chat-list-width-tablet: 236px;
   /* Constants of the header (there is no token of a text width): the workspace name stops at 24 characters in
-     the regular header and at 16 in the compact one; the title never shrinks below 14, or below 8 beside the
-     docked viewer, where the room is scarce. */
+     the regular header and at 16 in the compact one; the title never shrinks below 14. */
   --chat-crumb-workspace-max: 24ch;
-  --chat-title-min-docked: 8ch;
   --chat-crumb-compact-max: 16ch;
   --chat-title-min: 14ch;
 }
@@ -1749,6 +1747,14 @@
     white-space: nowrap;
     border: 0;
   }
+  .v3-chat .v3-chat-header .v3-chat-crumb[data-has-workspace] .v3-chat-crumb__root:focus {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+  }
   .v3-chat .v3-chat-header .v3-chat-crumb__workspace .v3-chat-crumb__name {
     max-width: var(--chat-crumb-compact-max);
   }
@@ -1832,10 +1838,11 @@
 }
 
 /* ==== chat path: compact header beside the docked viewer, begin ====
- * With the viewer docked and the list still visible the panel can be as narrow as 420px whatever the window is,
- * so this profile follows the dock, not the window: it is the tablet's compact header, repeated for this case.
- * "The list is visible" is `:has(> .v3-chat-list)` (the list is not rendered while the dock folds it away). */
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header {
+ * With the viewer docked the panel can be as narrow as 420px whatever the window is (the list may be visible or
+ * folded away, and the user drags the handle up to the widest it allows), so this profile follows the dock, not
+ * the window: it is the tablet's compact header, repeated for every docked state. The regular header needs 583px
+ * (635px while a turn runs) and would push the actions out of the panel below that. */
+.v3-chat[data-viewer-dock] .v3-chat-header {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
@@ -1844,32 +1851,32 @@
   align-items: center;
   gap: var(--v3-space-2);
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-header__top,
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-header__meta {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-header__top,
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-header__meta {
   display: contents;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-crumb {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb {
   grid-area: trail;
   min-width: 0;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-header__trail-sep {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-header__trail-sep {
   display: none;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-header__title,
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-rename {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-header__title,
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-rename {
   grid-area: title;
   min-width: 0;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-header__actions {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-header__actions {
   grid-area: actions;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-chip-agent {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-chip-agent {
   grid-area: avatar;
   justify-content: center;
   width: 28px;
   padding: 0;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-chip-agent__name {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-chip-agent__name {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1880,36 +1887,36 @@
   white-space: nowrap;
   border: 0;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-header__controls {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-header__controls {
   grid-area: controls;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-chip-secondary,
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-chip-state {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-chip-secondary,
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-chip-state {
   display: none;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-terminal-button {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-terminal-button {
   display: none;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-stop__label,
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-kbd {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-stop__label,
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-kbd {
   display: none;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-stop.v3-button {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-stop.v3-button {
   min-width: var(--v3-control);
   min-height: var(--v3-control);
   padding: 0;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-crumb__sep,
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-crumb__placeholder {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb__sep,
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb__placeholder {
   display: none;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-crumb__chevron {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb__chevron {
   display: block;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-crumb__link {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb__link {
   min-height: var(--v3-control);
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-crumb[data-has-workspace] .v3-chat-crumb__root {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb[data-has-workspace] .v3-chat-crumb__root {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1920,39 +1927,24 @@
   white-space: nowrap;
   border: 0;
 }
-.v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-crumb__workspace .v3-chat-crumb__name {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb[data-has-workspace] .v3-chat-crumb__root:focus {
+  position: static;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb__workspace .v3-chat-crumb__name {
   max-width: var(--chat-crumb-compact-max);
 }
+/* The viewer is open beside the chat, so its button is an icon (and its seal) here, as it is below 1280: the label
+ * and a "novos" seal would take about 140px of the 342 the actions may use in the narrowest panel (420px). */
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-viewer-button__label {
+  display: none;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-viewer-button.v3-button {
+  min-width: var(--v3-control);
+  min-height: var(--v3-control);
+}
 /* ==== chat path: compact header beside the docked viewer, end ==== */
-
-/* With the viewer docked, "Abrir no terminal" is its icon only (the aria-label carries the name): the dock takes
-   420px of the row and the path, the title and the actions must still fit. Targeted by structure, not by the
-   label class, which the tablet rule owns (chatTerminalButton.css.test.js). */
-.v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-terminal-button > span {
-  display: none;
-}
-.v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-terminal-button.v3-button {
-  min-width: var(--v3-control);
-  padding: 0;
-}
-/* Beside the dock the room is scarce (a 696px panel at 1280 with the list folded away): the title may go below its
-   usual minimum (14ch) instead of pushing the actions out of the header. */
-.v3-chat[data-viewer-dock] .v3-chat-header__title {
-  min-width: var(--chat-title-min-docked);
-}
-/* The same for "Interromper": its icon is enough beside the dock (aria-label and the Esc key stay). */
-.v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-stop__label,
-.v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-kbd {
-  display: none;
-}
-.v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-stop.v3-button {
-  min-width: var(--v3-control);
-  padding: 0;
-}
-/* The project and the model chips are the first to go when the room is scarce (Layout t2, section 1.4): below 1280
-   and in the compact header they are already hidden; beside the docked viewer in the regular header they go too.
-   The mode chip stays (it is the control of the next feature). */
-.v3-chat[data-viewer-dock] .v3-chat-header__chips .v3-chat-chip-project,
-.v3-chat[data-viewer-dock] .v3-chat-header__chips .v3-chat-chip-model {
-  display: none;
-}
