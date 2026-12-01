@@ -104,10 +104,14 @@ export default function MessageList({
     flipTopsRef.current = next
   }, [messages, queue, live, scrollRef])
 
-  // The size of the queue is announced when the user's own send grows it, never when a turn consumes it.
+  // The size of the queue is announced when the user's own send grows it, never when a turn consumes it. Any
+  // other change of the size (a turn takes one, a discard or a close empties it) clears the region, so it
+  // never keeps saying "N na fila" about a queue that is no longer that long.
   useEffect(() => {
     const count = queue.length
-    if (live && count > queueCountRef.current && queue[count - 1]?.pending) setQueueAnnouncement(`${count} na fila`)
+    const previous = queueCountRef.current
+    if (live && count > previous && queue[count - 1]?.pending) setQueueAnnouncement(`${count} na fila`)
+    else if (count !== previous) setQueueAnnouncement('')
     queueCountRef.current = count
   }, [queue, live])
 

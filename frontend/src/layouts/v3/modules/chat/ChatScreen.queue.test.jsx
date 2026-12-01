@@ -122,8 +122,7 @@ describe('sending while a turn runs', () => {
 
     play(queuedEcho(2, sentFrames()[0].client_msg_id, 'segunda'), f('turn.ended', 3, { subtype: 'success', is_error: false }))
     play(f('message.dequeued', 4, { message_id: 'id-' + sentFrames()[0].client_msg_id }))
-    expect(regions()).toContain('1 na fila') // what it said before is not repeated or replaced by a consumption
-    expect(regions().filter((text) => /na fila/.test(text))).toHaveLength(1)
+    expect(regions().filter((text) => /na fila/.test(text))).toEqual([]) // the queue is empty: the region no longer says it has one
   })
 })
 
@@ -154,6 +153,18 @@ describe('Interromper with a queue', () => {
     expect(within(thread).getByText('Turno interrompido. 2 mensagens da fila foram descartadas.')).toBeTruthy()
     expect(within(thread).queryByText('Turno interrompido.')).toBeNull()
     expect(screen.queryByRole('button', { name: /^Interromper turno/ })).toBeNull()
+  })
+
+  it('does not keep saying "N na fila" once the queue is discarded, and says nothing new about it', async () => {
+    const { one, two } = await withTwoWaiting()
+    const regions = () => screen.getAllByRole('status').map((node) => node.textContent)
+    expect(regions()).toContain('2 na fila')
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^Interromper turno e descartar 2 mensagens/ })[0])
+    play(f('message.discarded', 4, { message_ids: [`id-${one}`, `id-${two}`], reason: 'interrupted' }))
+
+    expect(regions().filter((text) => /^\d+ na fila$/.test(text))).toEqual([])
+    expect(regions()).toContain('Turno interrompido. 2 mensagens da fila foram descartadas.')
   })
 
   it('"Enviar de novo" on a discarded message sends its text again as a new message', async () => {
