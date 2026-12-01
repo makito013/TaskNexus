@@ -689,6 +689,37 @@ async def test_a_refused_switch_out_of_accept_edits_keeps_the_strict_side(db):
     assert runtime.permission_mode == "acceptEdits"
 
 
+@pytest.mark.parametrize("start,chosen,strict_after", [
+    ("acceptEdits", "default", "acceptEdits"), ("default", "acceptEdits", "acceptEdits"), ("default", "plan", "plan"),
+])
+async def test_a_mode_the_row_cannot_store_after_the_cli_applied_it_confirms_nothing_and_closes_the_chat(
+    db, monkeypatch, start, chosen, strict_after
+):
+    async with Rig(db) as rig:
+        await rig.store.update_chat_session(KEY, permission_mode=start)
+        runtime = await rig.start(permission_mode=start)
+        original = rig.store.update_chat_session
+
+        async def failing(key, **fields):
+            if "permission_mode" in fields:
+                raise OSError("disk full")
+            return await original(key, **fields)
+
+        monkeypatch.setattr(rig.store, "update_chat_session", failing)
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.submit("set_permission_mode", mode=chosen)
+        await rig.wait_for(lambda: rig.engine.last.closed)
+        gate_mode = runtime.permission_mode
+        monkeypatch.undo()
+        row = await rig.store.get_chat_session(KEY)
+
+    assert refused.value.code == "process_error"
+    assert await rig.events("mode.changed") == []  # nothing was confirmed to the screen
+    assert row["permission_mode"] == start  # what the user last saw confirmed is what the next start reads
+    assert gate_mode == strict_after  # the shell gate never looked at a looser mode than the process had
+    assert rig.engine.last.closed
+
+
 async def test_a_switch_does_not_resolve_a_pending_card(db):
     async with Rig(db) as rig:
         runtime = await rig.start()

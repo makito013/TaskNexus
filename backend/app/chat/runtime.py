@@ -41,6 +41,7 @@ from .normalizer import ChatEvent, Normalizer, NormalizerState
 logger = logging.getLogger(__name__)
 
 MAX_SEND_CHARS = 100_000
+ACCEPT_EDITS = "acceptEdits"
 
 
 # -- the runtime ----------------------------------------------------------------------------------
@@ -249,15 +250,27 @@ class ChatRuntime:
         if mode not in ALLOWED_PERMISSION_MODES:
             raise ChatCommandError("mode_not_allowed", "only default, acceptEdits and plan are allowed")
         previous = self.permission_mode
-        if mode == "acceptEdits":
+        if mode == ACCEPT_EDITS:
             self.permission_mode = mode
         try:
             await self.process.set_permission_mode(mode)
         except BaseException:
             self.permission_mode = previous  # the CLI refused (or the call was cut): nothing changed
             raise
+        try:
+            await self.store.update_chat_session(self.session_key, permission_mode=mode)
+        except Exception:
+            # The CLI already applied `mode` but the row cannot say so: the process, the row and the
+            # screen would disagree with nobody told. The one defined outcome: nothing is confirmed
+            # (the caller gets `process_error`, the screen keeps the mode it shows) and the
+            # conversation closes, so the next start reads the row, which is what the user last saw
+            # confirmed. Until it closes the gate keeps the stricter reading of the two modes.
+            logger.exception("chat %s: could not store the new permission mode", self.session_key)
+            self.permission_mode = ACCEPT_EDITS if ACCEPT_EDITS in (previous, mode) else mode
+            self.closing_reason = self.closing_reason or "mode_not_saved"
+            self.inbox.put_nowait(_Command("close", {"reason": "mode_not_saved"}))
+            raise ChatCommandError("process_error", "the new mode could not be saved; the conversation was closed") from None
         self.permission_mode = mode
-        await self.store.update_chat_session(self.session_key, permission_mode=mode)
         await self.hub.publish("mode.changed", {"permission_mode": mode})
         await self._emit_state()
 

@@ -374,12 +374,23 @@ class ChatService:
     async def set_permission_mode(self, key: str, mode: str) -> None:
         if mode not in ALLOWED_PERMISSION_MODES:
             raise ChatCommandError("mode_not_allowed", "only default, acceptEdits and plan are allowed")
-        runtime = self.manager.get(key)
-        if runtime is not None:
-            await runtime.submit("set_permission_mode", mode=mode)
-        else:
-            await self.chat_store.update_chat_session(key, permission_mode=mode)
-            await self.hub(key).publish("mode.changed", {"permission_mode": mode})
+        # The mode the user is told about must be the mode of the process. `manager.get` is None
+        # while a start is still in flight (the key holds only a reservation), and that start has
+        # already read the row (`_build_and_start`) to build its spec: a row written in that window
+        # would be announced and never applied (the process would keep the old mode, in either
+        # direction, including leaving "acceptEdits"). `ensure_runtime` holds the session lock for
+        # the whole start, so waiting for the same lock settles the question: afterwards either a
+        # live runtime exists (the switch goes to the process, which confirms it) or the start
+        # failed and the row is read by the next start. Two clients switching at once are
+        # serialised here too. Only the check and the row write run under the lock: the command
+        # to a live process is awaited outside it, so a slow process cannot hold up a start.
+        async with self.session_lock(key):
+            runtime = self.manager.get(key)
+            if runtime is None:
+                await self.chat_store.update_chat_session(key, permission_mode=mode)
+                await self.hub(key).publish("mode.changed", {"permission_mode": mode})
+                return
+        await runtime.submit("set_permission_mode", mode=mode)
 
     async def decide(
         self, permission_id: str, *, behavior: str, scope: str = "once", message: str | None = None,

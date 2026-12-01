@@ -1510,3 +1510,133 @@ def test_a_conversation_created_in_accept_edits_spawns_in_that_mode_and_the_runt
     assert env.engine.specs[-1].permission_mode == "acceptEdits"
     assert env.session(key)["permission_mode"] == "acceptEdits"
     assert env.engine.last.callbacks.current_permission_mode() == "acceptEdits"
+
+
+# -- a mode switch that arrives while the process of the chat is coming up (phase 2, rework) ------------------
+
+
+def _stopped_chat(env, stored):
+    """A chat that already ran once (so the next start RESUMES it), stored in `stored`, process stopped."""
+    key = env.create(permission_mode=stored, first_message="hi")
+    wait_until(lambda: "turn.ended" in env.kinds(key))
+    env.client.post(f"/api/chat/sessions/{key}/close")
+    wait_until(lambda: env.session(key)["status"] == "stopped")
+    return key
+
+
+async def _start_and_switch_during_it(env, key, chosen, via):
+    """Start the chat with the spawn held, switch the mode meanwhile, release the spawn. Returns the facts
+    the user and the process can be compared on."""
+    service, engine = env.main.chat_service, env.engine
+    spawns = engine.spawns
+    engine.gate = asyncio.Event()
+    start_calls = {
+        "open": lambda: service.open(key),
+        "send": lambda: service.send(key, "again"),
+    }
+    start = asyncio.ensure_future(start_calls[via]())
+    for _ in range(300):
+        if engine.spawns > spawns:
+            break
+        await asyncio.sleep(0.01)
+    assert engine.spawns > spawns, "the start never reached the spawn"
+    switch = asyncio.ensure_future(service.set_permission_mode(key, chosen))
+    await asyncio.sleep(0.15)
+    waited = not switch.done()  # nothing is confirmed while the start can still read the old row
+    row_while_starting = (await service.chat_store.get_chat_session(key))["permission_mode"]
+    engine.gate.set()
+    await asyncio.gather(start, switch)
+    await asyncio.sleep(0.1)
+    runtime = service.manager.get(key)
+    process = engine.last
+    process_modes = [engine.specs[-1].permission_mode] + [c[1] for c in process.calls if c[0] == "set_permission_mode"]
+    return {
+        "waited": waited, "row_while_starting": row_while_starting, "resumed": engine.specs[-1].resume is not None,
+        "process_mode": process_modes[-1], "runtime_mode": runtime.permission_mode,
+        "callback_mode": process.callbacks.current_permission_mode(),
+        "row_mode": (await service.chat_store.get_chat_session(key))["permission_mode"],
+        "state_mode": (await service.state_payload(key))["permission_mode"],
+    }
+
+
+@pytest.mark.parametrize("stored,chosen", [
+    ("acceptEdits", "default"), ("acceptEdits", "plan"), ("default", "acceptEdits"), ("plan", "acceptEdits"),
+])
+@pytest.mark.parametrize("via", ["send", "open"])
+def test_the_mode_confirmed_during_the_start_of_a_resumed_chat_is_the_mode_of_the_process(env, stored, chosen, via):
+    key = _stopped_chat(env, stored)
+
+    facts = env.client.portal.call(_start_and_switch_during_it, env, key, chosen, via)
+
+    assert facts["resumed"] is True
+    assert facts["waited"] is True and facts["row_while_starting"] == stored
+    assert (facts["process_mode"], facts["runtime_mode"], facts["callback_mode"], facts["row_mode"],
+            facts["state_mode"]) == (chosen,) * 5
+    confirmed = [e["payload"]["permission_mode"] for e in env.events(key)["events"] if e["kind"] == "mode.changed"]
+    assert confirmed == [chosen]
+
+
+def test_leaving_accept_edits_during_the_start_holds_the_shell_gate_until_the_process_confirms(env):
+    key = _stopped_chat(env, "acceptEdits")
+
+    facts = env.client.portal.call(_start_and_switch_during_it, env, key, "default", "send")
+
+    assert facts["process_mode"] == "default" and facts["runtime_mode"] == "default"
+    # and the gate the CLI calls is the one of the confirmed mode: the shell no longer asks on its own account
+    asks = [e["payload"]["reason"] for e in env.events(key)["events"] if e["kind"] == "permission.request"]
+    assert "shell_in_accept_edits" not in asks
+
+
+def test_a_switch_during_a_start_that_fails_is_stored_for_the_next_start(env):
+    key = _stopped_chat(env, "acceptEdits")
+    service, engine = env.main.chat_service, env.engine
+
+    async def race():
+        spawns = engine.spawns
+        engine.gate = asyncio.Event()
+        engine.fail_with = SpawnFailed("process_error", "the process did not come up")
+        start = asyncio.ensure_future(service.open(key))
+        for _ in range(300):
+            if engine.spawns > spawns:
+                break
+            await asyncio.sleep(0.01)
+        switch = asyncio.ensure_future(service.set_permission_mode(key, "default"))
+        await asyncio.sleep(0.1)
+        engine.gate.set()
+        await asyncio.gather(start, switch)
+        failed_row = await service.chat_store.get_chat_session(key)
+        engine.fail_with = None
+        engine.gate = None
+        await service.open(key)
+        return failed_row, service.manager.get(key)
+
+    failed_row, runtime = env.client.portal.call(race)
+
+    assert failed_row["permission_mode"] == "default" and failed_row["status"] == "failed"
+    assert engine.specs[-1].permission_mode == "default" and runtime.permission_mode == "default"
+
+
+def test_two_clients_switching_during_the_start_end_with_one_mode_everywhere(env):
+    key = _stopped_chat(env, "default")
+    service, engine = env.main.chat_service, env.engine
+
+    async def race():
+        spawns = engine.spawns
+        engine.gate = asyncio.Event()
+        start = asyncio.ensure_future(service.open(key))
+        for _ in range(300):
+            if engine.spawns > spawns:
+                break
+            await asyncio.sleep(0.01)
+        first = asyncio.ensure_future(service.set_permission_mode(key, "acceptEdits"))
+        second = asyncio.ensure_future(service.set_permission_mode(key, "plan"))
+        await asyncio.sleep(0.1)
+        engine.gate.set()
+        await asyncio.gather(start, first, second)
+        await asyncio.sleep(0.1)
+        runtime = service.manager.get(key)
+        modes = [engine.specs[-1].permission_mode] + [c[1] for c in engine.last.calls if c[0] == "set_permission_mode"]
+        row = await service.chat_store.get_chat_session(key)
+        return modes[-1], runtime.permission_mode, row["permission_mode"], (await service.state_payload(key))["permission_mode"]
+
+    assert len(set(env.client.portal.call(race))) == 1
