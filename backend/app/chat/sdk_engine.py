@@ -348,7 +348,8 @@ class AgentSdkEngine:
         # gates could not agree on which reason wins. A hook that raises or times out blocks the
         # tool (`on_failure="block"`): a gate that fails open would let the edit through silently.
         async def edit_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
-            reason = permissions.edit_gate_reason(
+            # Off the event loop: resolving a path on a share that does not answer blocks for tens of seconds.
+            reason = await permissions.edit_gate_reason_off_loop(
                 str(input_data.get("tool_name", "")), input_data.get("tool_input"), spec.cwd, spec.add_dirs
             )
             return {} if reason is None else ask(reason)

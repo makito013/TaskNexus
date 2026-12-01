@@ -879,3 +879,63 @@ async def test_a_shell_in_the_default_mode_has_no_reason(db):
         await waiting
 
     assert request["reason"] is None
+
+
+# -- phase 2, rework: extra folders and a path that does not resolve ----------------------------------------
+
+
+async def test_a_protected_path_in_an_extra_folder_gets_its_reason_and_no_conversation_rule(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start(add_dirs=["C:/work/extra"])
+        waiting = rig.engine.last.ask_permission("Write", {"file_path": "C:/work/extra/.claude/agents/a.md"})
+        await rig.wait_for(lambda: runtime.pending)
+        pid = next(iter(runtime.pending))
+        request = (await rig.events("permission.request"))[0]["payload"]
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.decide(pid, behavior="allow", scope="session")
+        await runtime.decide(pid, behavior="allow", scope="once")
+        await waiting
+
+    assert request["reason"] == "protected_path" and request["allow_session"] is False
+    assert refused.value.code == "scope_not_allowed"
+
+
+async def test_a_path_that_does_not_resolve_in_time_asks_with_the_outside_reason_and_the_loop_keeps_running(db, monkeypatch):
+    import time
+
+    from app.chat import permissions
+
+    monkeypatch.setattr(permissions, "PATH_RESOLVE_TIMEOUT_SECONDS", 0.2)
+    real = permissions._canonical
+    slow = {"on": True}
+
+    def canonical(path):
+        if slow["on"]:
+            time.sleep(0.8)
+        return real(path)
+
+    monkeypatch.setattr(permissions, "_canonical", canonical)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        task = asyncio.ensure_future(ticker())
+        waiting = rig.engine.last.ask_permission("Write", {"file_path": "C:/work/proj/src/a.txt"})
+        await rig.wait_for(lambda: runtime.pending)
+        task.cancel()
+        pid = next(iter(runtime.pending))
+        request = (await rig.events("permission.request"))[0]["payload"]
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.decide(pid, behavior="allow", scope="session")
+        slow["on"] = False
+        await runtime.decide(pid, behavior="deny")
+        await waiting
+
+    assert request["reason"] == "outside_folders" and ticks >= 5
+    assert refused.value.code == "scope_not_allowed"

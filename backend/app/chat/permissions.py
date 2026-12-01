@@ -12,6 +12,7 @@ Rules that never bend:
 """
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Iterable
 
@@ -139,24 +140,40 @@ def allow_session_possible(
                for rule in update["rules"])
 
 
+_WIN32_PATH_PREFIXES = (r"\\?" + "\\", r"\\." + "\\", r"\??" + "\\")
+
+
+def _without_win32_prefix(raw: str) -> str:
+    r"""`\\?\C:\x` and `\\.\C:\x` name `C:\x`, and `\\?\UNC\srv\share` names `\\srv\share`: the spelling that
+    skips Win32's own normalisation. A path is judged by its plain name, so a protected path written this way is
+    still a protected path and not "a folder it does not know" (slashes either way, any case of `UNC`)."""
+    if raw[:4].replace("/", "\\") not in _WIN32_PATH_PREFIXES:
+        return raw
+    rest = raw[4:]
+    if rest[:4].replace("/", "\\").upper() == "UNC\\":
+        return "\\\\" + rest[4:]
+    return rest
+
+
 def _raw_edit_path(tool_name: str, tool_input: object) -> str | None:
-    """The path of a file-editing tool when it is a clean absolute string, else None.
+    r"""The path of a file-editing tool when it is a clean absolute string, else None.
 
     Only a clean absolute path passes: the CLI hands the hook one, but this must not depend on it.
     `~`, a relative path, quotes or blanks at the ends are raw forms that a later layer could read
-    differently from here.
+    differently from here. The Win32 prefix (`\\?\`) is taken off first: it is the same path.
     """
     key = EDIT_PATH_KEYS.get(tool_name, "file_path")
     raw = tool_input.get(key) if isinstance(tool_input, dict) else None
-    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw or raw != raw.strip():
         return None
-    if raw != raw.strip() or not os.path.isabs(raw):
-        return None
-    return raw
+    raw = _without_win32_prefix(raw)
+    return raw if os.path.isabs(raw) else None
 
 
 def _canonical(path: str) -> str:
-    return os.path.normcase(os.path.realpath(path))
+    # `realpath` may hand back the `\?\` spelling for a path that does not exist yet (Windows, Python 3.12): it has
+    # to be the same plain name as the folders it is compared with, or it would read as "outside".
+    return os.path.normcase(_without_win32_prefix(os.path.realpath(path)))
 
 
 def _lexical(path: str) -> str:
@@ -275,6 +292,41 @@ def edit_gate_reason(tool_name: str, tool_input: object, cwd: str, add_dirs: Ite
     if protected_path_verdict(tool_name, tool_input, cwd, add_dirs) == "ask":
         return REASON_PROTECTED
     return None
+
+
+# `realpath` of a path on a network share that does not answer blocks for tens of seconds (it is a synchronous
+# call into the OS). The resolution runs in a worker thread, and the gate waits this long for it.
+PATH_RESOLVE_TIMEOUT_SECONDS = 5.0
+
+
+async def edit_gate_reason_off_loop(
+    tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str], timeout: float | None = None,
+) -> str | None:
+    """`edit_gate_reason` without holding up the event loop (every other chat and socket lives on it): the path
+    is resolved in a worker thread. A resolution that does not finish in time asks (`outside_folders`): failing
+    closed, the same way as a path that cannot be read. A cancellation (the CLI withdrew the call) propagates
+    as it is: nothing is answered, so nothing is let through. The abandoned thread ends when the OS answers."""
+    if tool_name not in EDIT_GATED_TOOLS:
+        return None
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(edit_gate_reason, tool_name, tool_input, cwd, tuple(add_dirs)),
+            PATH_RESOLVE_TIMEOUT_SECONDS if timeout is None else timeout,
+        )
+    except asyncio.TimeoutError:
+        return REASON_OUTSIDE
+
+
+async def build_decision_off_loop(**kwargs) -> PermissionDecision:
+    """`build_decision` for a request that may resolve a path (an allow for the conversation, which rechecks the
+    stored input): in a worker thread and with the same limit. When the path cannot be resolved in time the
+    conversation rule is refused (`ScopeNotAllowed`): the user can still allow it once."""
+    if kwargs.get("behavior") != "allow" or kwargs.get("scope") != "session" or kwargs.get("cwd") is None:
+        return build_decision(**kwargs)
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(build_decision, **kwargs), PATH_RESOLVE_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        raise ScopeNotAllowed("the path could not be checked in time; allow it once") from None
 
 
 def build_decision(

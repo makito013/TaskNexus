@@ -479,13 +479,13 @@ class ChatRuntime:
     async def _on_stop(self, payload: dict) -> None:
         await self.hooks.on_stop(self.session_key, payload)
 
-    def _gate_reason(self, tool_name: str, tool_input: dict, context: PermissionContext) -> str | None:
+    async def _gate_reason(self, tool_name: str, tool_input: dict, context: PermissionContext) -> str | None:
         """Why a gate of the product turned this request into an ask (one of `GATE_REASONS`), or
         None. For a file edit the runtime recomputes it from the input, so the card never depends
         on which layer asked first; for a shell it is what the hook said or, with a CLI that does not forward the
         reason, what the mode implies; a tool that writes under `.git` or `.claude` on its own always has its reason."""
         if tool_name in permissions.EDIT_GATED_TOOLS:
-            return permissions.edit_gate_reason(tool_name, tool_input, self.spec.cwd, self.spec.add_dirs)
+            return await permissions.edit_gate_reason_off_loop(tool_name, tool_input, self.spec.cwd, self.spec.add_dirs)
         if tool_name in permissions.ALWAYS_ASK_TOOLS:
             return permissions.REASON_PROTECTED_TOOL
         if tool_name in permissions.ACCEPT_EDITS_ASK_TOOLS:
@@ -502,7 +502,7 @@ class ChatRuntime:
         kind = permissions.classify(tool_name)
         suggestions = permissions.sanitize_suggestions(context.suggestions)
         connector = connectors.connector_of_tool(tool_name, self.spec.connector_policy)
-        reason = self._gate_reason(tool_name, tool_input, context)
+        reason = await self._gate_reason(tool_name, tool_input, context)
         # "Allow for this conversation" never covers a protected path, nor a shell in the mode that
         # asks for every shell call, nor a tool that writes there on its own; `decide` recomputes the first from the stored input.
         restricted = reason in (permissions.REASON_PROTECTED, permissions.REASON_SHELL, permissions.REASON_PROTECTED_TOOL)
@@ -576,7 +576,7 @@ class ChatRuntime:
         if row["status"] != "pending":
             raise ChatCommandError("already_decided")
         try:
-            decision = permissions.build_decision(
+            decision = await permissions.build_decision_off_loop(
                 tool_name=row["tool_name"], tool_input=row["input"], suggestions=row["suggestions"],
                 connector=row["connector"], behavior=behavior, scope=scope, message=message,
                 interrupt=interrupt, answers=answers, cwd=self.spec.cwd, add_dirs=self.spec.add_dirs,

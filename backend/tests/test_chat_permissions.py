@@ -718,3 +718,149 @@ def test_a_link_into_the_claude_folder_used_as_the_cwd_is_protected_through_its_
     _make_link(link, real)
 
     assert _verdict(link, link / "a.md") == "ask"
+
+
+# -- phase 2, rework: the long-path prefix, the unreadable branches, the extra folders, the loop ----------------
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")
+@pytest.mark.parametrize("prefix", ["\\\\?\\", "//?/", "\\\\.\\", "\\??\\"])
+def test_a_protected_path_with_a_win32_prefix_is_a_protected_path_with_no_conversation_rule(tmp_path, prefix):
+    cwd = tmp_path / "proj"
+    (cwd / ".claude").mkdir(parents=True)
+    spelled = {"file_path": prefix + str(cwd / ".claude" / "settings.json")}
+    ordinary = {"file_path": prefix + str(cwd / "notes.txt")}
+
+    assert permissions.edit_gate_reason("Write", spelled, str(cwd), []) == permissions.REASON_PROTECTED
+    assert permissions.edit_gate_reason("Write", ordinary, str(cwd), []) is None
+    with pytest.raises(permissions.ScopeNotAllowed):
+        permissions.build_decision(tool_name="Write", tool_input=spelled, suggestions=[SESSION_ALLOW], connector=None,
+                                   behavior="allow", scope="session", cwd=str(cwd), add_dirs=[])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")
+@pytest.mark.parametrize("raw,plain", [
+    ("\\\\?\\C:\\a\\b", "C:\\a\\b"), ("//?/C:/a/b", "C:/a/b"), ("\\\\.\\C:\\a", "C:\\a"),
+    ("\\\\?\\UNC\\srv\\share\\a", "\\\\srv\\share\\a"), ("//?/unc/srv/share/a", "\\\\srv/share/a"),
+    ("C:\\a\\b", "C:\\a\\b"), ("\\\\srv\\share\\a", "\\\\srv\\share\\a"),
+])
+def test_the_win32_prefix_comes_off_and_nothing_else_does(raw, plain):
+    assert permissions._without_win32_prefix(raw) == plain
+
+
+def test_a_target_that_cannot_be_read_asks_and_one_unreadable_folder_hides_no_match(tmp_path, monkeypatch):
+    cwd, extra = tmp_path / "proj", tmp_path / "extra"
+    target = {"file_path": str(extra / ".claude" / "settings.json")}
+    real = permissions._canonical
+
+    def unreadable_for(*needles):
+        def canonical(path):
+            if any(needle in path for needle in needles):
+                raise OSError("cannot resolve")
+            return real(path)
+        return canonical
+
+    # the target itself cannot be resolved: the gate does not let it pass in silence
+    monkeypatch.setattr(permissions, "_canonical", unreadable_for("settings.json"))
+    assert permissions.protected_path_verdict("Write", target, str(cwd), [str(extra)]) == "ask"
+    # one folder that cannot be resolved is skipped, the protected match under the other one still asks
+    monkeypatch.setattr(permissions, "_canonical", unreadable_for("proj"))
+    assert permissions.protected_path_verdict("Write", target, str(cwd), [str(extra)]) == "ask"
+    # and with only that folder unreadable and nothing under the other, nothing is invented
+    ordinary = {"file_path": str(extra / "notes.txt")}
+    assert permissions.protected_path_verdict("Write", ordinary, str(cwd), [str(extra)]) is None
+
+
+def test_a_protected_path_inside_an_extra_folder_is_protected_for_the_card_and_for_the_decision(tmp_path):
+    cwd, extra = tmp_path / "proj", tmp_path / "extra"
+    (extra / ".claude").mkdir(parents=True)
+    cwd.mkdir()
+    target = {"file_path": str(extra / ".claude" / "agents" / "a.md")}
+
+    assert permissions.edit_gate_reason("Write", target, str(cwd), [str(extra)]) == permissions.REASON_PROTECTED
+    with pytest.raises(permissions.ScopeNotAllowed):
+        permissions.build_decision(tool_name="Write", tool_input=target, suggestions=[SESSION_ALLOW], connector=None,
+                                   behavior="allow", scope="session", cwd=str(cwd), add_dirs=[str(extra)])
+    granted = permissions.build_decision(
+        tool_name="Write", tool_input={"file_path": str(extra / "notes.txt")}, suggestions=[SESSION_ALLOW],
+        connector=None, behavior="allow", scope="session", cwd=str(cwd), add_dirs=[str(extra)])
+    assert granted.updated_permissions == [SESSION_ALLOW]
+
+
+class _SlowResolution:
+    """`realpath` of a share that does not answer: a call that takes `seconds` on the thread it runs on."""
+
+    def __init__(self, monkeypatch, seconds):
+        self.threads: list[int] = []
+        real = permissions._canonical
+
+        def slow(path):
+            import threading
+            import time
+
+            self.threads.append(threading.get_ident())
+            time.sleep(seconds)
+            return real(path)
+
+        monkeypatch.setattr(permissions, "_canonical", slow)
+        monkeypatch.setattr(permissions, "PATH_RESOLVE_TIMEOUT_SECONDS", 0.2)
+
+
+@pytest.mark.asyncio
+async def test_a_path_that_does_not_resolve_in_time_asks_and_never_holds_the_event_loop(tmp_path, monkeypatch):
+    import threading
+
+    slow = _SlowResolution(monkeypatch, 0.8)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    task = asyncio.ensure_future(ticker())
+    started = asyncio.get_running_loop().time()
+    reason = await permissions.edit_gate_reason_off_loop(
+        "Write", {"file_path": str(tmp_path / "a.txt")}, str(tmp_path), [])
+    elapsed = asyncio.get_running_loop().time() - started
+    task.cancel()
+
+    assert reason == permissions.REASON_OUTSIDE  # failing closed
+    assert elapsed < 0.7 and ticks >= 5  # the loop kept running while the resolution was stuck
+    assert threading.get_ident() not in slow.threads  # and the resolution ran elsewhere
+
+
+@pytest.mark.asyncio
+async def test_a_path_that_resolves_in_time_gives_the_same_answer_as_the_synchronous_gate(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    for name, expected in (("a.txt", None), (".claude/settings.json", permissions.REASON_PROTECTED), ("../x.txt", permissions.REASON_OUTSIDE)):
+        raw = {"file_path": str(tmp_path / name)}
+        assert await permissions.edit_gate_reason_off_loop("Write", raw, str(tmp_path), []) == expected
+        assert permissions.edit_gate_reason("Write", raw, str(tmp_path), []) == expected
+    assert await permissions.edit_gate_reason_off_loop("Read", {"file_path": "x"}, str(tmp_path), []) is None
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_resolution_answers_nothing(tmp_path, monkeypatch):
+    _SlowResolution(monkeypatch, 0.5)
+    monkeypatch.setattr(permissions, "PATH_RESOLVE_TIMEOUT_SECONDS", 30.0)
+    task = asyncio.ensure_future(permissions.edit_gate_reason_off_loop(
+        "Write", {"file_path": str(tmp_path / "a.txt")}, str(tmp_path), []))
+    await asyncio.sleep(0.05)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_rule_that_cannot_be_checked_in_time_is_refused_and_a_once_is_not(tmp_path, monkeypatch):
+    _SlowResolution(monkeypatch, 0.8)
+    common = dict(tool_name="Write", tool_input={"file_path": str(tmp_path / "a.txt")}, suggestions=[SESSION_ALLOW],
+                  connector=None, behavior="allow", cwd=str(tmp_path), add_dirs=[])
+
+    with pytest.raises(permissions.ScopeNotAllowed):
+        await permissions.build_decision_off_loop(scope="session", **common)
+    once = await permissions.build_decision_off_loop(scope="once", **common)
+    assert once.behavior == "allow" and once.updated_permissions == []

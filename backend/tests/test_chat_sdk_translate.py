@@ -96,9 +96,9 @@ def test_the_empty_allowlist_mechanism_and_the_strict_net_land_where_proved_in_t
     assert options.setting_sources == ["user", "project", "local"]
 
 
-def _hook_options(**callback_kwargs):
+def _hook_options(spec=None, **callback_kwargs):
     callbacks = EngineCallbacks(can_use_tool=CALLBACKS.can_use_tool, on_stop=CALLBACKS.on_stop, **callback_kwargs)
-    return AgentSdkEngine._build_options(sdk, _spec(), callbacks, lambda line: None)
+    return AgentSdkEngine._build_options(sdk, spec or _spec(), callbacks, lambda line: None)
 
 
 def _run_hook(options, matcher: str, tool_name: str, tool_input, **extra) -> dict:
@@ -151,6 +151,43 @@ def test_there_is_one_edit_gate_that_covers_every_editing_tool_and_names_the_rea
     assert notebook["hookSpecificOutput"]["permissionDecisionReason"] == "protected_path"
     assert _run_hook(options, gate, "Edit", {"file_path": "C:/work/proj/x.txt"}) == {}
     assert _run_hook(options, gate, "NotebookEdit", {"notebook_path": "C:/work/proj/n.ipynb"}) == {}
+
+
+def test_the_edit_gate_covers_the_extra_folders_of_the_conversation():
+    options = _hook_options(_spec(add_dirs=["C:/work/extra"]))
+    gate = "Edit|MultiEdit|NotebookEdit|Write"
+
+    protected = _run_hook(options, gate, "Write", {"file_path": "C:/work/extra/.claude/agents/a.md"})
+    outside = _run_hook(options, gate, "Write", {"file_path": "C:/work/other/a.md"})
+
+    assert protected["hookSpecificOutput"]["permissionDecisionReason"] == "protected_path"
+    assert outside["hookSpecificOutput"]["permissionDecisionReason"] == "outside_folders"
+    assert _run_hook(options, gate, "Write", {"file_path": "C:/work/extra/notes.md"}) == {}
+
+
+def test_the_edit_gate_hook_does_not_resolve_paths_on_the_event_loop(monkeypatch):
+    import threading
+
+    from app.chat import permissions
+
+    threads = []
+    real = permissions._canonical
+
+    def canonical(path):
+        threads.append(threading.get_ident())
+        return real(path)
+
+    monkeypatch.setattr(permissions, "_canonical", canonical)
+    options = _hook_options()
+    (entry,) = [m for m in options.hooks["PreToolUse"] if m.matcher == "Edit|MultiEdit|NotebookEdit|Write"]
+
+    async def run():
+        await entry.hooks[0]({"tool_name": "Write", "tool_input": {"file_path": "C:/work/proj/a.txt"}}, None, None)
+        return threading.get_ident()
+
+    loop_thread = asyncio.run(run())
+
+    assert threads and loop_thread not in threads
 
 
 def test_a_hook_that_has_no_opinion_answers_an_empty_dict_never_none():
