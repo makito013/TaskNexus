@@ -1247,8 +1247,10 @@
 .v3-chat {
   --chat-list-width-tablet: 236px;
   /* Constants of the path in the header (there is no token of a text width): the workspace name stops at 24
-     characters in the regular header and at 16 in the compact one, and the title never shrinks below 14. */
+     characters in the regular header (and shrinks to 8 at the least) and at 16 in the compact one, and the title
+     never shrinks below 14. */
   --chat-crumb-workspace-max: 24ch;
+  --chat-crumb-workspace-min: 8ch;
   --chat-crumb-compact-max: 16ch;
   --chat-title-min: 14ch;
 }
@@ -1547,12 +1549,18 @@
   display: none;
 }
 
+/* The path shrinks only down to "Workspaces" plus the workspace at --chat-crumb-workspace-min, never below, so it
+   is never drawn over the title. Without a workspace item (loading, fallback) the automatic minimum is already
+   the content. With one, the automatic minimum would be the whole name (an overflow:hidden item still counts its
+   text), hence the explicit sum: the word "Workspaces" (10 characters), the three gaps and the workspace minimum. */
 .v3-chat-crumb {
   display: flex;
   flex: 0 1 auto;
   align-items: center;
   gap: var(--v3-space-2);
-  min-width: 0;
+}
+.v3-chat-crumb[data-has-workspace] {
+  min-width: calc(10ch + 3 * var(--v3-space-2) + var(--chat-crumb-workspace-min));
 }
 .v3-chat-crumb__link {
   display: inline-flex;
@@ -1573,6 +1581,7 @@
 }
 .v3-chat-crumb__workspace {
   flex: 0 1 auto;
+  min-width: var(--chat-crumb-workspace-min);
 }
 .v3-chat-crumb__name {
   min-width: 0;
@@ -1657,6 +1666,7 @@
   }
   .v3-chat .v3-chat-header .v3-chat-crumb {
     grid-area: trail;
+    min-width: 0;
   }
   .v3-chat .v3-chat-header .v3-chat-header__trail-sep {
     display: none;
@@ -1827,6 +1837,7 @@
 }
 .v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-crumb {
   grid-area: trail;
+  min-width: 0;
 }
 .v3-chat[data-viewer-dock]:has(> .v3-chat-list) .v3-chat-header .v3-chat-header__trail-sep {
   display: none;
@@ -1900,3 +1911,28 @@
   max-width: var(--chat-crumb-compact-max);
 }
 /* ==== chat path: compact header beside the docked viewer, end ==== */
+
+/* With the viewer docked, "Abrir no terminal" is its icon only (the aria-label carries the name): the dock takes
+   420px of the row and the path, the title and the actions must still fit. Targeted by structure, not by the
+   label class, which the tablet rule owns (chatTerminalButton.css.test.js). */
+.v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-terminal-button > span {
+  display: none;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-terminal-button.v3-button {
+  min-width: var(--v3-control);
+  padding: 0;
+}
+/* Beside the dock the room is scarce (a 696px panel at 1280 with the list folded away): once the workspace is at its
+   minimum the title may go below its usual minimum, instead of pushing the actions out of the header. */
+.v3-chat[data-viewer-dock] .v3-chat-header__title {
+  min-width: var(--chat-crumb-workspace-min);
+}
+/* The same for "Interromper": its icon is enough beside the dock (aria-label and the Esc key stay). */
+.v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-stop__label,
+.v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-kbd {
+  display: none;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-stop.v3-button {
+  min-width: var(--v3-control);
+  padding: 0;
+}
