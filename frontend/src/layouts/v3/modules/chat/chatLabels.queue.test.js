@@ -18,6 +18,7 @@ describe('the texts of the queue', () => {
     expect(queueMeta({ status: 'queued' }, null)).toBe('Você · Na fila')
     expect(queueMeta({ status: 'discarded', discardReason: 'interrupted' })).toBe('Você · Descartada ao interromper')
     expect(queueMeta({ status: 'discarded', discardReason: 'closed' })).toBe('Você · Descartada: o chat foi encerrado')
+    expect(queueMeta({ status: 'discarded', discardReason: 'dispatch_failed' })).toBe('Você · Não foi possível enviar')
     expect(queueMeta({ status: 'sent' })).toBeNull()
   })
 
@@ -26,6 +27,8 @@ describe('the texts of the queue', () => {
     expect(queueDiscardedText({ reason: 'interrupted', count: 3 })).toBe('Turno interrompido. 3 mensagens da fila foram descartadas.')
     expect(queueDiscardedText({ reason: 'closed', count: 1 })).toBe('O chat foi encerrado. 1 mensagem da fila foi descartada.')
     expect(queueDiscardedText({ reason: 'closed', count: 2 })).toBe('O chat foi encerrado. 2 mensagens da fila foram descartadas.')
+    expect(queueDiscardedText({ reason: 'dispatch_failed', count: 1 })).toBe('Não foi possível enviar. 1 mensagem da fila foi descartada.')
+    expect(queueDiscardedText({ reason: 'dispatch_failed', count: 2 })).toBe('Não foi possível enviar. 2 mensagens da fila foram descartadas.')
   })
 
   it('the support line is the one of the design for each size of the queue', () => {

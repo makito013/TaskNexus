@@ -145,6 +145,60 @@ async def test_the_dispatch_failure_frees_the_chat_and_a_later_send_still_works(
     assert not runtime.turn.queue
 
 
+async def test_a_dispatch_failure_with_the_process_alive_says_so_and_notifies_the_end_of_the_turn(db):
+    """The discard carries its own reason (not "closed": the process is alive and the chat is not closed),
+    and the user who left is told: the end-of-turn notice that the queue held back is owed once."""
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="running")
+        await runtime.submit("send", text="doomed")
+        await runtime.submit("send", text="collateral")
+        ids = [m.message_id for m in runtime.turn.queue]
+
+        async def broken(process_, text):
+            raise OSError("pipe closed")
+
+        rig.engine.on_query = broken
+        process.push(result_message())
+        await rig.wait_for(lambda: rig.stops)  # the notice is the last step of the failure path
+        discarded = await rig.events("message.discarded")
+        closed = [e for e in await rig.events("status") if e["payload"].get("code") == "closed"]
+        assert runtime.alive and rig.stops == [(rig.session_key, {})]
+
+    assert [e["payload"] for e in discarded] == [{"message_ids": ids, "reason": "dispatch_failed"}]
+    assert closed == []
+
+
+async def test_a_failing_end_of_turn_notice_does_not_break_the_dispatch_failure(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="running")
+        await runtime.submit("send", text="doomed")
+
+        async def broken(process_, text):
+            raise OSError("pipe closed")
+
+        calls = []
+
+        async def failing_stop(key, payload):
+            calls.append(key)
+            raise RuntimeError("push service down")
+
+        rig.engine.on_query = broken
+        runtime.hooks.on_stop = failing_stop
+        process.push(result_message())
+        await rig.wait_for(lambda: calls)  # the notice is the last step of the failure path
+        row = await rig.store.get_chat_session(rig.session_key)
+        assert runtime.alive and row["status"] == "idle" and not runtime.turn_running
+        _holding(rig)
+        await runtime.submit("send", text="after")
+        await rig.wait_for(lambda: "after" in process.queries)
+
+
 async def test_closing_the_conversation_with_a_queue_announces_the_discard_and_sends_nothing_more(db):
     async with Rig(db) as rig:
         _holding(rig)

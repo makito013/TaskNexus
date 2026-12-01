@@ -5,7 +5,7 @@
 // State
 //   messages     ordered thread items (`kind`):
 //                  user    { id, clientMsgId, messageId, text, origin, status: 'sending'|'sent'|'failed'|'discarded',
-//                            errorCode, discardReason: 'interrupted'|'closed' }
+//                            errorCode, discardReason: 'interrupted'|'closed'|'dispatch_failed' }
 //                  agent   { id, messageId, text, parts: [{type:'text',text}|{type:'tool',toolUseId}],
 //                            model, origin, streaming, interrupted }
 //                  notice  { id, noticeKind, text }             system.notice
@@ -159,10 +159,13 @@ function onMessageDequeued(state, event) {
   return { ...enterThread(state, item, { seq: event.seq, ts: event.ts }), turn }
 }
 
+// 'dispatch_failed': the process is alive but refused the message taken out of the queue.
+const DISCARD_REASONS = new Set(['interrupted', 'closed', 'dispatch_failed'])
+
 function onMessageDiscarded(state, event) {
   const ids = new Set(Array.isArray(event.message_ids) ? event.message_ids : [])
   if (ids.size === 0) return state
-  const reason = event.reason === 'closed' ? 'closed' : 'interrupted'
+  const reason = DISCARD_REASONS.has(event.reason) ? event.reason : 'interrupted'
   const next = discardItems(state, (item) => ids.has(item.messageId), reason, false)
   return withMessages(next, [
     ...next.messages,

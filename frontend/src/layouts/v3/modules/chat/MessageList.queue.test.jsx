@@ -52,6 +52,11 @@ describe('discarded messages and the system line', () => {
     rerender(<MessageList {...base} turn={idle} messages={[discarded('u2', 'perdida', 'closed')]} />)
     expect(screen.getByText('Você · Descartada: o chat foi encerrado')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Enviar de novo' })).toBeNull()
+
+    rerender(<MessageList {...base} turn={idle} messages={[discarded('u2', 'perdida', 'dispatch_failed')]} onResendDiscarded={onResendDiscarded} />)
+    expect(screen.getByText('Você · Não foi possível enviar')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar de novo' }))
+    expect(onResendDiscarded).toHaveBeenCalledTimes(2)
   })
 
   it('a refused message keeps its own handler, apart from the one of the discarded', () => {

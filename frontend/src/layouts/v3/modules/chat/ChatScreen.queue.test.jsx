@@ -185,6 +185,31 @@ describe('Interromper with a queue', () => {
   })
 })
 
+describe('a queued message the process refused', () => {
+  it('says it could not be sent (the chat is not closed), and offers "Enviar de novo"', async () => {
+    await ready()
+    play(userMessage(1, 'c1', 'rodando'))
+    type('doomed')
+    enter()
+    const id = sentFrames()[0].client_msg_id
+    play(queuedEcho(2, id, 'doomed'), f('turn.ended', 3, { subtype: 'success', is_error: false }))
+    play(
+      f('message.dequeued', 4, { message_id: `id-${id}` }),
+      f('message.discarded', 5, { message_ids: [`id-${id}`], reason: 'dispatch_failed' }),
+    )
+    play({ type: 'session.state', session_key: KEY, process: 'running', turn: 'idle', queued: 0 }) // the server frees the chat
+
+    const thread = screen.getByRole('log', { name: 'Mensagens do chat' })
+    expect(within(thread).getByText('Você · Não foi possível enviar')).toBeTruthy()
+    expect(within(thread).getByText('Não foi possível enviar. 1 mensagem da fila foi descartada.')).toBeTruthy()
+    expect(within(thread).queryByText(/o chat foi encerrado/i)).toBeNull()
+    const before = sentFrames().length
+    fireEvent.click(within(thread).getByRole('button', { name: 'Enviar de novo' }))
+    expect(sentFrames()).toHaveLength(before + 1)
+    expect(sentFrames().at(-1)).toMatchObject({ text: 'doomed' })
+  })
+})
+
 describe('the server refuses a message because the queue is full', () => {
   const refuse = (requestId) => play({ type: 'command.rejected', session_key: KEY, seq: null, ts: 1, request_id: requestId, code: 'queue_full', message: 'queue_full' })
 

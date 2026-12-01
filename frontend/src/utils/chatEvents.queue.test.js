@@ -185,6 +185,22 @@ describe('message.discarded', () => {
     expect(state.messages.filter((item) => item.text === 'doomed')).toHaveLength(1)
   })
 
+  it('a refused dispatch keeps its own reason (the process is alive, the chat is not closed)', () => {
+    let state = fold([sent('c1', 'running'), queuedEvent('c2', 'doomed'), turnEnded(), ev('message.dequeued', { message_id: 'id-c2' })])
+
+    state = fold([ev('message.discarded', { message_ids: ['id-c2'], reason: 'dispatch_failed' })], state)
+
+    expect(state.messages.find((item) => item.text === 'doomed')).toMatchObject({ status: 'discarded', discardReason: 'dispatch_failed' })
+    expect(state.messages.find((item) => item.kind === 'divider')).toMatchObject({ variant: 'queue_discarded', reason: 'dispatch_failed', count: 1 })
+  })
+
+  it('an unknown reason is read as an interrupt, as before', () => {
+    const base = fold([sent('c1', 'r'), queuedEvent('c2', 'q')])
+    const state = fold([ev('message.discarded', { message_ids: ['id-c2'], reason: 'something_new' })], base)
+
+    expect(state.messages.find((item) => item.kind === 'divider')).toMatchObject({ reason: 'interrupted' })
+  })
+
   it('closed gets its own reason and count', () => {
     const base = fold([sent('c1', 'r'), queuedEvent('c2', 'q')])
     const state = fold([ev('message.discarded', { message_ids: ['id-c2'], reason: 'closed' })], base)

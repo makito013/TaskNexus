@@ -271,14 +271,22 @@ export function queueOrdinal(position) {
 export function queueMeta(message, position) {
   if (message.status === 'queued') return position ? `Você · Na fila (${queueOrdinal(position)})` : 'Você · Na fila'
   if (message.status === 'discarded') {
-    return message.discardReason === 'closed' ? 'Você · Descartada: o chat foi encerrado' : 'Você · Descartada ao interromper'
+    if (message.discardReason === 'closed') return 'Você · Descartada: o chat foi encerrado'
+    if (message.discardReason === 'dispatch_failed') return 'Você · Não foi possível enviar'
+    return 'Você · Descartada ao interromper'
   }
   return null
 }
 
+const DISCARD_LEADS = {
+  interrupted: 'Turno interrompido.',
+  closed: 'O chat foi encerrado.',
+  dispatch_failed: 'Não foi possível enviar.',
+}
+
 // The system line of ONE discard event (singular and plural, one text per reason).
 export function queueDiscardedText({ reason, count }) {
-  const lead = reason === 'closed' ? 'O chat foi encerrado.' : 'Turno interrompido.'
+  const lead = DISCARD_LEADS[reason] ?? DISCARD_LEADS.interrupted
   return count === 1
     ? `${lead} 1 mensagem da fila foi descartada.`
     : `${lead} ${count} mensagens da fila foram descartadas.`

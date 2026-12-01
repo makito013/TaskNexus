@@ -1219,7 +1219,7 @@ async def test_a_query_that_raises_when_the_queue_dispatches_discards_the_messag
         events, _, _ = await rig.store.events_since(KEY, 0, 100)
 
     discarded = [e for e in events if e["kind"] == "message.discarded"]
-    assert [e["payload"] for e in discarded] == [{"message_ids": ids, "reason": "closed"}]
+    assert [e["payload"] for e in discarded] == [{"message_ids": ids, "reason": "dispatch_failed"}]
     assert not runtime.turn.queue and not runtime.turn.active
     assert rig.engine.violations == []
 

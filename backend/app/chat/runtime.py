@@ -338,10 +338,19 @@ class ChatRuntime:
                 logger.warning("chat %s: could not hand a queued message to the process", self.session_key,
                                exc_info=True)
                 self.turn.active = False
-                await self._discard_queue("closed", first=[item])
+                # The process is alive: not "closed". The end-of-turn notice was held back for this
+                # message (`service.on_stop` skips it while the queue is not empty), so it is owed now.
+                await self._discard_queue("dispatch_failed", first=[item])
                 await self._settle_idle()
+                await self._notify_turn_over()
         except Exception:  # noqa: BLE001
             logger.exception("chat %s: dispatching the queue failed", self.session_key)
+
+    async def _notify_turn_over(self) -> None:
+        try:
+            await self._on_stop({})
+        except Exception:  # noqa: BLE001 - a notification never breaks the dispatch
+            logger.warning("chat %s: could not notify the end of the turn", self.session_key, exc_info=True)
 
     async def _discard_queue(self, reason: str, first: list | None = None) -> bool:
         """Empty the queue with ONE `message.discarded` (nothing when there is nothing to discard).
