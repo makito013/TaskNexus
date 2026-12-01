@@ -393,22 +393,32 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   // goes back to the button). A `mode.changed` that arrives after a refusal is simply followed (the screen shows the
   // new mode and announces it, with no second error: the sentence only informs).
   const permissionMode = state.mode ?? meta?.permission_mode ?? 'default'
-  const refuseModeChange = useCallback(() => {
+  const { cancelRequest } = session
+  // A refusal the screen declares itself (the socket is not open, the time ran out) takes its frame back when it is
+  // still queued: a request declared refused must not leave on the next connection and change the mode behind the
+  // sentence. One that already went out stays the server's to answer (the case above: followed, not an error).
+  const refuseModeChange = useCallback((requestId = null) => {
+    if (requestId !== null) cancelRequest(requestId)
     setModeChange(null)
     setModeFailed(true)
     setModeRefusal((count) => count + 1)
     modeButtonRef.current?.focus()
-  }, [])
+  }, [cancelRequest])
   const chooseMode = useCallback((next) => {
     if (modeChange || next === permissionMode) return
     setModeFailed(false)
+    if (connection.state !== 'open') {
+      // Nothing is queued for a socket that is not open: the choice is refused, not postponed.
+      refuseModeChange()
+      return
+    }
     const requestId = session.setPermissionMode(next)
     if (requestId === null) {
       refuseModeChange()
       return
     }
     setModeChange({ requestId, baseline: permissionMode, target: next })
-  }, [modeChange, permissionMode, refuseModeChange, session])
+  }, [connection.state, modeChange, permissionMode, refuseModeChange, session])
   useEffect(() => {
     if (!modeChange) return undefined
     if (permissionMode !== modeChange.baseline) {
@@ -416,10 +426,10 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       return undefined
     }
     if (state.rejected?.requestId === modeChange.requestId || connection.state !== 'open') {
-      refuseModeChange()
+      refuseModeChange(modeChange.requestId)
       return undefined
     }
-    const timer = setTimeout(refuseModeChange, MODE_CHANGE_TIMEOUT_MS)
+    const timer = setTimeout(() => refuseModeChange(modeChange.requestId), MODE_CHANGE_TIMEOUT_MS)
     return () => clearTimeout(timer)
   }, [modeChange, permissionMode, state.rejected, connection.state, refuseModeChange])
   useEffect(() => {

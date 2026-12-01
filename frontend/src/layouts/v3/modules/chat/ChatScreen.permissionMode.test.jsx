@@ -187,6 +187,39 @@ describe('ChatScreen: the permission mode control', () => {
     expect(modeButton().getAttribute('aria-label')).toBe('Modo de permissão: Pede aprovação. Alterar')
   })
 
+  describe('with the socket not open', () => {
+    // A request declared refused must not be sent later: after the reconnection no frame leaves, the mode stays.
+    async function reconnectedAfterChoosing(choices) {
+      vi.useFakeTimers()
+      await ready()
+      const first = lastSocket()
+      act(() => first.drop())
+      for (const name of choices) chooseMode(name)
+      const sentWhileDown = first.sent.filter((frame) => frame.type === 'set_permission_mode')
+      await act(async () => { vi.advanceTimersByTime(40000) })
+      const second = lastSocket()
+      act(() => second.open())
+      return { first, second, sentWhileDown }
+    }
+
+    it('refuses the choice at once, and no set_permission_mode leaves after the reconnection', async () => {
+      const { second, sentWhileDown } = await reconnectedAfterChoosing([/Aceita edições/])
+
+      expect(screen.getByRole('alert').textContent).toBe(failureText)
+      expect(sentWhileDown).toHaveLength(0)
+      expect(second.sent.filter((frame) => frame.type === 'set_permission_mode')).toHaveLength(0)
+      expect(modeButton().getAttribute('aria-label')).toBe('Modo de permissão: Pede aprovação. Alterar')
+      expect(modeButton().getAttribute('aria-busy')).toBeNull()
+    })
+
+    it('two attempts in a row stack nothing: still no frame after the reconnection', async () => {
+      const { second } = await reconnectedAfterChoosing([/Aceita edições/, /Modo plano/])
+
+      expect(second.sent.filter((frame) => frame.type === 'set_permission_mode')).toHaveLength(0)
+      expect(modeButton().getAttribute('aria-label')).toBe('Modo de permissão: Pede aprovação. Alterar')
+    })
+  })
+
   it('a mode.changed that arrives after the refusal is followed, announced, and clears the sentence without a new error', async () => {
     await ready()
     chooseMode(/Aceita edições/)

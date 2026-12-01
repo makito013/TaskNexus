@@ -3,6 +3,7 @@
 //   const socket = connect(sessionKey, { since, onEvent, onStatus })
 //   socket.send(frame)   -> request_id (queued while the socket is not open)
 //   socket.pendingRequestIds() -> request ids still queued (not yet handed to a socket)
+//   socket.cancel(requestId) -> takes a still-queued frame out of the queue (true), or false when it already left
 //   socket.retryNow()    -> reconnect right away (the "Tentar agora" button)
 //   socket.close()       -> stops everything; idempotent
 //
@@ -182,6 +183,15 @@ export function connect(sessionKey, {
     // connection. Anything else the caller sent may have died with a half-dead socket.
     pendingRequestIds() {
       return outbox.map((frame) => frame.request_id)
+    },
+
+    // A frame the caller gave up on (it told the user the request was refused) must not leave later, on the
+    // next connection. One that already went to a socket cannot be taken back: its answer may still come.
+    cancel(requestId) {
+      const index = outbox.findIndex((frame) => frame.request_id === requestId)
+      if (index === -1) return false
+      outbox.splice(index, 1)
+      return true
     },
 
     close() {
