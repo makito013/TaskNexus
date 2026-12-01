@@ -126,6 +126,10 @@ class ChatRuntime:
         self.pending: dict[str, _Pending] = {}
         self.process: ChatProcess | None = None
         self.turn_running = False
+        # The mode this runtime believes the process is in. The shell gate (a hook of the product)
+        # reads it: it turns to "acceptEdits" BEFORE the process does and leaves it only AFTER the
+        # process confirms, so the window of a switch always has the gate on.
+        self.permission_mode = spec.permission_mode
         self.last_activity = clock()
         self.closing_reason: str | None = None
         self.stop_pushed_for_turn = False
@@ -244,7 +248,15 @@ class ChatRuntime:
     async def _cmd_set_permission_mode(self, mode: str) -> None:
         if mode not in ALLOWED_PERMISSION_MODES:
             raise ChatCommandError("mode_not_allowed", "only default, acceptEdits and plan are allowed")
-        await self.process.set_permission_mode(mode)
+        previous = self.permission_mode
+        if mode == "acceptEdits":
+            self.permission_mode = mode
+        try:
+            await self.process.set_permission_mode(mode)
+        except BaseException:
+            self.permission_mode = previous  # the CLI refused (or the call was cut): nothing changed
+            raise
+        self.permission_mode = mode
         await self.store.update_chat_session(self.session_key, permission_mode=mode)
         await self.hub.publish("mode.changed", {"permission_mode": mode})
         await self._emit_state()
@@ -274,6 +286,7 @@ class ChatRuntime:
             can_use_tool=self._can_use_tool,
             on_stop=self._on_stop,
             connector_gate=lambda tool_name: connectors.gate_pre_tool_use(tool_name, self.spec.connector_policy),
+            current_permission_mode=lambda: self.permission_mode,
         )
 
     async def _owner_main(self) -> None:
@@ -453,6 +466,20 @@ class ChatRuntime:
     async def _on_stop(self, payload: dict) -> None:
         await self.hooks.on_stop(self.session_key, payload)
 
+    def _gate_reason(self, tool_name: str, tool_input: dict, context: PermissionContext) -> str | None:
+        """Why a gate of the product turned this request into an ask (one of `GATE_REASONS`), or
+        None. For a file edit the runtime recomputes it from the input, so the card never depends
+        on which layer asked first; for a shell (or another tool of the mode gate) it is what the hook said, or (a CLI that does not
+        forward the reason) what the mode implies."""
+        if tool_name in permissions.EDIT_GATED_TOOLS:
+            return permissions.edit_gate_reason(tool_name, tool_input, self.spec.cwd, self.spec.add_dirs)
+        if tool_name in permissions.ACCEPT_EDITS_ASK_TOOLS:
+            if context.decision_reason in permissions.GATE_REASONS:
+                return context.decision_reason
+            if self.permission_mode == "acceptEdits":
+                return permissions.REASON_SHELL
+        return None
+
     async def _can_use_tool(
         self, tool_name: str, tool_input: dict, context: PermissionContext
     ) -> PermissionDecision:
@@ -460,6 +487,10 @@ class ChatRuntime:
         kind = permissions.classify(tool_name)
         suggestions = permissions.sanitize_suggestions(context.suggestions)
         connector = connectors.connector_of_tool(tool_name, self.spec.connector_policy)
+        reason = self._gate_reason(tool_name, tool_input, context)
+        # "Allow for this conversation" never covers a protected path, nor a shell in the mode that
+        # asks for every shell call; `decide` recomputes the first from the stored input.
+        restricted = reason in (permissions.REASON_PROTECTED, permissions.REASON_SHELL)
         permission_id = uuid.uuid4().hex
         await self.store.create_permission({
             "id": permission_id, "session_key": self.session_key, "tool_use_id": context.tool_use_id,
@@ -474,8 +505,12 @@ class ChatRuntime:
             "id": permission_id, "kind": kind, "tool_name": tool_name,
             "tool_use_id": context.tool_use_id, "input": tool_input,
             "suggestions_available": bool(suggestions),
-            "allow_session": permissions.allow_session_possible(tool_name, suggestions, connector),
+            "allow_session": permissions.allow_session_possible(
+                tool_name, suggestions, connector, restricted=restricted
+            ),
             "connector": connector,
+            "reason": reason,
+            "agent_id": context.agent_id,
         })
         await self._emit_state()
         await self.hooks.on_permission_pending(self.session_key)
@@ -529,7 +564,7 @@ class ChatRuntime:
             decision = permissions.build_decision(
                 tool_name=row["tool_name"], tool_input=row["input"], suggestions=row["suggestions"],
                 connector=row["connector"], behavior=behavior, scope=scope, message=message,
-                interrupt=interrupt, answers=answers,
+                interrupt=interrupt, answers=answers, cwd=self.spec.cwd, add_dirs=self.spec.add_dirs,
             )
         except permissions.ScopeNotAllowed as exc:
             raise ChatCommandError("scope_not_allowed", str(exc)) from None

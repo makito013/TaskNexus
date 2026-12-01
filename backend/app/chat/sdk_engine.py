@@ -38,7 +38,7 @@ CLOSE_TIMEOUT_SECONDS = 10.0
 _STDERR_KEEP = 20
 _RESUME_REFUSED_MARK = "No conversation found"
 EDIT_HOOK_MATCHER = "|".join(sorted(permissions.EDIT_GATED_TOOLS))
-SHELL_HOOK_MATCHER = "Bash|PowerShell"
+MODE_GATE_HOOK_MATCHER = "|".join(sorted(permissions.ACCEPT_EDITS_ASK_TOOLS))
 ACCEPT_EDITS = "acceptEdits"
 
 
@@ -354,9 +354,10 @@ class AgentSdkEngine:
             return {} if reason is None else ask(reason)
 
         # The "accept edits" mode approves some shell commands that write on its own (proved on the
-        # real CLI, see 03b-provas-fase2.md), which would walk around the edit gate. So in that mode
-        # every shell call asks. The stricter of the runtime's mode and the CLI's own wins.
-        async def shell_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+        # real CLI, see 03b-provas-fase2.md), which would walk around the edit gate, and so does
+        # the worktree tool. So in that mode every call of those tools asks. The stricter of the
+        # runtime's mode and the CLI's own wins.
+        async def mode_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
             modes = (callbacks.current_permission_mode(), input_data.get("permission_mode"))
             return ask(permissions.REASON_SHELL) if ACCEPT_EDITS in modes else {}
 
@@ -377,7 +378,7 @@ class AgentSdkEngine:
                 "PreToolUse": [
                     sdk.HookMatcher(matcher=connectors.CLAUDEAI_HOOK_MATCHER, hooks=[connector_gate]),
                     sdk.HookMatcher(matcher=EDIT_HOOK_MATCHER, hooks=[edit_gate], on_failure="block"),
-                    sdk.HookMatcher(matcher=SHELL_HOOK_MATCHER, hooks=[shell_gate], on_failure="block"),
+                    sdk.HookMatcher(matcher=MODE_GATE_HOOK_MATCHER, hooks=[mode_gate], on_failure="block"),
                 ],
             },
             stderr=on_stderr,

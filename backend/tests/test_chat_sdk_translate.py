@@ -113,7 +113,7 @@ def test_the_options_register_the_pretooluse_hooks_for_connectors_edits_and_shel
     options = _hook_options(connector_gate=lambda tool_name: "deny")
 
     matchers = {m.matcher: m for m in options.hooks["PreToolUse"]}
-    assert set(matchers) == {"mcp__claude_ai_.*", "Edit|MultiEdit|NotebookEdit|Write", "Bash|PowerShell"}
+    assert set(matchers) == {"mcp__claude_ai_.*", "Edit|MultiEdit|NotebookEdit|Write", "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell"}
     assert "Stop" in options.hooks
     connector = _run_hook(options, "mcp__claude_ai_.*", "mcp__claude_ai_Drive__read", {})
     assert connector["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -126,7 +126,7 @@ def test_the_gates_of_the_product_fail_closed_and_the_connector_gate_keeps_its_d
 
     on_failure = {m.matcher: m.on_failure for m in options.hooks["PreToolUse"]}
     assert on_failure["Edit|MultiEdit|NotebookEdit|Write"] == "block"
-    assert on_failure["Bash|PowerShell"] == "block"
+    assert on_failure["Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell"] == "block"
     assert on_failure["mcp__claude_ai_.*"] is None
 
 
@@ -159,34 +159,34 @@ def test_a_hook_that_has_no_opinion_answers_an_empty_dict_never_none():
 
     for matcher, tool, tool_input in (
         ("Edit|MultiEdit|NotebookEdit|Write", "Edit", {"file_path": "C:/work/proj/x.txt"}),
-        ("Bash|PowerShell", "Bash", {"command": "ls"}),
+        ("Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", "Bash", {"command": "ls"}),
     ):
         assert _run_hook(options, matcher, tool, tool_input) == {}
 
 
-@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
-def test_the_shell_gate_asks_on_every_call_in_the_accept_edits_mode_only(tool):
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell", "EnterWorktree", "ExitWorktree", "CronCreate"])
+def test_the_mode_gate_asks_on_every_call_in_the_accept_edits_mode_only(tool):
     modes = {"mode": "acceptEdits"}
     options = _hook_options(current_permission_mode=lambda: modes["mode"])
 
-    asked = _run_hook(options, "Bash|PowerShell", tool, {"command": "touch f.txt"})
+    asked = _run_hook(options, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", tool, {"command": "touch f.txt"})
     assert asked["hookSpecificOutput"]["permissionDecision"] == "ask"
     assert asked["hookSpecificOutput"]["permissionDecisionReason"] == "shell_in_accept_edits"
-    assert _run_hook(options, "Bash|PowerShell", tool, {"command": "ls"})["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert _run_hook(options, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", tool, {"command": "ls"})["hookSpecificOutput"]["permissionDecision"] == "ask"
     for mode in ("default", "plan"):
         modes["mode"] = mode
-        assert _run_hook(options, "Bash|PowerShell", tool, {"command": "touch f.txt"}) == {}
+        assert _run_hook(options, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", tool, {"command": "touch f.txt"}) == {}
 
 
-def test_the_shell_gate_takes_the_stricter_of_the_runtime_mode_and_the_one_the_cli_reports():
+def test_the_mode_gate_takes_the_stricter_of_the_runtime_mode_and_the_one_the_cli_reports():
     in_default = _hook_options(current_permission_mode=lambda: "default")
     in_accept = _hook_options(current_permission_mode=lambda: "acceptEdits")
     command = {"command": "touch f.txt"}
 
-    assert _run_hook(in_default, "Bash|PowerShell", "Bash", command, permission_mode="acceptEdits")["hookSpecificOutput"]["permissionDecision"] == "ask"
-    assert _run_hook(in_accept, "Bash|PowerShell", "Bash", command, permission_mode="default")["hookSpecificOutput"]["permissionDecision"] == "ask"
-    assert _run_hook(in_default, "Bash|PowerShell", "Bash", command, permission_mode="default") == {}
-    assert _run_hook(_hook_options(), "Bash|PowerShell", "Bash", command) == {}  # engine default: "default"
+    assert _run_hook(in_default, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", "Bash", command, permission_mode="acceptEdits")["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert _run_hook(in_accept, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", "Bash", command, permission_mode="default")["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert _run_hook(in_default, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", "Bash", command, permission_mode="default") == {}
+    assert _run_hook(_hook_options(), "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", "Bash", command) == {}  # engine default: "default"
 
 
 def test_can_use_tool_hands_over_who_asked_why_and_which_path():

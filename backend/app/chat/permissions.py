@@ -32,6 +32,11 @@ SESSION_ALLOWED_TOOLS = frozenset({"Write", "Edit", "MultiEdit"})
 EDIT_GATED_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 # Where each of them keeps its path in `tool_input` (default: `file_path`).
 EDIT_PATH_KEYS = {"NotebookEdit": "notebook_path"}
+# Tools that ask on EVERY call while the mode is "accept edits". The shells, because that mode
+# approves some of their commands that write (`touch`, `cp`, `echo >`, `mkdir`: proved on the real
+# CLI); the worktree pair and the scheduler, because they write under `.git` and `.claude` on their
+# own and the mode approved them in silence (also proved). Not edit tools: no path to check.
+ACCEPT_EDITS_ASK_TOOLS = frozenset({"Bash", "PowerShell", "EnterWorktree", "ExitWorktree", "CronCreate"})
 # Why the gate asks. These codes travel in `permissionDecisionReason` and in `permission.request`.
 REASON_OUTSIDE = "outside_folders"
 REASON_PROTECTED = "protected_path"
