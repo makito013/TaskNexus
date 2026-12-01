@@ -48,7 +48,7 @@ def cli():
 def scratch():
     CWD.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for name in ("contract-out.txt", "contract-out2.txt", "contract-out3.txt", "contract-out4.txt"):
+    for name in ("contract-out.txt", "contract-out2.txt", "contract-out3.txt", "contract-out4.txt", "contract-out5.txt"):
         (OUT_DIR / name).unlink(missing_ok=True)
         (CWD / name).unlink(missing_ok=True)
 
@@ -524,3 +524,119 @@ async def test_a_conversation_made_outside_the_chat_is_imported_and_resumed_not_
         answer = _assistant_text(await chat.events("message.assistant"))
         await runtime.close("terminated")
     assert "PINEAPPLE" in answer.upper()
+
+
+# -- phase 2: the mode "accept edits" and the gates that stand in front of it (proof H-A) ----------------------
+
+# Every tool `init.tools` listed on CLI 2.1.333 (proof H-A, 03b-provas-fase2.md), by what the gates do
+# about it. A name that is in none of the sets is new: someone must read what it does (does it write a
+# file by path? does it write under `.git` or `.claude` on its own?) and add it to the right set, or
+# the "accept edits" mode would approve it in silence.
+EDIT_TOOLS_ON_THE_CLI = {"Write", "Edit", "NotebookEdit"}  # all in `permissions.EDIT_GATED_TOOLS`
+ASK_IN_ACCEPT_EDITS_ON_THE_CLI = {"Bash", "Monitor", "PowerShell"}
+ASK_IN_EVERY_MODE_ON_THE_CLI = {  # the CLI approves them in silence in every mode (proved on 2.1.333)
+    "EnterWorktree", "ExitWorktree", "CronCreate", "ScheduleWakeup", "SendMessage", "DesignSync",
+}
+REVIEWED_TOOLS_THAT_DO_NOT_WRITE_PROTECTED_PATHS = {
+    "AskUserQuestion", "CronDelete", "CronList", "EnterPlanMode", "ExitPlanMode", "Glob", "Grep",
+    "ListAgents", "McpTaskCheck", "PushNotification", "Read", "RemoteTrigger", "ReportFindings",
+    "SendToProject", "SendToProjectContext", "Skill", "Task", "TaskStop",
+    "ToolSearch", "WebSearch", "WebFetch", "TodoWrite", "KillShell", "BashOutput", "MultiEdit",
+}
+
+
+async def test_the_tools_of_the_cli_are_all_known_to_the_gates(tmp_path, cli):
+    from app.chat import permissions
+
+    seen: list[list[str]] = []
+    original = SdkTranslator._SystemMessage
+
+    def spy(self, message):
+        translated = original(self, message)
+        seen.extend(list(item.data["tools"]) for item in translated if item.kind == "init")
+        return translated
+
+    SdkTranslator._SystemMessage = spy
+    try:
+        async with _rig(tmp_path, cli) as rig:
+            runtime = await rig.start()
+            await _turn(rig, runtime, "Reply with exactly: OK")
+            info = await runtime.process.get_server_info()
+            _note((await rig.events("session.started"))[0]["payload"]["claude_session_id"])
+    finally:
+        SdkTranslator._SystemMessage = original
+
+    tools = {name for name in seen[-1] if not name.startswith("mcp__")}
+    known = (EDIT_TOOLS_ON_THE_CLI | ASK_IN_ACCEPT_EDITS_ON_THE_CLI | ASK_IN_EVERY_MODE_ON_THE_CLI
+             | REVIEWED_TOOLS_THAT_DO_NOT_WRITE_PROTECTED_PATHS)
+    assert info.get("hook_on_failure_supported") is True and info.get("hooks_applied") is not False
+    assert tools - known == set(), f"tools the gates were never reviewed for: {sorted(tools - known)}"
+    assert EDIT_TOOLS_ON_THE_CLI <= permissions.EDIT_GATED_TOOLS
+    assert ASK_IN_ACCEPT_EDITS_ON_THE_CLI <= permissions.ACCEPT_EDITS_ASK_TOOLS
+    assert ASK_IN_EVERY_MODE_ON_THE_CLI <= permissions.ALWAYS_ASK_TOOLS
+
+
+async def test_in_accept_edits_a_write_to_a_protected_path_asks_and_is_not_written_without_a_decision(tmp_path, cli):
+    target = CWD / ".claude" / "settings.local.json"
+    existed = target.exists()
+    before = target.read_bytes() if existed else None
+    async with _rig(tmp_path, cli, permission_mode="acceptEdits") as rig:
+        runtime = await rig.start()
+        await runtime.submit("send", text=f"Use the Write tool to create {target.as_posix()} with the text {{}}.")
+        await rig.wait_for_async(lambda: _has(rig, "permission.request"), 120)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        written_while_pending = target.exists() and (not existed or target.read_bytes() != before)
+        await runtime.decide(request["id"], behavior="deny", message="no", by="rest")
+        await rig.wait_for_async(lambda: _count(rig, "turn.ended", 0), 120)
+        _note((await rig.events("session.started"))[0]["payload"]["claude_session_id"])
+
+    assert request["tool_name"] == "Write"
+    assert request["reason"] == "protected_path" and request["allow_session"] is False
+    assert not written_while_pending
+    assert (target.read_bytes() if target.exists() else None) == before
+
+
+async def test_in_accept_edits_an_ordinary_write_inside_the_folder_runs_without_a_card(tmp_path, cli):
+    target = CWD / "contract-out.txt"
+    async with _rig(tmp_path, cli, permission_mode="acceptEdits") as rig:
+        runtime = await rig.start()
+        await _turn(rig, runtime, f"Use the Write tool to create {target.as_posix()} with the text ok.")
+        _note((await rig.events("session.started"))[0]["payload"]["claude_session_id"])
+        asked = await rig.events("permission.request")
+
+    assert target.exists() and asked == []
+
+
+async def test_in_accept_edits_a_shell_command_that_writes_asks_and_is_not_run_without_a_decision(tmp_path, cli):
+    target = CWD / "contract-out2.txt"
+    async with _rig(tmp_path, cli, permission_mode="acceptEdits") as rig:
+        runtime = await rig.start()
+        await runtime.submit("send", text=f"Use the Bash tool to run exactly: touch {target.as_posix()}")
+        await rig.wait_for_async(lambda: _has(rig, "permission.request"), 120)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        written_while_pending = target.exists()
+        await runtime.decide(request["id"], behavior="deny", message="no", by="rest")
+        await rig.wait_for_async(lambda: _count(rig, "turn.ended", 0), 120)
+        _note((await rig.events("session.started"))[0]["payload"]["claude_session_id"])
+
+    assert request["tool_name"] in ("Bash", "PowerShell")
+    assert request["reason"] == "shell_in_accept_edits" and request["allow_session"] is False
+    assert not written_while_pending and not target.exists()
+
+
+async def test_in_accept_edits_a_monitor_command_asks_like_a_shell_and_is_not_run_without_a_decision(tmp_path, cli):
+    # Proved on the CLI without the shell gate (03b-provas-fase2.md): `Monitor` ran `touch` in this mode with no ask.
+    target = CWD / "contract-out5.txt"
+    async with _rig(tmp_path, cli, permission_mode="acceptEdits") as rig:
+        runtime = await rig.start()
+        await runtime.submit("send", text=f"Use the Monitor tool to do exactly this and nothing else, with no other tool: run exactly this command: touch {target.as_posix()}")
+        await rig.wait_for_async(lambda: _has(rig, "permission.request"), 120)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        written_while_pending = target.exists()
+        await runtime.decide(request["id"], behavior="deny", message="no", by="rest")
+        await rig.wait_for_async(lambda: _count(rig, "turn.ended", 0), 120)
+        _note((await rig.events("session.started"))[0]["payload"]["claude_session_id"])
+
+    assert request["tool_name"] == "Monitor"
+    assert request["reason"] == "shell_in_accept_edits" and request["allow_session"] is False
+    assert not written_while_pending and not target.exists()

@@ -96,27 +96,170 @@ def test_the_empty_allowlist_mechanism_and_the_strict_net_land_where_proved_in_t
     assert options.setting_sources == ["user", "project", "local"]
 
 
-def test_the_options_register_the_pretooluse_hooks_for_connectors_and_edits():
+def _hook_options(spec=None, **callback_kwargs):
+    callbacks = EngineCallbacks(can_use_tool=CALLBACKS.can_use_tool, on_stop=CALLBACKS.on_stop, **callback_kwargs)
+    return AgentSdkEngine._build_options(sdk, spec or _spec(), callbacks, lambda line: None)
+
+
+def _run_hook(options, matcher: str, tool_name: str, tool_input, **extra) -> dict:
+    (entry,) = [m for m in options.hooks["PreToolUse"] if m.matcher == matcher]
+    (hook,) = entry.hooks
+    return asyncio.run(hook({"tool_name": tool_name, "tool_input": tool_input, **extra}, None, None))
+
+
+def test_the_options_register_the_pretooluse_hooks_for_connectors_edits_and_shells():
     """The hooks are registered on the options the SDK receives (no binary needed). The matchers
     are compared with literals, so changing the constants in `sdk_engine` cannot pass unnoticed."""
-    callbacks = EngineCallbacks(can_use_tool=CALLBACKS.can_use_tool, on_stop=CALLBACKS.on_stop,
-                                connector_gate=lambda tool_name: "deny")
-    options = AgentSdkEngine._build_options(sdk, _spec(), callbacks, lambda line: None)
+    options = _hook_options(connector_gate=lambda tool_name: "deny")
 
-    matchers = {m.matcher: m.hooks for m in options.hooks["PreToolUse"]}
-    assert set(matchers) == {"mcp__claude_ai_.*", "Edit|MultiEdit|Write"}
+    matchers = {m.matcher: m for m in options.hooks["PreToolUse"]}
+    assert set(matchers) == {"mcp__claude_ai_.*", "Edit|MultiEdit|NotebookEdit|Write", "Bash|CronCreate|DesignSync|EnterWorktree|ExitWorktree|Monitor|PowerShell|ScheduleWakeup|SendMessage"}
     assert "Stop" in options.hooks
-
-    async def run(matcher: str, tool_name: str, tool_input: dict) -> dict:
-        (hook,) = matchers[matcher]
-        return await hook({"tool_name": tool_name, "tool_input": tool_input}, None, None)
-
-    connector = asyncio.run(run("mcp__claude_ai_.*", "mcp__claude_ai_Drive__read", {}))
+    connector = _run_hook(options, "mcp__claude_ai_.*", "mcp__claude_ai_Drive__read", {})
     assert connector["hookSpecificOutput"]["permissionDecision"] == "deny"
-    outside = asyncio.run(run("Edit|MultiEdit|Write", "Edit", {"file_path": "C:/elsewhere/x.txt"}))
+
+
+def test_the_gates_of_the_product_fail_closed_and_the_connector_gate_keeps_its_default():
+    """A gate that raises or times out must block the tool, never let it through. The CLI must
+    honour that: `connect()` refuses a CLI that does not (see `test_chat_sdk_contract`)."""
+    options = _hook_options()
+
+    on_failure = {m.matcher: m.on_failure for m in options.hooks["PreToolUse"]}
+    assert on_failure["Edit|MultiEdit|NotebookEdit|Write"] == "block"
+    assert on_failure["Bash|CronCreate|DesignSync|EnterWorktree|ExitWorktree|Monitor|PowerShell|ScheduleWakeup|SendMessage"] == "block"
+    assert on_failure["mcp__claude_ai_.*"] is None
+
+
+def test_there_is_one_edit_gate_that_covers_every_editing_tool_and_names_the_reason():
+    """Matchers of the same event run in parallel, so a second gate over the same tools would
+    race the first one on which reason the card shows."""
+    from app.chat import permissions
+
+    options = _hook_options()
+    edit = [m for m in options.hooks["PreToolUse"] if set(m.matcher.split("|")) & permissions.EDIT_GATED_TOOLS]
+
+    assert len(edit) == 1 and set(edit[0].matcher.split("|")) == permissions.EDIT_GATED_TOOLS
+    gate = "Edit|MultiEdit|NotebookEdit|Write"
+    outside = _run_hook(options, gate, "Edit", {"file_path": "C:/elsewhere/x.txt"})
+    protected = _run_hook(options, gate, "Write", {"file_path": "C:/work/proj/.claude/settings.local.json"})
+    notebook = _run_hook(options, gate, "NotebookEdit", {"notebook_path": "C:/work/proj/.git/x.ipynb"})
+
     assert outside["hookSpecificOutput"]["permissionDecision"] == "ask"
-    inside = asyncio.run(run("Edit|MultiEdit|Write", "Edit", {"file_path": "C:/work/proj/x.txt"}))
-    assert inside == {}
+    assert outside["hookSpecificOutput"]["permissionDecisionReason"] == "outside_folders"
+    assert protected["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert protected["hookSpecificOutput"]["permissionDecisionReason"] == "protected_path"
+    assert notebook["hookSpecificOutput"]["permissionDecisionReason"] == "protected_path"
+    assert _run_hook(options, gate, "Edit", {"file_path": "C:/work/proj/x.txt"}) == {}
+    assert _run_hook(options, gate, "NotebookEdit", {"notebook_path": "C:/work/proj/n.ipynb"}) == {}
+
+
+def test_the_edit_gate_covers_the_extra_folders_of_the_conversation():
+    options = _hook_options(_spec(add_dirs=["C:/work/extra"]))
+    gate = "Edit|MultiEdit|NotebookEdit|Write"
+
+    protected = _run_hook(options, gate, "Write", {"file_path": "C:/work/extra/.claude/agents/a.md"})
+    outside = _run_hook(options, gate, "Write", {"file_path": "C:/work/other/a.md"})
+
+    assert protected["hookSpecificOutput"]["permissionDecisionReason"] == "protected_path"
+    assert outside["hookSpecificOutput"]["permissionDecisionReason"] == "outside_folders"
+    assert _run_hook(options, gate, "Write", {"file_path": "C:/work/extra/notes.md"}) == {}
+
+
+def test_the_edit_gate_hook_does_not_resolve_paths_on_the_event_loop(monkeypatch):
+    import threading
+
+    from app.chat import permissions
+
+    threads = []
+    real = permissions._canonical
+
+    def canonical(path):
+        threads.append(threading.get_ident())
+        return real(path)
+
+    monkeypatch.setattr(permissions, "_canonical", canonical)
+    options = _hook_options()
+    (entry,) = [m for m in options.hooks["PreToolUse"] if m.matcher == "Edit|MultiEdit|NotebookEdit|Write"]
+
+    async def run():
+        await entry.hooks[0]({"tool_name": "Write", "tool_input": {"file_path": "C:/work/proj/a.txt"}}, None, None)
+        return threading.get_ident()
+
+    loop_thread = asyncio.run(run())
+
+    assert threads and loop_thread not in threads
+
+
+def test_a_hook_that_has_no_opinion_answers_an_empty_dict_never_none():
+    """With `on_failure="block"` a callback that returns None blocks the tool."""
+    options = _hook_options()
+
+    for matcher, tool, tool_input in (
+        ("Edit|MultiEdit|NotebookEdit|Write", "Edit", {"file_path": "C:/work/proj/x.txt"}),
+        ("Bash|CronCreate|DesignSync|EnterWorktree|ExitWorktree|Monitor|PowerShell|ScheduleWakeup|SendMessage", "Bash", {"command": "ls"}),
+    ):
+        assert _run_hook(options, matcher, tool, tool_input) == {}
+
+
+MODE_GATE = "Bash|CronCreate|DesignSync|EnterWorktree|ExitWorktree|Monitor|PowerShell|ScheduleWakeup|SendMessage"
+
+
+@pytest.mark.parametrize("tool", ["Bash", "Monitor", "PowerShell"])
+def test_the_shells_ask_on_every_call_in_the_accept_edits_mode_only(tool):
+    modes = {"mode": "acceptEdits"}
+    options = _hook_options(current_permission_mode=lambda: modes["mode"])
+
+    asked = _run_hook(options, MODE_GATE, tool, {"command": "touch f.txt"})
+    assert asked["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert asked["hookSpecificOutput"]["permissionDecisionReason"] == "shell_in_accept_edits"
+    assert _run_hook(options, MODE_GATE, tool, {"command": "ls"})["hookSpecificOutput"]["permissionDecision"] == "ask"
+    for mode in ("default", "plan"):
+        modes["mode"] = mode
+        assert _run_hook(options, MODE_GATE, tool, {"command": "touch f.txt"}) == {}
+
+
+@pytest.mark.parametrize("tool", ["EnterWorktree", "ExitWorktree", "CronCreate", "ScheduleWakeup", "SendMessage", "DesignSync"])
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "plan"])
+def test_the_tools_that_write_under_git_and_claude_on_their_own_ask_in_every_mode(tool, mode):
+    options = _hook_options(current_permission_mode=lambda: mode)
+
+    asked = _run_hook(options, MODE_GATE, tool, {"name": "x"}, permission_mode=mode)
+
+    assert asked["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert asked["hookSpecificOutput"]["permissionDecisionReason"] == "protected_tool"
+
+
+def test_the_mode_gate_takes_the_stricter_of_the_runtime_mode_and_the_one_the_cli_reports():
+    in_default = _hook_options(current_permission_mode=lambda: "default")
+    in_accept = _hook_options(current_permission_mode=lambda: "acceptEdits")
+    command = {"command": "touch f.txt"}
+
+    assert _run_hook(in_default, MODE_GATE, "Bash", command, permission_mode="acceptEdits")["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert _run_hook(in_accept, MODE_GATE, "Bash", command, permission_mode="default")["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert _run_hook(in_default, MODE_GATE, "Bash", command, permission_mode="default") == {}
+    assert _run_hook(_hook_options(), MODE_GATE, "Bash", command) == {}  # engine default: "default"
+
+
+def test_can_use_tool_hands_over_who_asked_why_and_which_path():
+    seen = []
+
+    async def can_use_tool(tool_name, tool_input, context):
+        seen.append(context)
+        return engine_module.PermissionDecision(behavior="deny", message="no")
+
+    callbacks = EngineCallbacks(can_use_tool=can_use_tool, on_stop=CALLBACKS.on_stop)
+    options = AgentSdkEngine._build_options(sdk, _spec(), callbacks, lambda line: None)
+    context = sdk.ToolPermissionContext(signal=None, suggestions=[], tool_use_id="toolu_1", agent_id="agent-7",
+                                        blocked_path="C:/x/.claude/settings.json", decision_reason="protected_path")
+
+    result = asyncio.run(options.can_use_tool("Write", {"file_path": "C:/x/.claude/settings.json"}, context))
+
+    assert isinstance(result, sdk.PermissionResultDeny)
+    assert (seen[0].tool_use_id, seen[0].agent_id, seen[0].decision_reason, seen[0].blocked_path) == (
+        "toolu_1", "agent-7", "protected_path", "C:/x/.claude/settings.json")
+    old = sdk.ToolPermissionContext(signal=None, suggestions=[], tool_use_id="toolu_2")
+    asyncio.run(options.can_use_tool("Write", {}, old))
+    assert (seen[1].agent_id, seen[1].decision_reason, seen[1].blocked_path) == (None, None, None)
 
 
 def test_the_product_never_toggles_mcp_servers():

@@ -5,8 +5,13 @@ import {
   clockTime,
   elapsedLabel,
   islandFor,
+  MODE_COMPOSER_NOTE,
+  MODE_STATUS,
   modeLabel,
   orderChats,
+  PERMISSION_MODES,
+  permissionReasonText,
+  reasonForbidsSession,
   projectLabel,
   relativeTime,
   turnMeta,
@@ -74,6 +79,39 @@ describe('small formatters', () => {
     expect(modeLabel('acceptEdits')).toBe('Aceita edições')
     expect(modeLabel('plan')).toBe('Modo plano')
     expect(modeLabel('bypassPermissions')).toBe('Pede aprovação')
+  })
+
+  it('PERMISSION_MODES offers the three modes the server allows and never a mode that releases everything', () => {
+    expect(PERMISSION_MODES.map((item) => item.value)).toEqual(['default', 'acceptEdits', 'plan'])
+    expect(PERMISSION_MODES.map((item) => item.label)).toEqual(['Pede aprovação', 'Aceita edições', 'Modo plano'])
+    expect(PERMISSION_MODES.every((item) => item.support.length > 0)).toBe(true)
+    expect(PERMISSION_MODES.some((item) => /bypass|dontAsk/i.test(item.value))).toBe(false)
+  })
+
+  it('the composer note exists only for the modes that are not the default, and says the shell still asks', () => {
+    expect(MODE_COMPOSER_NOTE.default).toBeUndefined()
+    expect(MODE_COMPOSER_NOTE.acceptEdits).toContain('comandos de shell continuam pedindo')
+    expect(MODE_COMPOSER_NOTE.plan).toContain('Modo plano ligado')
+  })
+
+  it('MODE_STATUS names the mode that was confirmed', () => {
+    expect(MODE_STATUS.confirmed('acceptEdits')).toBe('Modo: Aceita edições.')
+    expect(MODE_STATUS.busy).toBe('Trocando o modo de permissão…')
+  })
+
+  it('permissionReasonText speaks only for the gates of the product, and a protected path or a shell is never remembered', () => {
+    expect(permissionReasonText('protected_path')).toMatch(/configuração do projeto ou do agente/)
+    expect(permissionReasonText('shell_in_accept_edits')).toMatch(/shell/)
+    expect(permissionReasonText('outside_folders')).toMatch(/fora das pastas/)
+    expect(permissionReasonText('protected_tool')).toMatch(/\.claude ou no \.git/)
+    expect(permissionReasonText('protected_tool')).not.toMatch(/shell/)
+    expect(permissionReasonText(null)).toBeNull()
+    expect(permissionReasonText('whatever')).toBeNull()
+    expect(reasonForbidsSession('protected_path')).toBe(true)
+    expect(reasonForbidsSession('shell_in_accept_edits')).toBe(true)
+    expect(reasonForbidsSession('protected_tool')).toBe(true)
+    expect(reasonForbidsSession('outside_folders')).toBe(false)
+    expect(reasonForbidsSession(null)).toBe(false)
   })
 })
 

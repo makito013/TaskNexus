@@ -36,6 +36,7 @@ export default function ApprovalSheet({
   connector = null,
   allowSession = false,
   details = null,
+  notice = null,
   hasDiff = false,
   status = 'pending',
   pendingAction = null,
@@ -146,6 +147,7 @@ export default function ApprovalSheet({
             {object ? <code className="v3-approval-sheet__object v3-type-mono-sm">{object}</code> : null}
             {hasInvisibleChars(rawObject) ? <p className="v3-approval__connector v3-type-caption" role="note">{INVISIBLE_CHARS_NOTICE}</p> : null}
             {connector ? <p className="v3-approval__connector v3-type-caption">Conector da sua conta: {connector}</p> : null}
+            {notice ? <p className="v3-approval__connector v3-type-caption" role="note">{notice}</p> : null}
             {!hasDiff && details ? <div className="v3-approval__details v3-approval-sheet__details">{details}</div> : null}
           </div>
         ) : (

@@ -12,6 +12,7 @@ Rules that never bend:
 """
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Iterable
 
@@ -25,6 +26,33 @@ SESSION_DESTINATION = "session"
 # is in the CLI's tool list too. `NotebookEdit` is left out on purpose (it takes
 # `notebook_path`, and a notebook cell can run code).
 SESSION_ALLOWED_TOOLS = frozenset({"Write", "Edit", "MultiEdit"})
+# Every tool of the CLI that writes a file by path. The PreToolUse edit gate runs over all of them
+# (folders and protected paths), and `init.tools` of the real CLI is pinned against this list by the
+# opt-in contract test: a new editing tool that shows up unlisted would be approved in silence by
+# the "accept edits" mode.
+EDIT_GATED_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+# Where each of them keeps its path in `tool_input` (default: `file_path`).
+EDIT_PATH_KEYS = {"NotebookEdit": "notebook_path"}
+# The shells ask on EVERY call while the mode is "accept edits": that mode approves some of their commands that
+# write (`touch`, `cp`, `echo >`, `mkdir`: proved on the real CLI for `Bash`). `Monitor` runs a shell command
+# (`input.command`) and the CLI groups it with the shells for permissions, so it asks in the same cases; this is a
+# safe-side decision, the approval of its commands in "accept edits" was not shown on its own (see 03b-provas-fase2.md).
+ACCEPT_EDITS_ASK_TOOLS = frozenset({"Bash", "Monitor", "PowerShell"})
+# Tools the CLI approves in silence in EVERY mode (proved on the real CLI in `default`, `plan` and `acceptEdits`) and
+# whose effect the chat must not leave unasked: the worktree pair and the scheduler write under `.git` and `.claude` on
+# their own; `ScheduleWakeup` also writes `.claude/scheduled_tasks.lock` and re-invokes the agent; `SendMessage` reaches
+# other Claude sessions on the machine; `DesignSync` reads and writes claude.ai projects and local files. They are not
+# edit tools (no path to check), so the gate asks on every call, in any mode, and "allow for this conversation" never
+# covers them.
+ALWAYS_ASK_TOOLS = frozenset({
+    "EnterWorktree", "ExitWorktree", "CronCreate", "ScheduleWakeup", "SendMessage", "DesignSync",
+})
+# Why the gate asks. These codes travel in `permissionDecisionReason` and in `permission.request`.
+REASON_OUTSIDE = "outside_folders"
+REASON_PROTECTED = "protected_path"
+REASON_SHELL = "shell_in_accept_edits"
+REASON_PROTECTED_TOOL = "protected_tool"
+GATE_REASONS = frozenset({REASON_OUTSIDE, REASON_PROTECTED, REASON_SHELL, REASON_PROTECTED_TOOL})
 
 
 class ScopeNotAllowed(Exception):
@@ -92,7 +120,9 @@ def effective_session_rules(tool_name: str, suggestions: list[dict]) -> list[dic
     return suggestions or [minimal_session_rule(tool_name)]
 
 
-def allow_session_possible(tool_name: str, suggestions: list[dict], connector: str | None) -> bool:
+def allow_session_possible(
+    tool_name: str, suggestions: list[dict], connector: str | None, *, restricted: bool = False
+) -> bool:
     """Single source of truth for the card's `allow_session` and for refusing `scope: "session"`.
 
     A closed list: only the file-editing tools of `SESSION_ALLOWED_TOOLS` can be allowed for the
@@ -104,46 +134,267 @@ def allow_session_possible(tool_name: str, suggestions: list[dict], connector: s
     (observed live on 2.1.318 and 2.1.319, SDK 0.1.69) silently ignores a session rule that
     carries a `ruleContent`, so the button would promise what it cannot deliver, and a
     suggestion that names another tool would remember more than the card shows.
+
+    `restricted` is set for a request the gate asked about for a protected path or, in the "accept
+    edits" mode, for a shell: a conversation rule must never cover those.
     """
-    if connector is not None or tool_name not in SESSION_ALLOWED_TOOLS:
+    if restricted or connector is not None or tool_name not in SESSION_ALLOWED_TOOLS:
         return False
     return all(rule.get("ruleContent") is None and rule.get("toolName") in SESSION_ALLOWED_TOOLS
                for update in effective_session_rules(tool_name, suggestions)
                for rule in update["rules"])
 
 
+_WIN32_PATH_PREFIXES = (r"\\?" + "\\", r"\\." + "\\", r"\??" + "\\")
+
+
+def _without_win32_prefix(raw: str) -> str:
+    r"""`\\?\C:\x` and `\\.\C:\x` name `C:\x`, and `\\?\UNC\srv\share` names `\\srv\share`: the spelling that
+    skips Win32's own normalisation. A path is judged by its plain name, so a protected path written this way is
+    still a protected path and not "a folder it does not know" (slashes either way, any case of `UNC`)."""
+    if raw[:4].replace("/", "\\") not in _WIN32_PATH_PREFIXES:
+        return raw
+    rest = raw[4:]
+    if rest[:4].replace("/", "\\").upper() == "UNC\\":
+        return "\\\\" + rest[4:]
+    return rest
+
+
+def _spelled_with_win32_prefix(tool_name: str, tool_input: object) -> bool:
+    key = EDIT_PATH_KEYS.get(tool_name, "file_path")
+    raw = tool_input.get(key) if isinstance(tool_input, dict) else None
+    return isinstance(raw, str) and _without_win32_prefix(raw) != raw
+
+
+def _raw_edit_path(tool_name: str, tool_input: object) -> str | None:
+    r"""The path of a file-editing tool when it is a clean absolute string, else None.
+
+    Only a clean absolute path passes: the CLI hands the hook one, but this must not depend on it.
+    `~`, a relative path, quotes or blanks at the ends are raw forms that a later layer could read
+    differently from here. The Win32 prefix (`\\?\`) is taken off first: it is the same path.
+    """
+    key = EDIT_PATH_KEYS.get(tool_name, "file_path")
+    raw = tool_input.get(key) if isinstance(tool_input, dict) else None
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw or raw != raw.strip():
+        return None
+    raw = _without_win32_prefix(raw)
+    return raw if os.path.isabs(raw) else None
+
+
+def _canonical(path: str) -> str:
+    # `realpath` may hand back the `\?\` spelling for a path that does not exist yet (Windows, Python 3.12): it has
+    # to be the same plain name as the folders it is compared with, or it would read as "outside".
+    return os.path.normcase(_without_win32_prefix(os.path.realpath(path)))
+
+
+def _lexical(path: str) -> str:
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _relative_parts(base: str, target: str) -> list[str] | None:
+    """The components of `target` below `base`, or None when it is not below it (both already
+    normalised the same way, so a prefix of a name never counts as inside)."""
+    try:
+        if os.path.commonpath([base, target]) != base:
+            return None
+    except ValueError:  # another drive, or a mix of absolute and relative
+        return None
+    return [part for part in target[len(base):].replace("/", os.sep).split(os.sep) if part]
+
+
+# Device names that lead to the network when written after a Win32 prefix (`\\?\Mup\srv\share`, the WebDAV redirector).
+_NETWORK_DEVICE_NAMES = frozenset({"unc", "mup", "webdavredirector", "davwwwroot", "lanmanredirector"})
+
+
+def _plain_text(path: str) -> str:
+    """The path as plain text, Win32 prefix off and one kind of slash: judged by its characters alone."""
+    return _without_win32_prefix(path).replace("/", "\\")
+
+
+def _is_network_text(path: str) -> bool:
+    r"""A network path by its TEXT only (no disk, no network): UNC in any mix of slashes (`\\h\s`, `//h/s`, `\/h/s`),
+    the prefixed UNC forms (`\\?\UNC\h\s` and the like, which `_without_win32_prefix` turns into `\\h\s`), and a
+    device name that leads to the network after a prefix. Windows only: elsewhere a double slash is an ordinary path."""
+    if os.name != "nt":
+        return False
+    plain = _plain_text(path)
+    if plain.startswith("\\\\"):
+        return True
+    if path[:4].replace("/", "\\") in _WIN32_PATH_PREFIXES and plain[1:2] != ":":  # prefixed, not a drive path
+        return bool({part.casefold() for part in plain.split("\\") if part} & _NETWORK_DEVICE_NAMES)
+    return False
+
+
+def _unrooted_network_target(raw: object, roots: Iterable[str]) -> bool:
+    r"""True when `raw` is a network path that is not, by its text, under a folder of the conversation that is itself
+    a network path.
+
+    Such a target is refused as outside the folders WITHOUT any call that resolves or queries the file system for
+    it: `realpath` on `\\host\share\x` makes the server open an SMB or WebDAV connection to a host the MODEL chose,
+    before anybody approved anything (it can hand the Windows network credential to that host, and a host that does
+    not answer blocks a thread for tens of seconds). A network folder the USER registered (the folder of the chat or
+    an extra folder) is legitimate, and so is a target inside it: the server already talks to that host, so the usual
+    checks run for it. The comparison is by text (`normpath`), so `\\h\s\proj\..\x` is not inside `\\h\s\proj`; a link
+    on the share that points elsewhere is the usual check's business, as for any other root."""
+    if not isinstance(raw, str) or not _is_network_text(raw):
+        return False
+    target = _lexical(_plain_text(raw))
+    for root in roots:
+        if _is_network_text(root) and _relative_parts(_lexical(_plain_text(root)), target) is not None:
+            return False
+    return True
+
+
 def edit_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str]) -> str | None:
-    """PreToolUse gate for the tools of `SESSION_ALLOWED_TOOLS`: "ask" when the file is not
-    inside `cwd` or one of `add_dirs`, else None.
+    """PreToolUse gate for the tools of `EDIT_GATED_TOOLS`: "ask" when the file is not inside `cwd`
+    or one of `add_dirs`, else None.
 
     Without it a rule remembered for the conversation would also cover files anywhere on the
     machine (Decision 2 of 2026-11-10). Paths are compared after `realpath` (so `..`, links and
     junctions cannot hide an escape) and `normcase` (Windows ignores case and accepts `/`).
     Anything that is not a clean absolute path inside the folders asks.
     """
-    if tool_name not in SESSION_ALLOWED_TOOLS:
+    if tool_name not in EDIT_GATED_TOOLS:
         return None
-    raw = tool_input.get("file_path") if isinstance(tool_input, dict) else None
-    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
-        return "ask"
-    # Only a clean absolute path passes: the CLI hands the hook one, but this must not depend on
-    # it. `~`, a relative path, quotes or blanks at the ends are raw forms that a later layer
-    # could read differently from here, so they ask.
-    if raw != raw.strip() or not os.path.isabs(raw):
+    raw = _raw_edit_path(tool_name, tool_input)
+    if raw is None or _unrooted_network_target(raw, (cwd, *add_dirs)):
         return "ask"
     try:
         target = _canonical(raw)
         for root in (cwd, *add_dirs):
-            base = _canonical(root)
-            if os.path.commonpath([base, target]) == base:
+            if _relative_parts(_canonical(root), target) is not None:
                 return None
     except (ValueError, OSError):
-        pass  # different drives, embedded NUL, an unreadable link: outside
+        pass  # embedded NUL, an unreadable link: outside
     return "ask"
 
 
-def _canonical(path: str) -> str:
-    return os.path.normcase(os.path.realpath(path))
+def _folded(parts: list[str]) -> list[str]:
+    return [part.rstrip(". ").casefold() for part in parts]
+
+
+def _protected_name(parts: list[str]) -> bool:
+    """`.git` (folder or file) or `.claude` as any component, or `.mcp.json` as the last. Windows
+    stores `.git.` and `.claude ` as `.git` and `.claude`, so trailing dots and blanks go first."""
+    names = _folded(parts)
+    return any(name in (".git", ".claude") for name in names) or bool(names and names[-1] == ".mcp.json")
+
+
+def _root_is_protected(root: str) -> bool:
+    """The folder of the chat (or an extra folder) is itself, or sits inside, a configuration or version-control
+    folder, so everything under it is protected (QA finding 1: the check below the root alone missed it).
+
+    Any `.git` component of the root protects it. A `.claude` component protects it too, with ONE exception, the
+    legitimate case of contingency C9: `.claude/worktrees/<name>[/...]`, where a chat opened in a worktree
+    that a tool made under `.claude` edits ordinary files. A root that is `.claude/worktrees` itself (no
+    `<name>`) or `.claude` with any other subfolder (`.claude/agents`) is protected. Inside such a worktree a
+    `.claude` or `.git` folder of its own is still found by the check below the root, and a second `.claude`
+    or `.git` component in the root's own path is judged again by this same rule.
+    """
+    names = _folded([part for part in root.replace("/", os.sep).split(os.sep) if part])
+    for index, name in enumerate(names):
+        if name == ".git":
+            return True
+        if name == ".claude" and not (index + 2 < len(names) and names[index + 1] == "worktrees"):
+            return True
+    return False
+
+
+def protected_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str]) -> str | None:
+    """P1: "ask" when a file-editing tool targets a path the agent must never change in silence:
+    `.claude/**` (settings, hooks, agents, commands, skills), `.git` (folder, or the file a worktree
+    leaves) and `.mcp.json` at any depth, inside `cwd` or one of `add_dirs`. In every mode.
+
+    The names are looked for in the path RELATIVE to the folder that holds it; the folder's own path counts only
+    through `_root_is_protected` (a `cwd` under `.claude/worktrees/x` is not protected, nor is an ordinary file in
+    it; a `cwd` that is `.claude`, `.git` or inside one, is).
+    Two readings are checked: the canonical one (`realpath`, which resolves links and junctions, so
+    a `lnk` to `.claude` is seen as `.claude`) and the lexical one (`normpath` of the raw text, so a
+    link NAMED `.git` that points elsewhere still counts). A path outside the folders is not this
+    gate's business (`edit_path_verdict` asks for it first). Input it cannot read, or a target it cannot resolve,
+    fails closed; a folder it cannot resolve is skipped, so it never hides a match under another folder.
+    """
+    if tool_name not in EDIT_GATED_TOOLS:
+        return None
+    raw = _raw_edit_path(tool_name, tool_input)
+    if raw is None or _unrooted_network_target(raw, (cwd, *add_dirs)):
+        return "ask"
+    # NTFS alternate data streams (`settings.json::$DATA`, `.git::$INDEX_ALLOCATION`) name the same
+    # file or folder through a colon after the drive letter.
+    if ":" in os.path.splitdrive(raw)[1]:
+        return "ask"
+    roots = [cwd, *add_dirs]
+    try:
+        readings = ((_canonical, _canonical(raw)), (_lexical, _lexical(raw)))
+    except (ValueError, OSError):
+        return "ask"  # the target itself cannot be read: it does not pass in silence
+    for normalise, target in readings:
+        for root in roots:
+            try:
+                parts = _relative_parts(normalise(root), target)
+            except (ValueError, OSError):
+                continue  # one unreadable folder cannot hold the target, and must not hide the others
+            if parts is not None and (_protected_name(parts) or _root_is_protected(normalise(root))):
+                return "ask"
+    return None
+
+
+def edit_gate_reason(tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str]) -> str | None:
+    """Why the edit gate asks, or None: outside the folders first, then a protected path.
+
+    A path written with a Win32 prefix is the exception to the order: the prefix makes the system read each name
+    literally (`cfg.` is not `cfg`), so no plain-name reading can vouch for it. It is classified as protected when
+    its plain name is, and otherwise it asks as outside the folders: it never passes in silence."""
+    if tool_name in EDIT_GATED_TOOLS and isinstance(tool_input, dict):
+        text = tool_input.get(EDIT_PATH_KEYS.get(tool_name, "file_path"))
+        if _unrooted_network_target(text, (cwd, *add_dirs)):
+            # Decided by the text alone, before anything resolves it (see `_unrooted_network_target`), prefixed or
+            # not: what lives on a host the user never registered is outside the folders, protected name or not.
+            return REASON_OUTSIDE
+    if _spelled_with_win32_prefix(tool_name, tool_input):
+        if protected_path_verdict(tool_name, tool_input, cwd, add_dirs) == "ask":
+            return REASON_PROTECTED
+        return REASON_OUTSIDE
+    if edit_path_verdict(tool_name, tool_input, cwd, add_dirs) == "ask":
+        return REASON_OUTSIDE
+    if protected_path_verdict(tool_name, tool_input, cwd, add_dirs) == "ask":
+        return REASON_PROTECTED
+    return None
+
+
+# `realpath` of a path on a network share that does not answer blocks for tens of seconds (it is a synchronous
+# call into the OS). The resolution runs in a worker thread, and the gate waits this long for it.
+PATH_RESOLVE_TIMEOUT_SECONDS = 5.0
+
+
+async def edit_gate_reason_off_loop(
+    tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str], timeout: float | None = None,
+) -> str | None:
+    """`edit_gate_reason` without holding up the event loop (every other chat and socket lives on it): the path
+    is resolved in a worker thread. A resolution that does not finish in time asks (`outside_folders`): failing
+    closed, the same way as a path that cannot be read. A cancellation (the CLI withdrew the call) propagates
+    as it is: nothing is answered, so nothing is let through. The abandoned thread ends when the OS answers."""
+    if tool_name not in EDIT_GATED_TOOLS:
+        return None
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(edit_gate_reason, tool_name, tool_input, cwd, tuple(add_dirs)),
+            PATH_RESOLVE_TIMEOUT_SECONDS if timeout is None else timeout,
+        )
+    except asyncio.TimeoutError:
+        return REASON_OUTSIDE
+
+
+async def build_decision_off_loop(**kwargs) -> PermissionDecision:
+    """`build_decision` for a request that may resolve a path (an allow for the conversation, which rechecks the
+    stored input): in a worker thread and with the same limit. When the path cannot be resolved in time the
+    conversation rule is refused (`ScopeNotAllowed`): the user can still allow it once."""
+    if kwargs.get("behavior") != "allow" or kwargs.get("scope") != "session" or kwargs.get("cwd") is None:
+        return build_decision(**kwargs)
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(build_decision, **kwargs), PATH_RESOLVE_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        raise ScopeNotAllowed("the path could not be checked in time; allow it once") from None
 
 
 def build_decision(
@@ -157,17 +408,23 @@ def build_decision(
     message: str | None = None,
     interrupt: bool = False,
     answers: dict | None = None,
+    cwd: str | None = None,
+    add_dirs: Iterable[str] = (),
 ) -> PermissionDecision:
     """Turn what the user decided into what the engine answers. `suggestions` are the
-    already sanitised ones stored with the request."""
+    already sanitised ones stored with the request. With `cwd`, "allow for this conversation" is
+    also refused for a protected path, recomputed here from the stored `tool_input` so it never
+    depends on what the client claims."""
     if behavior == "deny":
         return PermissionDecision(
             behavior="deny", message=deny_message(message), interrupt=bool(interrupt)
         )
     if scope not in ("once", "session"):
         raise ScopeNotAllowed(f"unknown scope: {scope}")
-    if scope == "session" and not allow_session_possible(tool_name, suggestions, connector):
-        raise ScopeNotAllowed("this tool can only be allowed once")
+    if scope == "session":
+        protected = cwd is not None and edit_gate_reason(tool_name, tool_input, cwd, add_dirs) == REASON_PROTECTED
+        if not allow_session_possible(tool_name, suggestions, connector, restricted=protected):
+            raise ScopeNotAllowed("this tool can only be allowed once")
 
     updated_input = None
     if answers is not None and classify(tool_name) == "question":

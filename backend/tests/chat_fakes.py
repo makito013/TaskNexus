@@ -94,6 +94,8 @@ class FakeChatProcess:
     async def set_permission_mode(self, mode: str) -> None:
         self._check("set_permission_mode")
         self.calls.append(("set_permission_mode", mode))
+        if self.engine.set_permission_mode_error is not None:
+            raise self.engine.set_permission_mode_error
 
     async def get_mcp_status(self) -> dict:
         self._check("get_mcp_status")
@@ -128,10 +130,13 @@ class FakeChatProcess:
         self.out.put_nowait(None)
 
     def ask_permission(self, tool_name: str, tool_input: dict, suggestions: list[dict] | None = None,
-                       tool_use_id: str = "toolu_1") -> asyncio.Task:
+                       tool_use_id: str = "toolu_1", agent_id: str | None = None,
+                       decision_reason: str | None = None) -> asyncio.Task:
         """What the SDK does: call `can_use_tool` from its own task and wait."""
         task = asyncio.ensure_future(self.callbacks.can_use_tool(
-            tool_name, tool_input, PermissionContext(tool_use_id=tool_use_id, suggestions=suggestions or []),
+            tool_name, tool_input,
+            PermissionContext(tool_use_id=tool_use_id, suggestions=suggestions or [],
+                              agent_id=agent_id, decision_reason=decision_reason),
         ))
         self.permission_tasks.append(task)
         return task
@@ -176,6 +181,8 @@ class FakeChatEngine:
         self.server_info: dict = {}
         # A refusal of the CLI to `set_model` (the control request fails).
         self.set_model_error: Exception | None = None
+        # The same for `set_permission_mode`.
+        self.set_permission_mode_error: Exception | None = None
         self.on_query: Callable[[FakeChatProcess, str], Any] = default_on_query
 
     @property

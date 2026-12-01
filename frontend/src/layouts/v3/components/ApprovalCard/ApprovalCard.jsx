@@ -12,6 +12,7 @@ import './ApprovalCard.css'
 //   context        short text at the right of the first line (folder, project)
 //   connector      name of the account connector behind the request, or null
 //   allowSession   the server allows a session-wide permission for this request (never for a connector)
+//   notice         one sentence of the product under the request (why a gate asked), as plain text
 //   details        content of "Ver detalhes" (diff, input), rendered by the consumer as text
 //   status         pending | sending | error | allowed | allowed_session | denied | denied_stop
 //                  | elsewhere | expired | cancelled
@@ -59,6 +60,7 @@ export default function ApprovalCard({
   connector = null,
   allowSession = false,
   details = null,
+  notice = null,
   status = 'pending',
   pendingAction = null,
   denyMessage = null,
@@ -167,6 +169,7 @@ export default function ApprovalCard({
       {connector ? (
         <p className="v3-approval__connector v3-type-caption">Conector da sua conta: {connector}</p>
       ) : null}
+      {notice ? <p className="v3-approval__connector v3-type-caption" role="note">{notice}</p> : null}
 
       {long && !phoneSummary ? (
         <button

@@ -26,6 +26,8 @@ const PLACEHOLDER_NARROW = 'Mensagem ou / para comandos'
 //   describedBy        id of the banner that explains why
 //   commands           { status: idle|loading|ready|error, items } of useChatCommands (items are the selectable ones)
 //   onCommandsWanted() the menu opened for the first time: the screen starts reading the commands
+//   modeNote           the sentence that tells a mode that is not the default (the compact header has no words on its
+//                      button, so the composer says it; the stylesheet shows the line only there)
 //   onUiCommand(name)  a `handling: "ui"` command was chosen or typed: the screen opens its card (the text is
 //                      cleared here and never sent: the server would refuse it)
 // Keys with the menu open and rows to pick: Up/Down walk (wrapping), Enter and Tab pick, Esc closes it keeping
@@ -44,6 +46,7 @@ const Composer = forwardRef(function Composer(
     commands = { status: 'idle', items: [] },
     onCommandsWanted,
     onUiCommand,
+    modeNote = null,
   },
   forwardedRef,
 ) {
@@ -187,6 +190,7 @@ const Composer = forwardRef(function Composer(
           Argumento: <span className="v3-chat-composer__arg v3-type-mono-sm">{argHint.text}</span>
         </p>
       ) : null}
+      {modeNote ? <p className="v3-chat-composer__note v3-chat-composer__mode-note v3-type-caption">{modeNote}</p> : null}
       {running ? <p className="v3-chat-composer__note v3-type-caption">Aguardando a resposta. Esc interrompe.</p> : null}
       {disabled && !empty ? (
         <p className="v3-chat-composer__note v3-type-caption">Rascunho guardado. O envio volta quando reconectar.</p>

@@ -628,3 +628,314 @@ async def test_an_error_after_connect_is_a_failed_start_not_an_unhandled_error(d
 
     assert caught.value.reason == "process_error"
     assert rig.engine.last.closed
+
+
+# -- the permission mode, and why a card was asked (phase 2) -----------------------------------------------
+
+
+async def test_a_new_runtime_believes_the_mode_it_was_spawned_in(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start(permission_mode="acceptEdits")
+        mode = runtime.permission_mode
+        callbacks_mode = rig.engine.last.callbacks.current_permission_mode()
+
+    assert mode == "acceptEdits" and callbacks_mode == "acceptEdits"
+
+
+async def test_entering_accept_edits_changes_the_attribute_before_the_process_and_leaving_after(db):
+    seen: list[tuple[str, str]] = []
+
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        original = process.set_permission_mode
+
+        async def spy(mode):
+            seen.append((mode, runtime.permission_mode))
+            await original(mode)
+
+        process.set_permission_mode = spy
+        await runtime.submit("set_permission_mode", mode="acceptEdits")
+        await runtime.submit("set_permission_mode", mode="plan")
+        after = runtime.permission_mode
+
+    # entering: already acceptEdits while the CLI is told; leaving: still acceptEdits while it is told
+    assert seen == [("acceptEdits", "acceptEdits"), ("plan", "acceptEdits")]
+    assert after == "plan"
+
+
+async def test_a_refused_switch_into_accept_edits_puts_the_attribute_and_the_row_back(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        rig.engine.set_permission_mode_error = RuntimeError("the CLI refused")
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.submit("set_permission_mode", mode="acceptEdits")
+        row = await rig.store.get_chat_session(KEY)
+
+    assert refused.value.code == "process_error"
+    assert runtime.permission_mode == "default"
+    assert row["permission_mode"] == "default"
+    assert await rig.events("mode.changed") == []
+
+
+async def test_a_refused_switch_out_of_accept_edits_keeps_the_strict_side(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start(permission_mode="acceptEdits")
+        rig.engine.set_permission_mode_error = RuntimeError("the CLI refused")
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.submit("set_permission_mode", mode="default")
+
+    assert refused.value.code == "process_error"
+    assert runtime.permission_mode == "acceptEdits"
+
+
+@pytest.mark.parametrize("start,chosen,strict_after", [
+    ("acceptEdits", "default", "acceptEdits"), ("default", "acceptEdits", "acceptEdits"), ("default", "plan", "plan"),
+])
+async def test_a_mode_the_row_cannot_store_after_the_cli_applied_it_confirms_nothing_and_closes_the_chat(
+    db, monkeypatch, start, chosen, strict_after
+):
+    async with Rig(db) as rig:
+        await rig.store.update_chat_session(KEY, permission_mode=start)
+        runtime = await rig.start(permission_mode=start)
+        original = rig.store.update_chat_session
+
+        async def failing(key, **fields):
+            if "permission_mode" in fields:
+                raise OSError("disk full")
+            return await original(key, **fields)
+
+        monkeypatch.setattr(rig.store, "update_chat_session", failing)
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.submit("set_permission_mode", mode=chosen)
+        await rig.wait_for(lambda: rig.engine.last.closed)
+        gate_mode = runtime.permission_mode
+        monkeypatch.undo()
+        row = await rig.store.get_chat_session(KEY)
+
+    assert refused.value.code == "process_error"
+    assert await rig.events("mode.changed") == []  # nothing was confirmed to the screen
+    assert row["permission_mode"] == start  # what the user last saw confirmed is what the next start reads
+    assert gate_mode == strict_after  # the shell gate never looked at a looser mode than the process had
+    assert rig.engine.last.closed
+
+
+async def test_a_switch_does_not_resolve_a_pending_card(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        waiting = rig.engine.last.ask_permission("Write", {"file_path": "C:/work/proj/a.txt"})
+        await rig.wait_for(lambda: runtime.pending)
+        await runtime.submit("set_permission_mode", mode="acceptEdits")
+        pending_after = len(runtime.pending)
+        pid = next(iter(runtime.pending))
+        row = await rig.store.get_permission(pid)
+        await runtime.decide(pid, behavior="deny")
+        await waiting
+
+    assert pending_after == 1 and row["status"] == "pending"
+
+
+async def test_a_request_without_a_gate_has_no_reason_and_no_agent(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        waiting = rig.engine.last.ask_permission("WebFetch", {"url": "https://example.com"})
+        await rig.wait_for(lambda: runtime.pending)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+
+    assert request["reason"] is None and request["agent_id"] is None
+
+
+async def test_an_edit_of_a_protected_path_is_published_with_its_reason_and_without_the_conversation_button(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        waiting = rig.engine.last.ask_permission(
+            "Write", {"file_path": "C:/work/proj/.claude/settings.local.json"}, agent_id="agent-9",
+            decision_reason="protected_path")
+        await rig.wait_for(lambda: runtime.pending)
+        pid = next(iter(runtime.pending))
+        request = (await rig.events("permission.request"))[0]["payload"]
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.decide(pid, behavior="allow", scope="session")
+        still_pending = (await rig.store.get_permission(pid))["status"]
+        await runtime.decide(pid, behavior="allow", scope="once")
+        result = await waiting
+
+    assert request["reason"] == "protected_path" and request["allow_session"] is False
+    assert request["agent_id"] == "agent-9"
+    assert refused.value.code == "scope_not_allowed" and still_pending == "pending"
+    assert result.behavior == "allow" and result.updated_permissions == []
+
+
+async def test_the_reason_of_an_edit_is_computed_from_the_input_not_taken_from_the_hook(db):
+    """The CLI may ask before the product's hook does (its own protection of `.claude`), and then
+    no decision reason comes along: the card must still know."""
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        waiting = rig.engine.last.ask_permission("Write", {"file_path": "C:/work/proj/.git/config"})
+        await rig.wait_for(lambda: runtime.pending)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+
+    assert request["reason"] == "protected_path" and request["allow_session"] is False
+
+
+async def test_an_edit_outside_the_folders_says_so_and_keeps_the_button_it_always_had(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        waiting = rig.engine.last.ask_permission("Edit", {"file_path": "C:/elsewhere/x.txt"})
+        await rig.wait_for(lambda: runtime.pending)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+
+    assert request["reason"] == "outside_folders" and request["allow_session"] is True
+
+
+async def test_an_ordinary_edit_inside_the_folders_has_no_reason(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        waiting = rig.engine.last.ask_permission("Edit", {"file_path": "C:/work/proj/src/app.py"})
+        await rig.wait_for(lambda: runtime.pending)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+
+    assert request["reason"] is None and request["allow_session"] is True
+
+
+async def test_a_conversation_rule_for_a_protected_path_is_refused_by_the_backend_even_if_the_card_was_old(db):
+    """`decide` recomputes the protection from the stored input: a client that ignores
+    `allow_session: false` gets `scope_not_allowed` all the same."""
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        waiting = rig.engine.last.ask_permission("Edit", {"file_path": "C:/work/proj/sub/.mcp.json"},
+                                                 [{"type": "addRules", "rules": [{"toolName": "Edit", "ruleContent": None}],
+                                                   "behavior": "allow", "destination": "session"}])
+        await rig.wait_for(lambda: runtime.pending)
+        pid = next(iter(runtime.pending))
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.decide(pid, behavior="allow", scope="session")
+        await runtime.decide(pid, behavior="deny")
+        await waiting
+
+    assert refused.value.code == "scope_not_allowed"
+
+
+@pytest.mark.parametrize("tool_name", ["Bash", "Monitor", "PowerShell"])
+async def test_a_shell_asked_by_the_gate_carries_the_reason_and_never_the_conversation_button(db, tool_name):
+    async with Rig(db) as rig:
+        runtime = await rig.start(permission_mode="acceptEdits")
+        waiting = rig.engine.last.ask_permission(tool_name, {"command": "touch f.txt"},
+                                                 decision_reason="shell_in_accept_edits")
+        await rig.wait_for(lambda: runtime.pending)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+
+    assert request["reason"] == "shell_in_accept_edits" and request["allow_session"] is False
+
+
+@pytest.mark.parametrize("tool_name", ["Bash", "Monitor", "PowerShell"])
+async def test_a_shell_in_accept_edits_gets_the_reason_even_when_the_cli_does_not_forward_it(db, tool_name):
+    async with Rig(db) as rig:
+        runtime = await rig.start(permission_mode="acceptEdits")
+        waiting = rig.engine.last.ask_permission(tool_name, {"command": "ls"})
+        await rig.wait_for(lambda: runtime.pending)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+
+    assert request["reason"] == "shell_in_accept_edits"
+
+
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "plan"])
+@pytest.mark.parametrize("tool_name", ["EnterWorktree", "ExitWorktree", "CronCreate", "ScheduleWakeup", "SendMessage", "DesignSync"])
+async def test_a_tool_that_writes_under_git_and_claude_on_its_own_has_its_reason_in_every_mode_and_no_conversation_button(db, tool_name, mode):
+    async with Rig(db) as rig:
+        runtime = await rig.start(permission_mode=mode)
+        waiting = rig.engine.last.ask_permission(tool_name, {"name": "x"})
+        await rig.wait_for(lambda: runtime.pending)
+        pid = next(iter(runtime.pending))
+        request = (await rig.events("permission.request"))[0]["payload"]
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.decide(pid, behavior="allow", scope="session")
+        await runtime.decide(pid, behavior="deny")
+        await waiting
+
+    assert request["reason"] == "protected_tool" and request["allow_session"] is False
+    assert refused.value.code == "scope_not_allowed"
+
+
+async def test_a_shell_in_the_default_mode_has_no_reason(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        waiting = rig.engine.last.ask_permission("Bash", {"command": "ls"})
+        await rig.wait_for(lambda: runtime.pending)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+
+    assert request["reason"] is None
+
+
+# -- phase 2, rework: extra folders and a path that does not resolve ----------------------------------------
+
+
+async def test_a_protected_path_in_an_extra_folder_gets_its_reason_and_no_conversation_rule(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start(add_dirs=["C:/work/extra"])
+        waiting = rig.engine.last.ask_permission("Write", {"file_path": "C:/work/extra/.claude/agents/a.md"})
+        await rig.wait_for(lambda: runtime.pending)
+        pid = next(iter(runtime.pending))
+        request = (await rig.events("permission.request"))[0]["payload"]
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.decide(pid, behavior="allow", scope="session")
+        await runtime.decide(pid, behavior="allow", scope="once")
+        await waiting
+
+    assert request["reason"] == "protected_path" and request["allow_session"] is False
+    assert refused.value.code == "scope_not_allowed"
+
+
+async def test_a_path_that_does_not_resolve_in_time_asks_with_the_outside_reason_and_the_loop_keeps_running(db, monkeypatch):
+    import time
+
+    from app.chat import permissions
+
+    monkeypatch.setattr(permissions, "PATH_RESOLVE_TIMEOUT_SECONDS", 0.2)
+    real = permissions._canonical
+    slow = {"on": True}
+
+    def canonical(path):
+        if slow["on"]:
+            time.sleep(0.8)
+        return real(path)
+
+    monkeypatch.setattr(permissions, "_canonical", canonical)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        task = asyncio.ensure_future(ticker())
+        waiting = rig.engine.last.ask_permission("Write", {"file_path": "C:/work/proj/src/a.txt"})
+        await rig.wait_for(lambda: runtime.pending)
+        task.cancel()
+        pid = next(iter(runtime.pending))
+        request = (await rig.events("permission.request"))[0]["payload"]
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.decide(pid, behavior="allow", scope="session")
+        slow["on"] = False
+        await runtime.decide(pid, behavior="deny")
+        await waiting
+
+    assert request["reason"] == "outside_folders" and ticks >= 5
+    assert refused.value.code == "scope_not_allowed"

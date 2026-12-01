@@ -6,7 +6,7 @@ import { useIslandReport } from '../../IslandContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { parseSessionKey } from '../projects/agentBoard.js'
 import { agentInitials } from '../projects/AgentCard.jsx'
-import { chatStateOf, chatTitle, islandFor } from './chatLabels.js'
+import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, chatStateOf, chatTitle, islandFor } from './chatLabels.js'
 import { resolveChatPlace } from './chatPlace.js'
 import { useChatSessionContext } from './ChatSessionHost.jsx'
 import ModelCard from './cards/ModelCard.jsx'
@@ -20,6 +20,7 @@ import MessageList from './MessageList.jsx'
 import NewChatDialog from './NewChatDialog.jsx'
 import PendingStrip from './PendingStrip.jsx'
 import PermissionCard from './PermissionCard.jsx'
+import PermissionModeControl from './PermissionModeControl.jsx'
 import { UI_COMMAND_CARDS } from './slashCommands.js'
 import StatusBanner, { FAILURE_BANNER_ID, FAILURE_BANNER_KINDS } from './StatusBanner.jsx'
 import SwitchEngineDialog from './SwitchEngineDialog.jsx'
@@ -39,6 +40,9 @@ import { sessionScope } from '../../../../services/viewerApi.js'
 import { PHONE_QUERY } from './viewport.js'
 import './ChatScreen.css'
 
+// A mode change is declared refused when the server has not answered within this time: above the 30 s the backend
+// gives a command (`config.DEFAULT_COMMAND_TIMEOUT`), so its own `process_error` always arrives first.
+export const MODE_CHANGE_TIMEOUT_MS = 35000
 const REFUSED_STATES = ['not_found']
 const WAITING_STATES = ['connecting', 'open', 'idle']
 
@@ -187,6 +191,12 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const [agentsAttempt, setAgentsAttempt] = useState(0)
   const [endTarget, setEndTarget] = useState(null)
   const [modelOpen, setModelOpen] = useState(false)
+  // null | { requestId, baseline, target }: a permission-mode change the server has not answered yet. `modeRefusal`
+  // counts the refusals (the button shakes once per one) and `modeFailed` shows the sentence.
+  const [modeChange, setModeChange] = useState(null)
+  const [modeRefusal, setModeRefusal] = useState(0)
+  const [modeFailed, setModeFailed] = useState(false)
+  const modeButtonRef = useRef(null)
   // null | { origin: 'menu' | 'banner' }: where the connectors dialog was opened from.
   const [connectors, setConnectors] = useState(null)
   // null | { key, direction: 'pty' | 'chat' }: the engine switch the user is confirming (Designer 8).
@@ -377,6 +387,55 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
 
   const focusComposer = useCallback(() => composerRef.current?.focus(), [])
 
+  // The permission mode of the conversation, as the server says it (the control never shows a choice before this
+  // changes). A change ends one of four ways: the mode moved (confirmed), the server rejected that request, the
+  // socket dropped, or the time ran out (refused: the button keeps the old mode, the sentence appears and the focus
+  // goes back to the button). A `mode.changed` that arrives after a refusal is simply followed (the screen shows the
+  // new mode and announces it, with no second error: the sentence only informs).
+  const permissionMode = state.mode ?? meta?.permission_mode ?? 'default'
+  const { cancelRequest } = session
+  // A refusal the screen declares itself (the socket is not open, the time ran out) takes its frame back when it is
+  // still queued: a request declared refused must not leave on the next connection and change the mode behind the
+  // sentence. One that already went out stays the server's to answer (the case above: followed, not an error).
+  const refuseModeChange = useCallback((requestId = null) => {
+    if (requestId !== null) cancelRequest(requestId)
+    setModeChange(null)
+    setModeFailed(true)
+    setModeRefusal((count) => count + 1)
+    modeButtonRef.current?.focus()
+  }, [cancelRequest])
+  const chooseMode = useCallback((next) => {
+    if (modeChange || next === permissionMode) return
+    setModeFailed(false)
+    if (connection.state !== 'open') {
+      // Nothing is queued for a socket that is not open: the choice is refused, not postponed.
+      refuseModeChange()
+      return
+    }
+    const requestId = session.setPermissionMode(next)
+    if (requestId === null) {
+      refuseModeChange()
+      return
+    }
+    setModeChange({ requestId, baseline: permissionMode, target: next })
+  }, [connection.state, modeChange, permissionMode, refuseModeChange, session])
+  useEffect(() => {
+    if (!modeChange) return undefined
+    if (permissionMode !== modeChange.baseline) {
+      setModeChange(null)
+      return undefined
+    }
+    if (state.rejected?.requestId === modeChange.requestId || connection.state !== 'open') {
+      refuseModeChange(modeChange.requestId)
+      return undefined
+    }
+    const timer = setTimeout(() => refuseModeChange(modeChange.requestId), MODE_CHANGE_TIMEOUT_MS)
+    return () => clearTimeout(timer)
+  }, [modeChange, permissionMode, state.rejected, connection.state, refuseModeChange])
+  useEffect(() => {
+    setModeFailed(false)
+  }, [permissionMode, sessionKey])
+
   const viewPending = () => {
     const card = threadRef.current?.querySelector('[data-pending="true"]')
     if (!card) return
@@ -565,7 +624,20 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               agentName={agentName}
               projectName={projectName}
               model={state.model ?? meta?.model ?? null}
-              mode={state.mode ?? meta?.permission_mode ?? 'default'}
+              mode={permissionMode}
+              modeControl={(
+                <PermissionModeControl
+                  ref={modeButtonRef}
+                  mode={permissionMode}
+                  modes={PERMISSION_MODES}
+                  busy={Boolean(modeChange)}
+                  disabled={Boolean(failureBanner)}
+                  pendingCount={state.pendingCount}
+                  phone={phone}
+                  refusal={modeRefusal}
+                  onSelect={chooseMode}
+                />
+              )}
               stateInfo={stateInfo}
               running={running}
               interrupting={state.turn.interrupting}
@@ -583,6 +655,9 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               onOpenConversations={listFolded ? () => setConversationsOpen(true) : undefined}
             />
             <StatusBanner banner={state.banner} connection={connection} canOpenConnectors canOpenTerminal onAction={onBannerAction} />
+            {modeFailed ? (
+              <p className="v3-msg v3-msg--err v3-chat-action-error" role="alert">{MODE_STATUS.failed}</p>
+            ) : null}
             {session.actionError ? (
               <p className="v3-msg v3-msg--err v3-chat-action-error" role="alert">
                 Não foi possível concluir a ação. Tente de novo.
@@ -645,6 +720,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               commands={commands}
               onCommandsWanted={commands.request}
               onUiCommand={onUiCommand}
+              modeNote={MODE_COMPOSER_NOTE[permissionMode] ?? null}
             />
           </>
         )}

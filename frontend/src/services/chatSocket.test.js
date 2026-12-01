@@ -219,6 +219,19 @@ describe('chatSocket reconnection (SP8)', () => {
     expect(socket.pendingRequestIds()).toEqual([])
   })
 
+  it('cancel takes a queued frame out so it never leaves on the next connection, and says no for one that already left', () => {
+    const socket = start()
+    const queued = socket.send({ type: 'set_permission_mode', mode: 'acceptEdits' })
+    const kept = socket.send({ type: 'send', text: 'a' })
+
+    expect(socket.cancel(queued)).toBe(true)
+    expect(socket.cancel(queued)).toBe(false)
+    expect(socket.pendingRequestIds()).toEqual([kept])
+    current().open()
+    expect(current().sent.map((frame) => frame.type)).toEqual(['send'])
+    expect(socket.cancel(kept)).toBe(false)
+  })
+
   it('keeps the socket open on those events and reconnects again after a new session.started', () => {
     start()
     current().open()

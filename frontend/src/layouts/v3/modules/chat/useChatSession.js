@@ -150,6 +150,12 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
   // Returns the request id of the frame (the ModelCard matches a command.rejected with it), or null.
   const setModel = useCallback((model) => socketRef.current?.send({ type: 'set_model', model }) ?? null, [])
 
+  // Same shape as setModel: the request id (the mode control matches a command.rejected with it), or null.
+  const setPermissionMode = useCallback((mode) => socketRef.current?.send({ type: 'set_permission_mode', mode }) ?? null, [])
+
+  // The caller declared a request refused before it left (the socket was not open): it must never be sent.
+  const cancelRequest = useCallback((requestId) => socketRef.current?.cancel(requestId) ?? false, [])
+
   // choice: { behavior: 'allow' | 'deny', scope = 'once', message, interrupt, answers, note }
   // `note` never leaves the browser: it is what the user typed (a denial reason, a comment on a plan)
   // and the card shows it back on its resolved line; `message` is what the server relays to the model.
@@ -230,11 +236,13 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
       send,
       interrupt,
       setModel,
+      setPermissionMode,
+      cancelRequest,
       decide,
       open,
       reset,
       retryNow,
     }),
-    [sessionKey, state, connection, decisions, actionError, draft, setDraft, queueDraft, send, interrupt, setModel, decide, open, reset, retryNow],
+    [sessionKey, state, connection, decisions, actionError, draft, setDraft, queueDraft, send, interrupt, setModel, setPermissionMode, cancelRequest, decide, open, reset, retryNow],
   )
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -13,15 +14,42 @@ from app.chat.hub import MAX_READERS
 from tests.chat_fakes import KEY, Rig, init_message
 from tests.test_chat_endpoints import PROJECT, StubResolver, env, wait_until  # noqa: F401 - fixtures
 
-def read_until(ws, kind, limit=60):
-    """Frames up to and including the first of `kind`."""
+def read_until(ws, kind, limit=60, timeout=15.0):
+    """Frames up to and including the first of `kind`. When none comes within `timeout` the test FAILS (a guard that
+    regressed leaves the socket silent, and a blocking read would hang the whole run instead)."""
     frames = []
-    for _ in range(limit):
-        frame = ws.receive_json()
-        frames.append(frame)
-        if frame["type"] == kind:
-            return frames
+    timed_out = threading.Event()
+
+    def give_up():
+        timed_out.set()
+        ws.close()  # the server sees a disconnect and ends the socket: the blocked read returns
+
+    watchdog = threading.Timer(timeout, give_up)
+    watchdog.start()
+    try:
+        for _ in range(limit):
+            try:
+                frame = ws.receive_json()
+            except WebSocketDisconnect:
+                if timed_out.is_set():
+                    raise AssertionError(f"no {kind} frame within {timeout:g}s: {[f['type'] for f in frames]}") from None
+                raise
+            frames.append(frame)
+            if frame["type"] == kind:
+                return frames
+    finally:
+        watchdog.cancel()
     raise AssertionError(f"no {kind} frame in {limit} frames: {[f['type'] for f in frames]}")
+
+
+def test_a_silent_socket_fails_the_read_instead_of_hanging_it(env):
+    key = env.create()
+    wait_until(lambda: env.session(key)["status"] != "new")
+
+    with open_ws(env, key) as ws:
+        read_until(ws, "replay.complete")
+        with pytest.raises(AssertionError, match="no never.sent frame within 0.3s"):
+            read_until(ws, "never.sent", timeout=0.3)
 
 
 def closed_with(ws) -> int:
@@ -276,3 +304,114 @@ async def test_an_event_published_while_a_reader_attaches_is_neither_lost_nor_du
                 live.append(frame["seq"])
 
     assert replayed + live == list(range(1, 46))
+
+
+# -- the permission mode over the socket (phase 2) -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["bypassPermissions", "dontAsk", "auto", "", "ACCEPTEDITS"])
+def test_a_mode_that_would_release_everything_is_rejected_with_a_live_process(env, mode):
+    key = env.create(first_message="hello")
+    wait_until(lambda: "turn.ended" in env.kinds(key))
+    calls_before = list(env.engine.last.calls)
+
+    with open_ws(env, key, since=env.events(key)["last_seq"]) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "set_permission_mode", "mode": mode, "request_id": "m1"})
+        rejected = read_until(ws, "command.rejected")[-1]
+
+    assert rejected["code"] == "mode_not_allowed" and rejected["request_id"] == "m1"
+    assert env.engine.last.calls == calls_before
+    assert env.session(key)["permission_mode"] == "default"
+
+
+@pytest.mark.parametrize("mode", ["bypassPermissions", "dontAsk"])
+def test_a_mode_that_would_release_everything_is_rejected_with_no_live_process_and_never_stored(env, mode):
+    key = env.create()
+    wait_until(lambda: env.session(key)["status"] != "new")
+    env.client.post(f"/api/chat/sessions/{key}/close")
+    wait_until(lambda: env.session(key)["status"] == "stopped")
+    spawns = env.engine.spawns
+
+    with open_ws(env, key) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "set_permission_mode", "mode": mode, "request_id": "m0"})
+        rejected = read_until(ws, "command.rejected")[-1]
+
+    assert rejected["code"] == "mode_not_allowed" and rejected["request_id"] == "m0"
+    assert env.session(key)["permission_mode"] == "default"
+    assert "mode.changed" not in env.kinds(key)
+    assert env.engine.spawns == spawns
+
+
+def test_accept_edits_with_a_live_process_reaches_the_cli_is_announced_and_persisted(env):
+    key = env.create(first_message="hello")
+    wait_until(lambda: "turn.ended" in env.kinds(key))
+
+    with open_ws(env, key, since=env.events(key)["last_seq"]) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "set_permission_mode", "mode": "acceptEdits", "request_id": "m2"})
+        changed = read_until(ws, "mode.changed")[-1]
+
+    assert changed["permission_mode"] == "acceptEdits"
+    assert ("set_permission_mode", "acceptEdits") in env.engine.last.calls
+    assert env.session(key)["permission_mode"] == "acceptEdits"
+    assert [e["payload"] for e in env.events(key)["events"] if e["kind"] == "mode.changed"] == [
+        {"permission_mode": "acceptEdits"}]
+
+
+def test_accept_edits_without_a_process_is_persisted_and_announced_without_spawning(env):
+    key = env.create()
+    wait_until(lambda: env.session(key)["status"] != "new")
+    env.client.post(f"/api/chat/sessions/{key}/close")
+    spawns, calls = env.engine.spawns, list(env.engine.last.calls)
+
+    with open_ws(env, key) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "set_permission_mode", "mode": "acceptEdits", "request_id": "m3"})
+        changed = read_until(ws, "mode.changed")[-1]
+
+    assert changed["permission_mode"] == "acceptEdits"
+    assert env.session(key)["permission_mode"] == "acceptEdits"
+    assert env.engine.spawns == spawns and env.engine.last.calls == calls
+
+
+def test_a_conversation_rule_for_a_protected_path_is_refused_over_the_socket(env):
+    protected = str(env.tmp_path / PROJECT / ".claude" / "settings.local.json")
+
+    async def on_query(process, text):
+        process.push(init_message(process.session_id))
+        process.ask_permission("Write", {"file_path": protected})
+
+    env.engine.on_query = on_query
+    key = env.create(first_message="go")
+    wait_until(lambda: any(e["kind"] == "permission.request" for e in env.events(key)["events"]))
+    request = next(e["payload"] for e in env.events(key)["events"] if e["kind"] == "permission.request")
+
+    with open_ws(env, key, since=env.events(key)["last_seq"]) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "permission.decide", "id": request["id"], "behavior": "allow", "scope": "session",
+                      "request_id": "d1"})
+        rejected = read_until(ws, "command.rejected")[-1]
+
+    assert request["reason"] == "protected_path" and request["allow_session"] is False
+    assert rejected["code"] == "scope_not_allowed" and rejected["request_id"] == "d1"
+    assert env.session(key)["pending_permissions"] == 1
+
+
+def test_a_mode_switch_leaves_a_pending_card_pending(env):
+    async def on_query(process, text):
+        process.push(init_message(process.session_id))
+        process.ask_permission("Write", {"file_path": str(env.tmp_path / PROJECT / "a.txt")})
+
+    env.engine.on_query = on_query
+    key = env.create(first_message="go")
+    wait_until(lambda: any(e["kind"] == "permission.request" for e in env.events(key)["events"]))
+
+    with open_ws(env, key, since=env.events(key)["last_seq"]) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "set_permission_mode", "mode": "acceptEdits", "request_id": "m4"})
+        read_until(ws, "mode.changed")
+
+    assert env.session(key)["pending_permissions"] == 1
+    assert not any(e["kind"] == "permission.resolved" for e in env.events(key)["events"])

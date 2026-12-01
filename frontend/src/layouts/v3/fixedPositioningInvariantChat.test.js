@@ -53,6 +53,7 @@ export const CHAT_CHAIN_SOURCES = [
   './modules/chat/cards/PlanCard.jsx',
   './modules/chat/cards/ModelCard.jsx',
   './modules/chat/PermissionCard.jsx',
+  './modules/chat/PermissionModeControl.jsx',
   './modules/chat/ConnectorsDialog.jsx',
   './modules/chat/SwitchEngineDialog.jsx',
   './modules/chat/NewChatDialog.jsx',

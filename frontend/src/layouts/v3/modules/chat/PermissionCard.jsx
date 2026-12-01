@@ -3,7 +3,7 @@ import ApprovalCard from '../../components/ApprovalCard/ApprovalCard.jsx'
 import { summarizeTool } from '../../../../utils/toolSummaries.js'
 import { markInvisibleChars } from '../../../../utils/visibleControlChars.js'
 import ApprovalSheet from './ApprovalSheet.jsx'
-import { cardStatus } from './chatLabels.js'
+import { cardStatus, permissionReasonText, reasonForbidsSession } from './chatLabels.js'
 import PlanCard from './cards/PlanCard.jsx'
 import QuestionCard from './cards/QuestionCard.jsx'
 
@@ -89,6 +89,11 @@ function ToolPermission({ card, agentName, context, status, decision, onDecide, 
   const summary = summarizeTool(card.toolName, card.input)
   const details = toolDetails(summary, card)
   const connector = card.connector ?? summary.connector ?? null
+  // A gate of the product asked (a protected path, a shell in the mode that edits without asking, a file outside the
+  // folders): the card says why, and it never offers "allow for this conversation" for the first two, whatever
+  // `allow_session` says (the server refuses it too).
+  const notice = permissionReasonText(card.reason)
+  const allowSession = card.allowSession && !reasonForbidsSession(card.reason)
   const sheetOnPhone = phone && sheetOpen
 
   // The sheet closes with a decision: the focus goes to the composer once the dialog has handed it back
@@ -127,7 +132,8 @@ function ToolPermission({ card, agentName, context, status, decision, onDecide, 
         summary={summary.request}
         context={context}
         connector={connector}
-        allowSession={card.allowSession}
+        allowSession={allowSession}
+        notice={notice}
         details={details}
         label="Pedido de permissão"
         status={status}
@@ -148,7 +154,8 @@ function ToolPermission({ card, agentName, context, status, decision, onDecide, 
           summary={summary.request}
           context={context}
           connector={connector}
-          allowSession={card.allowSession}
+          allowSession={allowSession}
+          notice={notice}
           details={details}
           hasDiff={Boolean(summary.diff)}
           status={status}

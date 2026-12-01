@@ -368,3 +368,62 @@ describe('a sheet that closes without a decision from the person (Revisor C5, re
     expect(document.activeElement).toBe(summaryButton())
   })
 })
+
+describe('a request that a gate of the product asked', () => {
+  const PROTECTED = { ...EDIT, id: 'perm-protected', input: { file_path: 'C:/work/.claude/settings.local.json', content: '{}' }, reason: 'protected_path' }
+  const SHELL = { ...BASH, id: 'perm-shell', reason: 'shell_in_accept_edits' }
+  const OUTSIDE = { ...EDIT, id: 'perm-outside', reason: 'outside_folders' }
+  const allowSessionButton = () => screen.queryByRole('button', { name: 'Permitir nesta conversa' })
+
+  it('a protected path says it is configuration of the project or of the agent and never offers "nesta conversa", even when allow_session is true', () => {
+    setup({ card: { ...PROTECTED, allowSession: true }, phone: false })
+
+    expect(screen.getByRole('note').textContent).toMatch(/configuração do projeto ou do agente/)
+    expect(allowSessionButton()).toBeNull()
+    expect(screen.getByRole('button', { name: 'Permitir' })).toBeTruthy()
+  })
+
+  it('the sheet of a protected path says the same and has no "nesta conversa" either', () => {
+    setup({ card: { ...PROTECTED, allowSession: true } })
+    openSheet()
+
+    expect(within(sheet()).getByRole('note').textContent).toMatch(/configuração do projeto ou do agente/)
+    expect(within(sheet()).queryByRole('button', { name: 'Permitir nesta conversa' })).toBeNull()
+  })
+
+  it('a shell asked by the accept-edits mode says so and has no "nesta conversa"', () => {
+    setup({ card: { ...SHELL, allowSession: true }, phone: false })
+
+    expect(screen.getByRole('note').textContent).toMatch(/Aceita edições/)
+    expect(allowSessionButton()).toBeNull()
+  })
+
+  it('a worktree or a scheduled task says it writes under .claude or .git, never talks about a shell, and has no "nesta conversa"', () => {
+    setup({ card: { ...BASH, id: 'perm-wt', toolName: 'EnterWorktree', input: { name: 'x' }, reason: 'protected_tool', allowSession: true }, phone: false })
+
+    expect(screen.getByRole('note').textContent).toMatch(/\.claude ou no \.git/)
+    expect(screen.getByRole('note').textContent).not.toMatch(/shell/)
+    expect(allowSessionButton()).toBeNull()
+  })
+
+  it('a file outside the folders says so but keeps the button the server offers', () => {
+    setup({ card: OUTSIDE, phone: false })
+
+    expect(screen.getByRole('note').textContent).toMatch(/fora das pastas/)
+    expect(allowSessionButton()).not.toBeNull()
+  })
+
+  it('a request with no reason has no note and keeps its buttons', () => {
+    setup({ card: EDIT, phone: false })
+
+    expect(screen.queryByRole('note')).toBeNull()
+    expect(allowSessionButton()).not.toBeNull()
+  })
+
+  it('allow once still decides', () => {
+    const view = setup({ card: PROTECTED, phone: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Permitir' }))
+
+    expect(view.onDecide).toHaveBeenCalledWith(expect.objectContaining({ id: 'perm-protected' }), { behavior: 'allow' })
+  })
+})

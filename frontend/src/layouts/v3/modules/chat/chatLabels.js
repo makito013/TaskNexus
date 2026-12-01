@@ -155,6 +155,56 @@ export function modeLabel(mode) {
   return MODE_LABELS[mode] ?? MODE_LABELS.default
 }
 
+// The modes the control offers, in the order of its menu, with the support line of each (Designer t2 2.3).
+// `bypassPermissions` and `dontAsk` are never here: the server refuses them (ADR-40).
+export const PERMISSION_MODES = [
+  { value: 'default', label: MODE_LABELS.default, support: 'Pergunta antes de editar arquivos e de rodar comandos.' },
+  { value: 'acceptEdits', label: MODE_LABELS.acceptEdits, support: 'Edita arquivos das pastas desta conversa sem perguntar.' },
+  { value: 'plan', label: MODE_LABELS.plan, support: 'Só planeja. Nada é editado nem executado até você aprovar o plano.' },
+]
+
+// What the control says about the modes that are not the default, beyond the menu.
+export const MODE_HINT = {
+  acceptEdits: 'Edições de arquivo passam sem perguntar. Comandos de shell continuam pedindo.',
+}
+
+// The line above the shortcuts of the composer while the mode is not the default: in the compact header
+// the control has no text, so the composer says it (Designer t5 2.1).
+export const MODE_COMPOSER_NOTE = {
+  acceptEdits: 'Aceita edições ligado. Edições de arquivo passam sem perguntar; comandos de shell continuam pedindo.',
+  plan: 'Modo plano ligado. O agente só planeja até você aprovar o plano.',
+}
+
+// The two lines at the foot of the menu (always visible), and the one for a pending request.
+export const MODE_MENU_FOOTER = [
+  'No modo Aceita edições, todo comando de shell (Bash e PowerShell) pede aprovação. No modo padrão vale a regra do seu perfil.',
+  'Alterações em .claude, .git e .mcp.json também pedem aprovação em qualquer modo.',
+]
+export const MODE_MENU_PENDING_NOTE = 'Há um pedido aguardando. Trocar o modo não decide o pedido.'
+
+export const MODE_STATUS = {
+  busy: 'Trocando o modo de permissão…',
+  confirmed: (mode) => `Modo: ${modeLabel(mode)}.`,
+  failed: 'Não foi possível trocar o modo de permissão. Tente de novo.',
+}
+
+// The sentence a permission card adds when a gate of the product (not the user's own rules) asked.
+const REASON_TEXTS = {
+  protected_path: 'Este arquivo é de configuração do projeto ou do agente (.claude, .git ou .mcp.json). Pede aprovação em qualquer modo e só vale desta vez.',
+  shell_in_accept_edits: 'No modo Aceita edições, todo comando de shell pede aprovação.',
+  protected_tool: 'Esta ação grava na pasta .claude ou no .git do projeto (um worktree, uma tarefa agendada). Pede aprovação em qualquer modo e só vale desta vez.',
+  outside_folders: 'Este arquivo fica fora das pastas desta conversa.',
+}
+
+export function permissionReasonText(reason) {
+  return REASON_TEXTS[reason] ?? null
+}
+
+// A request the conversation can never remember ("permitir nesta conversa" must not be offered).
+export function reasonForbidsSession(reason) {
+  return reason === 'protected_path' || reason === 'shell_in_accept_edits' || reason === 'protected_tool'
+}
+
 // Island phrase and pet state of the chat route (Designer 3.1).
 export function islandFor({ agentName, pendingCount, running, failed, notFound }) {
   const name = agentName || 'O agente'

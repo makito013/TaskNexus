@@ -37,7 +37,9 @@ logger = logging.getLogger(__name__)
 CLOSE_TIMEOUT_SECONDS = 10.0
 _STDERR_KEEP = 20
 _RESUME_REFUSED_MARK = "No conversation found"
-EDIT_HOOK_MATCHER = "|".join(sorted(permissions.SESSION_ALLOWED_TOOLS))
+EDIT_HOOK_MATCHER = "|".join(sorted(permissions.EDIT_GATED_TOOLS))
+MODE_GATE_HOOK_MATCHER = "|".join(sorted(permissions.ACCEPT_EDITS_ASK_TOOLS | permissions.ALWAYS_ASK_TOOLS))
+ACCEPT_EDITS = "acceptEdits"
 
 
 def load_sdk() -> Any:
@@ -312,7 +314,10 @@ class AgentSdkEngine:
             decision = await callbacks.can_use_tool(
                 tool_name, tool_input,
                 PermissionContext(tool_use_id=getattr(context, "tool_use_id", None),
-                                  suggestions=suggestions),
+                                  suggestions=suggestions,
+                                  agent_id=getattr(context, "agent_id", None),
+                                  decision_reason=getattr(context, "decision_reason", None),
+                                  blocked_path=getattr(context, "blocked_path", None)),
             )
             return permission_result(sdk, decision)
 
@@ -330,17 +335,36 @@ class AgentSdkEngine:
                 "permissionDecisionReason": "claude.ai connector tools need an explicit allowlist and approval",
             }}
 
-        async def edit_path_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
-            verdict = permissions.edit_path_verdict(
-                str(input_data.get("tool_name", "")), input_data.get("tool_input"), spec.cwd, spec.add_dirs
-            )
-            if verdict is None:
-                return {}
+        def ask(reason: str) -> dict:
+            # `reason` is one of `permissions.GATE_REASONS`; the CLI hands it to `can_use_tool` as
+            # `decision_reason`, and the runtime turns it into the text of the card.
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
-                "permissionDecision": verdict,
-                "permissionDecisionReason": "this edit is outside the conversation's folders",
+                "permissionDecision": "ask",
+                "permissionDecisionReason": reason,
             }}
+
+        # One gate for every file-editing tool: matchers of the same event run in parallel, so two
+        # gates could not agree on which reason wins. A hook that raises or times out blocks the
+        # tool (`on_failure="block"`): a gate that fails open would let the edit through silently.
+        async def edit_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+            # Off the event loop: resolving a path on a share that does not answer blocks for tens of seconds.
+            reason = await permissions.edit_gate_reason_off_loop(
+                str(input_data.get("tool_name", "")), input_data.get("tool_input"), spec.cwd, spec.add_dirs
+            )
+            return {} if reason is None else ask(reason)
+
+        # Two kinds of tool that walk around the edit gate, one gate for both (the matchers of an event run in
+        # parallel). The shells: the "accept edits" mode approves some commands that write on its own (proved on the
+        # real CLI, see 03b-provas-fase2.md), so in that mode every shell call asks; the stricter of the runtime's mode
+        # and the CLI's own wins. The worktree pair, the schedulers, `SendMessage` and `DesignSync`: they act outside
+        # the edit gate in every mode, so they ask on every call.
+        async def mode_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+            tool_name = str(input_data.get("tool_name", ""))
+            if tool_name in permissions.ALWAYS_ASK_TOOLS:
+                return ask(permissions.REASON_PROTECTED_TOOL)
+            modes = (callbacks.current_permission_mode(), input_data.get("permission_mode"))
+            return ask(permissions.REASON_SHELL) if ACCEPT_EDITS in modes else {}
 
         kwargs: dict[str, Any] = dict(
             cli_path=spec.cli_path,
@@ -358,7 +382,8 @@ class AgentSdkEngine:
                 "Stop": [sdk.HookMatcher(hooks=[stop_hook])],
                 "PreToolUse": [
                     sdk.HookMatcher(matcher=connectors.CLAUDEAI_HOOK_MATCHER, hooks=[connector_gate]),
-                    sdk.HookMatcher(matcher=EDIT_HOOK_MATCHER, hooks=[edit_path_gate]),
+                    sdk.HookMatcher(matcher=EDIT_HOOK_MATCHER, hooks=[edit_gate], on_failure="block"),
+                    sdk.HookMatcher(matcher=MODE_GATE_HOOK_MATCHER, hooks=[mode_gate], on_failure="block"),
                 ],
             },
             stderr=on_stderr,
