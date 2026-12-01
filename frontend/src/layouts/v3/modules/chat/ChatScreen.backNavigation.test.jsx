@@ -126,8 +126,30 @@ describe('the path in the header (CA04, CA05)', () => {
     const heading = menu.querySelector('.v3-chat-menu__heading')
     expect(heading.getAttribute('role')).toBe('presentation')
     expect(heading.textContent).toContain('Revisar o deploy')
-    // The arrow keys and the items only know the real items.
     expect(within(menu).getAllByRole('menuitem').every((item) => !heading.contains(item))).toBe(true)
+  })
+
+  it('the arrow keys, Home and End walk the real items only and wrap around, with the title row present', async () => {
+    await renderScreen()
+    fireEvent.click(screen.getByRole('button', { name: 'Mais ações do chat' }))
+    const menu = screen.getByRole('menu', { name: 'Mais ações do chat' })
+    expect(menu.querySelector('.v3-chat-menu__heading')).toBeTruthy()
+    const items = within(menu).getAllByRole('menuitem')
+    expect(document.activeElement).toBe(items[0])
+    fireEvent.keyDown(menu, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(items.at(-1))
+    fireEvent.keyDown(menu, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[0])
+    fireEvent.keyDown(menu, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[1])
+    fireEvent.keyDown(menu, { key: 'End' })
+    expect(document.activeElement).toBe(items.at(-1))
+    fireEvent.keyDown(menu, { key: 'Home' })
+    expect(document.activeElement).toBe(items[0])
+    for (const key of ['ArrowDown', 'ArrowDown', 'ArrowUp', 'End', 'Home']) {
+      fireEvent.keyDown(menu, { key })
+      expect(document.activeElement.getAttribute('role')).toBe('menuitem')
+    }
   })
 
   it('the workspace link goes to /projects/w/<key> and "Workspaces" to /projects, through goTo', async () => {
@@ -237,7 +259,8 @@ describe('the phone (CA01, CA02)', () => {
 
   it('the "Abrir no terminal" button is not in the strip of a phone (the menu still has it)', async () => {
     await renderScreen({ width: 390 })
-    // jsdom applies no CSS; the declaration is pinned in chatHeaderLayout.css.test.js. Here: the item exists in the menu.
+    // jsdom applies no CSS; the rule that hides the button on a phone is pinned in chatHeaderLayout.css.test.js
+    // (the phone block). Here: the item exists in the menu, so nothing is lost.
     fireEvent.click(screen.getByRole('button', { name: 'Mais ações do chat' }))
     expect(screen.getByRole('menuitem', { name: 'Abrir no terminal' })).toBeTruthy()
   })
@@ -282,12 +305,70 @@ describe('the states with no header have a way out (CA03, CA07)', () => {
     expect(view.goTo).toHaveBeenLastCalledWith('/projects')
   })
 
-  it('a conversation of the terminal (V2): the bar is there (the dialog over it asks what to do)', async () => {
+  it.each([390, 1440])('a conversation of the terminal (V2) (%ipx): the bar is there (the dialog over it asks what to do)', async (width) => {
     api.fetchPersistedSessions.mockResolvedValue({ [KEY]: {} })
-    await renderScreen()
+    await renderScreen({ width })
     act(() => lastSocket().drop(4404))
     expect(await screen.findByRole('heading', { level: 1, name: 'Esta conversa está no terminal.' })).toBeTruthy()
-    expectExit(1440)
+    expectExit(width)
+  })
+
+  it.each([
+    ['Cancelar', () => screen.getByRole('button', { name: 'Cancelar' })],
+    ['the close button of the dialog (what a click outside and Esc also do)', () => screen.getByRole('button', { name: 'Fechar' })],
+  ])('in that dialog %s leads to the workspace of the chat, not to /projects', async (_label, control) => {
+    api.fetchPersistedSessions.mockResolvedValue({ [KEY]: {} })
+    const view = await renderScreen()
+    act(() => lastSocket().drop(4404))
+    await screen.findByRole('heading', { name: 'Abrir esta conversa no chat?' })
+    fireEvent.click(control())
+    expect(view.goTo).toHaveBeenLastCalledWith('/projects/w/Pessoal')
+  })
+
+  it('in that dialog Cancelar leads to /projects when the workspace is not known', async () => {
+    workspacesApi.fetchWorkspaces.mockResolvedValue(EMPTY_REGISTRY)
+    api.fetchPersistedSessions.mockResolvedValue({ [KEY]: {} })
+    const view = await renderScreen()
+    act(() => lastSocket().drop(4404))
+    await screen.findByRole('heading', { name: 'Abrir esta conversa no chat?' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(view.goTo).toHaveBeenLastCalledWith('/projects')
+  })
+
+  it('the skeleton of the key that the host has not adopted yet has the bar too (a phone has no "Chats" there: the path stays)', async () => {
+    installMatchMedia(390)
+    const spies = { goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() }
+    const value = { ...INERT_SESSIONS, chats: [META], graceKeys: [], loaded: true, liveAvailable: true, ...spies }
+    render(
+      <IslandProvider value={() => {}}>
+        <ProjectsSessionsContext.Provider value={value}>
+          <ChatSessionHost activeKey={OTHER_KEY}>
+            <ChatScreen sessionKey={KEY} />
+          </ChatSessionHost>
+        </ProjectsSessionsContext.Provider>
+      </IslandProvider>,
+    )
+    await act(async () => {})
+    const bar = exitBar()
+    expect(bar).toBeTruthy()
+    expect(bar.hasAttribute('data-has-back')).toBe(false)
+    const crumbs = within(bar).getByRole('navigation', { name: 'Caminho' })
+    expect(await within(crumbs).findByRole('link', { name: 'Meu workspace' })).toBeTruthy()
+    expect(screen.getByText('Abrindo a conversa…')).toBeTruthy()
+    fireEvent.click(within(crumbs).getByRole('link', { name: 'Meu workspace' }))
+    expect(spies.goTo).toHaveBeenLastCalledWith('/projects/w/Pessoal')
+  })
+
+  it('the bar of a phone marks that it carries the "Chats" button, which replaces the path', async () => {
+    api.fetchAgents.mockRejectedValue(new Error('network down'))
+    await renderScreen({ width: 390, chats: [], open: false })
+    await act(async () => {})
+    expect(exitBar().getAttribute('data-has-back')).toBe('true')
+    cleanup()
+    api.fetchAgents.mockRejectedValue(new Error('network down'))
+    await renderScreen({ width: 1440, chats: [], open: false })
+    await act(async () => {})
+    expect(exitBar().hasAttribute('data-has-back')).toBe(false)
   })
 
   it.each([390, 1440])('the opening skeleton that never ends (%ipx): the bar is there', async (width) => {

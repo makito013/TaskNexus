@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import * as React from 'react'
 import { renderHook, waitFor, cleanup } from '@testing-library/react'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { useWorkspaceRegistry } from './useWorkspaceRegistry.js'
@@ -40,16 +41,34 @@ describe('useWorkspaceRegistry', () => {
     expect(fetchWorkspaces).toHaveBeenCalledTimes(1)
   })
 
-  it('an answer that arrives after the unmount changes nothing', async () => {
-    let resolve
-    vi.spyOn(workspacesApi, 'fetchWorkspaces').mockReturnValue(new Promise((done) => { resolve = done }))
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { result, unmount } = renderHook(() => useWorkspaceRegistry())
-    await waitFor(() => expect(workspacesApi.fetchWorkspaces).toHaveBeenCalled())
-    unmount()
-    resolve(REGISTRY)
-    await Promise.resolve()
-    expect(result.current).toEqual({ status: 'loading', index: null })
-    expect(errors).not.toHaveBeenCalled()
+  // StrictMode mounts, cleans up and mounts again, so the FIRST read belongs to a cancelled effect. If its answer
+  // arrives last, only the `cancelled` guard keeps it from overwriting the answer of the live effect.
+  const strict = { wrapper: React.StrictMode }
+
+  it('the answer of a cancelled effect never overwrites the live one', async () => {
+    const other = { seeded: true, workspaces: [{ id: 9, key: '.w9', name: 'Late', origin: 'v3', archived: false, projects: [] }] }
+    let resolveFirst
+    const fetchWorkspaces = vi.spyOn(workspacesApi, 'fetchWorkspaces')
+      .mockReturnValueOnce(new Promise((done) => { resolveFirst = done }))
+      .mockResolvedValue(REGISTRY)
+    const { result } = renderHook(() => useWorkspaceRegistry(), strict)
+    await waitFor(() => expect(result.current.status).toBe('ready'))
+    expect(fetchWorkspaces).toHaveBeenCalledTimes(2)
+    resolveFirst(other)
+    await new Promise((done) => setTimeout(done, 0))
+    expect(result.current.index.workspaceByKey.has('.w5')).toBe(true)
+    expect(result.current.index.workspaceByKey.has('.w9')).toBe(false)
+  })
+
+  it('the failure of a cancelled effect never overwrites a live answer either', async () => {
+    let rejectFirst
+    vi.spyOn(workspacesApi, 'fetchWorkspaces')
+      .mockReturnValueOnce(new Promise((_done, fail) => { rejectFirst = fail }))
+      .mockResolvedValue(REGISTRY)
+    const { result } = renderHook(() => useWorkspaceRegistry(), strict)
+    await waitFor(() => expect(result.current.status).toBe('ready'))
+    rejectFirst(new Error('down'))
+    await new Promise((done) => setTimeout(done, 0))
+    expect(result.current.status).toBe('ready')
   })
 })
