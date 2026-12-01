@@ -44,6 +44,8 @@
 //   local.decision { id, behavior, scope, message }  this client decided a card
 //   local.decision_failed { id }                     the decision request failed: undo local.decision
 //   local.interrupt {}                               this client asked to interrupt
+//   local.refusal_returned { client_msg_id }         the text of a queue_full refusal went back to the field: its
+//                                                    "Não enviada" bubble goes away
 //   local.connection_lost { keep }                   the socket dropped: a "sending" message whose
 //                                                    request id is not in `keep` (still queued) was
 //                                                    handed to a socket that may be dead -> "failed"
@@ -556,6 +558,12 @@ function onHistoryImported(state, event) {
   return withMessages(state, [...messages.slice(0, start), divider, ...messages.slice(start)])
 }
 
+// The turn as the server's `session.state` says it: an interrupt belongs to the turn that was running, so it is
+// forgotten with it (an old one must not disable "Interromper" for the next turn).
+function settledTurn(state, running) {
+  return { ...state.turn, running, startedAt: running ? state.turn.startedAt ?? Date.now() : null, interrupting: running ? state.turn.interrupting : false }
+}
+
 function onSessionState(state, event) {
   const info = Object.fromEntries(Object.entries(event).filter(([key]) => !ENVELOPE_KEYS.has(key)))
   const next = {
@@ -568,7 +576,7 @@ function onSessionState(state, event) {
   const running = info.turn === 'running'
   return discardOrphans({
     ...next,
-    turn: running === state.turn.running ? state.turn : { ...state.turn, running, startedAt: running ? state.turn.startedAt ?? Date.now() : null },
+    turn: running === state.turn.running ? state.turn : settledTurn(state, running),
   })
 }
 
@@ -578,7 +586,7 @@ function onReplayComplete(state) {
     ...state,
     replayComplete: true,
     resyncing: false,
-    turn: running === state.turn.running ? state.turn : { ...state.turn, running, startedAt: running ? state.turn.startedAt ?? Date.now() : null },
+    turn: running === state.turn.running ? state.turn : settledTurn(state, running),
   })
 }
 
@@ -590,23 +598,20 @@ function onCommandRejected(state, event) {
   const found = waiting >= 0 ? state.queue[waiting] : sending >= 0 ? state.messages[sending] : null
   if (!found) return { ...state, rejected }
   const queue = waiting >= 0 ? state.queue.filter((_item, position) => position !== waiting) : state.queue
-  // A full queue refuses the text, not the user: the bubble goes away and the text is handed back
-  // (the screen puts it in the draft when the draft is empty).
-  if (rejected.code === 'queue_full') {
-    return {
-      ...state,
-      queue,
-      rejected: { ...rejected, text: found.text },
-      messages: sending >= 0 ? state.messages.filter((_item, position) => position !== sending) : state.messages,
-    }
-  }
   const failed = { ...found, status: 'failed', errorCode: rejected.code, pending: false }
   return {
     ...state,
     queue,
-    rejected,
+    // A full queue refuses the text, not the user: `text` lets the session hand it back to an empty field
+    // (`local.refusal_returned` then takes the bubble away); otherwise the bubble stays "Não enviada".
+    rejected: rejected.code === 'queue_full' ? { ...rejected, text: found.text, clientMsgId: found.clientMsgId } : rejected,
     messages: sending >= 0 ? replaceAt(state.messages, sending, failed) : [...state.messages, failed],
   }
+}
+
+function onRefusalReturned(state, event) {
+  const returned = (item) => item.kind === 'user' && item.status === 'failed' && item.errorCode === 'queue_full' && item.clientMsgId === event.client_msg_id
+  return state.messages.some(returned) ? withMessages(state, state.messages.filter((item) => !returned(item))) : state
 }
 
 function onLocalSend(state, event) {
@@ -691,6 +696,7 @@ const HANDLERS = {
   }),
   'local.decision_failed': onDecisionFailed,
   'local.connection_lost': onConnectionLost,
+  'local.refusal_returned': onRefusalReturned,
   'local.interrupt': (state) => ({ ...state, turn: { ...state.turn, interrupting: true } }),
 }
 

@@ -386,15 +386,6 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     if (session.send(session.draft)) session.setDraft('')
   }, [session])
 
-  // A full queue refused a message the screen had shown as waiting: its text goes back to the field (after
-  // whatever was typed meanwhile, so nothing the user wrote is overwritten) and the bubble is gone.
-  useEffect(() => {
-    const refused = state.rejected
-    if (refused?.code !== 'queue_full' || !refused.text) return
-    session.setDraft(session.draft === '' ? refused.text : `${session.draft}\n\n${refused.text}`)
-    // Only a new refusal hands text back; the draft it reads is the one of the render that brought it.
-  }, [state.rejected])
-
   const focusComposer = useCallback(() => composerRef.current?.focus(), [])
 
   // The permission mode of the conversation, as the server says it (the control never shows a choice before this

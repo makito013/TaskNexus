@@ -194,15 +194,15 @@ describe('message.discarded', () => {
 })
 
 describe('command.rejected', () => {
-  it('queue_full takes the bubble out and hands the text back', () => {
+  it('queue_full leaves the bubble as "Não enviada" and hands the text out for the session to give back', () => {
     let state = fold([sent('c1', 'running')])
     state = fold([{ type: 'local.send', client_msg_id: 'c2', request_id: 'q-c2', text: 'my long draft' }], state)
 
     state = fold([live('command.rejected', { request_id: 'q-c2', code: 'queue_full', message: 'queue_full' })], state)
 
     expect(state.queue).toEqual([])
-    expect(state.rejected).toMatchObject({ code: 'queue_full', requestId: 'q-c2', text: 'my long draft' })
-    expect(texts(state.messages)).toEqual([['running', 'sent']])
+    expect(state.rejected).toMatchObject({ code: 'queue_full', requestId: 'q-c2', text: 'my long draft', clientMsgId: 'c2' })
+    expect(state.messages.find((item) => item.text === 'my long draft')).toMatchObject({ status: 'failed', errorCode: 'queue_full' })
   })
 
   it('queue_full for a message the screen showed as sending (it thought the chat idle) does the same', () => {
@@ -210,8 +210,23 @@ describe('command.rejected', () => {
 
     state = fold([live('command.rejected', { request_id: 'q-c1', code: 'queue_full' })], state)
 
-    expect(state.messages).toEqual([])
+    expect(state.messages).toEqual([expect.objectContaining({ text: 'draft', status: 'failed', errorCode: 'queue_full' })])
     expect(state.rejected.text).toBe('draft')
+  })
+
+  it('local.refusal_returned takes that refused bubble away and nothing else', () => {
+    let state = fold([sent('c1', 'running')])
+    state = fold([
+      { type: 'local.send', client_msg_id: 'c2', request_id: 'q-c2', text: 'refused' },
+      { type: 'local.send', client_msg_id: 'c3', request_id: 'q-c3', text: 'still waiting' },
+    ], state)
+    state = fold([live('command.rejected', { request_id: 'q-c2', code: 'queue_full' })], state)
+
+    state = fold([{ type: 'local.refusal_returned', client_msg_id: 'c2' }], state)
+
+    expect(state.messages.map((item) => item.text)).toEqual(['running'])
+    expect(state.queue.map((item) => item.text)).toEqual(['still waiting'])
+    expect(fold([{ type: 'local.refusal_returned', client_msg_id: 'ghost' }], state)).toEqual(state)
   })
 
   it('another refusal of a waiting message leaves it in the thread as failed', () => {
@@ -349,5 +364,17 @@ describe('compatibility and idempotence', () => {
     const state = fold([sent('c1', 'r')])
 
     expect(fold([ev('message.discarded', { message_ids: [], reason: 'closed' })], state).messages).toEqual(state.messages)
+  })
+})
+
+describe('an interrupt belongs to the turn it was made in', () => {
+  it('the server saying the chat is idle forgets it, so the next turn can be interrupted', () => {
+    let state = fold([live('session.state', { process: 'running', turn: 'running', queued: 0 }), live('replay.complete', { last_seq: 0 })])
+    state = fold([sent('c1', 'running'), { type: 'local.interrupt' }], state)
+    expect(state.turn.interrupting).toBe(true)
+
+    state = fold([live('session.state', { process: 'running', turn: 'idle', queued: 0 })], state)
+
+    expect(state.turn).toMatchObject({ running: false, interrupting: false })
   })
 })

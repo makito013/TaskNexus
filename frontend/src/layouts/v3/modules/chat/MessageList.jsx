@@ -6,6 +6,7 @@ import { flip } from '../../../../utils/flipAnimation.js'
 import { elapsedLabel, turnMeta } from './chatLabels.js'
 
 const STICK_DISTANCE_PX = 80
+const FLIP_RECENT = 3
 
 // "Respondendo · turno 0:42" / "Usando Bash · turno 0:42": a ticking clock, so it is NOT a live
 // region (the end of the answer is announced once, by MessageList).
@@ -40,7 +41,8 @@ function placeCards(messages, cards) {
 }
 
 // The thread: a role="log" region that follows the end while the reader is near it and offers
-// "Novas mensagens ↓" when they are reading above. Nothing is animated on arrival.
+// "Novas mensagens ↓" when they are reading above. Agent bubbles and rows are not animated on arrival; the
+// user's own recent bubbles slide when they appear or change place (the queue, `utils/flipAnimation.js`).
 //   renderCard(card) -> node: the screen decides how a permission card looks
 //   live: the replay is over (only then is a finished turn announced)
 //   onResend(text) / onResendDiscarded(text): "Enviar de novo" of a refused message / of a discarded one (a chat that
@@ -71,6 +73,12 @@ export default function MessageList({
   const queueCountRef = useRef(queue.length)
   const flipTopsRef = useRef(new Map())
   const { byMessage, trailing } = useMemo(() => placeCards(messages, cards), [messages, cards])
+  // Only the bubbles that can still move are measured: the waiting ones and the last few of the thread (the one that
+  // just left the queue is among them). A long conversation is not measured bubble by bubble at every delta.
+  const flipIds = useMemo(() => {
+    const recent = messages.filter((item) => item.kind === 'user').slice(-FLIP_RECENT).map((item) => item.id)
+    return new Set([...recent, ...queue.map((item) => item.id)])
+  }, [messages, queue])
 
   useLayoutEffect(() => {
     const element = scrollRef.current
@@ -159,7 +167,14 @@ export default function MessageList({
       >
         {messages.map((item) => {
           if (item.kind === 'user') {
-            return <UserBubble key={item.id} message={item} onResend={item.status === 'discarded' ? onResendDiscarded : onResend} />
+            return (
+              <UserBubble
+                key={item.id}
+                message={item}
+                flip={flipIds.has(item.id)}
+                onResend={item.status === 'discarded' ? onResendDiscarded : onResend}
+              />
+            )
           }
           if (item.kind === 'agent') {
             return (
@@ -177,7 +192,7 @@ export default function MessageList({
         {queue.length > 0 ? (
           <section className="v3-chat-queue" aria-label="Mensagens na fila">
             <p className="v3-chat-queue__eyebrow v3-type-eyebrow">Na fila · {queue.length}</p>
-            {queue.map((item, index) => <UserBubble key={item.id} message={item} queuePosition={index + 1} />)}
+            {queue.map((item, index) => <UserBubble key={item.id} message={item} queuePosition={index + 1} flip />)}
           </section>
         ) : null}
       </div>

@@ -41,20 +41,24 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+const SESSIONS = { ...INERT_SESSIONS, chats: [META], graceKeys: [], loaded: true, liveAvailable: true, goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() }
+// The host (and its socket and state) is above the screen; `screenKey` remounts only the screen.
+const tree = (screenKey = 'a') => (
+  <IslandProvider value={() => {}}>
+    <ProjectsSessionsContext.Provider value={SESSIONS}>
+      <ChatSessionHost activeKey={KEY}>
+        <ChatScreen key={screenKey} sessionKey={KEY} />
+      </ChatSessionHost>
+    </ProjectsSessionsContext.Provider>
+  </IslandProvider>
+)
+
 async function ready() {
-  const value = { ...INERT_SESSIONS, chats: [META], graceKeys: [], loaded: true, liveAvailable: true, goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() }
-  render(
-    <IslandProvider value={() => {}}>
-      <ProjectsSessionsContext.Provider value={value}>
-        <ChatSessionHost activeKey={KEY}>
-          <ChatScreen sessionKey={KEY} />
-        </ChatSessionHost>
-      </ProjectsSessionsContext.Provider>
-    </IslandProvider>,
-  )
+  const view = render(tree())
   await act(async () => {})
   act(() => lastSocket().open())
   play(f('replay.complete', null, { last_seq: 0 }))
+  return view
 }
 
 const play = (...events) => act(() => events.forEach((event) => lastSocket().receive(event)))
@@ -182,6 +186,8 @@ describe('Interromper with a queue', () => {
 })
 
 describe('the server refuses a message because the queue is full', () => {
+  const refuse = (requestId) => play({ type: 'command.rejected', session_key: KEY, seq: null, ts: 1, request_id: requestId, code: 'queue_full', message: 'queue_full' })
+
   it('takes the bubble out and puts the text back in the empty field', async () => {
     await ready()
     play(userMessage(1, 'c1', 'rodando'))
@@ -190,13 +196,15 @@ describe('the server refuses a message because the queue is full', () => {
     const requestId = sentFrames()[0].request_id
     expect(composer().value).toBe('')
 
-    play({ type: 'command.rejected', session_key: KEY, seq: null, ts: 1, request_id: requestId, code: 'queue_full', message: 'queue_full' })
+    refuse(requestId)
 
     expect(group()).toBeNull()
     expect(composer().value).toBe('minha mensagem longa')
+    expect(screen.queryByText('Não enviada')).toBeNull()
+    expect(within(screen.getByRole('log', { name: 'Mensagens do chat' })).queryByText('minha mensagem longa')).toBeNull()
   })
 
-  it('keeps what the user typed meanwhile and adds the refused text after it', async () => {
+  it('touches nothing the user typed meanwhile: the refused message stays as "Não enviada"', async () => {
     await ready()
     play(userMessage(1, 'c1', 'rodando'))
     type('recusada')
@@ -204,8 +212,25 @@ describe('the server refuses a message because the queue is full', () => {
     const requestId = sentFrames()[0].request_id
     type('outra coisa')
 
-    play({ type: 'command.rejected', session_key: KEY, seq: null, ts: 1, request_id: requestId, code: 'queue_full', message: 'queue_full' })
+    refuse(requestId)
 
-    expect(composer().value).toBe('outra coisa\n\nrecusada')
+    expect(composer().value).toBe('outra coisa')
+    const thread = screen.getByRole('log', { name: 'Mensagens do chat' })
+    expect(within(thread).getByText('recusada')).toBeTruthy()
+    expect(within(thread).getByText('Não enviada')).toBeTruthy()
+  })
+
+  it('hands the text back once: coming back to the chat does not put it in the field again', async () => {
+    const view = await ready()
+    play(userMessage(1, 'c1', 'rodando'))
+    type('só uma vez')
+    enter()
+    refuse(sentFrames()[0].request_id)
+    expect(composer().value).toBe('só uma vez')
+
+    type('')
+    view.rerender(tree('b')) // the screen is mounted again under the same host, as when another module is visited
+
+    expect(composer().value).toBe('')
   })
 })

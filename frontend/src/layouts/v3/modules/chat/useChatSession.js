@@ -59,6 +59,7 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
   const [draft, setDraftState] = useState('')
   const socketRef = useRef(null)
   const draftsRef = useRef(new Map())
+  const handedBackRef = useRef(null)
 
   useEffect(() => {
     dispatch(RESET_VIEW)
@@ -210,6 +211,20 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
     else draftsRef.current.set(sessionKey, value)
     setDraftState(value)
   }, [sessionKey])
+
+  // A full queue refused a message this client had shown as waiting: when the field is empty the text goes back
+  // to it and the bubble leaves; with something typed meanwhile nothing is touched and the bubble stays "Não
+  // enviada". Done here, not in the screen: this hook outlives the screen (CA38), so each refusal is handled once
+  // even if the screen is mounted again.
+  useEffect(() => {
+    const refused = state.rejected
+    if (refused?.code !== 'queue_full' || !refused.text || handedBackRef.current === refused) return
+    handedBackRef.current = refused
+    if (draft !== '') return
+    setDraft(refused.text)
+    dispatch({ type: 'local.refusal_returned', client_msg_id: refused.clientMsgId })
+    // Only a new refusal runs this; the draft it reads is the one of the render that brought it.
+  }, [state.rejected])
 
   // "Citar no chat": puts text at the END of the draft of ANY conversation, separated by one space and
   // followed by one (so a POSIX path never ends up as a "/" command). Memory only; it never sends.
