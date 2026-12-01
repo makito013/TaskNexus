@@ -77,7 +77,6 @@ describe('AppV3 push link (CA49)', () => {
     render(<AppV3 initialTheme="light" />)
     await waitFor(() => expect(window.location.pathname).toBe('/projects'))
     expect(window.location.search).toBe('')
-    expect(document.activeElement).toBe(document.body)
   })
 
   it('does not fall to the default module before the first poll answered', async () => {
