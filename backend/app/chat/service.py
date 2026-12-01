@@ -436,6 +436,7 @@ class ChatService:
             "engine": "chat",
             "process": "running" if runtime else "stopped",
             "turn": "running" if runtime and runtime.turn_running else "idle",
+            "queued": len(runtime.turn.queue) if runtime else 0,
             "model": row["model"], "permission_mode": row["permission_mode"], "cwd": row["cwd"],
             "add_dirs": row["add_dirs"], "pending_permissions": pending, "status": row["status"],
             "last_error": public_last_error(row["last_error"]), "last_seq": row["last_seq"],
@@ -509,6 +510,8 @@ class ChatService:
         if runtime is not None:
             if runtime.stop_pushed_for_turn:
                 return
+            if runtime.turn.queue:
+                return  # the next message of the queue starts at once: the push waits for the last turn
             runtime.stop_pushed_for_turn = True
         await self.mark_needs_attention(key)
         await self.dispatch_push(key)

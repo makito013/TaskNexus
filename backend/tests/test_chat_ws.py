@@ -11,7 +11,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.chat.availability import SdkStatus
 from app.chat.engine import SpawnFailed
 from app.chat.hub import MAX_READERS
-from tests.chat_fakes import KEY, Rig, init_message
+from tests.chat_fakes import KEY, Rig, init_message, result_message
 from tests.test_chat_endpoints import PROJECT, StubResolver, env, wait_until  # noqa: F401 - fixtures
 
 def read_until(ws, kind, limit=60, timeout=15.0):
@@ -84,6 +84,7 @@ def test_connecting_never_spawns_and_the_first_frame_is_the_state(env):
 def test_replay_from_since_then_live_frames_without_gap_or_duplicate(env):
     key = env.create(first_message="first")
     wait_until(lambda: "turn.ended" in env.kinds(key))
+    wait_until(lambda: env.session(key)["live_status"] == "idle")  # sent any sooner, a message may wait in the queue
     total = env.events(key)["last_seq"]
 
     with open_ws(env, key, since=2) as ws:
@@ -415,3 +416,83 @@ def test_a_mode_switch_leaves_a_pending_card_pending(env):
 
     assert env.session(key)["pending_permissions"] == 1
     assert not any(e["kind"] == "permission.resolved" for e in env.events(key)["events"])
+
+
+# -- the message queue over the socket (ADR-06) ---------------------------------------------------------------
+
+
+def _hold_the_turn_open(env):
+    """The process answers `init` and never ends the turn: what the next messages find is a running turn."""
+    async def on_query(process, text):
+        process.push(init_message(process.session_id))
+
+    env.engine.on_query = on_query
+
+
+def test_a_frame_sent_during_a_turn_is_echoed_as_queued_and_the_state_counts_it(env):
+    _hold_the_turn_open(env)
+    key = env.create(first_message="first")
+    wait_until(lambda: env.engine.processes and env.engine.last.queries == ["first"])
+
+    with open_ws(env, key, since=env.events(key)["last_seq"]) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "send", "text": "second", "client_msg_id": "c2", "request_id": "r2"})
+        frames = read_until(ws, "session.state")
+
+    echo = next(f for f in frames if f["type"] == "message.user")
+    assert echo["delivery"] == "queued" and echo["client_msg_id"] == "c2" and echo["text"] == "second"
+    assert len(echo["message_id"]) == 32 and echo["seq"] is not None
+    assert (frames[-1]["turn"], frames[-1]["queued"]) == ("running", 1)
+    assert env.engine.last.queries == ["first"]  # nothing reached the process
+
+
+def test_a_reconnect_brings_the_queue_and_the_release_of_the_turn_sends_the_next_message(env):
+    _hold_the_turn_open(env)
+    key = env.create(first_message="first")
+    wait_until(lambda: env.engine.processes and env.engine.last.queries == ["first"])
+    with open_ws(env, key, since=env.events(key)["last_seq"]) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "send", "text": "second", "client_msg_id": "c2"})
+        read_until(ws, "session.state")
+
+    with open_ws(env, key, since=0) as again:
+        frames = read_until(again, "replay.complete")
+        state = next(f for f in frames if f["type"] == "session.state")
+        assert state["queued"] == 1 and state["turn"] == "running"
+        queued = [f for f in frames if f["type"] == "message.user" and f.get("delivery") == "queued"]
+        assert [f["text"] for f in queued] == ["second"]
+
+        env.client.portal.call(env.engine.last.push, result_message())  # in the loop that owns the queue
+        live = read_until(again, "message.dequeued")
+
+    assert [f["type"] for f in live if f["type"] in ("turn.ended", "message.dequeued")] == ["turn.ended", "message.dequeued"]
+    assert live[-1]["message_id"] == queued[0]["message_id"]
+    wait_until(lambda: env.engine.last.queries == ["first", "second"])
+
+
+def test_the_eleventh_waiting_message_is_rejected_with_its_request_id_and_nothing_is_logged_for_it(env):
+    _hold_the_turn_open(env)
+    key = env.create(first_message="running")
+    wait_until(lambda: env.engine.processes and env.engine.last.queries == ["running"])
+
+    with open_ws(env, key, since=env.events(key)["last_seq"]) as ws:
+        read_until(ws, "replay.complete")
+        for n in range(11):
+            ws.send_json({"type": "send", "text": f"q{n}", "client_msg_id": f"c{n}", "request_id": f"r{n}"})
+        frames = read_until(ws, "command.rejected", limit=200)
+
+    rejected = frames[-1]
+    assert rejected["code"] == "queue_full" and rejected["request_id"] == "r10"
+    texts = [e["payload"]["text"] for e in env.events(key)["events"] if e["kind"] == "message.user"]
+    assert texts == ["running", *[f"q{n}" for n in range(10)]]
+
+
+def test_a_conversation_without_a_runtime_says_zero_waiting(env):
+    key = env.create()
+    wait_until(lambda: env.session(key)["status"] != "new")
+    env.client.post(f"/api/chat/sessions/{key}/close")
+
+    with open_ws(env, key) as ws:
+        state = read_until(ws, "replay.complete")[0]
+
+    assert state["type"] == "session.state" and state["queued"] == 0 and state["process"] == "stopped"

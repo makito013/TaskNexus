@@ -82,7 +82,7 @@ async def test_at_capacity_with_nothing_idle_the_spawn_is_refused_and_nobody_is_
     store, manager, engine, clock = world
     a = await _spawn(world, "a")
     b = await _spawn(world, "b")
-    a.turn_running = True
+    a.turn.active = True
     reader, _ = await b.hub.add_reader()  # somebody is watching b: not idle
 
     with pytest.raises(SpawnFailed) as refused:
@@ -108,7 +108,7 @@ async def test_sweep_closes_what_has_been_idle_too_long_and_only_that(world):
 async def test_a_busy_runtime_is_not_swept_even_if_quiet(world):
     store, manager, engine, clock = world
     runtime = await _spawn(world, "a")
-    runtime.turn_running = True
+    runtime.turn.active = True
     clock.now += 10_000
 
     await manager.sweep()

@@ -14,6 +14,7 @@ import logging
 import os
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
@@ -42,6 +43,10 @@ logger = logging.getLogger(__name__)
 
 MAX_SEND_CHARS = 100_000
 ACCEPT_EDITS = "acceptEdits"
+# Messages the user may have waiting while a turn runs (ADR-06); the 11th is refused.
+MAX_QUEUED = 10
+# `client_msg_id`s remembered in memory to drop a frame that reaches the runtime twice (FIFO).
+SEEN_CLIENT_IDS_MAX = 512
 
 
 # -- the runtime ----------------------------------------------------------------------------------
@@ -74,6 +79,33 @@ class RuntimeHooks:
     state_payload: Callable[[str], Awaitable[dict]]
     # Told, from the owner task, after every `init` (the process was asked for its server info).
     on_init: Callable[[str, "InitInfo"], Awaitable[None]] = _ignore_init
+
+
+@dataclass
+class QueuedMessage:
+    """A message the user sent during a turn: logged at once, written to the process only when
+    the turn in course ends."""
+
+    message_id: str
+    client_msg_id: str | None
+    text: str
+    queued_at: float
+
+
+@dataclass
+class TurnState:
+    """What the runtime knows of the turns of its process (replaces the old `turn_running` flag)."""
+
+    active: bool = False  # a turn is in course in the process (ours, or one the CLI started by itself)
+    injected: bool = False  # `active` was set by an assistant message we did not ask for
+    interrupting: bool = False  # "Interrupt" was asked and the turn has not ended yet
+    queue: deque = field(default_factory=deque)  # of QueuedMessage, at most MAX_QUEUED
+    background_tasks: set = field(default_factory=set)  # task ids alive in the background
+
+    @property
+    def busy(self) -> bool:
+        """A turn runs or a message waits for the next one: the chat is not at rest."""
+        return self.active or bool(self.queue)
 
 
 @dataclass
@@ -126,7 +158,8 @@ class ChatRuntime:
         self.inbox: asyncio.Queue[_Command] = asyncio.Queue()
         self.pending: dict[str, _Pending] = {}
         self.process: ChatProcess | None = None
-        self.turn_running = False
+        self.turn = TurnState()
+        self._seen_client_ids: dict[str, None] = {}
         # The mode this runtime believes the process is in. The shell gate (a hook of the product)
         # reads it: it turns to "acceptEdits" BEFORE the process does and leaves it only AFTER the
         # process confirms, so the window of a switch always has the gate on.
@@ -169,9 +202,14 @@ class ChatRuntime:
             await asyncio.wait({owner}, timeout=5.0)
 
     @property
+    def turn_running(self) -> bool:
+        """Read only: a turn runs or a message waits for the next one."""
+        return self.turn.busy
+
+    @property
     def idle(self) -> bool:
-        """Nobody reading, no turn, nothing to approve: safe to evict (ADR-39, SA10)."""
-        return not self.hub.readers and not self.turn_running and not self.pending
+        """Nobody reading, no turn, nothing waiting, nothing to approve: safe to evict (ADR-39, SA10)."""
+        return not self.hub.readers and not self.turn.busy and not self.pending and not self.turn.background_tasks
 
     @property
     def pid(self) -> int | None:
@@ -180,7 +218,8 @@ class ChatRuntime:
     def snapshot(self) -> dict:
         return {
             "process": "running" if self.alive else "stopped",
-            "turn": "running" if self.turn_running else "idle",
+            "turn": "running" if self.turn.busy else "idle",
+            "queued": len(self.turn.queue),
             "pending_permissions": len(self.pending),
         }
 
@@ -219,15 +258,103 @@ class ChatRuntime:
     async def _cmd_send(self, text: str, client_msg_id: str | None = None) -> None:
         if not text or len(text) > MAX_SEND_CHARS:
             raise ChatCommandError("invalid_frame", "text must be 1 to 100000 characters")
-        # Persisted BEFORE the query: a crash between the two leaves the user's words in the log.
-        self.turn_running = True
-        self.stop_pushed_for_turn = False
+        if await self._already_taken(client_msg_id):
+            return  # the same frame reached us twice: one message
+        message_id = uuid.uuid4().hex
         self.last_activity = self.clock()
-        await self.hub.publish("message.user", {"client_msg_id": client_msg_id, "text": text, "origin": "ui"})
+        if self.turn.busy:
+            # No await between this check and the append: a `turn.ended` of the reader can only
+            # see the queue after the message is in it, and then it dispatches it.
+            if len(self.turn.queue) >= MAX_QUEUED:
+                raise ChatCommandError("queue_full", "the queue holds at most %d messages" % MAX_QUEUED)
+            self._remember_client_id(client_msg_id)
+            self.turn.queue.append(QueuedMessage(message_id, client_msg_id, text, self.last_activity))
+            await self.hub.publish("message.user", self._user_payload(message_id, client_msg_id, text, "queued"))
+            await self._emit_state()
+            return
+        self._remember_client_id(client_msg_id)
+        self.turn.active = True
+        self.stop_pushed_for_turn = False
+        try:
+            # Persisted BEFORE the query: a crash between the two leaves the user's words in the log.
+            await self.hub.publish("message.user", self._user_payload(message_id, client_msg_id, text, "sent"))
+            await self._emit_state()
+            await self.process.query(text)
+        except BaseException as exc:
+            # A turn that never started must not hold the chat "running" (and the queue shut) for ever.
+            self.turn.active = False
+            if isinstance(exc, Exception):
+                await self._settle_idle()
+            raise
+
+    @staticmethod
+    def _user_payload(message_id: str, client_msg_id: str | None, text: str, delivery: str) -> dict:
+        return {"client_msg_id": client_msg_id, "message_id": message_id, "text": text, "origin": "ui",
+                "delivery": delivery}
+
+    async def _already_taken(self, client_msg_id: str | None) -> bool:
+        if not client_msg_id:
+            return False
+        return client_msg_id in self._seen_client_ids or await self.store.find_user_message(
+            self.session_key, client_msg_id
+        )
+
+    def _remember_client_id(self, client_msg_id: str | None) -> None:
+        if not client_msg_id:
+            return
+        self._seen_client_ids[client_msg_id] = None
+        while len(self._seen_client_ids) > SEEN_CLIENT_IDS_MAX:
+            del self._seen_client_ids[next(iter(self._seen_client_ids))]
+
+    async def _cmd_dispatch_next(self) -> None:
+        """Write the first waiting message to the process (the turn before it just ended). Runs in
+        the owner task, put there by the reader, and never raises: nobody waits for its future."""
+        try:
+            if self.turn.active:
+                return  # the CLI began a turn of its own meanwhile: its `turn.ended` dispatches
+            if not self.turn.queue:
+                await self._settle_idle()  # an interrupt emptied the queue in the meantime
+                return
+            item = self.turn.queue.popleft()
+            self.stop_pushed_for_turn = False
+            self.turn.active = True
+            self.last_activity = self.clock()
+            try:
+                await self.hub.publish("message.dequeued", {"message_id": item.message_id})
+                await self._emit_state()
+                await self.process.query(item.text)
+            except Exception:  # noqa: BLE001 - the turn did not start: tell the user, free the chat
+                logger.warning("chat %s: could not hand a queued message to the process", self.session_key,
+                               exc_info=True)
+                self.turn.active = False
+                await self._discard_queue("closed", first=[item])
+                await self._settle_idle()
+        except Exception:  # noqa: BLE001
+            logger.exception("chat %s: dispatching the queue failed", self.session_key)
+
+    async def _discard_queue(self, reason: str, first: list | None = None) -> bool:
+        """Empty the queue with ONE `message.discarded` (nothing when there is nothing to discard).
+        `first` are messages already taken out of it that go in the same event, ahead of the rest."""
+        items = [*(first or []), *self.turn.queue]
+        self.turn.queue.clear()
+        if not items:
+            return False
+        await self.hub.publish("message.discarded", {
+            "message_ids": [item.message_id for item in items], "reason": reason,
+        })
+        return True
+
+    async def _settle_idle(self) -> None:
+        """The one place that declares the chat at rest: the row says `idle` and the screen hears it."""
+        await self.store.update_chat_session(self.session_key, status="idle")
         await self._emit_state()
-        await self.process.query(text)
 
     async def _cmd_interrupt(self) -> None:
+        # What waited is discarded first, so no turn picks it up when the interrupted one ends.
+        if await self._discard_queue("interrupted"):
+            await self._emit_state()
+        if self.turn.active:
+            self.turn.interrupting = True
         # Pending approvals end first (database, then the waiting futures), then the process.
         await self._cancel_pending("cancelled")
         await self.process.interrupt()
@@ -373,7 +500,7 @@ class ChatRuntime:
         """Close in a fixed order: approvals in the database, then their futures, then the
         process, then the row. Runs on every exit, cancellation included."""
         self.alive = False
-        self.turn_running = False  # a process that died mid-turn is not "running" any more
+        self.turn.active = self.turn.injected = self.turn.interrupting = False  # a dead process runs no turn
         reason = self.closing_reason or "shutdown"
         pending_status = "expired" if reason in ("idle", "expired") else "cancelled"
         try:
@@ -398,6 +525,8 @@ class ChatRuntime:
                     status="failed" if reason == "connector_exposed" else "stopped",
                     runtime_owner_pid=None,
                 )
+                # What was still waiting will never be sent: the log says so before it says "closed".
+                await self._discard_queue("closed")
                 await self.hub.publish("status", {"code": "closed", "reason": reason})
                 await self._emit_state()
             else:
@@ -432,6 +561,7 @@ class ChatRuntime:
 
     async def _handle_message(self, message: EngineMessage) -> None:
         self.last_activity = self.clock()
+        self._note_injected_turn(message)
         if message.kind == "init":
             exposed = connectors.audit(
                 {"mcpServers": message.data.get("mcp_servers")}, message.data.get("tools"), self.spec.connector_policy
@@ -445,6 +575,20 @@ class ChatRuntime:
             # The process may only be asked from the owner task (ADR-39): leave it a note.
             slash_commands = [name for name in message.data.get("slash_commands") or [] if isinstance(name, str)]
             self.inbox.put_nowait(_Command("init_info", {"slash_commands": slash_commands}))
+
+    def _note_injected_turn(self, message: EngineMessage) -> None:
+        """The CLI can start a turn by itself (a background task finished). The first top-level words
+        of the main agent with no turn of ours mark the chat busy, so a message sent now waits for
+        that turn's `result` instead of being swallowed by it. A sub-agent's words (it has a
+        `parent_tool_use_id`) and the synthetic messages of the CLI never mark a turn."""
+        if (
+            message.kind in ("assistant", "text_delta")
+            and message.parent_tool_use_id is None
+            and message.model != "<synthetic>"
+            and not self.turn.active
+        ):
+            self.turn.active = True
+            self.turn.injected = True
 
     async def _handle_event(self, event: ChatEvent) -> None:
         if not event.persist:
@@ -460,9 +604,14 @@ class ChatRuntime:
         elif event.kind == "model.changed":
             await self.store.update_chat_session(self.session_key, model=event.payload["model"])
         elif event.kind == "turn.ended":
-            self.turn_running = False
-            await self.store.update_chat_session(self.session_key, status="idle")
-            await self._emit_state()
+            # After the event is logged: a chat that says it is not running has already told so.
+            self.turn.active = self.turn.injected = self.turn.interrupting = False
+            if self.turn.queue:
+                # The next message goes out from the owner task (ADR-39); until then the chat is
+                # busy, so it never shows "idle" between two turns of the queue.
+                self.inbox.put_nowait(_Command("dispatch_next", {}))
+            else:
+                await self._settle_idle()
 
     async def _connector_exposed(self, names: list[str]) -> None:
         detail = "connectors loaded outside the allowlist: " + ", ".join(names)
