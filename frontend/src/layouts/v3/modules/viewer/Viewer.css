@@ -391,7 +391,9 @@
 /* In the chat screen the button must not sit over the composer (it covered the bottom of "Enviar" and a corner of
    "Interromper"). It stays a child of the panel, after the composer in the DOM (so the tab order is the same), but
    in flow: ordered right after the thread, pulled up by its own height so it takes no room, and kept flush right.
-   Whatever sits under the thread (the model card, the pending strip, the composer) is ordered after it. */
+   Whatever sits under the thread (the model card, the pending strip, the composer) is ordered after it. The button now
+   floats over the bottom of the thread instead: the thread keeps room under its last row (so "Enviar de novo" and the
+   last bubble stay reachable at the end), "Novas mensagens" rises above the button, and the "/" menu paints over it. */
 .v3-chat-panel:has(> .v3-chat-composer) > .v3-viewer-floating {
   position: relative;
   top: calc(-1 * var(--v3-space-2));
@@ -403,4 +405,13 @@
 }
 .v3-chat-panel:has(> .v3-viewer-floating) > :is(.v3-chat-model, .v3-chat-pending, .v3-chat-composer) {
   order: 1;
+}
+.v3-chat-panel:has(> .v3-viewer-floating) .v3-chat-thread {
+  padding-bottom: calc(var(--v3-control) + var(--v3-space-2) + var(--v3-space-4));
+}
+.v3-chat-panel:has(> .v3-viewer-floating) .v3-chat-jump {
+  bottom: calc(var(--v3-control) + var(--v3-space-2) + var(--v3-space-3));
+}
+.v3-chat-panel:has(> .v3-viewer-floating) .v3-chat-slash {
+  z-index: 3;
 }
