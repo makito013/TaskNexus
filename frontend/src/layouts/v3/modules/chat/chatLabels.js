@@ -177,7 +177,7 @@ export const MODE_COMPOSER_NOTE = {
 
 // The two lines at the foot of the menu (always visible), and the one for a pending request.
 export const MODE_MENU_FOOTER = [
-  'Comandos de shell (Bash e PowerShell) continuam pedindo aprovação em qualquer modo.',
+  'No modo Aceita edições, todo comando de shell (Bash e PowerShell) pede aprovação. No modo padrão vale a regra do seu perfil.',
   'Alterações em .claude, .git e .mcp.json também pedem aprovação em qualquer modo.',
 ]
 export const MODE_MENU_PENDING_NOTE = 'Há um pedido aguardando. Trocar o modo não decide o pedido.'

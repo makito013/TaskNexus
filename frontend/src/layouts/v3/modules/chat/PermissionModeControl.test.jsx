@@ -155,7 +155,7 @@ describe('PermissionModeControl menu', () => {
     fireEvent.click(button())
     const menu = screen.getByRole('menu')
 
-    expect(within(menu).getByText('Comandos de shell (Bash e PowerShell) continuam pedindo aprovação em qualquer modo.')).toBeTruthy()
+    expect(within(menu).getByText('No modo Aceita edições, todo comando de shell (Bash e PowerShell) pede aprovação. No modo padrão vale a regra do seu perfil.')).toBeTruthy()
     expect(within(menu).getByText('Alterações em .claude, .git e .mcp.json também pedem aprovação em qualquer modo.')).toBeTruthy()
     expect(within(menu).getByText('Há um pedido aguardando. Trocar o modo não decide o pedido.')).toBeTruthy()
   })
