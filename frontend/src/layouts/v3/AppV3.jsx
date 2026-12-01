@@ -6,6 +6,7 @@ import Island from './components/Island/Island.jsx'
 import ModuleRail from './components/ModuleRail/ModuleRail.jsx'
 import ToastHost from './components/Toast/ToastHost.jsx'
 import { useTalkingPulse } from './hooks/useTalkingPulse.js'
+import { focusScreenHeadingWhenReady } from './focusScreenHeading.js'
 import { IslandProvider } from './IslandContext.jsx'
 import {
   DEFAULT_MODULE_ID,
@@ -108,16 +109,19 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   }, [activeId])
 
   // Inside Projetos, going between the Workspaces home and a workspace (or between two workspaces) moves
-  // focus to the new heading too. Not on the first load, and not from or to a chat, which keeps its own focus.
-  const projectsLevel = activeId === 'projects' && route && route.view !== 'chat'
-    ? (isWorkspace ? `workspace:${route.workspaceKey}` : 'home')
+  // focus to the new heading too, and so does LEAVING a chat for one of them (the link that was clicked
+  // unmounts with the chat and the focus would fall on the body). Not on the first load, not when entering a
+  // chat (the chat looks after its own focus) and not on the push redirect to a chat ('chat' is a level of
+  // its own: going from chat to chat changes nothing).
+  const projectsLevel = activeId === 'projects' && route
+    ? (isChat ? 'chat' : isWorkspace ? `workspace:${route.workspaceKey}` : 'home')
     : null
   const previousLevelRef = useRef(projectsLevel)
   useEffect(() => {
     const previous = previousLevelRef.current
     previousLevelRef.current = projectsLevel
-    if (previous === null || projectsLevel === null || previous === projectsLevel) return
-    document.querySelector('.v3-shell__screen h1')?.focus()
+    if (previous === null || projectsLevel === null || previous === projectsLevel || projectsLevel === 'chat') return undefined
+    return focusScreenHeadingWhenReady()
   }, [projectsLevel])
 
   // A report of another module (or from before a module switch) is ignored.

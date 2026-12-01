@@ -15,6 +15,17 @@ function BackIcon() {
   )
 }
 
+// The phone's way back to the list of chats: the arrow AND the word "Chats" (the accessible name keeps the
+// longer sentence, which contains the visible text). Shared by the header and the exit bar.
+export function BackButton({ onBack }) {
+  return (
+    <button type="button" className="v3-chat-back" aria-label="Voltar para a lista de chats" onClick={onBack}>
+      <BackIcon />
+      <span className="v3-chat-back__label">Chats</span>
+    </button>
+  )
+}
+
 function TerminalIcon() {
   return (
     <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -33,8 +44,15 @@ function StopIcon() {
 
 // Header of the open conversation (Designer 4.1): the title (the page's only h1), the chips that say
 // where this chat stands and the actions. "Interromper" only exists while a turn runs.
-//   stateInfo       result of chatStateOf()
-//   onOpenModel     when given, the model chip is a button (the screen opens the model card);
+// Two strips (three on a phone), which the stylesheet arranges per profile (regular, compact, phone):
+//   .v3-chat-header__top   the path (`breadcrumb`), the title and the actions
+//   .v3-chat-header__meta  the chips and, between the chips and the state, the empty zone of controls
+//                          (.v3-chat-header__controls: the next features put their controls there)
+// The path is a <nav> OUTSIDE the title: the h1 is the current item, so nothing is announced twice.
+//   breadcrumb     the <ChatBreadcrumb/> node, built by the screen (the stylesheet hides it on a phone)
+//   stateInfo      result of chatStateOf()
+//   onOpenModel     when given, the model chip is a button (the screen opens the model card) and the menu
+//                   has "Trocar modelo…" (the chip is hidden in the compact header);
 //                   otherwise it is a plain chip
 //   onOpenConnectors  when given, the menu offers "Conectores do agente…"
 //   onRename(name) -> Promise<boolean>      onEnd()      onInterrupt()
@@ -44,10 +62,11 @@ function StopIcon() {
 //   onOpenChat     when given (a Claude conversation that lives in the terminal): the "Abrir no chat" menu item
 //   sessionKey     when given, the "Visualizador" button of the file viewer (it renders nothing without the viewer shell)
 //   onOpenConversations  when given (the list of chats is folded away beside the open viewer): "Conversas" opens it
-//   onBack         phone only (the screen passes it below 768): "Voltar" to the list of chats, 44x44. The
-//                  stylesheet keeps only the agent and the state chips on a phone and shrinks "Interromper"
-//                  to its icon below 1280 (the button keeps its aria-label either way).
+//   onBack         phone only (the screen passes it below 768): "Chats", back to the list of chats, 44px tall,
+//                  arrow plus visible text. The stylesheet keeps only the agent and the state chips on a phone
+//                  and shrinks "Interromper" to its icon below 1280 (the button keeps its aria-label either way).
 export default function ChatHeader({
+  breadcrumb = null,
   title,
   agentName,
   projectName,
@@ -80,18 +99,18 @@ export default function ChatHeader({
   const items = [
     ...(terminal ? [] : [{ id: 'rename', label: 'Renomear chat', onSelect: () => setRenaming(true) }]),
     ...engineItems,
+    // The model chip hides in the compact header, below 1280 and beside the docked viewer: the menu keeps the function.
+    ...(model && onOpenModel ? [{ id: 'model', label: 'Trocar modelo…', onSelect: () => !disabled && onOpenModel() }] : []),
     ...(onOpenConnectors ? [{ id: 'connectors', label: 'Conectores do agente…', onSelect: onOpenConnectors }] : []),
     { id: 'end', label: 'Encerrar chat', tone: 'danger', separatorBefore: true, onSelect: onEnd },
   ]
 
   return (
     <header className="v3-chat-header">
-      <div className="v3-chat-header__row">
-        {onBack ? (
-          <button type="button" className="v3-chat-back" aria-label="Voltar para a lista de chats" onClick={onBack}>
-            <BackIcon />
-          </button>
-        ) : null}
+      <div className="v3-chat-header__top">
+        {onBack ? <BackButton onBack={onBack} /> : null}
+        {breadcrumb}
+        {breadcrumb ? <span className="v3-chat-header__trail-sep" aria-hidden="true">/</span> : null}
         {renaming ? (
           <RenameField
             initial={title}
@@ -102,7 +121,7 @@ export default function ChatHeader({
             onCancel={() => setRenaming(false)}
           />
         ) : (
-          <h1 className="v3-chat-header__title" tabIndex={-1}>{title}</h1>
+          <h1 className="v3-chat-header__title" tabIndex={-1} title={title}>{title}</h1>
         )}
         <div className="v3-chat-header__actions">
           {running ? (
@@ -134,20 +153,20 @@ export default function ChatHeader({
             <Button size="sm" className="v3-chat-conversations-button" onClick={onOpenConversations}>Conversas</Button>
           ) : null}
           {sessionKey ? <ViewerButton sessionKey={sessionKey} /> : null}
-          <ActionMenu label="Mais ações do chat" items={items} />
+          <ActionMenu label="Mais ações do chat" items={items} heading={{ label: 'Chat', text: title }} />
         </div>
       </div>
-      <div className="v3-chat-header__chips">
-        <Chip className="v3-chat-chip-agent">
+      <div className="v3-chat-header__meta v3-chat-header__chips">
+        <Chip className="v3-chat-chip-agent" title={`Agente: ${agentName}`}>
           <span className="v3-chat-avatar v3-chat-avatar--mini" aria-hidden="true">{agentInitials(agentName)}</span>
-          {agentName}
+          <span className="v3-chat-chip-agent__name">{agentName}</span>
         </Chip>
-        {projectName ? <Chip className="v3-chat-chip-secondary">{projectName}</Chip> : null}
+        {projectName ? <Chip className="v3-chat-chip-secondary v3-chat-chip-project">{projectName}</Chip> : null}
         {model ? (
           onOpenModel ? (
             <button
               type="button"
-              className="v3-chat-model-chip v3-chat-chip-secondary"
+              className="v3-chat-model-chip v3-chat-chip-secondary v3-chat-chip-model"
               aria-label={`Modelo atual: ${model}. Trocar modelo`}
               aria-disabled={disabled ? 'true' : undefined}
               onClick={() => !disabled && onOpenModel()}
@@ -155,10 +174,11 @@ export default function ChatHeader({
               {model}
             </button>
           ) : (
-            <Chip className="v3-chat-chip-secondary">{model}</Chip>
+            <Chip className="v3-chat-chip-secondary v3-chat-chip-model">{model}</Chip>
           )
         ) : null}
         {terminal ? null : <Chip className="v3-chat-chip-secondary">{modeLabel(mode)}</Chip>}
+        <div className="v3-chat-header__controls" />
         {stateInfo ? <Chip tone="state" accent={stateInfo.accent} className={`v3-chat-chip-state ${stateInfo.className}`.trim()}>{stateInfo.label}</Chip> : null}
       </div>
     </header>

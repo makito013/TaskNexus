@@ -189,6 +189,13 @@ describe('routing by engine and ia (CA46)', () => {
     expect(ptySockets()).toHaveLength(1)
   })
 
+  it('the header of a conversation that lives in the terminal carries the path (CA04)', async () => {
+    await renderScreen({ chats: [meta({ engine: 'pty', status: 'switched_to_pty' })] })
+    const nav = within(screen.getByRole('heading', { level: 1, name: 'Revisar o deploy' }).closest('header')).getByRole('navigation', { name: 'Caminho' })
+    expect(await within(nav).findByRole('link', { name: 'Pessoal' })).toBeTruthy()
+    expect(within(nav).getByRole('link', { name: 'Workspaces' }).getAttribute('href')).toBe('/projects')
+  })
+
   it('a conversation of the V2 terminal (no chat row) keeps the C4 path: the R-AV dialog, no terminal mounted', async () => {
     api.fetchPersistedSessions.mockResolvedValue({ [CLAUDE_KEY]: {} })
     await renderScreen({ chats: [] })
@@ -233,7 +240,7 @@ describe('chat -> terminal ("Abrir no terminal", Designer 8.2)', () => {
     openChatSocket()
     fireEvent.click(screen.getByRole('button', { name: 'Mais ações do chat' }))
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Renomear chat', 'Abrir no terminal', 'Conectores do agente…', 'Encerrar chat',
+      'Renomear chat', 'Abrir no terminal', 'Trocar modelo…', 'Conectores do agente…', 'Encerrar chat',
     ])
   })
 

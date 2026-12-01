@@ -65,6 +65,11 @@ describe('AppV3 push link (CA49)', () => {
     await waitFor(() => expect(window.location.pathname).toBe(`/projects/chat/${encodeURIComponent(CHAT_KEY)}`))
     expect(window.location.search).toBe('')
     expect(push).not.toHaveBeenCalled()
+    // The redirect is a first arrival, not a trip between two screens of Projetos: the heading focus of that trip
+    // does not run. The focus is either nowhere or in the chat (which looks after its own), never on a heading
+    // of another screen.
+    const active = document.activeElement
+    expect(active === document.body || Boolean(active?.closest('.v3-chat'))).toBe(true)
   })
 
   it('/?session=<unknown key> goes to Projects', async () => {

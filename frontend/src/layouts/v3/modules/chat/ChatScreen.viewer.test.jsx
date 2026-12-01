@@ -1,6 +1,6 @@
 // The chat screen with the file viewer: the header button, the dock beside the conversation, the list of
 // conversations folding into a dialog when the dock leaves no room, and the Esc that must not interrupt.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { clearViewerContentCache } from '../../../../hooks/useViewerContent.js'
@@ -26,6 +26,10 @@ const META = {
   permission_mode: 'default', last_error: null, updated_at: Date.now() / 1000,
 }
 const META_OTHER = { ...META, session_key: OTHER, display_name: 'Outro chat' }
+
+// The viewer panel is a React.lazy chunk: the first test that opens the viewer would pay its cold import inside the
+// 1s findBy timeout, and fails when many files share the workers (the whole folder). Warm it up front.
+beforeAll(() => import('../viewer/ViewerPanel.jsx'))
 
 beforeEach(() => {
   resetSockets()

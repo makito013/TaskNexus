@@ -7,9 +7,11 @@ import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { parseSessionKey } from '../projects/agentBoard.js'
 import { agentInitials } from '../projects/AgentCard.jsx'
 import { chatStateOf, chatTitle, islandFor } from './chatLabels.js'
+import { resolveChatPlace } from './chatPlace.js'
 import { useChatSessionContext } from './ChatSessionHost.jsx'
 import ModelCard from './cards/ModelCard.jsx'
-import ChatHeader from './ChatHeader.jsx'
+import ChatBreadcrumb from './ChatBreadcrumb.jsx'
+import ChatHeader, { BackButton } from './ChatHeader.jsx'
 import ChatList from './ChatList.jsx'
 import Composer from './Composer.jsx'
 import ConnectorsDialog from './ConnectorsDialog.jsx'
@@ -24,7 +26,8 @@ import SwitchEngineDialog from './SwitchEngineDialog.jsx'
 import { useChatCommands } from './useChatCommands.js'
 import { useChatListActions } from './useChatListActions.js'
 import { useFirstMessages } from './useFirstMessages.js'
-import { useProjectName } from './useProjectName.js'
+import { resolveProjectName } from './useProjectName.js'
+import { useWorkspaceRegistry } from './useWorkspaceRegistry.js'
 import { useStickToEnd } from './useStickToEnd.js'
 import TerminalView from './terminal/TerminalView.jsx'
 import ConversationsDialog from '../viewer/ConversationsDialog.jsx'
@@ -56,6 +59,23 @@ function EmptyThread({ agentName }) {
       <span className="v3-chat-avatar v3-chat-avatar--large" aria-hidden="true">{agentInitials(agentName)}</span>
       <h2 className="v3-chat-empty__title">Converse com {agentName}</h2>
       <p className="v3-chat-empty__text v3-type-body-sm">Escreva uma mensagem ou digite / para ver os comandos.</p>
+    </div>
+  )
+}
+
+// The bar that gives a way out to the states that have no header (the agent list failed, the key is a terminal
+// conversation, not found, the opening skeleton): the same path as the header, with "Conversa" as the current
+// item (the title of the chat is not known here). On a phone it is the "Chats" button (back to the list view,
+// which has its own way out) instead of the path; with no list view to go back to (`onBack` absent) the path
+// stays. "Conversas" only when the viewer dock folded the list away.
+function ChatExitBar({ place, goTo, onBack, onOpenConversations }) {
+  return (
+    <div className="v3-chat-exit" data-has-back={onBack ? 'true' : undefined}>
+      {onBack ? <BackButton onBack={onBack} /> : null}
+      <ChatBreadcrumb place={place} goTo={goTo} current="Conversa" />
+      {onOpenConversations ? (
+        <Button size="sm" className="v3-chat-conversations-button" onClick={onOpenConversations}>Conversas</Button>
+      ) : null}
     </div>
   )
 }
@@ -157,7 +177,7 @@ function usePtyLookup(sessionKey, refused, livePty) {
 // (reached by "Voltar"). Both stay mounted and the stylesheet shows one: switching views never touches
 // the socket (it lives in the host) nor the thread's scroll. The view is plain local state: it needs no
 // provider because nothing outside this screen reads it.
-function ChatView({ sessionKey, session, engineOverrides, setEngineOverride }) {
+function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOverride }) {
   const sessions = useProjectsSessions()
   const { chats, liveByKey, graceKeys, loaded, liveAvailable, refresh, openChat, registerCreated, setFocusedKey, goTo } = sessions
   const { state, connection } = session
@@ -269,7 +289,8 @@ function ChatView({ sessionKey, session, engineOverrides, setEngineOverride }) {
   // 'shell': codex, agy, the plain terminal. 'claude': a Claude conversation that lives in the terminal.
   const terminalKind = agent && agent.ia !== 'claude' ? 'shell' : 'claude'
   const projectRef = meta?.project_ref ?? parsed.projectKey
-  const projectName = useProjectName(projectRef)
+  const projectName = resolveProjectName(projectRef, registry.index)
+  const place = useMemo(() => resolveChatPlace(projectRef, registry), [projectRef, registry])
   const firstMessage = state.messages.find((item) => item.kind === 'user')?.text ?? ''
   const title = inTerminal ? meta?.display_name?.trim() || agentName : chatTitle(meta, firstMessage)
 
@@ -449,6 +470,17 @@ function ChatView({ sessionKey, session, engineOverrides, setEngineOverride }) {
     else openChat(key)
   }
 
+  // Where "back" leads and the path of the header; the bar of the states that have no header.
+  const breadcrumb = <ChatBreadcrumb place={place} goTo={goTo} />
+  const exitBar = (
+    <ChatExitBar
+      place={place}
+      goTo={goTo}
+      onBack={phone ? () => setView('list') : undefined}
+      onOpenConversations={listFolded ? () => setConversationsOpen(true) : undefined}
+    />
+  )
+
   const chatList = (
     <ChatList
       chats={projectChats}
@@ -462,7 +494,8 @@ function ChatView({ sessionKey, session, engineOverrides, setEngineOverride }) {
       onNewChat={openNewChat}
       onEnd={(chat) => setEndTarget(chat)}
       onRetry={refresh}
-      onLeave={phone ? () => goTo('/projects') : undefined}
+      onLeave={phone ? () => goTo(place.path) : undefined}
+      leaveLabel={place.workspace ? `Voltar para ${place.workspace.name}` : undefined}
       onOpenTerminal={(chat) => setSwitchDialog({ key: chat.session_key, direction: 'pty' })}
       onOpenChat={(chat) => setSwitchDialog({ key: chat.session_key, direction: 'chat' })}
     />
@@ -482,11 +515,15 @@ function ChatView({ sessionKey, session, engineOverrides, setEngineOverride }) {
 
       <div className="v3-chat-panel" onKeyDown={onPanelKeyDown}>
         {visionPending && agentsStatus === 'failed' ? (
-          <AgentsFailed onRetry={retryAgents} />
+          <>
+            {exitBar}
+            <AgentsFailed onRetry={retryAgents} />
+          </>
         ) : inTerminal ? (
           <>
             <ChatHeader
               terminal
+              breadcrumb={breadcrumb}
               title={title}
               agentName={agentName}
               projectName={projectName}
@@ -510,16 +547,20 @@ function ChatView({ sessionKey, session, engineOverrides, setEngineOverride }) {
             />
           </>
         ) : notFound ? (
-          ptyLookup === 'pty' ? (
-            <InTerminal />
-          ) : ptyLookup === 'none' ? (
-            <NotFound onBack={() => goTo('/projects')} />
-          ) : (
-            <ThreadSkeleton />
-          )
+          <>
+            {exitBar}
+            {ptyLookup === 'pty' ? (
+              <InTerminal />
+            ) : ptyLookup === 'none' ? (
+              <NotFound onBack={() => goTo(place.path)} />
+            ) : (
+              <ThreadSkeleton />
+            )}
+          </>
         ) : (
           <>
             <ChatHeader
+              breadcrumb={breadcrumb}
               title={title}
               agentName={agentName}
               projectName={projectName}
@@ -634,7 +675,7 @@ function ChatView({ sessionKey, session, engineOverrides, setEngineOverride }) {
         />
       ) : null}
       {vision === 'chat' && notFound && ptyLookup === 'pty' ? (
-        <SwitchEngineDialog sessionKey={sessionKey} onCancel={() => goTo('/projects')} onSwitched={onSwitched} />
+        <SwitchEngineDialog sessionKey={sessionKey} onCancel={() => goTo(place.path)} onSwitched={onSwitched} />
       ) : null}
       {switchDialog ? (
         <SwitchEngineDialog
@@ -686,15 +727,21 @@ function useEngineOverrides() {
 export default function ChatScreen({ sessionKey }) {
   const session = useChatSessionContext()
   const [engineOverrides, setEngineOverride] = useEngineOverrides()
+  // ONE read of the workspace registry per visit to the chat route: this component is not remounted when the
+  // user changes chat (ChatView is, by key), so the path never falls back to "loading" on a switch of chat.
+  const registry = useWorkspaceRegistry()
+  const { goTo } = useProjectsSessions()
   // The host adopts the route's key in an effect: for one render the key can still be the previous one.
   if (!session || session.sessionKey !== sessionKey) {
+    const place = resolveChatPlace(parseSessionKey(sessionKey).projectKey, registry)
     return (
       <section className="v3-chat" aria-label="Chat" data-session-key={sessionKey}>
         <div className="v3-chat-panel">
+          <ChatExitBar place={place} goTo={goTo} />
           <ThreadSkeleton />
         </div>
       </section>
     )
   }
-  return <ChatView key={sessionKey} sessionKey={sessionKey} session={session} engineOverrides={engineOverrides} setEngineOverride={setEngineOverride} />
+  return <ChatView key={sessionKey} sessionKey={sessionKey} session={session} registry={registry} engineOverrides={engineOverrides} setEngineOverride={setEngineOverride} />
 }
