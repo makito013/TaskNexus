@@ -318,9 +318,10 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   // echo the message back). In any of those a second send could duplicate the message the server already
   // has (C4 review, ressalva 3 and L2#4; ratified option B of the C5 report).
   const canResend = state.replayComplete && connection.state === 'open' && !state.resyncing && !running
+  const queueCount = state.queue.length
   // The thread element exists only when the conversation is shown (not the skeleton, the empty chat or
   // the refusals): the observer of the stick-to-end hook is attached again each time that flips.
-  const emptyChat = state.replayComplete && state.messages.length === 0 && state.cards.length === 0 && !failureBanner
+  const emptyChat = state.replayComplete && state.messages.length === 0 && state.queue.length === 0 && state.cards.length === 0 && !failureBanner
   useStickToEnd(threadRef, vision === 'chat' && !notFound && !loading && !emptyChat)
 
   const projectChats = useMemo(
@@ -384,6 +385,15 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const send = useCallback(() => {
     if (session.send(session.draft)) session.setDraft('')
   }, [session])
+
+  // A full queue refused a message the screen had shown as waiting: its text goes back to the field (after
+  // whatever was typed meanwhile, so nothing the user wrote is overwritten) and the bubble is gone.
+  useEffect(() => {
+    const refused = state.rejected
+    if (refused?.code !== 'queue_full' || !refused.text) return
+    session.setDraft(session.draft === '' ? refused.text : `${session.draft}\n\n${refused.text}`)
+    // Only a new refusal hands text back; the draft it reads is the one of the render that brought it.
+  }, [state.rejected])
 
   const focusComposer = useCallback(() => composerRef.current?.focus(), [])
 
@@ -641,6 +651,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               stateInfo={stateInfo}
               running={running}
               interrupting={state.turn.interrupting}
+              queueCount={queueCount}
               renameError={actions.renameError === sessionKey}
               renameBusy={actions.busyKey === sessionKey}
               onRename={(name) => actions.renameChat(sessionKey, name)}
@@ -673,12 +684,14 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
                   logRef={threadRef}
                   live={state.replayComplete}
                   messages={state.messages}
+                  queue={state.queue}
                   toolsById={state.toolsById}
                   cards={state.cards}
                   turn={state.turn}
                   lastTurn={state.lastTurn}
                   agentName={agentName}
                   onResend={canResend ? session.send : undefined}
+                  onResendDiscarded={canResend && !state.closedReason ? session.send : undefined}
                   renderCard={(card) => (
                     <PermissionCard
                       card={card}
@@ -714,6 +727,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               onInterrupt={session.interrupt}
               running={running}
               interrupting={state.turn.interrupting}
+              queueCount={queueCount}
+              pendingCount={state.pendingCount}
               disabled={Boolean(failureBanner)}
               loading={loading}
               describedBy={FAILURE_BANNER_ID}

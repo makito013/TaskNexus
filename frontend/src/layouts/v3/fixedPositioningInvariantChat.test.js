@@ -48,6 +48,7 @@ export const CHAT_CHAIN_SOURCES = [
   './modules/chat/PendingStrip.jsx',
   './modules/chat/Composer.jsx',
   './modules/chat/SlashMenu.jsx',
+  './modules/chat/StopButton.jsx',
   './modules/chat/cards/CardParts.jsx',
   './modules/chat/cards/QuestionCard.jsx',
   './modules/chat/cards/PlanCard.jsx',

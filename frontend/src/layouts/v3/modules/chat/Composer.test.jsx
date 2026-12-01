@@ -52,15 +52,91 @@ describe('Composer', () => {
     expect(onSend).not.toHaveBeenCalled()
   })
 
-  it('while a turn runs Enter does not send and the button is Interromper', () => {
+  it('while a turn runs Enter and Enviar both send, and Interromper sits beside them', () => {
     const onSend = vi.fn()
     const onInterrupt = vi.fn()
     render(<Harness initial="oi" running onSend={onSend} onInterrupt={onInterrupt} />)
     fireEvent.keyDown(box(), { key: 'Enter' })
-    expect(onSend).not.toHaveBeenCalled()
+    expect(onSend).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar mensagem' }))
+    expect(onSend).toHaveBeenCalledTimes(2)
     fireEvent.click(screen.getByRole('button', { name: 'Interromper turno' }))
     expect(onInterrupt).toHaveBeenCalled()
-    expect(screen.getByText('Aguardando a resposta. Esc interrompe.')).toBeTruthy()
+    expect(screen.getByText('Sua mensagem fica na fila e é enviada quando o agente terminar o turno atual.')).toBeTruthy()
+  })
+
+  it('an empty field sends nothing during a turn either, and Esc with no menu is left to the screen', () => {
+    const onSend = vi.fn()
+    render(<Harness running onSend={onSend} />)
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar mensagem' }))
+    expect(onSend).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Enviar mensagem' }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('"Interromper" says how many waiting messages it discards, singular and plural, with the count beside it', () => {
+    const { rerender } = render(<Composer value="" onChange={() => {}} running queueCount={1} />)
+    expect(screen.getByRole('button', { name: 'Interromper turno e descartar 1 mensagem da fila' })).toBeTruthy()
+    rerender(<Composer value="" onChange={() => {}} running queueCount={3} />)
+    const stop = screen.getByRole('button', { name: 'Interromper turno e descartar 3 mensagens da fila' })
+    expect(stop.querySelector('.v3-chat-stop__count').textContent).toBe('3')
+    rerender(<Composer value="" onChange={() => {}} running queueCount={0} />)
+    expect(screen.getByRole('button', { name: 'Interromper turno' }).querySelector('.v3-chat-stop__count')).toBeNull()
+  })
+
+  it('the support line follows the queue and the pending approvals', () => {
+    const line = (props) => {
+      const view = render(<Composer value="" onChange={() => {}} running {...props} />)
+      const text = view.container.querySelector('.v3-chat-composer__note')?.textContent
+      view.unmount()
+      return text
+    }
+    expect(line({ queueCount: 1 })).toBe('1 mensagem na fila, enviada ao fim do turno. Esc interrompe e descarta a fila.')
+    expect(line({ queueCount: 4 })).toBe('4 mensagens na fila, enviadas uma por vez ao fim de cada turno. Esc interrompe e descarta a fila.')
+    expect(line({ queueCount: 8 })).toBe('8 de 10 mensagens na fila. Esc interrompe e descarta a fila.')
+    expect(line({ queueCount: 9 })).toBe('9 de 10 mensagens na fila. Esc interrompe e descarta a fila.')
+    expect(line({ pendingCount: 1 })).toBe('Há um pedido aguardando. Sua mensagem entra na fila; decida o pedido no cartão.')
+    expect(line({ queueCount: 2, pendingCount: 1 })).toMatch(/^2 mensagens na fila/)
+  })
+
+  it('a full queue blocks the send locally: alert, danger border, text kept, Enviar aria-disabled', () => {
+    const onSend = vi.fn()
+    render(<Harness initial="mais uma" running queueCount={10} onSend={onSend} />)
+    const send = screen.getByRole('button', { name: 'Enviar mensagem' })
+    expect(send.getAttribute('aria-disabled')).toBe('true')
+    expect(screen.queryByRole('alert')).toBeNull() // it appears when the user tries
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    expect(onSend).not.toHaveBeenCalled()
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toBe('A fila está cheia (10 mensagens). Espere o agente terminar ou interrompa. Seu texto foi mantido.')
+    expect(send.getAttribute('aria-describedby')).toBe(alert.id)
+    expect(box().closest('.v3-chat-composer__box').className).toContain('v3-chat-composer__box--full')
+    expect(box().value).toBe('mais uma')
+    fireEvent.click(send)
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('the full-queue warning goes away with the room or with the text', () => {
+    const { rerender } = render(<Composer value="texto" onChange={() => {}} running queueCount={10} onSend={() => {}} />)
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    expect(screen.getByRole('alert')).toBeTruthy()
+    rerender(<Composer value="texto" onChange={() => {}} running queueCount={9} onSend={() => {}} />)
+    expect(screen.queryByRole('alert')).toBeNull()
+    rerender(<Composer value="texto" onChange={() => {}} running queueCount={10} onSend={() => {}} />)
+    expect(screen.queryByRole('alert')).toBeNull() // gone for good until the user tries again
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    expect(screen.getByRole('alert')).toBeTruthy()
+    rerender(<Composer value="" onChange={() => {}} running queueCount={10} onSend={() => {}} />)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('a ui command typed during a turn still opens its card and is never queued', () => {
+    const onSend = vi.fn()
+    const onUiCommand = vi.fn()
+    render(<Harness initial="/model" running onSend={onSend} onUiCommand={onUiCommand} />)
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    expect(onUiCommand).toHaveBeenCalledWith('model')
+    expect(onSend).not.toHaveBeenCalled()
   })
 
   it('a refused chat is readonly with the explanatory placeholder, and "/" opens no menu', () => {

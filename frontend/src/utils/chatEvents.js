@@ -110,9 +110,10 @@ function isUser(item, clientMsgId) {
   return item.kind === 'user' && clientMsgId != null && item.clientMsgId === clientMsgId
 }
 
-// Turns the matching items of `queue` and of `messages` into discarded bubbles (a message already out of the
-// queue that the server discards too, as after a dispatch that failed, stays where it is). `local` marks a
-// discard the screen decided on its own: the server may still contradict it.
+// Turns the matching items of `queue` into discarded bubbles at the end of the thread. A message that already
+// left the queue (the server discards it too after a dispatch that failed) is marked where it is, and only when
+// the server says so: `local` marks a discard the screen decided on its own (the server may still contradict
+// it), and that one never touches the thread.
 function discardItems(state, matches, reason, local) {
   const keep = []
   const moved = []
@@ -124,7 +125,7 @@ function discardItems(state, matches, reason, local) {
     discardReason: reason,
     localDiscard: local ? true : undefined,
   })
-  const messages = state.messages.map((item) => (item.kind === 'user' && matches(item) ? asDiscarded(item) : item))
+  const messages = local ? state.messages : state.messages.map((item) => (item.kind === 'user' && matches(item) ? asDiscarded(item) : item))
   return { ...state, queue: keep, messages: [...messages, ...moved.map(asDiscarded)] }
 }
 

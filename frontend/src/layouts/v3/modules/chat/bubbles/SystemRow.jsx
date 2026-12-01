@@ -1,3 +1,5 @@
+import { queueDiscardedText } from '../chatLabels.js'
+
 // Non-message rows of the thread: dividers, system notices and the bubble of a turn that failed.
 // Everything is plain text. A `thinking` block never reaches the thread, so nothing here shows it.
 function dividerText(item) {
@@ -11,6 +13,8 @@ function dividerText(item) {
       return 'Conversa nova iniciada.'
     case 'history_imported':
       return 'Histórico importado do terminal'
+    case 'queue_discarded':
+      return queueDiscardedText(item)
     default:
       return ''
   }
@@ -32,6 +36,14 @@ export default function SystemRow({ item }) {
   }
   const text = item.kind === 'notice' ? item.text : dividerText(item)
   if (!text) return null
+  // The discard of the queue is news the user acts on (their words went back to the thread): it is announced.
+  if (item.variant === 'queue_discarded') {
+    return (
+      <div className="v3-chat-divider v3-type-caption" role="status">
+        <span className="v3-chat-divider__text">{text}</span>
+      </div>
+    )
+  }
   return (
     <div className="v3-chat-divider v3-type-caption" role="separator" aria-label={text}>
       <span className="v3-chat-divider__text">{text}</span>

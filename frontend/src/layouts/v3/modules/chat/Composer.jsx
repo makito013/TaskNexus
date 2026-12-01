@@ -2,11 +2,14 @@ import { forwardRef, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import SlashMenu, { SLASH_LIST_ID, slashOptionId } from './SlashMenu.jsx'
+import { QUEUE_FULL_TEXT, QUEUE_LIMIT, QUEUE_PLACEHOLDER_PHONE, queueSupportLine } from './chatLabels.js'
 import { UI_COMMAND_CARDS, commandNameOf, matchCommands } from './slashCommands.js'
-import { NARROW_SHELL_QUERY } from './viewport.js'
+import StopButton from './StopButton.jsx'
+import { NARROW_SHELL_QUERY, PHONE_QUERY } from './viewport.js'
 
 const MAX_ROWS = 6
 const SLASH_TEXT = /^\/[^\s]*$/
+const QUEUE_ALERT_ID = 'v3-chat-queue-alert'
 
 // `text-overflow` does nothing on ::placeholder, so a text that does not fit is cut mid-word. On a narrow
 // shell (<= 1279: phone and iPad, with "Interromper" beside it) a short text is shown that fits whole
@@ -20,7 +23,11 @@ const PLACEHOLDER_NARROW = 'Mensagem ou / para comandos'
 //   value / onChange   the draft (kept per chat by useChatSession)
 //   onSend()           Enter (Shift+Enter breaks the line)
 //   onInterrupt()      the stop button while a turn runs
-//   running            a turn is running: Enviar becomes Interromper and Enter does not send
+//   running            a turn is running: "Interromper" appears beside "Enviar", and Enter and "Enviar" still send
+//                      (the message waits in the queue and goes out when the turn ends)
+//   queueCount         messages already waiting: the support line says it and "Interromper" says how many it
+//                      discards. With QUEUE_LIMIT of them the next one is refused here, with the text kept
+//   pendingCount       permission cards waiting (the support line reminds that a message does not decide one)
 //   disabled           the chat refused (spawn/resume/engine): readonly, aria-disabled, placeholder
 //   loading            the conversation is still opening: readonly and aria-disabled, usual placeholder
 //   describedBy        id of the banner that explains why
@@ -40,6 +47,8 @@ const Composer = forwardRef(function Composer(
     onInterrupt,
     running = false,
     interrupting = false,
+    queueCount = 0,
+    pendingCount = 0,
     disabled = false,
     loading = false,
     describedBy,
@@ -54,9 +63,17 @@ const Composer = forwardRef(function Composer(
   const [dismissedFor, setDismissedFor] = useState(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const [argHint, setArgHint] = useState(null)
+  const [triedFull, setTriedFull] = useState(false)
   const narrow = useMediaQuery(NARROW_SHELL_QUERY)
+  const phone = useMediaQuery(PHONE_QUERY)
   const empty = value.trim() === ''
   const locked = disabled || loading
+  const full = queueCount >= QUEUE_LIMIT
+  // The warning shows when the user tries to send into a full queue, and leaves with the room or the text.
+  const fullWarning = triedFull && full && !empty
+  useEffect(() => {
+    if (!full || empty) setTriedFull(false)
+  }, [full, empty])
 
   const setRef = (node) => {
     innerRef.current = node
@@ -109,7 +126,12 @@ const Composer = forwardRef(function Composer(
       runUi(typed)
       return
     }
-    if (!running && !empty) onSend()
+    if (empty) return
+    if (full) {
+      setTriedFull(true)
+      return
+    }
+    onSend()
   }
 
   const onKeyDown = (event) => {
@@ -144,7 +166,7 @@ const Composer = forwardRef(function Composer(
       {open ? (
         <SlashMenu status={commands.status} match={match} query={query} activeIndex={active} onChoose={choose} />
       ) : null}
-      <div className="v3-chat-composer__box">
+      <div className={`v3-chat-composer__box${fullWarning ? ' v3-chat-composer__box--full' : ''}`}>
         <textarea
           ref={setRef}
           className="v3-chat-composer__input"
@@ -158,32 +180,30 @@ const Composer = forwardRef(function Composer(
           aria-describedby={disabled ? describedBy : undefined}
           aria-disabled={locked ? 'true' : undefined}
           readOnly={locked}
-          placeholder={disabled ? 'Chat indisponível. Veja o aviso acima.' : narrow ? PLACEHOLDER_NARROW : PLACEHOLDER}
+          placeholder={disabled ? 'Chat indisponível. Veja o aviso acima.' : running && phone ? QUEUE_PLACEHOLDER_PHONE : narrow ? PLACEHOLDER_NARROW : PLACEHOLDER}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={onKeyDown}
         />
         {running ? (
-          <Button
-            className="v3-chat-composer__send v3-chat-stop"
-            aria-label={interrupting ? 'Interrompendo turno' : 'Interromper turno'}
-            aria-busy={interrupting ? 'true' : undefined}
-            aria-disabled={interrupting ? 'true' : undefined}
-            onClick={() => !interrupting && onInterrupt()}
-          >
-            {interrupting ? 'Interrompendo…' : 'Interromper'}
-          </Button>
-        ) : (
-          <Button
-            variant="primary"
+          <StopButton
             className="v3-chat-composer__send"
-            aria-label="Enviar mensagem"
-            aria-disabled={empty || locked ? 'true' : undefined}
-            onClick={() => !empty && !locked && submit()}
-          >
-            Enviar
-          </Button>
-        )}
+            interrupting={interrupting}
+            queueCount={queueCount}
+            showKey
+            onInterrupt={onInterrupt}
+          />
+        ) : null}
+        <Button
+          variant="primary"
+          className="v3-chat-composer__send"
+          aria-label="Enviar mensagem"
+          aria-disabled={empty || locked || full ? 'true' : undefined}
+          aria-describedby={fullWarning ? QUEUE_ALERT_ID : undefined}
+          onClick={() => !empty && !locked && submit()}
+        >
+          Enviar
+        </Button>
       </div>
       {argHint ? (
         <p className="v3-chat-composer__note v3-type-caption">
@@ -191,7 +211,13 @@ const Composer = forwardRef(function Composer(
         </p>
       ) : null}
       {modeNote ? <p className="v3-chat-composer__note v3-chat-composer__mode-note v3-type-caption">{modeNote}</p> : null}
-      {running ? <p className="v3-chat-composer__note v3-type-caption">Aguardando a resposta. Esc interrompe.</p> : null}
+      {fullWarning ? (
+        <p id={QUEUE_ALERT_ID} role="alert" className="v3-chat-composer__note v3-chat-composer__note--danger v3-type-caption">
+          {QUEUE_FULL_TEXT}
+        </p>
+      ) : running ? (
+        <p className="v3-chat-composer__note v3-type-caption">{queueSupportLine({ queueCount, pendingCount })}</p>
+      ) : null}
       {disabled && !empty ? (
         <p className="v3-chat-composer__note v3-type-caption">Rascunho guardado. O envio volta quando reconectar.</p>
       ) : null}

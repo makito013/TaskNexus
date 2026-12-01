@@ -235,3 +235,51 @@ export function cardStatus(card, decision) {
   if (card.status === 'expired') return 'expired'
   return 'cancelled'
 }
+
+// -- the message queue (ADR-06; Designer t2 3 and t3 3.2, 5) ----------------------------------------------------
+
+// The most messages that wait behind a turn; the server refuses the next one (`queue_full`).
+export const QUEUE_LIMIT = 10
+
+// "Ao lado" of the icon of "Interromper": says how many waiting messages the click discards.
+export function interruptLabel({ interrupting = false, queueCount = 0 } = {}) {
+  if (interrupting) return 'Interrompendo turno'
+  if (queueCount === 1) return 'Interromper turno e descartar 1 mensagem da fila'
+  if (queueCount > 1) return `Interromper turno e descartar ${queueCount} mensagens da fila`
+  return 'Interromper turno'
+}
+
+// The line under the field while a turn runs. A pending approval only speaks when nothing waits.
+export function queueSupportLine({ queueCount = 0, pendingCount = 0 } = {}) {
+  const tail = 'Esc interrompe e descarta a fila.'
+  if (queueCount >= QUEUE_LIMIT - 2) return `${queueCount} de ${QUEUE_LIMIT} mensagens na fila. ${tail}`
+  if (queueCount > 1) return `${queueCount} mensagens na fila, enviadas uma por vez ao fim de cada turno. ${tail}`
+  if (queueCount === 1) return `1 mensagem na fila, enviada ao fim do turno. ${tail}`
+  if (pendingCount > 0) return 'Há um pedido aguardando. Sua mensagem entra na fila; decida o pedido no cartão.'
+  return 'Sua mensagem fica na fila e é enviada quando o agente terminar o turno atual.'
+}
+
+export const QUEUE_FULL_TEXT = `A fila está cheia (${QUEUE_LIMIT} mensagens). Espere o agente terminar ou interrompa. Seu texto foi mantido.`
+export const QUEUE_PLACEHOLDER_PHONE = 'Mensagem para a fila'
+
+// "1ª", "2ª"... in send order (the queue is shown oldest first).
+export function queueOrdinal(position) {
+  return `${position}ª`
+}
+
+// What the bubble of a message says about itself while it waits and after it was discarded.
+export function queueMeta(message, position) {
+  if (message.status === 'queued') return position ? `Você · Na fila (${queueOrdinal(position)})` : 'Você · Na fila'
+  if (message.status === 'discarded') {
+    return message.discardReason === 'closed' ? 'Você · Descartada: o chat foi encerrado' : 'Você · Descartada ao interromper'
+  }
+  return null
+}
+
+// The system line of ONE discard event (singular and plural, one text per reason).
+export function queueDiscardedText({ reason, count }) {
+  const lead = reason === 'closed' ? 'O chat foi encerrado.' : 'Turno interrompido.'
+  return count === 1
+    ? `${lead} 1 mensagem da fila foi descartada.`
+    : `${lead} ${count} mensagens da fila foram descartadas.`
+}
