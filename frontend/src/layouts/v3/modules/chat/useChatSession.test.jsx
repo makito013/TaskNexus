@@ -170,6 +170,23 @@ describe('useChatSession events and commands', () => {
     act(() => result.current.setModel('haiku'))
     expect(lastSocket().sent.at(-1)).toMatchObject({ type: 'set_model', model: 'haiku' })
   })
+
+  it('setPermissionMode sends set_permission_mode and returns the request id of the frame', () => {
+    const { result } = renderHook(() => useChatSession(KEY))
+    connected()
+    let requestId
+    act(() => { requestId = result.current.setPermissionMode('acceptEdits') })
+    expect(lastSocket().sent.at(-1)).toMatchObject({ type: 'set_permission_mode', mode: 'acceptEdits' })
+    expect(requestId).toBe(lastSocket().sent.at(-1).request_id)
+    expect(requestId).toBeTruthy()
+  })
+
+  it('setPermissionMode answers null without a socket to send on', () => {
+    const { result } = renderHook(() => useChatSession(null))
+    let requestId = 'unset'
+    act(() => { requestId = result.current.setPermissionMode('plan') })
+    expect(requestId).toBeNull()
+  })
 })
 
 describe('useChatSession decisions', () => {

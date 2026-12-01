@@ -315,6 +315,10 @@ function onPermissionRequest(state, event) {
     allowSession: Boolean(event.allow_session),
     suggestionsAvailable: Boolean(event.suggestions_available),
     connector: event.connector ?? null,
+    // Why a gate of the product turned the request into an ask: 'outside_folders' | 'protected_path' |
+    // 'shell_in_accept_edits' | null (an older server sends none); the sub-agent that asks, null for the main agent.
+    reason: event.reason ?? null,
+    agentId: event.agent_id ?? null,
     status: 'pending',
     scope: null,
     by: null,

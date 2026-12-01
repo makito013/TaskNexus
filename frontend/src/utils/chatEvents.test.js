@@ -122,6 +122,15 @@ describe('tool chips', () => {
     expect(state.toolsById.t1.status).toBe('running')
   })
 
+  it('keeps the reason and the asking agent of a permission request, and null when the event has none', () => {
+    const state = fold([
+      ev('permission.request', { id: 'p1', kind: 'tool', tool_name: 'Write', tool_use_id: 't1', input: { file_path: 'C:/p/.claude/settings.json' }, allow_session: false, suggestions_available: false, connector: null, reason: 'protected_path', agent_id: 'agent-3' }),
+      ev('permission.request', { id: 'p2', kind: 'tool', tool_name: 'Bash', tool_use_id: 't2', input: { command: 'ls' }, allow_session: false, suggestions_available: false, connector: null }),
+    ])
+    expect(state.cards[0]).toMatchObject({ id: 'p1', reason: 'protected_path', agentId: 'agent-3', allowSession: false })
+    expect(state.cards[1]).toMatchObject({ id: 'p2', reason: null, agentId: null })
+  })
+
   it('is denied when the card is denied and keeps "denied" when the CLI reports the refusal as an error result', () => {
     const state = fold([
       assistantWithTool('t1'),
