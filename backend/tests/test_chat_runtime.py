@@ -824,7 +824,7 @@ async def test_a_conversation_rule_for_a_protected_path_is_refused_by_the_backen
     assert refused.value.code == "scope_not_allowed"
 
 
-@pytest.mark.parametrize("tool_name", ["Bash", "PowerShell"])
+@pytest.mark.parametrize("tool_name", ["Bash", "Monitor", "PowerShell"])
 async def test_a_shell_asked_by_the_gate_carries_the_reason_and_never_the_conversation_button(db, tool_name):
     async with Rig(db) as rig:
         runtime = await rig.start(permission_mode="acceptEdits")
@@ -838,7 +838,7 @@ async def test_a_shell_asked_by_the_gate_carries_the_reason_and_never_the_conver
     assert request["reason"] == "shell_in_accept_edits" and request["allow_session"] is False
 
 
-@pytest.mark.parametrize("tool_name", ["Bash", "PowerShell"])
+@pytest.mark.parametrize("tool_name", ["Bash", "Monitor", "PowerShell"])
 async def test_a_shell_in_accept_edits_gets_the_reason_even_when_the_cli_does_not_forward_it(db, tool_name):
     async with Rig(db) as rig:
         runtime = await rig.start(permission_mode="acceptEdits")

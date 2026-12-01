@@ -533,11 +533,11 @@ async def test_a_conversation_made_outside_the_chat_is_imported_and_resumed_not_
 # file by path? does it write under `.git` or `.claude` on its own?) and add it to the right set, or
 # the "accept edits" mode would approve it in silence.
 EDIT_TOOLS_ON_THE_CLI = {"Write", "Edit", "NotebookEdit"}  # all in `permissions.EDIT_GATED_TOOLS`
-ASK_IN_ACCEPT_EDITS_ON_THE_CLI = {"Bash", "PowerShell"}
+ASK_IN_ACCEPT_EDITS_ON_THE_CLI = {"Bash", "Monitor", "PowerShell"}
 ASK_IN_EVERY_MODE_ON_THE_CLI = {"EnterWorktree", "ExitWorktree", "CronCreate"}  # they write under .git and .claude on their own
 REVIEWED_TOOLS_THAT_DO_NOT_WRITE_PROTECTED_PATHS = {
     "AskUserQuestion", "CronDelete", "CronList", "DesignSync", "EnterPlanMode", "ExitPlanMode", "Glob", "Grep",
-    "ListAgents", "McpTaskCheck", "Monitor", "PushNotification", "Read", "RemoteTrigger", "ReportFindings",
+    "ListAgents", "McpTaskCheck", "PushNotification", "Read", "RemoteTrigger", "ReportFindings",
     "ScheduleWakeup", "SendMessage", "SendToProject", "SendToProjectContext", "Skill", "Task", "TaskStop",
     "ToolSearch", "WebSearch", "WebFetch", "TodoWrite", "KillShell", "BashOutput", "MultiEdit",
 }

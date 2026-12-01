@@ -33,8 +33,10 @@ EDIT_GATED_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 # Where each of them keeps its path in `tool_input` (default: `file_path`).
 EDIT_PATH_KEYS = {"NotebookEdit": "notebook_path"}
 # The shells ask on EVERY call while the mode is "accept edits": that mode approves some of their commands that
-# write (`touch`, `cp`, `echo >`, `mkdir`: proved on the real CLI).
-ACCEPT_EDITS_ASK_TOOLS = frozenset({"Bash", "PowerShell"})
+# write (`touch`, `cp`, `echo >`, `mkdir`: proved on the real CLI for `Bash`). `Monitor` runs a shell command
+# (`input.command`) and the CLI groups it with the shells for permissions, so it asks in the same cases; this is a
+# safe-side decision, the approval of its commands in "accept edits" was not shown on its own (see 03b-provas-fase2.md).
+ACCEPT_EDITS_ASK_TOOLS = frozenset({"Bash", "Monitor", "PowerShell"})
 # Tools that write under `.git` or `.claude` on their own and are approved in silence in EVERY mode (proved on the
 # real CLI in `default`, `plan` and `acceptEdits`): the worktree pair and the scheduler. They are not edit tools (no
 # path to check), so the gate asks on every call, in any mode, and "allow for this conversation" never covers them.

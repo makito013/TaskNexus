@@ -113,7 +113,7 @@ def test_the_options_register_the_pretooluse_hooks_for_connectors_edits_and_shel
     options = _hook_options(connector_gate=lambda tool_name: "deny")
 
     matchers = {m.matcher: m for m in options.hooks["PreToolUse"]}
-    assert set(matchers) == {"mcp__claude_ai_.*", "Edit|MultiEdit|NotebookEdit|Write", "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell"}
+    assert set(matchers) == {"mcp__claude_ai_.*", "Edit|MultiEdit|NotebookEdit|Write", "Bash|CronCreate|EnterWorktree|ExitWorktree|Monitor|PowerShell"}
     assert "Stop" in options.hooks
     connector = _run_hook(options, "mcp__claude_ai_.*", "mcp__claude_ai_Drive__read", {})
     assert connector["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -126,7 +126,7 @@ def test_the_gates_of_the_product_fail_closed_and_the_connector_gate_keeps_its_d
 
     on_failure = {m.matcher: m.on_failure for m in options.hooks["PreToolUse"]}
     assert on_failure["Edit|MultiEdit|NotebookEdit|Write"] == "block"
-    assert on_failure["Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell"] == "block"
+    assert on_failure["Bash|CronCreate|EnterWorktree|ExitWorktree|Monitor|PowerShell"] == "block"
     assert on_failure["mcp__claude_ai_.*"] is None
 
 
@@ -159,15 +159,15 @@ def test_a_hook_that_has_no_opinion_answers_an_empty_dict_never_none():
 
     for matcher, tool, tool_input in (
         ("Edit|MultiEdit|NotebookEdit|Write", "Edit", {"file_path": "C:/work/proj/x.txt"}),
-        ("Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", "Bash", {"command": "ls"}),
+        ("Bash|CronCreate|EnterWorktree|ExitWorktree|Monitor|PowerShell", "Bash", {"command": "ls"}),
     ):
         assert _run_hook(options, matcher, tool, tool_input) == {}
 
 
-MODE_GATE = "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell"
+MODE_GATE = "Bash|CronCreate|EnterWorktree|ExitWorktree|Monitor|PowerShell"
 
 
-@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize("tool", ["Bash", "Monitor", "PowerShell"])
 def test_the_shells_ask_on_every_call_in_the_accept_edits_mode_only(tool):
     modes = {"mode": "acceptEdits"}
     options = _hook_options(current_permission_mode=lambda: modes["mode"])
