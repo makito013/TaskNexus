@@ -1639,6 +1639,18 @@
   }
 }
 
+/* While a turn runs "Interromper" takes the room of its label and key hint (about 175px at 1280 and up), so
+   "Abrir no terminal" is its icon only (the aria-label carries the name), at any width: measured at 1280 with a long
+   title and workspace, the full label pushed the actions out of the header. Targeted by structure, not by the label
+   class, which the tablet rule owns (chatTerminalButton.css.test.js). */
+.v3-chat-header__actions:has(.v3-chat-stop) .v3-chat-terminal-button > span {
+  display: none;
+}
+.v3-chat-header__actions:has(.v3-chat-stop) .v3-chat-terminal-button.v3-button {
+  min-width: var(--v3-control);
+  padding: 0;
+}
+
 /* Touch: a finger target of 44px for the links and the strip that holds them. */
 @media (pointer: coarse), (max-width: 1279px) {
   .v3-chat-crumb__link {
@@ -1936,4 +1948,11 @@
 .v3-chat[data-viewer-dock] .v3-chat-header__actions .v3-chat-stop.v3-button {
   min-width: var(--v3-control);
   padding: 0;
+}
+/* The project and the model chips are the first to go when the room is scarce (Layout t2, section 1.4): below 1280
+   and in the compact header they are already hidden; beside the docked viewer in the regular header they go too.
+   The mode chip stays (it is the control of the next feature). */
+.v3-chat[data-viewer-dock] .v3-chat-header__chips .v3-chat-chip-project,
+.v3-chat[data-viewer-dock] .v3-chat-header__chips .v3-chat-chip-model {
+  display: none;
 }

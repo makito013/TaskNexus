@@ -192,6 +192,19 @@ describe('the regular header and the phone', () => {
     expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header__title', dockPart)['min-width']).toBe('var(--chat-title-min-docked)')
   })
 
+  it('beside the docked viewer the project and model chips are hidden', () => {
+    const dockPart = uncommented(raw.slice(raw.indexOf('/* ---- file viewer docked')))
+    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header__chips .v3-chat-chip-project', dockPart).display).toBe('none')
+    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header__chips .v3-chat-chip-model', dockPart).display).toBe('none')
+  })
+
+  it('while a turn runs "Abrir no terminal" is its icon only, and the label class is left to the tablet rule', () => {
+    const block = uncommented(pathBlock)
+    expect(declarations('.v3-chat-header__actions:has(.v3-chat-stop) .v3-chat-terminal-button > span', block).display).toBe('none')
+    expect(declarations('.v3-chat-header__actions:has(.v3-chat-stop) .v3-chat-terminal-button.v3-button', block)['min-width']).toBe('var(--v3-control)')
+    expect(block).not.toContain('v3-chat-terminal-button__label')
+  })
+
   it('on a phone the path is not drawn in the header and the exit bar swaps it for the "Chats" button', () => {
     const phone = mediaBody('(max-width: 767px)', css.slice(css.indexOf('.v3-chat-header__trail-sep {')))
     expect(declarations('.v3-chat-header .v3-chat-crumb', phone).display).toBe('none')

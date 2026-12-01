@@ -158,12 +158,12 @@ export default function ChatHeader({
           <span className="v3-chat-avatar v3-chat-avatar--mini" aria-hidden="true">{agentInitials(agentName)}</span>
           <span className="v3-chat-chip-agent__name">{agentName}</span>
         </Chip>
-        {projectName ? <Chip className="v3-chat-chip-secondary">{projectName}</Chip> : null}
+        {projectName ? <Chip className="v3-chat-chip-secondary v3-chat-chip-project">{projectName}</Chip> : null}
         {model ? (
           onOpenModel ? (
             <button
               type="button"
-              className="v3-chat-model-chip v3-chat-chip-secondary"
+              className="v3-chat-model-chip v3-chat-chip-secondary v3-chat-chip-model"
               aria-label={`Modelo atual: ${model}. Trocar modelo`}
               aria-disabled={disabled ? 'true' : undefined}
               onClick={() => !disabled && onOpenModel()}
@@ -171,7 +171,7 @@ export default function ChatHeader({
               {model}
             </button>
           ) : (
-            <Chip className="v3-chat-chip-secondary">{model}</Chip>
+            <Chip className="v3-chat-chip-secondary v3-chat-chip-model">{model}</Chip>
           )
         ) : null}
         {terminal ? null : <Chip className="v3-chat-chip-secondary">{modeLabel(mode)}</Chip>}

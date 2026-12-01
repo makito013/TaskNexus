@@ -161,8 +161,11 @@ describe('the focus when the chat is left (C5)', () => {
     startAt(CHAT_PATH)
     render(<AppV3 initialTheme="light" />)
     await pathOfChatHeader()
+    const readsBefore = workspacesApi.fetchWorkspaces.mock.calls.length
     popTo(`/projects/chat/${encodeURIComponent(`${PROJECT}::claude::other1`)}`)
     await waitFor(() => expect(document.querySelector('[data-session-key]').getAttribute('data-session-key')).toContain('other1'))
     expect(document.activeElement).toBe(document.body)
+    // CA09: the registry is not read again when the chat changes.
+    expect(workspacesApi.fetchWorkspaces.mock.calls.length).toBe(readsBefore)
   })
 })
