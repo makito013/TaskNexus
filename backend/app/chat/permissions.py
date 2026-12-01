@@ -202,6 +202,49 @@ def _relative_parts(base: str, target: str) -> list[str] | None:
     return [part for part in target[len(base):].replace("/", os.sep).split(os.sep) if part]
 
 
+# Device names that lead to the network when written after a Win32 prefix (`\\?\Mup\srv\share`, the WebDAV redirector).
+_NETWORK_DEVICE_NAMES = frozenset({"unc", "mup", "webdavredirector", "davwwwroot", "lanmanredirector"})
+
+
+def _plain_text(path: str) -> str:
+    """The path as plain text, Win32 prefix off and one kind of slash: judged by its characters alone."""
+    return _without_win32_prefix(path).replace("/", "\\")
+
+
+def _is_network_text(path: str) -> bool:
+    r"""A network path by its TEXT only (no disk, no network): UNC in any mix of slashes (`\\h\s`, `//h/s`, `\/h/s`),
+    the prefixed UNC forms (`\\?\UNC\h\s` and the like, which `_without_win32_prefix` turns into `\\h\s`), and a
+    device name that leads to the network after a prefix. Windows only: elsewhere a double slash is an ordinary path."""
+    if os.name != "nt":
+        return False
+    plain = _plain_text(path)
+    if plain.startswith("\\\\"):
+        return True
+    if path[:4].replace("/", "\\") in _WIN32_PATH_PREFIXES and plain[1:2] != ":":  # prefixed, not a drive path
+        return bool({part.casefold() for part in plain.split("\\") if part} & _NETWORK_DEVICE_NAMES)
+    return False
+
+
+def _unrooted_network_target(raw: object, roots: Iterable[str]) -> bool:
+    r"""True when `raw` is a network path that is not, by its text, under a folder of the conversation that is itself
+    a network path.
+
+    Such a target is refused as outside the folders WITHOUT any call that resolves or queries the file system for
+    it: `realpath` on `\\host\share\x` makes the server open an SMB or WebDAV connection to a host the MODEL chose,
+    before anybody approved anything (it can hand the Windows network credential to that host, and a host that does
+    not answer blocks a thread for tens of seconds). A network folder the USER registered (the folder of the chat or
+    an extra folder) is legitimate, and so is a target inside it: the server already talks to that host, so the usual
+    checks run for it. The comparison is by text (`normpath`), so `\\h\s\proj\..\x` is not inside `\\h\s\proj`; a link
+    on the share that points elsewhere is the usual check's business, as for any other root."""
+    if not isinstance(raw, str) or not _is_network_text(raw):
+        return False
+    target = _lexical(_plain_text(raw))
+    for root in roots:
+        if _is_network_text(root) and _relative_parts(_lexical(_plain_text(root)), target) is not None:
+            return False
+    return True
+
+
 def edit_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str]) -> str | None:
     """PreToolUse gate for the tools of `EDIT_GATED_TOOLS`: "ask" when the file is not inside `cwd`
     or one of `add_dirs`, else None.
@@ -214,7 +257,7 @@ def edit_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dirs: It
     if tool_name not in EDIT_GATED_TOOLS:
         return None
     raw = _raw_edit_path(tool_name, tool_input)
-    if raw is None:
+    if raw is None or _unrooted_network_target(raw, (cwd, *add_dirs)):
         return "ask"
     try:
         target = _canonical(raw)
@@ -274,7 +317,7 @@ def protected_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dir
     if tool_name not in EDIT_GATED_TOOLS:
         return None
     raw = _raw_edit_path(tool_name, tool_input)
-    if raw is None:
+    if raw is None or _unrooted_network_target(raw, (cwd, *add_dirs)):
         return "ask"
     # NTFS alternate data streams (`settings.json::$DATA`, `.git::$INDEX_ALLOCATION`) name the same
     # file or folder through a colon after the drive letter.
@@ -302,6 +345,12 @@ def edit_gate_reason(tool_name: str, tool_input: object, cwd: str, add_dirs: Ite
     A path written with a Win32 prefix is the exception to the order: the prefix makes the system read each name
     literally (`cfg.` is not `cfg`), so no plain-name reading can vouch for it. It is classified as protected when
     its plain name is, and otherwise it asks as outside the folders: it never passes in silence."""
+    if tool_name in EDIT_GATED_TOOLS and isinstance(tool_input, dict):
+        text = tool_input.get(EDIT_PATH_KEYS.get(tool_name, "file_path"))
+        if _unrooted_network_target(text, (cwd, *add_dirs)):
+            # Decided by the text alone, before anything resolves it (see `_unrooted_network_target`), prefixed or
+            # not: what lives on a host the user never registered is outside the folders, protected name or not.
+            return REASON_OUTSIDE
     if _spelled_with_win32_prefix(tool_name, tool_input):
         if protected_path_verdict(tool_name, tool_input, cwd, add_dirs) == "ask":
             return REASON_PROTECTED

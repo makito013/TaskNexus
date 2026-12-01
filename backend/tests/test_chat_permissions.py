@@ -888,3 +888,125 @@ async def test_a_conversation_rule_that_cannot_be_checked_in_time_is_refused_and
         await permissions.build_decision_off_loop(scope="session", **common)
     once = await permissions.build_decision_off_loop(scope="once", **common)
     assert once.behavior == "allow" and once.updated_permissions == []
+
+
+# --- Network paths are judged by their text: nothing resolves them before the user approves -----------------------
+
+NETWORK_TARGETS = [
+    r"\\evil\share\a.txt", "//evil/share/a.txt", r"\/evil/share/a.txt", r"/\evil\share\a.txt",
+    r"\\?\UNC\evil\share\a.txt", "//?/unc/evil/share/a.txt", r"\\.\UNC\evil\share\a.txt",
+    r"\??\UNC\evil\share\a.txt", r"\\evil@80\DavWWWRoot\a.txt", r"\\evil@SSL\DavWWWRoot\a.txt",
+    r"\\?\WebDavRedirector\evil\share\a.txt", r"\\?\Mup\evil\share\a.txt",
+    r"\\?\GLOBALROOT\Device\Mup\evil\share\a.txt", "//?/GLOBALROOT/Device/WebDavRedirector/evil/share/a.txt",
+]
+
+
+class _NothingResolves:
+    """Records the gate's own resolver and makes `os.path.realpath` fail the test if anything calls it."""
+
+    def __init__(self, monkeypatch):
+        self.calls: list[str] = []
+        real = permissions._canonical
+
+        def spy(path):
+            self.calls.append(path)
+            return real(path)
+
+        monkeypatch.setattr(permissions, "_canonical", spy)
+
+        def forbidden(path, *args, **kwargs):
+            raise AssertionError(f"realpath called for {path!r}")
+
+        monkeypatch.setattr(permissions.os.path, "realpath", forbidden)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")
+@pytest.mark.parametrize("tool_name,key", [("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")])
+@pytest.mark.parametrize("target", NETWORK_TARGETS)
+def test_a_network_target_outside_the_folders_asks_without_resolving_anything(tmp_path, monkeypatch, tool_name, key, target):
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+    tool_input = {key: target}
+    spy = _NothingResolves(monkeypatch)
+
+    assert permissions.edit_gate_reason(tool_name, tool_input, str(cwd), []) in (permissions.REASON_OUTSIDE, permissions.REASON_PROTECTED)
+    assert permissions.edit_path_verdict(tool_name, tool_input, str(cwd), []) == "ask"
+    assert permissions.protected_path_verdict(tool_name, tool_input, str(cwd), []) == "ask"
+    assert spy.calls == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")
+def test_a_network_target_outside_the_registered_folders_is_outside_even_with_a_protected_name(tmp_path, monkeypatch):
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+    spy = _NothingResolves(monkeypatch)
+
+    def reason(path):
+        return permissions.edit_gate_reason("Write", {"file_path": path}, str(cwd), [])
+
+    assert reason(r"\\evil\share\a.txt") == permissions.REASON_OUTSIDE
+    assert reason(r"\\evil\share\.claude\settings.json") == permissions.REASON_OUTSIDE  # no prefix: outside first
+    assert reason(r"\\?\UNC\evil\share\a.txt") == permissions.REASON_OUTSIDE
+    assert reason(r"\\?\UNC\evil\share\.claude\settings.json") == permissions.REASON_OUTSIDE
+    assert reason("//?/unc/evil/share/proj/.git./config") == permissions.REASON_OUTSIDE
+    # a local protected path with the prefix is untouched by this: still protected (rule of round 3)
+    (cwd / ".claude").mkdir()
+    spy.calls.clear()
+    monkeypatch.undo()
+    assert reason("\\\\?\\" + str(cwd / ".claude" / "settings.json")) == permissions.REASON_PROTECTED
+    # the conversation rule keeps what it was for an outside target: it may be remembered (the hook asks anyway)
+    outside = {"file_path": r"\\evil\share\a.txt"}
+    granted = permissions.build_decision(tool_name="Write", tool_input=outside, suggestions=[SESSION_ALLOW], connector=None,
+                                         behavior="allow", scope="session", cwd=str(cwd), add_dirs=[])
+    assert granted.updated_permissions == [SESSION_ALLOW]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")
+@pytest.mark.parametrize("as_extra", [False, True])
+def test_a_network_folder_the_user_registered_holds_its_targets_and_nothing_else(tmp_path, monkeypatch, as_extra):
+    root = r"\\srv\share\proj"
+    local = str(tmp_path / "local")
+    cwd, extra = (local, [root]) if as_extra else (root, [])
+    calls: list[str] = []
+
+    def textual(path):  # stands in for the real resolution, which would reach the registered host
+        calls.append(path)
+        return os.path.normcase(os.path.normpath(permissions._without_win32_prefix(path)))
+
+    monkeypatch.setattr(permissions, "_canonical", textual)
+
+    def reason(path):
+        return permissions.edit_gate_reason("Write", {"file_path": path}, cwd, extra)
+
+    assert reason(r"\\srv\share\proj\src\a.txt") is None
+    assert reason("//SRV/Share/proj/src/a.txt") is None  # slashes and case do not matter
+    assert reason(r"\\srv\share\proj\.claude\settings.json") == permissions.REASON_PROTECTED
+    calls.clear()
+    for outside in (r"\\srv\share\proj\..\other\a.txt", r"\\srv\share\proj2\a.txt", r"\\srv\share\a.txt",
+                    r"\\srv2\share\proj\a.txt", r"\\evil\share\proj\a.txt", r"\\?\Mup\srv\share\proj\a.txt"):
+        assert reason(outside) == permissions.REASON_OUTSIDE, outside
+    assert calls == []  # none of them was resolved, not even next to the registered folder
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", [r"\\10.255.255.1\share\a.txt", r"\\?\UNC\10.255.255.1\share\a.txt",
+                                    r"\\10.255.255.1@80\DavWWWRoot\a.txt"])
+async def test_a_network_target_that_would_not_answer_is_refused_at_once_not_after_the_timeout(tmp_path, monkeypatch, target):
+    slow = _SlowResolution(monkeypatch, 30)  # a host that never answers
+    monkeypatch.setattr(permissions, "PATH_RESOLVE_TIMEOUT_SECONDS", 5.0)  # the real limit
+    started = asyncio.get_running_loop().time()
+
+    reason = await permissions.edit_gate_reason_off_loop("Write", {"file_path": target}, str(tmp_path), [])
+    elapsed = asyncio.get_running_loop().time() - started
+
+    assert reason == permissions.REASON_OUTSIDE
+    assert elapsed < 1.0, elapsed  # waiting for the limit would have taken 5 s
+    assert slow.threads == []  # and nothing reached the resolver
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")
+def test_local_paths_are_not_taken_for_network_paths(tmp_path):
+    for raw in (str(tmp_path / "a.txt"), "\\\\?\\" + str(tmp_path / "a.txt"), "C:/a/b", r"\\?\C:\unc\mup\a.txt",
+                r"\\?\Volume{1}\a"):
+        assert permissions._is_network_text(raw) is False, raw
