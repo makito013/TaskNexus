@@ -37,8 +37,9 @@ function PlusIcon() {
 //   onOpenTerminal(chat) / onOpenChat(chat)   when given, a row's menu offers the engine switch that fits its
 //                   engine: "Abrir no terminal" for a chat, "Abrir no chat" for a conversation that lives in the
 //                   terminal (the screen owns the confirmation dialogs)
-//   onLeave         phone only: "Voltar para Projetos" (the shell rail is hidden there, so the list view
-//                   is the way out of the chat route)
+//   onLeave         phone only: "Voltar para <workspace>", or "Voltar para Projetos" when the workspace is not
+//                   known (the shell rail is hidden there, so the list view is the way out of the chat route)
+//   leaveLabel      the text of that button (default "Voltar para Projetos")
 export default function ChatList({
   chats,
   activeKey = null,
@@ -52,6 +53,7 @@ export default function ChatList({
   onEnd,
   onRetry,
   onLeave,
+  leaveLabel = 'Voltar para Projetos',
   onOpenTerminal,
   onOpenChat,
 }) {
@@ -146,7 +148,7 @@ export default function ChatList({
   return (
     <nav className="v3-chat-list" aria-label="Chats do projeto">
       {onLeave ? (
-        <Button variant="text" className="v3-chat-list__leave" onClick={onLeave}>Voltar para Projetos</Button>
+        <Button variant="text" className="v3-chat-list__leave" onClick={onLeave}>{leaveLabel}</Button>
       ) : null}
       <div className="v3-chat-list__head">
         <h2 className="v3-chat-list__title" tabIndex={-1}>Chats</h2>

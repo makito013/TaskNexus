@@ -4,7 +4,9 @@ import { useEffect, useId, useRef, useState } from 'react'
 // Enter/Space activate (native buttons), Esc closes and gives the focus back to the button, a press
 // outside or Tab closes. Esc stops propagating so it never reaches the chat's "Esc interrupts".
 //   items: [{ id, label, tone: 'danger'?, separatorBefore?: boolean, onSelect() }]
-export default function ActionMenu({ label, items, className = '' }) {
+//   heading: { label, text }? a read-only first row (role="presentation": it is no item and the arrow keys
+//            skip it): the eyebrow `label` and the whole `text`, wrapped, for a name the screen has cut short.
+export default function ActionMenu({ label, items, className = '', heading = null }) {
   const [open, setOpen] = useState(false)
   const wrapperRef = useRef(null)
   const buttonRef = useRef(null)
@@ -69,6 +71,12 @@ export default function ActionMenu({ label, items, className = '' }) {
       </button>
       {open ? (
         <div id={menuId} ref={menuRef} role="menu" aria-label={label} className="v3-chat-menu__popup" onKeyDown={onMenuKeyDown}>
+          {heading?.text ? (
+            <div role="presentation" className="v3-chat-menu__heading">
+              <span className="v3-chat-menu__heading-label v3-type-eyebrow">{heading.label}</span>
+              <span className="v3-chat-menu__heading-text v3-type-body-sm">{heading.text}</span>
+            </div>
+          ) : null}
           {items.map((item) => (
             <div key={item.id} role="none" className="v3-chat-menu__entry">
               {item.separatorBefore ? <hr className="v3-chat-menu__separator" /> : null}
