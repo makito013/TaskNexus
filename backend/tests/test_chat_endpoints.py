@@ -1475,3 +1475,38 @@ def test_a_failure_noting_the_terminal_reset_in_the_chat_log_does_not_stop_the_t
 
     assert answer.status_code == 200 and answer.json() == {"status": "reset", "session_key": key}
     assert env.sql("SELECT COALESCE(claude_session_id, '') FROM sessions WHERE session_key = ?", (key,)) == [("",)]
+
+
+def test_a_conversation_rule_for_a_protected_path_is_refused_with_422_and_once_still_works(env):
+    protected = str(env.tmp_path / PROJECT / ".claude" / "settings.local.json")
+    _ask_on_query(env, tool="Write", tool_input={"file_path": protected},
+                  suggestions=[{"type": "addRules", "rules": [{"toolName": "Write", "ruleContent": None}],
+                                "behavior": "allow", "destination": "session"}])
+    key = env.create(first_message="ASK protected write")
+    pid = _pending_id(env, key)
+
+    request = next(e["payload"] for e in env.events(key)["events"] if e["kind"] == "permission.request")
+    session = env.client.post(f"/api/chat/permissions/{pid}/decide", json={"behavior": "allow", "scope": "session"})
+    once = env.client.post(f"/api/chat/permissions/{pid}/decide", json={"behavior": "allow", "scope": "once"})
+
+    assert request["reason"] == "protected_path" and request["allow_session"] is False
+    assert session.status_code == 422 and session.json()["detail"]["code"] == "scope_not_allowed"
+    assert once.status_code == 200
+
+
+@pytest.mark.parametrize("mode", ["bypassPermissions", "dontAsk"])
+def test_a_conversation_cannot_be_created_in_a_mode_that_releases_everything(env, mode):
+    response = env.client.post("/api/chat/sessions", json={"project_ref": PROJECT, "agent_id": "claude",
+                                                           "permission_mode": mode})
+
+    assert response.status_code == 422 and response.json()["detail"]["code"] == "mode_not_allowed"
+    assert env.engine.spawns == 0
+
+
+def test_a_conversation_created_in_accept_edits_spawns_in_that_mode_and_the_runtime_knows_it(env):
+    key = env.create(permission_mode="acceptEdits")
+    wait_until(lambda: env.session(key)["status"] != "new")
+
+    assert env.engine.specs[-1].permission_mode == "acceptEdits"
+    assert env.session(key)["permission_mode"] == "acceptEdits"
+    assert env.engine.last.callbacks.current_permission_mode() == "acceptEdits"
