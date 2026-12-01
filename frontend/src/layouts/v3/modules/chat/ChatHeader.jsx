@@ -98,6 +98,8 @@ export default function ChatHeader({
   const items = [
     ...(terminal ? [] : [{ id: 'rename', label: 'Renomear chat', onSelect: () => setRenaming(true) }]),
     ...engineItems,
+    // The model chip hides in the compact header, below 1280 and beside the docked viewer: the menu keeps the function.
+    ...(model && onOpenModel ? [{ id: 'model', label: 'Trocar modelo…', onSelect: () => !disabled && onOpenModel() }] : []),
     ...(onOpenConnectors ? [{ id: 'connectors', label: 'Conectores do agente…', onSelect: onOpenConnectors }] : []),
     { id: 'end', label: 'Encerrar chat', tone: 'danger', separatorBefore: true, onSelect: onEnd },
   ]

@@ -125,6 +125,16 @@ describe('ChatScreen "/" menu and the model card', () => {
     expect(document.activeElement).toBe(box())
   })
 
+  it('the "..." menu keeps the model reachable ("Trocar modelo…") when the chip is hidden, and opens the same card', async () => {
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Mais ações do chat' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Trocar modelo…' }))
+    await act(async () => {})
+    expect(screen.getByRole('group', { name: 'Modelo desta conversa' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar' }))
+    expect(document.activeElement).toBe(box())
+  })
+
   it('Esc closes the "/" menu and does NOT interrupt a running turn; a second Esc does', async () => {
     await ready()
     play(f('message.user', nextSeq(), { client_msg_id: 'c1', text: 'oi', origin: 'ui' }))
@@ -190,7 +200,7 @@ describe('ChatScreen conversation of the terminal (R-AV)', () => {
     expect(screen.getByRole('heading', { name: 'Abrir esta conversa no chat?' })).toBeTruthy()
   })
 
-  it('Cancelar goes back to Projetos and touches nothing in the backend', async () => {
+  it('Cancelar goes back to Projetos (no workspace is known here) and touches nothing in the backend', async () => {
     api.fetchPersistedSessions.mockResolvedValue({ [KEY]: {} })
     const switchSpy = vi.spyOn(chatApi, 'switchEngine')
     const spies = await renderScreen({ chats: [] })

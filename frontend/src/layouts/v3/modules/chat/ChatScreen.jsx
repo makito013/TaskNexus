@@ -675,7 +675,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
         />
       ) : null}
       {vision === 'chat' && notFound && ptyLookup === 'pty' ? (
-        <SwitchEngineDialog sessionKey={sessionKey} onCancel={() => goTo('/projects')} onSwitched={onSwitched} />
+        <SwitchEngineDialog sessionKey={sessionKey} onCancel={() => goTo(place.path)} onSwitched={onSwitched} />
       ) : null}
       {switchDialog ? (
         <SwitchEngineDialog
