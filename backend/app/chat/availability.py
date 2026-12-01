@@ -23,8 +23,10 @@ from typing import Callable, Mapping
 
 logger = logging.getLogger(__name__)
 
-# 2.1.317 is the only version the connector mechanisms were proven against (G0).
-DEFAULT_MIN_CLI_VERSION = "2.1.317"
+# 2.1.317 is the version the connector mechanisms were proven against (G0); 2.1.333 is the first one
+# the gates of the product (`on_failure="block"`, proof H-A) were proven on: an older binary may not
+# honour that option, and `connect()` would refuse it with an opaque error.
+DEFAULT_MIN_CLI_VERSION = "2.1.333"
 CLI_VERSION_TIMEOUT_SECONDS = 10
 CLI_VERSION_CACHE_SECONDS = 10 * 60
 

@@ -161,8 +161,8 @@ def test_minimum_version_gate(tmp_path, text, ok):
     assert info.version == text.split()[0]
 
 
-def test_default_minimum_is_the_version_proven_by_g0():
-    assert availability.DEFAULT_MIN_CLI_VERSION == "2.1.317"
+def test_default_minimum_is_the_version_the_gates_were_proven_on():
+    assert availability.DEFAULT_MIN_CLI_VERSION == "2.1.333"
 
 
 def test_a_higher_minimum_raises_the_bar(tmp_path):
@@ -175,18 +175,18 @@ def test_a_higher_minimum_raises_the_bar(tmp_path):
 def test_min_version_comes_from_the_environment_it_is_given():
     assert CliResolver(env={"CHAT_MIN_CLI_VERSION": "2.5.0"}).min_version == "2.5.0"
     assert CliResolver(env={"CHAT_MIN_CLI_VERSION": " 2.5.0 "}).min_version == "2.5.0"
-    assert CliResolver(env={"CHAT_MIN_CLI_VERSION": "garbage"}).min_version == "2.1.317"
-    assert CliResolver(env={}).min_version == "2.1.317"
+    assert CliResolver(env={"CHAT_MIN_CLI_VERSION": "garbage"}).min_version == "2.1.333"
+    assert CliResolver(env={}).min_version == "2.1.333"
 
 
-@pytest.mark.parametrize("configured", ["1.0.0", "2.1.316", "0.0.1"])
+@pytest.mark.parametrize("configured", ["1.0.0", "2.1.316", "2.1.332", "0.0.1"])
 def test_the_configured_minimum_cannot_go_below_the_supported_one(tmp_path, configured, caplog):
     env = {"CHAT_CLI_PATH": str(_binary(tmp_path)), "CHAT_MIN_CLI_VERSION": configured}
     resolver = CliResolver(env=env, run_version=_Version("2.1.100"))
 
     info = resolver.resolve()
 
-    assert resolver.min_version == "2.1.317"
+    assert resolver.min_version == "2.1.333"
     assert (info.ok, info.reason) == (False, "cli_version_unsupported")
     assert "below the supported minimum" in caplog.text
 
@@ -206,7 +206,7 @@ def test_the_minimum_in_a_dotenv_file_counts_because_it_is_read_when_the_resolve
 
     resolver_after = CliResolver(run_version=_Version("2.1.317"))
 
-    assert resolver_before.min_version == "2.1.317"
+    assert resolver_before.min_version == availability.DEFAULT_MIN_CLI_VERSION
     assert resolver_after.min_version == "9.0.0"
     assert resolver_after.resolve().reason == "cli_version_unsupported"
 
