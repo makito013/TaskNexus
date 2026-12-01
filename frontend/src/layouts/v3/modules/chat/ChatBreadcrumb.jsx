@@ -18,7 +18,7 @@ function ParentIcon() {
 //            the chat's own h1 is the current item, so nothing is repeated or announced twice.
 // The first item is always "Workspaces" and always leads to /projects. While the registry loads the middle slot
 // is reserved (not a link, hidden from assistive technology) so the current item does not jump when the name
-// arrives; with a failed read, or a project outside every workspace, the slot is simply absent.
+// arrives: with `place.pendingName` the slot is as wide as that text (the likely name), otherwise a fixed width; with a failed read, or a project outside every workspace, the slot is simply absent.
 // `data-has-workspace` lets the stylesheet keep only the parent ("‹ workspace") in a narrow header; the
 // chevron inside each link is drawn only there.
 export default function ChatBreadcrumb({ place, goTo, current = null }) {
@@ -53,7 +53,9 @@ export default function ChatBreadcrumb({ place, goTo, current = null }) {
       ) : status === 'loading' ? (
         <>
           <span className="v3-chat-crumb__sep" aria-hidden="true">/</span>
-          <span className="v3-chat-crumb__placeholder" aria-hidden="true" />
+          <span className="v3-chat-crumb__placeholder" aria-hidden="true" data-guess={place.pendingName ? 'true' : undefined}>
+            {place.pendingName}
+          </span>
         </>
       ) : null}
       {current ? (

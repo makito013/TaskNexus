@@ -1606,6 +1606,16 @@
   border-radius: var(--v3-radius-sm);
   background-color: var(--v3-surface-2);
 }
+/* With the likely name inside, the slot is exactly as wide as that text will be (the same cap as the real name),
+   so the title next to it does not move when the registry answers. The text itself is not painted. */
+.v3-chat-crumb__placeholder[data-guess] {
+  width: auto;
+  max-width: var(--chat-crumb-workspace-max);
+  overflow: hidden;
+  color: transparent;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .v3-chat-crumb__current {
   min-width: 0;
   overflow: hidden;

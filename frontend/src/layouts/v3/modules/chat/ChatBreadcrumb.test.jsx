@@ -35,6 +35,14 @@ describe('ChatBreadcrumb', () => {
     expect(nav.getAttribute('data-place-status')).toBe('failed')
   })
 
+  it('while loading with a likely name the slot holds that text (as wide as the name will be), unpainted and hidden', () => {
+    render(<ChatBreadcrumb place={{ ...LOADING, pendingName: 'podesubir' }} goTo={() => {}} />)
+    const placeholder = screen.getByRole('navigation', { name: 'Caminho' }).querySelector('.v3-chat-crumb__placeholder')
+    expect(placeholder.textContent).toBe('podesubir')
+    expect(placeholder.getAttribute('data-guess')).toBe('true')
+    expect(placeholder.getAttribute('aria-hidden')).toBe('true')
+  })
+
   it('while the registry loads the middle slot is reserved, hidden from assistive technology and not a link', () => {
     render(<ChatBreadcrumb place={LOADING} goTo={() => {}} />)
     const nav = screen.getByRole('navigation', { name: 'Caminho' })

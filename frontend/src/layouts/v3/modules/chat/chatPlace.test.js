@@ -32,7 +32,22 @@ describe('resolveChatPlace', () => {
       status: 'loading',
       workspace: null,
       path: '/projects',
+      pendingName: '.w5',
     })
+  })
+
+  it.each([
+    ['Pessoal/tn-sandbox', 'Pessoal'],
+    ['podesubir', 'podesubir'],
+    ['', null],
+    [undefined, null],
+  ])('while loading, the likely name of the workspace for %j is %j (room for the placeholder)', (projectRef, expected) => {
+    expect(resolveChatPlace(projectRef, { status: 'loading', index: null }).pendingName ?? null).toBe(expected)
+  })
+
+  it('the likely name exists only while loading', () => {
+    expect(resolveChatPlace('Pessoal/x', { status: 'failed', index: null })).not.toHaveProperty('pendingName')
+    expect(resolveChatPlace('Pessoal/x', READY([]))).not.toHaveProperty('pendingName')
   })
 
   it('when the registry failed there is no workspace and the way back is the Workspaces home', () => {
