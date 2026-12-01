@@ -161,13 +161,13 @@ describe('the path in the header (CA04, CA05)', () => {
     expect(view.goTo).toHaveBeenLastCalledWith('/projects')
   })
 
-  it('the controls zone of the header exists, empty, between the chips and the state', async () => {
+  it('the controls zone of the header sits between the chips and the state and holds the permission mode control', async () => {
     await renderScreen()
     const meta = header().querySelector('.v3-chat-header__meta')
     const zone = meta.querySelector('.v3-chat-header__controls')
     expect(zone).toBeTruthy()
-    expect(zone.childElementCount).toBe(0)
-    expect(zone.textContent).toBe('')
+    expect(zone.querySelector('button.v3-chat-mode')).toBeTruthy()
+    expect(meta.querySelector('.v3-chat-chip-secondary:not(.v3-chat-chip-project):not(.v3-chat-chip-model)')).toBeNull()
     const children = [...meta.children]
     expect(children.indexOf(zone)).toBeGreaterThan(children.findIndex((child) => child.className.includes('v3-chat-chip-agent')))
     expect(children.indexOf(zone)).toBeLessThan(children.findIndex((child) => child.className.includes('v3-chat-chip-state')))

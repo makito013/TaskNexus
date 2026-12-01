@@ -1768,6 +1768,26 @@
   .v3-chat .v3-chat-header .v3-chat-crumb__workspace .v3-chat-crumb__name {
     max-width: var(--chat-crumb-compact-max);
   }
+  .v3-chat .v3-chat-header .v3-chat-mode {
+    width: var(--v3-control);
+    padding: 0;
+  }
+  .v3-chat .v3-chat-header .v3-chat-mode__label,
+  .v3-chat .v3-chat-header .v3-chat-mode__caret {
+    display: none;
+  }
+  .v3-chat .v3-chat-header .v3-chat-mode__popup {
+    right: 0;
+    left: auto;
+  }
+  .v3-chat .v3-chat-header .v3-chat-conversations-button .v3-chat-conversations-button__label {
+    display: none;
+  }
+  .v3-chat .v3-chat-header .v3-chat-conversations-button.v3-button {
+    min-width: var(--v3-control);
+    min-height: var(--v3-control);
+    padding: 0;
+  }
 }
 
 @media (max-width: 767px) {
@@ -1836,6 +1856,252 @@
   color: var(--v3-ink);
 }
 /* ==== chat path: end ==== */
+
+/* ==== permission mode control: begin ====
+   The button of the mode (Designer t2 2, t3 3.1, t4 4, t5 2) and its menu. Three shapes of one button, by
+   profile, with no script: the REGULAR header (icon, label and caret), the COMPACT header (the tablet window
+   and every docked viewer: an icon only, 44 x 44) and the PHONE (icon only for the default mode, icon and label
+   for any other). The mode that edits without asking is told by form (a 2px ring and a filled disc), never by
+   colour alone. No declaration of transform here (the chat chain forbids it); the motion is keyframes only. */
+.v3-chat-mode-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+.v3-chat-mode {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: var(--v3-control-sm);
+  height: var(--v3-control-sm);
+  padding: 0 var(--v3-space-3);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-pill);
+  background-color: transparent;
+  color: var(--v3-ink-muted);
+  font: inherit;
+  font-size: var(--v3-type-label-size);
+  line-height: var(--v3-type-label-line);
+  font-weight: var(--v3-type-label-weight);
+  cursor: pointer;
+}
+.v3-chat-mode:hover {
+  background-color: var(--v3-surface-2);
+}
+.v3-chat-mode:focus-visible {
+  outline: 2px solid var(--v3-ink);
+  outline-offset: 2px;
+}
+.v3-chat-mode[aria-disabled="true"] {
+  cursor: default;
+}
+.v3-chat-mode__face {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  white-space: nowrap;
+}
+.v3-chat-mode__caret {
+  flex: none;
+  color: var(--v3-ink-muted);
+}
+.v3-chat-mode__disc {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-ink);
+  color: var(--v3-surface);
+}
+/* "Aceita edições": a 2px ring in the ink colour on the plain surface, a filled disc on the icon, a heavier
+   label. The border is 2px against 1px of the others, and the padding gives one back, so the height never moves. */
+.v3-chat-mode--acceptEdits {
+  padding: 0 calc(var(--v3-space-3) - 1px);
+  border: 2px solid var(--v3-ink);
+  background-color: var(--v3-surface);
+  color: var(--v3-ink);
+  font-weight: 600;
+}
+.v3-chat-mode--acceptEdits:hover {
+  background-color: var(--v3-surface-2);
+}
+.v3-chat-mode--plan {
+  border-color: var(--v3-kan-ink);
+  background-color: var(--v3-kan-tint);
+  color: var(--v3-kan-ink);
+}
+.v3-chat-mode--plan:hover {
+  background-color: var(--v3-kan-tint);
+}
+.v3-chat-mode--busy .v3-chat-mode__face {
+  opacity: 0.72;
+}
+.v3-chat-mode__spinner {
+  position: absolute;
+  top: 50%;
+  right: var(--v3-space-1);
+  width: 12px;
+  height: 12px;
+  margin-top: -6px;
+  border: 2px solid var(--v3-ink);
+  border-right-color: transparent;
+  border-radius: var(--v3-radius-pill);
+  animation: v3-chat-mode-spin 700ms linear infinite;
+}
+
+/* The menu: the popover of the "..." menu, wider, with a description under each choice. */
+.v3-chat-mode__popup {
+  right: auto;
+  left: 0;
+  min-width: 280px;
+  max-width: calc(100vw - 2 * var(--v3-space-3));
+}
+.v3-chat-mode__option {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--v3-space-3);
+  padding: var(--v3-space-2) var(--v3-space-3);
+  text-align: left;
+}
+.v3-chat-mode__option-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.v3-chat-mode__option-name {
+  font-weight: 500;
+}
+.v3-chat-mode__option-support {
+  color: var(--v3-ink-muted);
+}
+.v3-chat-mode__option--current .v3-chat-mode__option-name {
+  font-weight: 600;
+}
+.v3-chat-mode__check {
+  flex: none;
+  color: var(--v3-ink);
+}
+.v3-chat-mode__footer-line {
+  margin: 0;
+  padding: var(--v3-space-1) var(--v3-space-3);
+  color: var(--v3-ink-muted);
+}
+.v3-chat-mode__sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-1);
+}
+
+/* Touch and below 1280 the target is 44px tall. */
+@media (pointer: coarse), (max-width: 1279px) {
+  .v3-chat-mode {
+    min-width: var(--v3-control);
+    height: var(--v3-control);
+  }
+}
+
+/* Phone: the default mode is an icon of 44; any other mode keeps its label. */
+@media (max-width: 767px) {
+  .v3-chat-mode__caret {
+    display: none;
+  }
+  .v3-chat-mode--default {
+    padding: 0;
+  }
+  .v3-chat-mode--default .v3-chat-mode__label {
+    display: none;
+  }
+  .v3-chat-mode__popup {
+    left: 0;
+  }
+}
+
+/* The plain mode of the compact header needs no ring: it is the silent one. */
+.v3-chat .v3-chat-mode--default {
+  border-color: transparent;
+}
+
+/* The line of the composer that says what the mode is. It exists only where the button has no words: the compact
+   header. Regular and phone read the mode on the button itself. */
+.v3-chat-composer__mode-note {
+  display: none;
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .v3-chat-composer__mode-note {
+    display: block;
+  }
+}
+@media (max-height: 480px) {
+  .v3-chat .v3-chat-composer__mode-note {
+    display: none;
+  }
+}
+
+/* Motion (Motion t1 section 1). Feedback of an action on a state the server already confirmed; every one has a
+   static twin (the label, the ring, the status line) and is switched off with reduced motion. Leaf element only. */
+@keyframes v3-chat-mode-sweep {
+  from {
+    clip-path: inset(0 100% 0 0 round 999px);
+  }
+  to {
+    clip-path: inset(0 0 0 0 round 999px);
+  }
+}
+@keyframes v3-chat-mode-ring {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--v3-ink) 35%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+@keyframes v3-chat-mode-nudge {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+  75% {
+    transform: translateX(-2px);
+  }
+}
+@keyframes v3-chat-mode-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.v3-chat-mode--changed .v3-chat-mode__face {
+  animation: v3-chat-mode-sweep var(--v3-dur-base) var(--v3-ease-out) both;
+}
+.v3-chat-mode--acceptEdits.v3-chat-mode--changed {
+  animation: v3-chat-mode-ring var(--v3-dur-slow) var(--v3-ease-out) both;
+}
+.v3-chat-mode--refused {
+  animation: v3-chat-mode-nudge 240ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .v3-chat-mode--changed .v3-chat-mode__face,
+  .v3-chat-mode--acceptEdits.v3-chat-mode--changed,
+  .v3-chat-mode--refused,
+  .v3-chat-mode__spinner {
+    animation: none;
+  }
+}
+
+/* "Conversas" is an icon and a word; the compact header keeps only the icon (rules of the compact blocks). */
+.v3-chat-conversations-button.v3-button {
+  gap: var(--v3-space-2);
+}
+/* ==== permission mode control: end ==== */
 
 /* ---- file viewer docked beside the conversation (a 3rd column, only while it is open at >= 1280px) ----
    Every rule here starts with the attribute the screen writes while the dock exists. No width transition:
@@ -1948,6 +2214,26 @@
 .v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-crumb__workspace .v3-chat-crumb__name {
   max-width: var(--chat-crumb-compact-max);
 }
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-mode {
+  width: var(--v3-control);
+  padding: 0;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-mode__label,
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-mode__caret {
+  display: none;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-mode__popup {
+  right: 0;
+  left: auto;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-conversations-button .v3-chat-conversations-button__label {
+  display: none;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-conversations-button.v3-button {
+  min-width: var(--v3-control);
+  min-height: var(--v3-control);
+  padding: 0;
+}
 /* The viewer is open beside the chat, so its button is an icon (and its seal) here, as it is below 1280: the label
  * and a "novos" seal would take about 140px of the 342 the actions may use in the narrowest panel (420px). */
 .v3-chat[data-viewer-dock] .v3-chat-header .v3-viewer-button__label {
@@ -1958,3 +2244,9 @@
   min-height: var(--v3-control);
 }
 /* ==== chat path: compact header beside the docked viewer, end ==== */
+
+/* The composer says the mode in words where the button of the compact header has none (the tablet's version is in
+   the permission mode block). */
+.v3-chat[data-viewer-dock] .v3-chat-composer__mode-note {
+  display: block;
+}

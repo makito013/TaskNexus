@@ -271,3 +271,75 @@ describe('the regular header and the phone', () => {
     expect(declarations('.v3-chat-crumb__chevron', uncommented(pathBlock)).display).toBe('none')
   })
 })
+
+// -- the permission mode control (phase 2): the width contract of the compact header and the guards of its block ---
+const tokens = readFileSync(path.join(HERE, '../../theme/tokens.css'), 'utf8')
+const tokenPx = (name) => Number(new RegExp(`${name}:\\s*(\\d+)px`).exec(tokens)[1])
+const MODE_BEGIN = '/* ==== permission mode control: begin'
+const MODE_END = '/* ==== permission mode control: end ==== */'
+const modeBlock = raw.slice(raw.indexOf(MODE_BEGIN), raw.indexOf(MODE_END) + MODE_END.length)
+
+describe('the permission mode control in the header (Designer t5 2)', () => {
+  it('the block exists once, before the docked viewer block', () => {
+    expect(modeBlock.length).toBeGreaterThan(MODE_END.length)
+    expect(raw.indexOf(MODE_BEGIN)).toBeLessThan(raw.indexOf('/* ---- file viewer docked beside the conversation'))
+  })
+
+  it('is an icon of 44 x 44 in the compact header, in the tablet and beside the docked viewer', () => {
+    const tablet = mediaBody('(min-width: 768px) and (max-width: 1023px)')
+    const docked = uncommented(dockBlock)
+    for (const [source, entry] of [[tablet, '.v3-chat .v3-chat-header'], [docked, '.v3-chat[data-viewer-dock] .v3-chat-header']]) {
+      expect(declarations(`${entry} .v3-chat-mode`, source).width).toBe('var(--v3-control)')
+      expect(declarations(`${entry} .v3-chat-mode__label`, source).display).toBe('none')
+      expect(declarations(`${entry} .v3-chat-mode__popup`, source).right).toBe('0')
+    }
+    const touch = mediaBody('(pointer: coarse), (max-width: 1279px)', uncommented(modeBlock))
+    expect(declarations('.v3-chat-mode', touch).height).toBe('var(--v3-control)')
+  })
+
+  it('"Conversas" is its icon only in the compact header (the title wins the 56px)', () => {
+    const tablet = mediaBody('(min-width: 768px) and (max-width: 1023px)')
+    const docked = uncommented(dockBlock)
+    expect(declarations('.v3-chat .v3-chat-header .v3-chat-conversations-button .v3-chat-conversations-button__label', tablet).display).toBe('none')
+    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-conversations-button .v3-chat-conversations-button__label', docked).display).toBe('none')
+  })
+
+  it('the controls zone (mode, then sub-agents: 44 + 4 + 44) fits the narrowest column of the actions without growing it', () => {
+    const control = tokenPx('--v3-control')
+    const zone = control + tokenPx('--v3-space-1') + control
+    const narrowestActions = control + control + tokenPx('--v3-space-2') // the viewer button and the "..." button, one gap
+    expect(zone).toBe(92)
+    expect(zone).toBeLessThanOrEqual(narrowestActions)
+    expect(declarations('.v3-chat-header__controls')['gap']).toBe('var(--v3-space-1)')
+  })
+
+  it('the composer line that says the mode exists only where the button has no words', () => {
+    expect(uncommented(modeBlock)).toMatch(/\.v3-chat-composer__mode-note\s*\{\s*display:\s*none;/)
+    expect(declarations('.v3-chat-composer__mode-note', mediaBody('(min-width: 768px) and (max-width: 1023px)', uncommented(modeBlock))).display).toBe('block')
+    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-composer__mode-note', css).display).toBe('block')
+  })
+
+  it('declares no position: fixed and no containing-block property; its motion is keyframes only and reduced motion turns it off', () => {
+    const code = uncommented(modeBlock)
+    const withoutKeyframes = code.replace(/@keyframes[^{]+\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '')
+    expect(withoutKeyframes).not.toMatch(/position\s*:\s*fixed/)
+    expect(withoutKeyframes).not.toMatch(/(^|[;{\s])(transform|filter|backdrop-filter|will-change|perspective|content-visibility|container-type|translate|rotate|scale)\s*:/)
+    expect(withoutKeyframes).not.toMatch(/(^|[;{\s])contain\s*:/)
+    expect(code).not.toMatch(/transition\s*:/)
+    const reduced = mediaBody('(prefers-reduced-motion: reduce)', code)
+    expect(reduced).toContain('animation: none')
+  })
+
+  it('uses only --v3-* tokens', () => {
+    const used = [...uncommented(modeBlock).matchAll(/var\(\s*(--[\w-]+)/g)].map(([, name]) => name)
+    expect(used.length).toBeGreaterThan(10)
+    for (const name of used) expect(name.startsWith('--v3-'), name).toBe(true)
+  })
+
+  it('"Aceita edições" is told by form: a 2px ring and a filled disc, not by colour alone', () => {
+    const code = uncommented(modeBlock)
+    expect(declarations('.v3-chat-mode--acceptEdits', code).border).toBe('2px solid var(--v3-ink)')
+    expect(declarations('.v3-chat-mode__disc', code)['background-color']).toBe('var(--v3-ink)')
+    expect(declarations('.v3-chat-mode__disc', code).width).toBe('20px')
+  })
+})

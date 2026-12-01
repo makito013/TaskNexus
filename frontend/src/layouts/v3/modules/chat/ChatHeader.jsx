@@ -34,6 +34,14 @@ function TerminalIcon() {
   )
 }
 
+function ConversationsIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M4 5.5h12M4 10h12M4 14.5h8" />
+    </svg>
+  )
+}
+
 function StopIcon() {
   return (
     <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
@@ -62,6 +70,10 @@ function StopIcon() {
 //   onOpenChat     when given (a Claude conversation that lives in the terminal): the "Abrir no chat" menu item
 //   sessionKey     when given, the "Visualizador" button of the file viewer (it renders nothing without the viewer shell)
 //   onOpenConversations  when given (the list of chats is folded away beside the open viewer): "Conversas" opens it
+//                  (a list icon with the word beside it; the stylesheet keeps only the icon in the compact header)
+//   modeControl    the <PermissionModeControl/> node, built by the screen. It lives in the zone of controls and takes
+//                  the place of the plain mode chip; without it (the terminal view, a screen that does not own the
+//                  mode) the chip stays
 //   onBack         phone only (the screen passes it below 768): "Chats", back to the list of chats, 44px tall,
 //                  arrow plus visible text. The stylesheet keeps only the agent and the state chips on a phone
 //                  and shrinks "Interromper" to its icon below 1280 (the button keeps its aria-label either way).
@@ -89,6 +101,7 @@ export default function ChatHeader({
   onOpenChat,
   sessionKey = null,
   onOpenConversations,
+  modeControl = null,
 }) {
   const [renaming, setRenaming] = useState(false)
 
@@ -150,7 +163,10 @@ export default function ChatHeader({
             </Button>
           ) : null}
           {onOpenConversations ? (
-            <Button size="sm" className="v3-chat-conversations-button" onClick={onOpenConversations}>Conversas</Button>
+            <Button size="sm" className="v3-chat-conversations-button" aria-label="Conversas" title="Conversas" onClick={onOpenConversations}>
+              <ConversationsIcon />
+              <span className="v3-chat-conversations-button__label">Conversas</span>
+            </Button>
           ) : null}
           {sessionKey ? <ViewerButton sessionKey={sessionKey} /> : null}
           <ActionMenu label="Mais ações do chat" items={items} heading={{ label: 'Chat', text: title }} />
@@ -177,8 +193,8 @@ export default function ChatHeader({
             <Chip className="v3-chat-chip-secondary v3-chat-chip-model">{model}</Chip>
           )
         ) : null}
-        {terminal ? null : <Chip className="v3-chat-chip-secondary">{modeLabel(mode)}</Chip>}
-        <div className="v3-chat-header__controls" />
+        {terminal || modeControl ? null : <Chip className="v3-chat-chip-secondary">{modeLabel(mode)}</Chip>}
+        <div className="v3-chat-header__controls">{terminal ? null : modeControl}</div>
         {stateInfo ? <Chip tone="state" accent={stateInfo.accent} className={`v3-chat-chip-state ${stateInfo.className}`.trim()}>{stateInfo.label}</Chip> : null}
       </div>
     </header>

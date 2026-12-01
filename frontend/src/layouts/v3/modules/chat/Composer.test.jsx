@@ -74,6 +74,18 @@ describe('Composer', () => {
   })
 })
 
+describe('Composer mode note', () => {
+  it('shows the sentence of the mode above the shortcuts, and nothing without one', () => {
+    const { rerender } = render(<Harness modeNote="Modo plano ligado. O agente só planeja até você aprovar o plano." />)
+    const note = document.querySelector('.v3-chat-composer__mode-note')
+    expect(note.textContent).toBe('Modo plano ligado. O agente só planeja até você aprovar o plano.')
+    expect(note.compareDocumentPosition(document.querySelector('.v3-chat-composer__hints')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    rerender(<Harness modeNote={null} />)
+    expect(document.querySelector('.v3-chat-composer__mode-note')).toBeNull()
+  })
+})
+
 describe('Composer "/" menu', () => {
   it('opens on "/" at the start, asks the screen for the commands and groups them with origin seals', () => {
     const onCommandsWanted = vi.fn()
