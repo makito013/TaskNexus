@@ -187,10 +187,10 @@ class EngineMessage:
     Field use by kind:
       init             session_id, model, data (permission_mode, cwd, additional_directories,
                        claude_code_version, api_key_source, mcp_servers, tools, slash_commands)
-      text_delta       message_id, text
-      assistant        message_id, model, blocks ([{type: text|tool_use|thinking, ...}])
-      user_tool_result results ([{tool_use_id, is_error, content}])
-      user_text        text
+      text_delta       message_id, text, parent_tool_use_id
+      assistant        message_id, model, blocks ([{type: text|tool_use|thinking, ...}]), parent_tool_use_id
+      user_tool_result results ([{tool_use_id, is_error, content}]), parent_tool_use_id
+      user_text        text, parent_tool_use_id
       result           data (subtype, is_error, terminal_reason, cost_usd, duration_ms,
                        num_turns, permission_denials)
       rate_limit       data
@@ -206,6 +206,10 @@ class EngineMessage:
     blocks: list[dict] = field(default_factory=list)
     results: list[dict] = field(default_factory=list)
     data: dict = field(default_factory=dict)
+    # The tool use of the main agent that spawned the author of this message (a sub-agent); None
+    # for the main agent itself. The runtime reads it to tell a turn of the main agent from the
+    # echo of a background task.
+    parent_tool_use_id: str | None = None
 
 
 @dataclass
