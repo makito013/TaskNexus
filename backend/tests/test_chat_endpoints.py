@@ -823,7 +823,7 @@ def test_main_builds_the_resolver_without_a_minimum_and_after_load_dotenv():
     assert number > dotenv_line and line.strip() == "chat_cli_resolver = CliResolver()"
 
 
-@pytest.mark.parametrize("configured,expected", [("9.0.0", "9.0.0"), ("1.0.0", "2.1.317"), (None, "2.1.317")])
+@pytest.mark.parametrize("configured,expected", [("9.0.0", "9.0.0"), ("1.0.0", "2.1.333"), (None, "2.1.333")])
 def test_the_minimum_in_the_environment_reaches_the_resolver_main_builds(tmp_path, monkeypatch, configured, expected):
     extra = {"CHAT_MIN_CLI_VERSION": configured} if configured else {}
     with _boot(tmp_path, monkeypatch, extra):
