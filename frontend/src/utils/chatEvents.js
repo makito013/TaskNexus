@@ -4,12 +4,14 @@
 //
 // State
 //   messages     ordered thread items (`kind`):
-//                  user    { id, clientMsgId, text, origin, status: 'sending'|'sent'|'failed', errorCode }
+//                  user    { id, clientMsgId, messageId, text, origin, status: 'sending'|'sent'|'failed'|'discarded',
+//                            errorCode, discardReason: 'interrupted'|'closed' }
 //                  agent   { id, messageId, text, parts: [{type:'text',text}|{type:'tool',toolUseId}],
 //                            model, origin, streaming, interrupted }
 //                  notice  { id, noticeKind, text }             system.notice
 //                  divider { id, variant, ... }                 'model' | 'reset' | 'new_conversation'
 //                                                               | 'history_imported'
+//                                                               | 'queue_discarded' { reason, count }
 //                  error   { id, text, detail }                 a turn that ended with an error
 //   toolsById    { [tool_use_id]: { id, name, input, status, permissionId, result } }
 //                status: 'running' | 'waiting' | 'done' | 'failed' | 'denied' | 'cancelled'
@@ -18,7 +20,11 @@
 //                allowSession, suggestionsAvailable, connector, status: 'pending'|'allowed'|'denied'
 //                |'expired'|'cancelled', scope, by, message, decidedElsewhere }
 //   pendingCount cards still pending
+//   queue        messages sent during a turn that wait for the next one (ADR-06), in send order:
+//                  user { id, clientMsgId, messageId, requestId, text, status: 'queued', pending, seq, ts }
+//                  `pending`: this client sent it and the server has not echoed it yet
 //   turn         { running, startedAt (ms), tool (name of the tool in flight), interrupting }
+//                `running` stays true between two turns of the queue (it is never "idle" in between)
 //   banner       null | { kind: 'spawn_failed', reason, detail } | { kind: 'resume_failed', detail }
 //                | { kind: 'engine_unavailable', detail } | { kind: 'history_import_failed', reason }
 //   closedReason null | 'idle' | 'terminated' | 'switched_to_pty' | 'shutdown' | 'capacity'
@@ -41,6 +47,13 @@
 //   local.connection_lost { keep }                   the socket dropped: a "sending" message whose
 //                                                    request id is not in `keep` (still queued) was
 //                                                    handed to a socket that may be dead -> "failed"
+//
+// The queue (ADR-06): `message.user` with `delivery: 'queued'` puts the message in `queue`;
+// `message.dequeued` moves it to the end of `messages` (the turn that takes it starts there);
+// `message.discarded` turns it into a 'discarded' bubble and adds ONE 'queue_discarded' divider.
+// A reconnect is incremental (`since` = lastSeq), so the queue is never rebuilt at `replay.complete`;
+// only a server that says it is stopped with nothing queued (a backend that died without telling) makes
+// the screen discard what it still holds, and that is undone if the server speaks of the message after all.
 const INTERRUPT_REASONS = new Set(['aborted_streaming', 'aborted_tools'])
 const ENVELOPE_KEYS = new Set(['type', 'session_key', 'seq', 'ts'])
 const FAILED_BANNER_KINDS = new Set(['spawn_failed', 'resume_failed', 'engine_unavailable'])
@@ -52,6 +65,7 @@ export function createChatState() {
     toolOrder: [],
     cards: [],
     pendingCount: 0,
+    queue: [],
     turn: { running: false, startedAt: null, tool: null, interrupting: false },
     banner: null,
     closedReason: null,
@@ -88,6 +102,77 @@ function findAgentIndex(messages, messageId) {
 
 function joinText(parts) {
   return parts.filter((part) => part.type === 'text').map((part) => part.text).join('\n\n')
+}
+
+// -- the queue ---------------------------------------------------------------------------------
+
+function isUser(item, clientMsgId) {
+  return item.kind === 'user' && clientMsgId != null && item.clientMsgId === clientMsgId
+}
+
+// Turns the matching items of `queue` and of `messages` into discarded bubbles (a message already out of the
+// queue that the server discards too, as after a dispatch that failed, stays where it is). `local` marks a
+// discard the screen decided on its own: the server may still contradict it.
+function discardItems(state, matches, reason, local) {
+  const keep = []
+  const moved = []
+  for (const item of state.queue) (matches(item) ? moved : keep).push(item)
+  const asDiscarded = (item) => ({
+    ...item,
+    status: 'discarded',
+    pending: false,
+    discardReason: reason,
+    localDiscard: local ? true : undefined,
+  })
+  const messages = state.messages.map((item) => (item.kind === 'user' && matches(item) ? asDiscarded(item) : item))
+  return { ...state, queue: keep, messages: [...messages, ...moved.map(asDiscarded)] }
+}
+
+function discardQueueLocally(state, reason) {
+  return state.queue.length === 0 ? state : discardItems(state, () => true, reason, true)
+}
+
+// A message of the queue leaves it: it becomes an ordinary user message at the end of the thread.
+function enterThread(state, item, patch) {
+  const { localDiscard: _local, pending: _pending, ...rest } = item
+  return {
+    ...state,
+    queue: state.queue.filter((entry) => entry.id !== item.id),
+    messages: [
+      ...state.messages.filter((entry) => entry.id !== item.id),
+      { ...rest, status: 'sent', discardReason: undefined, ...patch },
+    ],
+  }
+}
+
+function onMessageDequeued(state, event) {
+  const id = event.message_id ?? null
+  const waiting = state.queue.find((item) => item.messageId === id)
+  const undone = waiting ? null : state.messages.find((item) => item.kind === 'user' && item.messageId === id && item.localDiscard)
+  const item = waiting ?? undone
+  // A new turn starts here (its clock restarts), whether or not this screen knew the message.
+  const turn = { ...state.turn, running: true, startedAt: nowMs(event) }
+  if (!id || !item) return { ...state, turn }
+  return { ...enterThread(state, item, { seq: event.seq, ts: event.ts }), turn }
+}
+
+function onMessageDiscarded(state, event) {
+  const ids = new Set(Array.isArray(event.message_ids) ? event.message_ids : [])
+  if (ids.size === 0) return state
+  const reason = event.reason === 'closed' ? 'closed' : 'interrupted'
+  const next = discardItems(state, (item) => ids.has(item.messageId), reason, false)
+  return withMessages(next, [
+    ...next.messages,
+    { id: `d:${event.seq}`, kind: 'divider', variant: 'queue_discarded', reason, count: ids.size },
+  ])
+}
+
+// The server says it is stopped with nothing queued while the screen still holds waiting messages: the
+// backend died without discarding them (a graceful close discards first, with an event).
+function discardOrphans(state) {
+  const info = state.sessionState
+  if (state.queue.length === 0 || !info || info.process !== 'stopped' || info.queued !== 0) return state
+  return discardQueueLocally(state, 'closed')
 }
 
 // -- tools -------------------------------------------------------------------------------------
@@ -184,24 +269,44 @@ function onSessionReset(state, event) {
   })
 }
 
+function onSessionResetWithQueue(state, event) {
+  return onSessionReset(discardQueueLocally(state, 'closed'), event)
+}
+
 function onMessageUser(state, event) {
   const clientMsgId = event.client_msg_id ?? null
+  const queued = event.delivery === 'queued'
   const item = {
     id: `u:${clientMsgId ?? event.seq}`,
     kind: 'user',
     clientMsgId,
+    messageId: event.message_id ?? null,
     text: event.text ?? '',
     origin: event.origin ?? 'ui',
-    status: 'sent',
+    status: queued ? 'queued' : 'sent',
     errorCode: null,
     seq: event.seq,
     ts: event.ts,
   }
-  const index = clientMsgId ? state.messages.findIndex((entry) => entry.kind === 'user' && entry.clientMsgId === clientMsgId) : -1
-  const messages = index >= 0 ? replaceAt(state.messages, index, item) : [...state.messages, item]
+  const waiting = state.queue.findIndex((entry) => isUser(entry, clientMsgId))
+  const inThread = state.messages.findIndex((entry) => isUser(entry, clientMsgId))
+  // A bubble the screen discarded on its own that the server speaks of after all comes back, at the event.
+  const undone = inThread >= 0 && Boolean(state.messages[inThread].localDiscard)
+  const withoutThreadCopy = inThread >= 0 ? state.messages.filter((_entry, position) => position !== inThread) : state.messages
+  if (queued) {
+    // The screen may have thought the chat idle and shown it as sent: it waits, as the server says.
+    const queue = waiting >= 0 ? replaceAt(state.queue, waiting, item) : [...state.queue, item]
+    return { ...state, queue, messages: withoutThreadCopy }
+  }
+  const queue = waiting >= 0 ? state.queue.filter((_entry, position) => position !== waiting) : state.queue
+  let messages
+  if (waiting >= 0 || undone) messages = [...withoutThreadCopy, item]
+  else if (inThread >= 0) messages = replaceAt(state.messages, inThread, item)
+  else messages = [...state.messages, item]
   const starts = item.origin !== 'import'
   return {
     ...state,
+    queue,
     messages,
     turn: starts
       ? { ...state.turn, running: true, startedAt: state.turn.running ? state.turn.startedAt : nowMs(event) }
@@ -368,7 +473,10 @@ function onTurnEnded(state, event) {
   let messages = state.messages.map((item) => (
     item.kind === 'agent' && item.streaming ? { ...item, streaming: false, interrupted } : item
   ))
-  if (interrupted) messages = [...messages, { id: `d:${event.seq}`, kind: 'divider', variant: 'interrupted' }]
+  // "Turno interrompido. N mensagens da fila foram descartadas." already says it: no second divider.
+  const last = messages[messages.length - 1]
+  const saidAlready = last && last.kind === 'divider' && last.variant === 'queue_discarded' && last.reason === 'interrupted'
+  if (interrupted && !saidAlready) messages = [...messages, { id: `d:${event.seq}`, kind: 'divider', variant: 'interrupted' }]
   if (failed) {
     messages = [...messages, {
       id: `e:${event.seq}`,
@@ -380,7 +488,8 @@ function onTurnEnded(state, event) {
   const ended = {
     ...state,
     messages,
-    turn: { running: false, startedAt: null, tool: null, interrupting: false },
+    // The next message of the queue starts at once: the chat never turns "idle" between two turns.
+    turn: { running: state.queue.length > 0, startedAt: state.queue.length > 0 ? nowMs(event) : null, tool: null, interrupting: false },
     lastTurn: {
       subtype: event.subtype ?? null,
       isError: Boolean(event.is_error),
@@ -406,10 +515,16 @@ function onModelChanged(state, event) {
 // The process never took the messages that were still "Enviando…" when it failed to start: they are
 // "Não enviada" (the user can send them again), not "sending" for ever.
 function failPendingSends(state, code) {
-  if (!state.messages.some((item) => item.kind === 'user' && item.status === 'sending')) return state
+  const pendingQueued = state.queue.filter((item) => item.pending)
+  if (pendingQueued.length === 0 && !state.messages.some((item) => item.kind === 'user' && item.status === 'sending')) return state
+  const failed = (item) => ({ ...item, status: 'failed', errorCode: code, pending: false })
   return {
     ...state,
-    messages: state.messages.map((item) => (item.kind === 'user' && item.status === 'sending' ? { ...item, status: 'failed', errorCode: code } : item)),
+    queue: state.queue.filter((item) => !item.pending),
+    messages: [
+      ...state.messages.map((item) => (item.kind === 'user' && item.status === 'sending' ? failed(item) : item)),
+      ...pendingQueued.map(failed),
+    ],
   }
 }
 
@@ -423,7 +538,7 @@ function onStatus(state, event) {
       return failPendingSends({ ...state, banner: { kind: 'engine_unavailable', detail: event.detail ?? null } }, event.code)
     case 'closed':
       return {
-        ...state,
+        ...discardQueueLocally(state, 'closed'),
         closedReason: event.reason ?? null,
         turn: { running: false, startedAt: null, tool: null, interrupting: false },
       }
@@ -450,41 +565,57 @@ function onSessionState(state, event) {
   }
   if (!state.replayComplete) return next
   const running = info.turn === 'running'
-  return {
+  return discardOrphans({
     ...next,
     turn: running === state.turn.running ? state.turn : { ...state.turn, running, startedAt: running ? state.turn.startedAt ?? Date.now() : null },
-  }
+  })
 }
 
 function onReplayComplete(state) {
   const running = state.sessionState ? state.sessionState.turn === 'running' : state.turn.running
-  return {
+  return discardOrphans({
     ...state,
     replayComplete: true,
     resyncing: false,
     turn: running === state.turn.running ? state.turn : { ...state.turn, running, startedAt: running ? state.turn.startedAt ?? Date.now() : null },
-  }
+  })
 }
 
 function onCommandRejected(state, event) {
-  const index = state.messages.findIndex(
-    (item) => item.kind === 'user' && item.status === 'sending' && item.requestId === event.request_id,
-  )
   const rejected = { requestId: event.request_id ?? null, code: event.code ?? null, message: event.message ?? '' }
-  if (index < 0) return { ...state, rejected }
+  const sameRequest = (item) => item.kind === 'user' && item.requestId != null && item.requestId === event.request_id
+  const waiting = state.queue.findIndex((item) => item.pending && sameRequest(item))
+  const sending = state.messages.findIndex((item) => item.status === 'sending' && sameRequest(item))
+  const found = waiting >= 0 ? state.queue[waiting] : sending >= 0 ? state.messages[sending] : null
+  if (!found) return { ...state, rejected }
+  const queue = waiting >= 0 ? state.queue.filter((_item, position) => position !== waiting) : state.queue
+  // A full queue refuses the text, not the user: the bubble goes away and the text is handed back
+  // (the screen puts it in the draft when the draft is empty).
+  if (rejected.code === 'queue_full') {
+    return {
+      ...state,
+      queue,
+      rejected: { ...rejected, text: found.text },
+      messages: sending >= 0 ? state.messages.filter((_item, position) => position !== sending) : state.messages,
+    }
+  }
+  const failed = { ...found, status: 'failed', errorCode: rejected.code, pending: false }
   return {
     ...state,
+    queue,
     rejected,
-    messages: replaceAt(state.messages, index, { ...state.messages[index], status: 'failed', errorCode: rejected.code }),
+    messages: sending >= 0 ? replaceAt(state.messages, sending, failed) : [...state.messages, failed],
   }
 }
 
 function onLocalSend(state, event) {
-  if (state.messages.some((item) => item.kind === 'user' && item.clientMsgId === event.client_msg_id)) return state
-  return withMessages(state, [...state.messages, {
+  const known = (item) => isUser(item, event.client_msg_id)
+  if (state.messages.some(known) || state.queue.some(known)) return state
+  const item = {
     id: `u:${event.client_msg_id}`,
     kind: 'user',
     clientMsgId: event.client_msg_id,
+    messageId: null,
     requestId: event.request_id ?? null,
     text: event.text ?? '',
     origin: 'ui',
@@ -492,7 +623,12 @@ function onLocalSend(state, event) {
     errorCode: null,
     seq: null,
     ts: null,
-  }])
+  }
+  // While a turn runs (or messages already wait) the server will queue it: it shows as waiting at once.
+  if (state.turn.running || state.queue.length > 0) {
+    return { ...state, queue: [...state.queue, { ...item, status: 'queued', pending: true }] }
+  }
+  return withMessages(state, [...state.messages, item])
 }
 
 // The frame of a "sending" message that was already handed to a socket may have died with it: the
@@ -502,13 +638,17 @@ function onLocalSend(state, event) {
 function onConnectionLost(state, event) {
   const keep = new Set(event.keep ?? [])
   const isLost = (item) => item.kind === 'user' && item.status === 'sending' && !keep.has(item.requestId)
+  const isLostQueued = (item) => item.pending && !keep.has(item.requestId)
   // resyncing: from the drop until the next replay.complete (one per connection) a lost message may still
   // be echoed back, so the screen does not offer "Enviar de novo" yet.
   const base = state.resyncing ? state : { ...state, resyncing: true }
-  if (!state.messages.some(isLost)) return base
+  const lostQueued = state.queue.filter(isLostQueued)
+  if (!state.messages.some(isLost) && lostQueued.length === 0) return base
+  const failed = (item) => ({ ...item, status: 'failed', errorCode: 'connection_lost', pending: false })
   return {
     ...base,
-    messages: state.messages.map((item) => (isLost(item) ? { ...item, status: 'failed', errorCode: 'connection_lost' } : item)),
+    queue: lostQueued.length > 0 ? state.queue.filter((item) => !isLostQueued(item)) : state.queue,
+    messages: [...state.messages.map((item) => (isLost(item) ? failed(item) : item)), ...lostQueued.map(failed)],
   }
 }
 
@@ -522,9 +662,11 @@ const HANDLERS = {
   'session.started': onSessionStarted,
   'session.resumed': onSessionStarted,
   'session.id_changed': onSessionIdChanged,
-  'session.reset': onSessionReset,
+  'session.reset': onSessionResetWithQueue,
   'session.state': onSessionState,
   'message.user': onMessageUser,
+  'message.dequeued': onMessageDequeued,
+  'message.discarded': onMessageDiscarded,
   'message.delta': onMessageDelta,
   'message.assistant': onMessageAssistant,
   'tool.result': onToolResult,
