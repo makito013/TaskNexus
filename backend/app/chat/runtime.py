@@ -469,10 +469,12 @@ class ChatRuntime:
     def _gate_reason(self, tool_name: str, tool_input: dict, context: PermissionContext) -> str | None:
         """Why a gate of the product turned this request into an ask (one of `GATE_REASONS`), or
         None. For a file edit the runtime recomputes it from the input, so the card never depends
-        on which layer asked first; for a shell (or another tool of the mode gate) it is what the hook said, or (a CLI that does not
-        forward the reason) what the mode implies."""
+        on which layer asked first; for a shell it is what the hook said or, with a CLI that does not forward the
+        reason, what the mode implies; a tool that writes under `.git` or `.claude` on its own always has its reason."""
         if tool_name in permissions.EDIT_GATED_TOOLS:
             return permissions.edit_gate_reason(tool_name, tool_input, self.spec.cwd, self.spec.add_dirs)
+        if tool_name in permissions.ALWAYS_ASK_TOOLS:
+            return permissions.REASON_PROTECTED_TOOL
         if tool_name in permissions.ACCEPT_EDITS_ASK_TOOLS:
             if context.decision_reason in permissions.GATE_REASONS:
                 return context.decision_reason
@@ -489,8 +491,8 @@ class ChatRuntime:
         connector = connectors.connector_of_tool(tool_name, self.spec.connector_policy)
         reason = self._gate_reason(tool_name, tool_input, context)
         # "Allow for this conversation" never covers a protected path, nor a shell in the mode that
-        # asks for every shell call; `decide` recomputes the first from the stored input.
-        restricted = reason in (permissions.REASON_PROTECTED, permissions.REASON_SHELL)
+        # asks for every shell call, nor a tool that writes there on its own; `decide` recomputes the first from the stored input.
+        restricted = reason in (permissions.REASON_PROTECTED, permissions.REASON_SHELL, permissions.REASON_PROTECTED_TOOL)
         permission_id = uuid.uuid4().hex
         await self.store.create_permission({
             "id": permission_id, "session_key": self.session_key, "tool_use_id": context.tool_use_id,

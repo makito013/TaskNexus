@@ -389,7 +389,7 @@ def test_a_notebook_edit_is_gated_by_its_notebook_path_not_by_file_path(tmp_path
 def test_the_session_list_does_not_grow_with_the_gate_list():
     assert permissions.SESSION_ALLOWED_TOOLS == frozenset({"Write", "Edit", "MultiEdit"})
     assert permissions.SESSION_ALLOWED_TOOLS < permissions.EDIT_GATED_TOOLS
-    assert permissions.GATE_REASONS == {"outside_folders", "protected_path", "shell_in_accept_edits"}
+    assert permissions.GATE_REASONS == {"outside_folders", "protected_path", "shell_in_accept_edits", "protected_tool"}
 
 
 # -- protected paths (P1): .claude/**, .git (folder or file) and .mcp.json, inside the folders --------------
@@ -620,3 +620,13 @@ def test_an_eight_dot_three_short_name_of_a_protected_folder_is_seen_through_its
         pytest.skip("this volume has no short names")
 
     assert _protected(cwd, "x", raw=os.path.join(buffer.value, "settings.json")) == "ask"
+
+
+def test_an_unreadable_added_folder_does_not_hide_a_protected_name_under_the_cwd(tmp_path):
+    cwd, other = tmp_path / "proj", tmp_path / "proj" / "gitdata"
+    other.mkdir(parents=True)
+    _make_link(cwd / ".git", other)
+    target = {"file_path": str(cwd / ".git" / "config")}
+
+    assert permissions.protected_path_verdict("Write", target, str(cwd), ["\x00bad", str(tmp_path / "elsewhere")]) == "ask"
+    assert permissions.protected_path_verdict("Write", {"file_path": str(cwd / "src" / "a.txt")}, str(cwd), ["\x00bad"]) is None

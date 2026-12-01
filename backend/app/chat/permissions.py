@@ -32,16 +32,19 @@ SESSION_ALLOWED_TOOLS = frozenset({"Write", "Edit", "MultiEdit"})
 EDIT_GATED_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 # Where each of them keeps its path in `tool_input` (default: `file_path`).
 EDIT_PATH_KEYS = {"NotebookEdit": "notebook_path"}
-# Tools that ask on EVERY call while the mode is "accept edits". The shells, because that mode
-# approves some of their commands that write (`touch`, `cp`, `echo >`, `mkdir`: proved on the real
-# CLI); the worktree pair and the scheduler, because they write under `.git` and `.claude` on their
-# own and the mode approved them in silence (also proved). Not edit tools: no path to check.
-ACCEPT_EDITS_ASK_TOOLS = frozenset({"Bash", "PowerShell", "EnterWorktree", "ExitWorktree", "CronCreate"})
+# The shells ask on EVERY call while the mode is "accept edits": that mode approves some of their commands that
+# write (`touch`, `cp`, `echo >`, `mkdir`: proved on the real CLI).
+ACCEPT_EDITS_ASK_TOOLS = frozenset({"Bash", "PowerShell"})
+# Tools that write under `.git` or `.claude` on their own and are approved in silence in EVERY mode (proved on the
+# real CLI in `default`, `plan` and `acceptEdits`): the worktree pair and the scheduler. They are not edit tools (no
+# path to check), so the gate asks on every call, in any mode, and "allow for this conversation" never covers them.
+ALWAYS_ASK_TOOLS = frozenset({"EnterWorktree", "ExitWorktree", "CronCreate"})
 # Why the gate asks. These codes travel in `permissionDecisionReason` and in `permission.request`.
 REASON_OUTSIDE = "outside_folders"
 REASON_PROTECTED = "protected_path"
 REASON_SHELL = "shell_in_accept_edits"
-GATE_REASONS = frozenset({REASON_OUTSIDE, REASON_PROTECTED, REASON_SHELL})
+REASON_PROTECTED_TOOL = "protected_tool"
+GATE_REASONS = frozenset({REASON_OUTSIDE, REASON_PROTECTED, REASON_SHELL, REASON_PROTECTED_TOOL})
 
 
 class ScopeNotAllowed(Exception):
@@ -210,7 +213,8 @@ def protected_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dir
     Two readings are checked: the canonical one (`realpath`, which resolves links and junctions, so
     a `lnk` to `.claude` is seen as `.claude`) and the lexical one (`normpath` of the raw text, so a
     link NAMED `.git` that points elsewhere still counts). A path outside the folders is not this
-    gate's business (`edit_path_verdict` asks for it first). Input it cannot read fails closed.
+    gate's business (`edit_path_verdict` asks for it first). Input it cannot read, or a target it cannot resolve,
+    fails closed; a folder it cannot resolve is skipped, so it never hides a match under another folder.
     """
     if tool_name not in EDIT_GATED_TOOLS:
         return None
@@ -223,17 +227,17 @@ def protected_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dir
         return "ask"
     roots = [cwd, *add_dirs]
     try:
-        canonical_target, lexical_target = _canonical(raw), _lexical(raw)
-        for root in roots:
-            parts = _relative_parts(_canonical(root), canonical_target)
-            if parts is not None and _protected_name(parts):
-                return "ask"
-        for root in roots:
-            parts = _relative_parts(_lexical(root), lexical_target)
-            if parts is not None and _protected_name(parts):
-                return "ask"
+        readings = ((_canonical, _canonical(raw)), (_lexical, _lexical(raw)))
     except (ValueError, OSError):
-        return None  # an unreadable root: `edit_path_verdict` already treats the file as outside
+        return "ask"  # the target itself cannot be read: it does not pass in silence
+    for normalise, target in readings:
+        for root in roots:
+            try:
+                parts = _relative_parts(normalise(root), target)
+            except (ValueError, OSError):
+                continue  # one unreadable folder cannot hold the target, and must not hide the others
+            if parts is not None and _protected_name(parts):
+                return "ask"
     return None
 
 

@@ -398,6 +398,14 @@ describe('a request that a gate of the product asked', () => {
     expect(allowSessionButton()).toBeNull()
   })
 
+  it('a worktree or a scheduled task says it writes under .claude or .git, never talks about a shell, and has no "nesta conversa"', () => {
+    setup({ card: { ...BASH, id: 'perm-wt', toolName: 'EnterWorktree', input: { name: 'x' }, reason: 'protected_tool', allowSession: true }, phone: false })
+
+    expect(screen.getByRole('note').textContent).toMatch(/\.claude ou no \.git/)
+    expect(screen.getByRole('note').textContent).not.toMatch(/shell/)
+    expect(allowSessionButton()).toBeNull()
+  })
+
   it('a file outside the folders says so but keeps the button the server offers', () => {
     setup({ card: OUTSIDE, phone: false })
 

@@ -164,18 +164,32 @@ def test_a_hook_that_has_no_opinion_answers_an_empty_dict_never_none():
         assert _run_hook(options, matcher, tool, tool_input) == {}
 
 
-@pytest.mark.parametrize("tool", ["Bash", "PowerShell", "EnterWorktree", "ExitWorktree", "CronCreate"])
-def test_the_mode_gate_asks_on_every_call_in_the_accept_edits_mode_only(tool):
+MODE_GATE = "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell"
+
+
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+def test_the_shells_ask_on_every_call_in_the_accept_edits_mode_only(tool):
     modes = {"mode": "acceptEdits"}
     options = _hook_options(current_permission_mode=lambda: modes["mode"])
 
-    asked = _run_hook(options, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", tool, {"command": "touch f.txt"})
+    asked = _run_hook(options, MODE_GATE, tool, {"command": "touch f.txt"})
     assert asked["hookSpecificOutput"]["permissionDecision"] == "ask"
     assert asked["hookSpecificOutput"]["permissionDecisionReason"] == "shell_in_accept_edits"
-    assert _run_hook(options, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", tool, {"command": "ls"})["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert _run_hook(options, MODE_GATE, tool, {"command": "ls"})["hookSpecificOutput"]["permissionDecision"] == "ask"
     for mode in ("default", "plan"):
         modes["mode"] = mode
-        assert _run_hook(options, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", tool, {"command": "touch f.txt"}) == {}
+        assert _run_hook(options, MODE_GATE, tool, {"command": "touch f.txt"}) == {}
+
+
+@pytest.mark.parametrize("tool", ["EnterWorktree", "ExitWorktree", "CronCreate"])
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "plan"])
+def test_the_tools_that_write_under_git_and_claude_on_their_own_ask_in_every_mode(tool, mode):
+    options = _hook_options(current_permission_mode=lambda: mode)
+
+    asked = _run_hook(options, MODE_GATE, tool, {"name": "x"}, permission_mode=mode)
+
+    assert asked["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert asked["hookSpecificOutput"]["permissionDecisionReason"] == "protected_tool"
 
 
 def test_the_mode_gate_takes_the_stricter_of_the_runtime_mode_and_the_one_the_cli_reports():
@@ -183,10 +197,10 @@ def test_the_mode_gate_takes_the_stricter_of_the_runtime_mode_and_the_one_the_cl
     in_accept = _hook_options(current_permission_mode=lambda: "acceptEdits")
     command = {"command": "touch f.txt"}
 
-    assert _run_hook(in_default, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", "Bash", command, permission_mode="acceptEdits")["hookSpecificOutput"]["permissionDecision"] == "ask"
-    assert _run_hook(in_accept, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", "Bash", command, permission_mode="default")["hookSpecificOutput"]["permissionDecision"] == "ask"
-    assert _run_hook(in_default, "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", "Bash", command, permission_mode="default") == {}
-    assert _run_hook(_hook_options(), "Bash|CronCreate|EnterWorktree|ExitWorktree|PowerShell", "Bash", command) == {}  # engine default: "default"
+    assert _run_hook(in_default, MODE_GATE, "Bash", command, permission_mode="acceptEdits")["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert _run_hook(in_accept, MODE_GATE, "Bash", command, permission_mode="default")["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert _run_hook(in_default, MODE_GATE, "Bash", command, permission_mode="default") == {}
+    assert _run_hook(_hook_options(), MODE_GATE, "Bash", command) == {}  # engine default: "default"
 
 
 def test_can_use_tool_hands_over_who_asked_why_and_which_path():

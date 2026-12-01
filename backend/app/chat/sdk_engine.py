@@ -38,7 +38,7 @@ CLOSE_TIMEOUT_SECONDS = 10.0
 _STDERR_KEEP = 20
 _RESUME_REFUSED_MARK = "No conversation found"
 EDIT_HOOK_MATCHER = "|".join(sorted(permissions.EDIT_GATED_TOOLS))
-MODE_GATE_HOOK_MATCHER = "|".join(sorted(permissions.ACCEPT_EDITS_ASK_TOOLS))
+MODE_GATE_HOOK_MATCHER = "|".join(sorted(permissions.ACCEPT_EDITS_ASK_TOOLS | permissions.ALWAYS_ASK_TOOLS))
 ACCEPT_EDITS = "acceptEdits"
 
 
@@ -353,11 +353,15 @@ class AgentSdkEngine:
             )
             return {} if reason is None else ask(reason)
 
-        # The "accept edits" mode approves some shell commands that write on its own (proved on the
-        # real CLI, see 03b-provas-fase2.md), which would walk around the edit gate, and so does
-        # the worktree tool. So in that mode every call of those tools asks. The stricter of the
-        # runtime's mode and the CLI's own wins.
+        # Two kinds of tool that walk around the edit gate, one gate for both (the matchers of an event run in
+        # parallel). The shells: the "accept edits" mode approves some commands that write on its own (proved on the
+        # real CLI, see 03b-provas-fase2.md), so in that mode every shell call asks; the stricter of the runtime's mode
+        # and the CLI's own wins. The worktree pair and the scheduler: they write under `.git` and `.claude` on their
+        # own in every mode, so they ask on every call.
         async def mode_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+            tool_name = str(input_data.get("tool_name", ""))
+            if tool_name in permissions.ALWAYS_ASK_TOOLS:
+                return ask(permissions.REASON_PROTECTED_TOOL)
             modes = (callbacks.current_permission_mode(), input_data.get("permission_mode"))
             return ask(permissions.REASON_SHELL) if ACCEPT_EDITS in modes else {}
 

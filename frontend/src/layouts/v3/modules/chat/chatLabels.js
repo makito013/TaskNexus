@@ -192,6 +192,7 @@ export const MODE_STATUS = {
 const REASON_TEXTS = {
   protected_path: 'Este arquivo é de configuração do projeto ou do agente (.claude, .git ou .mcp.json). Pede aprovação em qualquer modo e só vale desta vez.',
   shell_in_accept_edits: 'No modo Aceita edições, todo comando de shell pede aprovação.',
+  protected_tool: 'Esta ação grava na pasta .claude ou no .git do projeto (um worktree, uma tarefa agendada). Pede aprovação em qualquer modo e só vale desta vez.',
   outside_folders: 'Este arquivo fica fora das pastas desta conversa.',
 }
 
@@ -201,7 +202,7 @@ export function permissionReasonText(reason) {
 
 // A request the conversation can never remember ("permitir nesta conversa" must not be offered).
 export function reasonForbidsSession(reason) {
-  return reason === 'protected_path' || reason === 'shell_in_accept_edits'
+  return reason === 'protected_path' || reason === 'shell_in_accept_edits' || reason === 'protected_tool'
 }
 
 // Island phrase and pet state of the chat route (Designer 3.1).

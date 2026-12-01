@@ -807,8 +807,8 @@ async def test_a_shell_asked_by_the_gate_carries_the_reason_and_never_the_conver
     assert request["reason"] == "shell_in_accept_edits" and request["allow_session"] is False
 
 
-@pytest.mark.parametrize("tool_name", ["Bash", "PowerShell", "EnterWorktree", "ExitWorktree", "CronCreate"])
-async def test_a_tool_of_the_mode_gate_gets_the_reason_even_when_the_cli_does_not_forward_it(db, tool_name):
+@pytest.mark.parametrize("tool_name", ["Bash", "PowerShell"])
+async def test_a_shell_in_accept_edits_gets_the_reason_even_when_the_cli_does_not_forward_it(db, tool_name):
     async with Rig(db) as rig:
         runtime = await rig.start(permission_mode="acceptEdits")
         waiting = rig.engine.last.ask_permission(tool_name, {"command": "ls"})
@@ -818,6 +818,24 @@ async def test_a_tool_of_the_mode_gate_gets_the_reason_even_when_the_cli_does_no
         await waiting
 
     assert request["reason"] == "shell_in_accept_edits"
+
+
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "plan"])
+@pytest.mark.parametrize("tool_name", ["EnterWorktree", "ExitWorktree", "CronCreate"])
+async def test_a_tool_that_writes_under_git_and_claude_on_its_own_has_its_reason_in_every_mode_and_no_conversation_button(db, tool_name, mode):
+    async with Rig(db) as rig:
+        runtime = await rig.start(permission_mode=mode)
+        waiting = rig.engine.last.ask_permission(tool_name, {"name": "x"})
+        await rig.wait_for(lambda: runtime.pending)
+        pid = next(iter(runtime.pending))
+        request = (await rig.events("permission.request"))[0]["payload"]
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.decide(pid, behavior="allow", scope="session")
+        await runtime.decide(pid, behavior="deny")
+        await waiting
+
+    assert request["reason"] == "protected_tool" and request["allow_session"] is False
+    assert refused.value.code == "scope_not_allowed"
 
 
 async def test_a_shell_in_the_default_mode_has_no_reason(db):
