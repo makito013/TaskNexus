@@ -114,7 +114,7 @@ describe('only --v3-* tokens or a constant declared in the same sheet', () => {
 
   it('declares the constants of the path, in the places the design gave', () => {
     expect(declarations('.v3-chat')['--chat-crumb-workspace-max']).toBe('24ch')
-    expect(declarations('.v3-chat')['--chat-crumb-workspace-min']).toBe('8ch')
+    expect(declarations('.v3-chat')['--chat-title-min-docked']).toBe('8ch')
     expect(declarations('.v3-chat')['--chat-crumb-compact-max']).toBe('16ch')
     expect(declarations('.v3-chat')['--chat-title-min']).toBe('14ch')
   })
@@ -184,11 +184,12 @@ describe('the regular header and the phone', () => {
     expect(declarations('.v3-chat-crumb__workspace .v3-chat-crumb__name', uncommented(pathBlock))['max-width']).toBe('var(--chat-crumb-workspace-max)')
   })
 
-  it('the path cannot be squeezed over the title: the workspace keeps a minimum and so does the nav that holds it', () => {
-    expect(declarations('.v3-chat-crumb__workspace')['min-width']).toBe('var(--chat-crumb-workspace-min)')
-    expect(declarations('.v3-chat-crumb[data-has-workspace]')['min-width']).toContain('var(--chat-crumb-workspace-min)')
-    // Beside the docked viewer the title may go below its usual minimum (down to the same 8ch) rather than push the actions out.
-    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header__title', uncommented(raw.slice(raw.indexOf('/* ---- file viewer docked'))))['min-width']).toBe('var(--chat-crumb-workspace-min)')
+  it('the path cannot be squeezed over the title: the nav keeps the room of "Workspaces" and the workspace link has no minimum of its own', () => {
+    expect(declarations('.v3-chat-crumb[data-has-workspace]')['min-width']).toBe('calc(11ch + 2 * var(--v3-space-2))')
+    expect(declarations('.v3-chat-crumb__workspace', uncommented(pathBlock))['min-width']).toBeUndefined()
+    // Beside the docked viewer the title may go below its usual minimum rather than push the actions out.
+    const dockPart = uncommented(raw.slice(raw.indexOf('/* ---- file viewer docked')))
+    expect(declarations('.v3-chat[data-viewer-dock] .v3-chat-header__title', dockPart)['min-width']).toBe('var(--chat-title-min-docked)')
   })
 
   it('on a phone the path is not drawn in the header and the exit bar swaps it for the "Chats" button', () => {

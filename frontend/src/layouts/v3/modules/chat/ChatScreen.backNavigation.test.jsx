@@ -9,7 +9,9 @@ import { api } from '../../../../services/api.js'
 import { chatApi } from '../../../../services/chatApi.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { IslandProvider } from '../../IslandContext.jsx'
+import ToastHost from '../../components/Toast/ToastHost.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
+import ViewerShell from '../viewer/ViewerShell.jsx'
 import ChatScreen from './ChatScreen.jsx'
 import ChatSessionHost from './ChatSessionHost.jsx'
 import { FakeWebSocket, frames, lastSocket, resetSockets } from './chatTestKit.js'
@@ -316,5 +318,48 @@ describe('the states with no header have a way out (CA03, CA07)', () => {
   it('a conversation that opened (header there) has no bar', async () => {
     await renderScreen()
     expect(exitBar()).toBeNull()
+  })
+})
+
+describe('the viewer docked and the list folded away (CA07)', () => {
+  async function renderWithViewer() {
+    window.innerWidth = 1280
+    installMatchMedia(1280)
+    const spies = { goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() }
+    const value = { ...INERT_SESSIONS, chats: [META, META_OTHER], graceKeys: [], loaded: true, liveAvailable: true, ...spies }
+    render(
+      <IslandProvider value={() => {}}>
+        <ToastHost>
+          <ProjectsSessionsContext.Provider value={value}>
+            <ViewerShell activeSessionKey={KEY}>
+              <ChatSessionHost activeKey={KEY}>
+                <ChatScreen sessionKey={KEY} />
+              </ChatSessionHost>
+            </ViewerShell>
+          </ProjectsSessionsContext.Provider>
+        </ToastHost>
+      </IslandProvider>,
+    )
+    await act(async () => {})
+    act(() => lastSocket().open())
+    act(() => lastSocket().receive(f('replay.complete', null, { last_seq: 0 })))
+    fireEvent.click(within(header()).getByRole('button', { name: /^Visualizador de arquivos/ }))
+    expect(screenElement().hasAttribute('data-list-collapsed')).toBe(true)
+  }
+
+  it('the path and "Conversas" are both in the header', async () => {
+    await renderWithViewer()
+    expect(within(header()).getByRole('navigation', { name: 'Caminho' })).toBeTruthy()
+    expect(within(header()).getByRole('button', { name: 'Conversas' })).toBeTruthy()
+  })
+
+  it('a state with no header keeps both in its bar, and "Conversas" opens the list', async () => {
+    await renderWithViewer()
+    act(() => lastSocket().drop(4404))
+    await screen.findByRole('heading', { level: 1, name: 'Não encontramos esta conversa.' })
+    const bar = document.querySelector('.v3-chat-exit')
+    expect(within(bar).getByRole('navigation', { name: 'Caminho' })).toBeTruthy()
+    fireEvent.click(within(bar).getByRole('button', { name: 'Conversas' }))
+    expect(await screen.findByRole('dialog', { name: 'Conversas' })).toBeTruthy()
   })
 })
