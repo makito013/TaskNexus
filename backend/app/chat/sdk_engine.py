@@ -357,8 +357,8 @@ class AgentSdkEngine:
         # Two kinds of tool that walk around the edit gate, one gate for both (the matchers of an event run in
         # parallel). The shells: the "accept edits" mode approves some commands that write on its own (proved on the
         # real CLI, see 03b-provas-fase2.md), so in that mode every shell call asks; the stricter of the runtime's mode
-        # and the CLI's own wins. The worktree pair and the scheduler: they write under `.git` and `.claude` on their
-        # own in every mode, so they ask on every call.
+        # and the CLI's own wins. The worktree pair, the schedulers, `SendMessage` and `DesignSync`: they act outside
+        # the edit gate in every mode, so they ask on every call.
         async def mode_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
             tool_name = str(input_data.get("tool_name", ""))
             if tool_name in permissions.ALWAYS_ASK_TOOLS:

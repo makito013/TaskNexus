@@ -852,7 +852,7 @@ async def test_a_shell_in_accept_edits_gets_the_reason_even_when_the_cli_does_no
 
 
 @pytest.mark.parametrize("mode", ["default", "acceptEdits", "plan"])
-@pytest.mark.parametrize("tool_name", ["EnterWorktree", "ExitWorktree", "CronCreate"])
+@pytest.mark.parametrize("tool_name", ["EnterWorktree", "ExitWorktree", "CronCreate", "ScheduleWakeup", "SendMessage", "DesignSync"])
 async def test_a_tool_that_writes_under_git_and_claude_on_its_own_has_its_reason_in_every_mode_and_no_conversation_button(db, tool_name, mode):
     async with Rig(db) as rig:
         runtime = await rig.start(permission_mode=mode)

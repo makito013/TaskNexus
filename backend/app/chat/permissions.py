@@ -38,10 +38,15 @@ EDIT_PATH_KEYS = {"NotebookEdit": "notebook_path"}
 # (`input.command`) and the CLI groups it with the shells for permissions, so it asks in the same cases; this is a
 # safe-side decision, the approval of its commands in "accept edits" was not shown on its own (see 03b-provas-fase2.md).
 ACCEPT_EDITS_ASK_TOOLS = frozenset({"Bash", "Monitor", "PowerShell"})
-# Tools that write under `.git` or `.claude` on their own and are approved in silence in EVERY mode (proved on the
-# real CLI in `default`, `plan` and `acceptEdits`): the worktree pair and the scheduler. They are not edit tools (no
-# path to check), so the gate asks on every call, in any mode, and "allow for this conversation" never covers them.
-ALWAYS_ASK_TOOLS = frozenset({"EnterWorktree", "ExitWorktree", "CronCreate"})
+# Tools the CLI approves in silence in EVERY mode (proved on the real CLI in `default`, `plan` and `acceptEdits`) and
+# whose effect the chat must not leave unasked: the worktree pair and the scheduler write under `.git` and `.claude` on
+# their own; `ScheduleWakeup` also writes `.claude/scheduled_tasks.lock` and re-invokes the agent; `SendMessage` reaches
+# other Claude sessions on the machine; `DesignSync` reads and writes claude.ai projects and local files. They are not
+# edit tools (no path to check), so the gate asks on every call, in any mode, and "allow for this conversation" never
+# covers them.
+ALWAYS_ASK_TOOLS = frozenset({
+    "EnterWorktree", "ExitWorktree", "CronCreate", "ScheduleWakeup", "SendMessage", "DesignSync",
+})
 # Why the gate asks. These codes travel in `permissionDecisionReason` and in `permission.request`.
 REASON_OUTSIDE = "outside_folders"
 REASON_PROTECTED = "protected_path"
