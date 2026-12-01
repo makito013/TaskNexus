@@ -51,7 +51,8 @@ function StopIcon() {
 // The path is a <nav> OUTSIDE the title: the h1 is the current item, so nothing is announced twice.
 //   breadcrumb     the <ChatBreadcrumb/> node, built by the screen (the stylesheet hides it on a phone)
 //   stateInfo      result of chatStateOf()
-//   onOpenModel     when given, the model chip is a button (the screen opens the model card);
+//   onOpenModel     when given, the model chip is a button (the screen opens the model card) and the menu
+//                   has "Trocar modelo…" (the chip is hidden in the compact header);
 //                   otherwise it is a plain chip
 //   onOpenConnectors  when given, the menu offers "Conectores do agente…"
 //   onRename(name) -> Promise<boolean>      onEnd()      onInterrupt()
