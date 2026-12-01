@@ -732,10 +732,34 @@ def test_a_protected_path_with_a_win32_prefix_is_a_protected_path_with_no_conver
     ordinary = {"file_path": prefix + str(cwd / "notes.txt")}
 
     assert permissions.edit_gate_reason("Write", spelled, str(cwd), []) == permissions.REASON_PROTECTED
-    assert permissions.edit_gate_reason("Write", ordinary, str(cwd), []) is None
+    # any other path written with the prefix still asks: the system reads that spelling literally
+    assert permissions.edit_gate_reason("Write", ordinary, str(cwd), []) == permissions.REASON_OUTSIDE
+    assert permissions.edit_gate_reason("Write", {"file_path": str(cwd / "notes.txt")}, str(cwd), []) is None
     with pytest.raises(permissions.ScopeNotAllowed):
         permissions.build_decision(tool_name="Write", tool_input=spelled, suggestions=[SESSION_ALLOW], connector=None,
                                    behavior="allow", scope="session", cwd=str(cwd), add_dirs=[])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")
+@pytest.mark.parametrize("prefix", ["\\\\?\\", "//?/", "\\\\.\\", "\\??\\"])
+@pytest.mark.parametrize("aim", ["claude", "outside"])
+def test_a_win32_prefixed_path_through_a_dotted_junction_asks(tmp_path, prefix, aim):
+    cwd = tmp_path / "proj"
+    (cwd / ".claude").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    (cwd / "cfg").mkdir()  # the ordinary folder the plain name reaches
+    aimed_at = cwd / ".claude" if aim == "claude" else tmp_path / "elsewhere"
+    # the literal name `cfg.` (trailing dot) can only be made through the prefixed spelling
+    import _winapi
+
+    try:
+        _winapi.CreateJunction(str(aimed_at), "\\\\?\\" + str(cwd / "cfg."))
+    except OSError:
+        pytest.skip("a junction with a literal trailing-dot name could not be created")
+    tool_input = {"file_path": prefix + str(cwd / "cfg.") + "\\settings.json"}
+
+    assert permissions.edit_gate_reason("Write", tool_input, str(cwd), []) is not None
+    assert asyncio.run(permissions.edit_gate_reason_off_loop("Write", tool_input, str(cwd), [])) is not None
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows path spellings")

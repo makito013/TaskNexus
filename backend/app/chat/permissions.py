@@ -155,6 +155,12 @@ def _without_win32_prefix(raw: str) -> str:
     return rest
 
 
+def _spelled_with_win32_prefix(tool_name: str, tool_input: object) -> bool:
+    key = EDIT_PATH_KEYS.get(tool_name, "file_path")
+    raw = tool_input.get(key) if isinstance(tool_input, dict) else None
+    return isinstance(raw, str) and _without_win32_prefix(raw) != raw
+
+
 def _raw_edit_path(tool_name: str, tool_input: object) -> str | None:
     r"""The path of a file-editing tool when it is a clean absolute string, else None.
 
@@ -286,7 +292,15 @@ def protected_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dir
 
 
 def edit_gate_reason(tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str]) -> str | None:
-    """Why the edit gate asks, or None: outside the folders first, then a protected path."""
+    """Why the edit gate asks, or None: outside the folders first, then a protected path.
+
+    A path written with a Win32 prefix is the exception to the order: the prefix makes the system read each name
+    literally (`cfg.` is not `cfg`), so no plain-name reading can vouch for it. It is classified as protected when
+    its plain name is, and otherwise it asks as outside the folders: it never passes in silence."""
+    if _spelled_with_win32_prefix(tool_name, tool_input):
+        if protected_path_verdict(tool_name, tool_input, cwd, add_dirs) == "ask":
+            return REASON_PROTECTED
+        return REASON_OUTSIDE
     if edit_path_verdict(tool_name, tool_input, cwd, add_dirs) == "ask":
         return REASON_OUTSIDE
     if protected_path_verdict(tool_name, tool_input, cwd, add_dirs) == "ask":
