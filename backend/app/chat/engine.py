@@ -213,6 +213,13 @@ class PermissionContext:
     tool_use_id: str | None = None
     # Suggestions as plain dicts ({type, rules, behavior, destination, ...}), unsanitised.
     suggestions: list[dict] = field(default_factory=list)
+    # Who asked: the sub-agent that runs the tool, None for the main agent.
+    agent_id: str | None = None
+    # Why the request exists when a PreToolUse hook of the product turned it into an `ask`
+    # (`permissions.GATE_REASONS`); free text from the CLI otherwise.
+    decision_reason: str | None = None
+    # The path the CLI blocked, when it says so.
+    blocked_path: str | None = None
 
 
 @dataclass
@@ -237,6 +244,9 @@ class EngineCallbacks:
     on_stop: Callable[[dict], Awaitable[None]]
     # PreToolUse gate for connector tools: "ask" | "deny" | None.
     connector_gate: Callable[[str], str | None] = lambda tool_name: None
+    # The permission mode the runtime considers current, read by the hook gates (the shell gate
+    # of the "accept edits" mode). A callable because the mode changes during the conversation.
+    current_permission_mode: Callable[[], str] = lambda: "default"
     # Text the CLI wrote to stderr (used to tell a refused `resume`).
     on_stderr: Callable[[str], None] = lambda line: None
 
