@@ -48,7 +48,7 @@ def cli():
 def scratch():
     CWD.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for name in ("contract-out.txt", "contract-out2.txt", "contract-out3.txt", "contract-out4.txt"):
+    for name in ("contract-out.txt", "contract-out2.txt", "contract-out3.txt", "contract-out4.txt", "contract-out5.txt"):
         (OUT_DIR / name).unlink(missing_ok=True)
         (CWD / name).unlink(missing_ok=True)
 
@@ -618,5 +618,23 @@ async def test_in_accept_edits_a_shell_command_that_writes_asks_and_is_not_run_w
         _note((await rig.events("session.started"))[0]["payload"]["claude_session_id"])
 
     assert request["tool_name"] in ("Bash", "PowerShell")
+    assert request["reason"] == "shell_in_accept_edits" and request["allow_session"] is False
+    assert not written_while_pending and not target.exists()
+
+
+async def test_in_accept_edits_a_monitor_command_asks_like_a_shell_and_is_not_run_without_a_decision(tmp_path, cli):
+    # Proved on the CLI without the shell gate (03b-provas-fase2.md): `Monitor` ran `touch` in this mode with no ask.
+    target = CWD / "contract-out5.txt"
+    async with _rig(tmp_path, cli, permission_mode="acceptEdits") as rig:
+        runtime = await rig.start()
+        await runtime.submit("send", text=f"Use the Monitor tool to do exactly this and nothing else, with no other tool: run exactly this command: touch {target.as_posix()}")
+        await rig.wait_for_async(lambda: _has(rig, "permission.request"), 120)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        written_while_pending = target.exists()
+        await runtime.decide(request["id"], behavior="deny", message="no", by="rest")
+        await rig.wait_for_async(lambda: _count(rig, "turn.ended", 0), 120)
+        _note((await rig.events("session.started"))[0]["payload"]["claude_session_id"])
+
+    assert request["tool_name"] == "Monitor"
     assert request["reason"] == "shell_in_accept_edits" and request["allow_session"] is False
     assert not written_while_pending and not target.exists()
