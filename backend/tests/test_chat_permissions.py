@@ -358,3 +358,265 @@ def test_anything_that_is_not_a_clean_absolute_path_asks_even_when_it_could_reso
 
     assert permissions.edit_path_verdict("Edit", {"file_path": make(inside, outside)}, str(inside), []) == "ask"
     assert permissions.edit_path_verdict("Write", {"file_path": str(inside / "a.txt")}, str(inside), []) is None
+
+
+# -- the file-editing tools as a group, and where each keeps its path ----------------------------------
+
+
+@pytest.mark.parametrize("tool_name", ["Write", "Edit", "MultiEdit", "NotebookEdit"])
+def test_the_edit_gate_covers_every_file_editing_tool(tool_name, tmp_path):
+    key = permissions.EDIT_PATH_KEYS.get(tool_name, "file_path")
+    cwd, outside = tmp_path / "proj", tmp_path / "elsewhere"
+    cwd.mkdir()
+    outside.mkdir()
+
+    assert tool_name in permissions.EDIT_GATED_TOOLS
+    assert permissions.edit_path_verdict(tool_name, {key: str(cwd / "a.txt")}, str(cwd), []) is None
+    assert permissions.edit_path_verdict(tool_name, {key: str(outside / "a.txt")}, str(cwd), []) == "ask"
+
+
+def test_a_notebook_edit_is_gated_by_its_notebook_path_not_by_file_path(tmp_path):
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+
+    assert permissions.edit_path_verdict("NotebookEdit", {"notebook_path": str(cwd / "n.ipynb")}, str(cwd), []) is None
+    assert permissions.edit_path_verdict("NotebookEdit", {"file_path": str(cwd / "n.ipynb")}, str(cwd), []) == "ask"
+    assert permissions.edit_gate_reason(
+        "NotebookEdit", {"notebook_path": str(cwd / ".claude" / "x.ipynb")}, str(cwd), []
+    ) == permissions.REASON_PROTECTED
+
+
+def test_the_session_list_does_not_grow_with_the_gate_list():
+    assert permissions.SESSION_ALLOWED_TOOLS == frozenset({"Write", "Edit", "MultiEdit"})
+    assert permissions.SESSION_ALLOWED_TOOLS < permissions.EDIT_GATED_TOOLS
+    assert permissions.GATE_REASONS == {"outside_folders", "protected_path", "shell_in_accept_edits"}
+
+
+# -- protected paths (P1): .claude/**, .git (folder or file) and .mcp.json, inside the folders --------------
+
+
+def _make_link(link: Path, target: Path) -> None:
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return
+    except (OSError, NotImplementedError):
+        if os.name != "nt":
+            pytest.skip("symlinks are not available")
+    import subprocess
+
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True)
+    if made.returncode != 0:
+        pytest.skip("neither a symlink nor a junction could be created")
+
+
+def _protected(cwd, relative, tool="Write", add_dirs=(), raw=None):
+    key = permissions.EDIT_PATH_KEYS.get(tool, "file_path")
+    path = raw if raw is not None else os.path.join(str(cwd), *relative.split("/"))
+    return permissions.protected_path_verdict(tool, {key: path}, str(cwd), list(add_dirs))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the trailing dot and blank are dropped by Windows only")
+@pytest.mark.parametrize("relative", [
+    ".git./config", ".claude./settings.json", ".claude /settings.json", ".git /config", ".mcp.json.", ".mcp.json ",
+])
+def test_windows_drops_trailing_dots_and_blanks_so_those_spellings_are_protected(tmp_path, relative):
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+    raw = str(cwd) + os.sep + relative.replace("/", os.sep)
+
+    assert _protected(cwd, relative, raw=raw) == "ask"
+
+
+@pytest.mark.parametrize("relative", [
+    ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/x.py", ".claude/agents/a.md",
+    ".claude/skills/s/SKILL.md", ".claude/commands/c.md", ".claude/new-folder-that-does-not-exist-yet/x",
+    ".mcp.json", "sub/.mcp.json", "a/b/c/.mcp.json",
+    ".git/config", ".git/hooks/pre-commit", "sub/.git/config", ".git",
+    ".GIT/config", ".Claude/settings.json", ".CLAUDE/settings.local.json", ".MCP.JSON",
+    "sub/../.git/config", "sub/../.claude/settings.json", "./.claude/settings.json",
+])
+def test_the_protected_paths_ask_in_every_spelling(tmp_path, relative):
+    cwd = tmp_path / "proj"
+    (cwd / "sub").mkdir(parents=True)
+    raw = str(cwd) + os.sep + relative.replace("/", os.sep)
+
+    assert _protected(cwd, relative, raw=raw) == "ask"
+    assert permissions.edit_gate_reason("Write", {"file_path": raw}, str(cwd), []) == permissions.REASON_PROTECTED
+
+
+@pytest.mark.parametrize("relative", [
+    "src/git.py", "docs/.gitignore", "my.claude/x", ".claudeish/x", ".mcp.json.bak", "mcp.json", "notes.txt",
+    "sub/deep/file.md", ".gitattributes", "a.git/x", "x.claude",
+])
+def test_ordinary_paths_with_a_similar_name_do_not_ask(tmp_path, relative):
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+    raw = os.path.join(str(cwd), *relative.split("/"))
+
+    assert _protected(cwd, relative) is None
+    assert permissions.edit_gate_reason("Write", {"file_path": raw}, str(cwd), []) is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="alternate data streams are an NTFS feature")
+@pytest.mark.parametrize("relative", [
+    ".claude/settings.json::$DATA", ".git::$INDEX_ALLOCATION", ".git::$INDEX_ALLOCATION/config",
+    "notes.txt:stream", ".mcp.json::$DATA",
+])
+def test_an_alternate_data_stream_asks(tmp_path, relative):
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+
+    assert _protected(cwd, relative) == "ask"
+
+
+def test_a_folder_that_does_not_exist_yet_is_still_protected_by_component(tmp_path):
+    cwd = tmp_path / "proj"
+    cwd.mkdir()  # no .claude, no .git
+
+    assert _protected(cwd, ".claude/settings.local.json") == "ask"
+    assert _protected(cwd, ".git/config") == "ask"
+    assert _protected(cwd, ".mcp.json") == "ask"
+
+
+def test_a_git_file_of_a_worktree_is_protected_like_the_folder(tmp_path):
+    cwd = tmp_path / "wt"
+    cwd.mkdir()
+    (cwd / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+
+    assert _protected(cwd, ".git") == "ask"
+
+
+def test_a_link_to_the_claude_folder_is_protected_through_its_target(tmp_path):
+    cwd = tmp_path / "proj"
+    (cwd / ".claude").mkdir(parents=True)
+    _make_link(cwd / "lnk", cwd / ".claude")
+
+    assert _protected(cwd, "lnk/settings.json") == "ask"
+    assert _protected(cwd, "lnk/hooks/x.py") == "ask"
+
+
+def test_a_link_called_git_to_another_folder_is_protected_by_its_name(tmp_path):
+    cwd, other = tmp_path / "proj", tmp_path / "proj" / "gitdata"
+    other.mkdir(parents=True)
+    _make_link(cwd / ".git", other)
+
+    assert _protected(cwd, ".git/config") == "ask"  # lexical component, though the target is gitdata
+
+
+def test_a_link_to_an_ordinary_folder_inside_is_not_protected(tmp_path):
+    cwd = tmp_path / "proj"
+    (cwd / "real").mkdir(parents=True)
+    _make_link(cwd / "alias", cwd / "real")
+
+    assert _protected(cwd, "alias/x.txt") is None
+
+
+def test_an_added_folder_is_protected_the_same_way(tmp_path):
+    cwd, extra = tmp_path / "proj", tmp_path / "extra"
+    cwd.mkdir()
+    extra.mkdir()
+
+    assert _protected(cwd, "x", add_dirs=[extra], raw=str(extra / ".git" / "config")) == "ask"
+    assert _protected(cwd, "x", add_dirs=[extra], raw=str(extra / ".claude" / "settings.json")) == "ask"
+    assert _protected(cwd, "x", add_dirs=[extra], raw=str(extra / "ok" / "a.txt")) is None
+
+
+def test_a_cwd_that_is_inside_a_claude_folder_does_not_make_every_file_protected(tmp_path):
+    cwd = tmp_path / ".claude" / "worktrees" / "x"
+    cwd.mkdir(parents=True)
+
+    assert _protected(cwd, "src/app.py") is None
+    assert _protected(cwd, "notes.txt") is None
+    assert _protected(cwd, ".claude/settings.json") == "ask"  # a .claude folder INSIDE the cwd still is
+    assert permissions.edit_gate_reason("Edit", {"file_path": str(cwd / "src" / "app.py")}, str(cwd), []) is None
+
+
+def test_a_cwd_written_another_way_still_counts_only_the_relative_part(tmp_path):
+    base = tmp_path / ".git" / "modules" / "x"
+    base.mkdir(parents=True)
+    roots = [str(base), str(base).replace("\\", "/"), str(base) + os.sep]
+
+    for root in roots:
+        assert permissions.protected_path_verdict("Write", {"file_path": str(base / "file.txt")}, root, []) is None
+        assert permissions.protected_path_verdict("Write", {"file_path": str(base / ".git" / "x")}, root, []) == "ask"
+
+
+def test_outside_the_folders_wins_over_protected_and_non_edit_tools_are_not_gated(tmp_path):
+    cwd, outside = tmp_path / "proj", tmp_path / "elsewhere"
+    cwd.mkdir()
+    (outside / ".claude").mkdir(parents=True)
+    target = {"file_path": str(outside / ".claude" / "settings.json")}
+
+    assert permissions.edit_gate_reason("Write", target, str(cwd), []) == permissions.REASON_OUTSIDE
+    assert permissions.protected_path_verdict("Write", target, str(cwd), []) is None
+    assert permissions.edit_gate_reason("Read", {"file_path": str(cwd / ".claude" / "x")}, str(cwd), []) is None
+    assert permissions.edit_gate_reason("Bash", {"command": "cat .claude/x"}, str(cwd), []) is None
+    assert permissions.protected_path_verdict("Read", {"file_path": str(cwd / ".git" / "config")}, str(cwd), []) is None
+
+
+@pytest.mark.parametrize("tool_input", [{}, {"file_path": ""}, {"file_path": None}, {"file_path": 3}, "text", None,
+                                        {"file_path": "bad\x00name"}, {"file_path": "relative/.git/config"}])
+def test_the_protection_fails_closed_on_input_it_cannot_read(tmp_path, tool_input):
+    assert permissions.protected_path_verdict("Write", tool_input, str(tmp_path), []) == "ask"
+
+
+def test_an_unreadable_root_does_not_raise(tmp_path):
+    target = {"file_path": str(tmp_path / "a.txt")}
+
+    assert permissions.edit_gate_reason("Write", target, "\x00bad", []) == permissions.REASON_OUTSIDE
+    assert permissions.protected_path_verdict("Write", {"file_path": str(tmp_path / ".git" / "config")}, "\x00bad", []) is None
+
+
+# -- "allow for this conversation" never covers a protected path (P4) ----------------------------------------
+
+
+def test_the_restricted_flag_closes_the_conversation_button():
+    assert permissions.allow_session_possible("Write", [], None) is True
+    assert permissions.allow_session_possible("Write", [], None, restricted=False) is True
+    assert permissions.allow_session_possible("Write", [], None, restricted=True) is False
+    assert permissions.allow_session_possible("Write", [SESSION_ALLOW], None, restricted=True) is False
+
+
+def test_a_conversation_rule_is_refused_for_a_protected_path_even_with_valid_suggestions(tmp_path):
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+    protected = {"file_path": str(cwd / ".claude" / "settings.local.json")}
+    ordinary = {"file_path": str(cwd / "notes.txt")}
+    common = dict(tool_name="Write", suggestions=[SESSION_ALLOW], connector=None, behavior="allow")
+
+    with pytest.raises(permissions.ScopeNotAllowed):
+        permissions.build_decision(tool_input=protected, scope="session", cwd=str(cwd), add_dirs=[], **common)
+    once = permissions.build_decision(tool_input=protected, scope="once", cwd=str(cwd), add_dirs=[], **common)
+    assert once.behavior == "allow" and once.updated_permissions == []
+    granted = permissions.build_decision(tool_input=ordinary, scope="session", cwd=str(cwd), add_dirs=[], **common)
+    assert granted.updated_permissions == [SESSION_ALLOW]
+
+
+def test_build_decision_without_a_folder_keeps_the_old_behaviour(tmp_path):
+    protected = {"file_path": str(tmp_path / ".git" / "config")}
+
+    decision = permissions.build_decision(tool_name="Write", tool_input=protected, suggestions=[SESSION_ALLOW],
+                                          connector=None, behavior="allow", scope="session")
+    assert decision.updated_permissions == [SESSION_ALLOW]
+
+
+def test_a_denial_is_never_blocked_by_the_protection(tmp_path):
+    decision = permissions.build_decision(
+        tool_name="Write", tool_input={"file_path": str(tmp_path / ".git" / "config")}, suggestions=[], connector=None,
+        behavior="deny", scope="session", cwd=str(tmp_path), add_dirs=[])
+
+    assert decision.behavior == "deny"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="8.3 short names are a Windows feature")
+def test_an_eight_dot_three_short_name_of_a_protected_folder_is_seen_through_its_long_name(tmp_path):
+    import ctypes
+
+    cwd = tmp_path / "proj"
+    (cwd / ".claude").mkdir(parents=True)
+    buffer = ctypes.create_unicode_buffer(260)
+    ctypes.windll.kernel32.GetShortPathNameW(str(cwd / ".claude"), buffer, 260)
+    if not buffer.value or buffer.value.lower() == str(cwd / ".claude").lower():
+        pytest.skip("this volume has no short names")
+
+    assert _protected(cwd, "x", raw=os.path.join(buffer.value, "settings.json")) == "ask"

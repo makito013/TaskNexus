@@ -25,6 +25,18 @@ SESSION_DESTINATION = "session"
 # is in the CLI's tool list too. `NotebookEdit` is left out on purpose (it takes
 # `notebook_path`, and a notebook cell can run code).
 SESSION_ALLOWED_TOOLS = frozenset({"Write", "Edit", "MultiEdit"})
+# Every tool of the CLI that writes a file by path. The PreToolUse edit gate runs over all of them
+# (folders and protected paths), and `init.tools` of the real CLI is pinned against this list by the
+# opt-in contract test: a new editing tool that shows up unlisted would be approved in silence by
+# the "accept edits" mode.
+EDIT_GATED_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+# Where each of them keeps its path in `tool_input` (default: `file_path`).
+EDIT_PATH_KEYS = {"NotebookEdit": "notebook_path"}
+# Why the gate asks. These codes travel in `permissionDecisionReason` and in `permission.request`.
+REASON_OUTSIDE = "outside_folders"
+REASON_PROTECTED = "protected_path"
+REASON_SHELL = "shell_in_accept_edits"
+GATE_REASONS = frozenset({REASON_OUTSIDE, REASON_PROTECTED, REASON_SHELL})
 
 
 class ScopeNotAllowed(Exception):
@@ -92,7 +104,9 @@ def effective_session_rules(tool_name: str, suggestions: list[dict]) -> list[dic
     return suggestions or [minimal_session_rule(tool_name)]
 
 
-def allow_session_possible(tool_name: str, suggestions: list[dict], connector: str | None) -> bool:
+def allow_session_possible(
+    tool_name: str, suggestions: list[dict], connector: str | None, *, restricted: bool = False
+) -> bool:
     """Single source of truth for the card's `allow_session` and for refusing `scope: "session"`.
 
     A closed list: only the file-editing tools of `SESSION_ALLOWED_TOOLS` can be allowed for the
@@ -104,46 +118,127 @@ def allow_session_possible(tool_name: str, suggestions: list[dict], connector: s
     (observed live on 2.1.318 and 2.1.319, SDK 0.1.69) silently ignores a session rule that
     carries a `ruleContent`, so the button would promise what it cannot deliver, and a
     suggestion that names another tool would remember more than the card shows.
+
+    `restricted` is set for a request the gate asked about for a protected path or, in the "accept
+    edits" mode, for a shell: a conversation rule must never cover those.
     """
-    if connector is not None or tool_name not in SESSION_ALLOWED_TOOLS:
+    if restricted or connector is not None or tool_name not in SESSION_ALLOWED_TOOLS:
         return False
     return all(rule.get("ruleContent") is None and rule.get("toolName") in SESSION_ALLOWED_TOOLS
                for update in effective_session_rules(tool_name, suggestions)
                for rule in update["rules"])
 
 
+def _raw_edit_path(tool_name: str, tool_input: object) -> str | None:
+    """The path of a file-editing tool when it is a clean absolute string, else None.
+
+    Only a clean absolute path passes: the CLI hands the hook one, but this must not depend on it.
+    `~`, a relative path, quotes or blanks at the ends are raw forms that a later layer could read
+    differently from here.
+    """
+    key = EDIT_PATH_KEYS.get(tool_name, "file_path")
+    raw = tool_input.get(key) if isinstance(tool_input, dict) else None
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+        return None
+    if raw != raw.strip() or not os.path.isabs(raw):
+        return None
+    return raw
+
+
+def _canonical(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _lexical(path: str) -> str:
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _relative_parts(base: str, target: str) -> list[str] | None:
+    """The components of `target` below `base`, or None when it is not below it (both already
+    normalised the same way, so a prefix of a name never counts as inside)."""
+    try:
+        if os.path.commonpath([base, target]) != base:
+            return None
+    except ValueError:  # another drive, or a mix of absolute and relative
+        return None
+    return [part for part in target[len(base):].replace("/", os.sep).split(os.sep) if part]
+
+
 def edit_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str]) -> str | None:
-    """PreToolUse gate for the tools of `SESSION_ALLOWED_TOOLS`: "ask" when the file is not
-    inside `cwd` or one of `add_dirs`, else None.
+    """PreToolUse gate for the tools of `EDIT_GATED_TOOLS`: "ask" when the file is not inside `cwd`
+    or one of `add_dirs`, else None.
 
     Without it a rule remembered for the conversation would also cover files anywhere on the
     machine (Decision 2 of 2026-11-10). Paths are compared after `realpath` (so `..`, links and
     junctions cannot hide an escape) and `normcase` (Windows ignores case and accepts `/`).
     Anything that is not a clean absolute path inside the folders asks.
     """
-    if tool_name not in SESSION_ALLOWED_TOOLS:
+    if tool_name not in EDIT_GATED_TOOLS:
         return None
-    raw = tool_input.get("file_path") if isinstance(tool_input, dict) else None
-    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
-        return "ask"
-    # Only a clean absolute path passes: the CLI hands the hook one, but this must not depend on
-    # it. `~`, a relative path, quotes or blanks at the ends are raw forms that a later layer
-    # could read differently from here, so they ask.
-    if raw != raw.strip() or not os.path.isabs(raw):
+    raw = _raw_edit_path(tool_name, tool_input)
+    if raw is None:
         return "ask"
     try:
         target = _canonical(raw)
         for root in (cwd, *add_dirs):
-            base = _canonical(root)
-            if os.path.commonpath([base, target]) == base:
+            if _relative_parts(_canonical(root), target) is not None:
                 return None
     except (ValueError, OSError):
-        pass  # different drives, embedded NUL, an unreadable link: outside
+        pass  # embedded NUL, an unreadable link: outside
     return "ask"
 
 
-def _canonical(path: str) -> str:
-    return os.path.normcase(os.path.realpath(path))
+def _protected_name(parts: list[str]) -> bool:
+    """`.git` (folder or file) or `.claude` as any component, or `.mcp.json` as the last. Windows
+    stores `.git.` and `.claude ` as `.git` and `.claude`, so trailing dots and blanks go first."""
+    names = [part.rstrip(". ").casefold() for part in parts]
+    return any(name in (".git", ".claude") for name in names) or bool(names and names[-1] == ".mcp.json")
+
+
+def protected_path_verdict(tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str]) -> str | None:
+    """P1: "ask" when a file-editing tool targets a path the agent must never change in silence:
+    `.claude/**` (settings, hooks, agents, commands, skills), `.git` (folder, or the file a worktree
+    leaves) and `.mcp.json` at any depth, inside `cwd` or one of `add_dirs`. In every mode.
+
+    The names are looked for in the path RELATIVE to the folder that holds it, never in the folder
+    itself (a `cwd` under `.claude/worktrees/x` is not protected, nor is an ordinary file in it).
+    Two readings are checked: the canonical one (`realpath`, which resolves links and junctions, so
+    a `lnk` to `.claude` is seen as `.claude`) and the lexical one (`normpath` of the raw text, so a
+    link NAMED `.git` that points elsewhere still counts). A path outside the folders is not this
+    gate's business (`edit_path_verdict` asks for it first). Input it cannot read fails closed.
+    """
+    if tool_name not in EDIT_GATED_TOOLS:
+        return None
+    raw = _raw_edit_path(tool_name, tool_input)
+    if raw is None:
+        return "ask"
+    # NTFS alternate data streams (`settings.json::$DATA`, `.git::$INDEX_ALLOCATION`) name the same
+    # file or folder through a colon after the drive letter.
+    if ":" in os.path.splitdrive(raw)[1]:
+        return "ask"
+    roots = [cwd, *add_dirs]
+    try:
+        canonical_target, lexical_target = _canonical(raw), _lexical(raw)
+        for root in roots:
+            parts = _relative_parts(_canonical(root), canonical_target)
+            if parts is not None and _protected_name(parts):
+                return "ask"
+        for root in roots:
+            parts = _relative_parts(_lexical(root), lexical_target)
+            if parts is not None and _protected_name(parts):
+                return "ask"
+    except (ValueError, OSError):
+        return None  # an unreadable root: `edit_path_verdict` already treats the file as outside
+    return None
+
+
+def edit_gate_reason(tool_name: str, tool_input: object, cwd: str, add_dirs: Iterable[str]) -> str | None:
+    """Why the edit gate asks, or None: outside the folders first, then a protected path."""
+    if edit_path_verdict(tool_name, tool_input, cwd, add_dirs) == "ask":
+        return REASON_OUTSIDE
+    if protected_path_verdict(tool_name, tool_input, cwd, add_dirs) == "ask":
+        return REASON_PROTECTED
+    return None
 
 
 def build_decision(
@@ -157,17 +252,23 @@ def build_decision(
     message: str | None = None,
     interrupt: bool = False,
     answers: dict | None = None,
+    cwd: str | None = None,
+    add_dirs: Iterable[str] = (),
 ) -> PermissionDecision:
     """Turn what the user decided into what the engine answers. `suggestions` are the
-    already sanitised ones stored with the request."""
+    already sanitised ones stored with the request. With `cwd`, "allow for this conversation" is
+    also refused for a protected path, recomputed here from the stored `tool_input` so it never
+    depends on what the client claims."""
     if behavior == "deny":
         return PermissionDecision(
             behavior="deny", message=deny_message(message), interrupt=bool(interrupt)
         )
     if scope not in ("once", "session"):
         raise ScopeNotAllowed(f"unknown scope: {scope}")
-    if scope == "session" and not allow_session_possible(tool_name, suggestions, connector):
-        raise ScopeNotAllowed("this tool can only be allowed once")
+    if scope == "session":
+        protected = cwd is not None and edit_gate_reason(tool_name, tool_input, cwd, add_dirs) == REASON_PROTECTED
+        if not allow_session_possible(tool_name, suggestions, connector, restricted=protected):
+            raise ScopeNotAllowed("this tool can only be allowed once")
 
     updated_input = None
     if answers is not None and classify(tool_name) == "question":
