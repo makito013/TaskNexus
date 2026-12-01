@@ -47,6 +47,15 @@ ACCEPT_EDITS = "acceptEdits"
 MAX_QUEUED = 10
 # `client_msg_id`s remembered in memory to drop a frame that reaches the runtime twice (FIFO).
 SEEN_CLIENT_IDS_MAX = 512
+# A turn the CLI started by itself (`TurnState.injected`) that says nothing for this long is let go
+# (F3.6): the process may never send its `result`, and a chat "processing" for ever keeps the queue
+# shut and the process from ever being evicted. Never applied to a turn the user began: a long silent
+# command of the user's turn is legitimate and only they (or its `result`) end it.
+INJECTED_TURN_STALE_SECONDS = 120.0
+# A top-level `text_delta` this close after a `result` is the tail of the turn that just ended, not the
+# start of a new one: marking it would invent a turn that nothing ends. A real injected turn also
+# brings an `assistant` message, which marks it regardless of this window.
+LATE_DELTA_GRACE_SECONDS = 2.0
 
 
 # -- the runtime ----------------------------------------------------------------------------------
@@ -165,6 +174,8 @@ class ChatRuntime:
         # process confirms, so the window of a switch always has the gate on.
         self.permission_mode = spec.permission_mode
         self.last_activity = clock()
+        self._last_process_message = clock()  # the last time the PROCESS said anything (not the user)
+        self._last_turn_end: float | None = None
         self.closing_reason: str | None = None
         self.stop_pushed_for_turn = False
         self.init_info: InitInfo | None = None
@@ -348,6 +359,31 @@ class ChatRuntime:
         """The one place that declares the chat at rest: the row says `idle` and the screen hears it."""
         await self.store.update_chat_session(self.session_key, status="idle")
         await self._emit_state()
+
+    def request_stale_turn_release(self) -> None:
+        """Called by the housekeeping pass: ask the owner task to let go of an injected turn that has
+        been silent for too long (it re-checks, the state may have moved on by the time it runs)."""
+        if self.alive and self._injected_turn_is_stale():
+            self.inbox.put_nowait(_Command("release_stale_turn", {}))
+
+    def _injected_turn_is_stale(self) -> bool:
+        return (
+            self.turn.active and self.turn.injected and not self.pending
+            and self.clock() - self._last_process_message > INJECTED_TURN_STALE_SECONDS
+        )
+
+    async def _cmd_release_stale_turn(self) -> None:
+        if not self._injected_turn_is_stale():
+            return
+        logger.warning("chat %s: an injected turn sent no message for %gs, letting it go", self.session_key,
+                       INJECTED_TURN_STALE_SECONDS)
+        self.turn.active = self.turn.injected = self.turn.interrupting = False
+        # If its `result` comes after all it is an ordinary `turn.ended`: the flags are already down,
+        # and a dispatch that found a turn running does nothing (`_cmd_dispatch_next`).
+        if self.turn.queue:
+            await self._cmd_dispatch_next()
+        else:
+            await self._settle_idle()
 
     async def _cmd_interrupt(self) -> None:
         # What waited is discarded first, so no turn picks it up when the interrupted one ends.
@@ -560,7 +596,7 @@ class ChatRuntime:
                 logger.exception("chat %s: could not handle a %s message", self.session_key, message.kind)
 
     async def _handle_message(self, message: EngineMessage) -> None:
-        self.last_activity = self.clock()
+        self.last_activity = self._last_process_message = self.clock()
         self._note_injected_turn(message)
         if message.kind == "init":
             exposed = connectors.audit(
@@ -586,9 +622,16 @@ class ChatRuntime:
             and message.parent_tool_use_id is None
             and message.model != "<synthetic>"
             and not self.turn.active
+            and not self._is_late_delta(message)
         ):
             self.turn.active = True
             self.turn.injected = True
+
+    def _is_late_delta(self, message: EngineMessage) -> bool:
+        return (
+            message.kind == "text_delta" and self._last_turn_end is not None
+            and self.clock() - self._last_turn_end < LATE_DELTA_GRACE_SECONDS
+        )
 
     async def _handle_event(self, event: ChatEvent) -> None:
         if not event.persist:
@@ -606,6 +649,7 @@ class ChatRuntime:
         elif event.kind == "turn.ended":
             # After the event is logged: a chat that says it is not running has already told so.
             self.turn.active = self.turn.injected = self.turn.interrupting = False
+            self._last_turn_end = self.clock()
             if self.turn.queue:
                 # The next message goes out from the owner task (ADR-39); until then the chat is
                 # busy, so it never shows "idle" between two turns of the queue.

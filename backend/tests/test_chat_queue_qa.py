@@ -5,11 +5,13 @@ the sends is the order of the queries, and every discard is announced."""
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
 from app.chat.engine import EngineMessage
-from app.chat.runtime import ChatCommandError
+from app.chat.manager import ChatManager
+from app.chat.runtime import INJECTED_TURN_STALE_SECONDS, LATE_DELTA_GRACE_SECONDS, ChatCommandError
 from tests.chat_fakes import SESSION_UUID, Rig, assistant_text, init_message, result_message
 
 pytestmark = pytest.mark.asyncio
@@ -299,27 +301,189 @@ async def test_window_b_a_send_while_turn_ended_is_being_logged_is_queued_then_d
 # -- F3.6: an injected turn that never ends ----------------------------------------------------------
 
 
-async def test_f36_characterization_an_injected_turn_without_a_result_keeps_the_chat_busy(db):
-    """No `result` ever comes and the process does not answer an interrupt with one either: the flag
-    stays set, the chat shows "processing", the queue never leaves and the process is never evicted."""
+class _Clock:
+    """A clock the test moves by hand, installed over the runtime's own (no real waiting)."""
+
+    def __init__(self, runtime):
+        self.now = runtime.clock()
+        runtime.clock = self
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def _release(runtime):
+    """What the housekeeping pass does, then wait for the owner task to have run it."""
+    runtime.request_stale_turn_release()
+    await asyncio.sleep(0.1)
+
+
+async def _start_injected(rig, **kwargs):
+    runtime = await rig.start(**kwargs)
+    process = rig.engine.last
+    clock = _Clock(runtime)
+    process.push(init_message(SESSION_UUID), assistant_text("a background task finished", message_id="m-inj"))
+    await rig.wait_for(lambda: runtime.turn.active)
+    assert runtime.turn.injected
+    return runtime, process, clock
+
+
+async def test_f36_an_injected_turn_without_a_result_is_let_go_and_the_queue_goes_out(db):
+    """No `result` ever comes and the process does not answer an interrupt with one either. After the
+    silence limit the chat is released and the waiting messages are sent, one per turn, in order."""
     async with Rig(db) as rig:
+        _holding(rig)
         rig.engine.reply_to_interrupt = False
-        runtime = await rig.start()
-        process = rig.engine.last
-        process.push(init_message(SESSION_UUID), assistant_text("a background task finished", message_id="m-inj"))
-        await rig.wait_for(lambda: runtime.turn.active)
+        runtime, process, clock = await _start_injected(rig)
         for n in range(10):
             await runtime.submit("send", text=f"q{n}", client_msg_id=f"c{n}")
         with pytest.raises(ChatCommandError) as refused:
             await runtime.submit("send", text="eleventh", client_msg_id="c11")
-        await runtime.submit("interrupt")
-        await asyncio.sleep(0.1)
-
         assert refused.value.code == "queue_full"
-        assert runtime.turn.active and runtime.turn_running and not runtime.idle
-        assert process.queries == []  # nothing queued was ever written
-        await runtime.submit("send", text="after interrupt", client_msg_id="c-after")
-        assert [m.text for m in runtime.turn.queue] == ["after interrupt"] and process.queries == []
+        assert process.queries == [] and not runtime.idle
+
+        clock.now += INJECTED_TURN_STALE_SECONDS + 1
+        await _release(runtime)
+
+        # The first waiting message is now a turn of the user's own (not injected), the rest still wait.
+        assert process.queries == ["q0"] and runtime.turn.active and not runtime.turn.injected
+        assert len(runtime.turn.queue) == 9
+        await runtime.submit("send", text="eleventh", client_msg_id="c11")  # a slot is free again
+        await _drain_all(rig, runtime, process, 11)
+        row = await rig.store.get_chat_session(rig.session_key)
+
+    assert process.queries == [f"q{n}" for n in range(10)] + ["eleventh"]
+    assert row["status"] == "idle" and not runtime.turn.queue
+
+
+async def test_f36_a_released_injected_turn_with_nothing_waiting_leaves_the_chat_idle(db):
+    async with Rig(db) as rig:
+        rig.engine.reply_to_interrupt = False
+        runtime, process, clock = await _start_injected(rig)
+        await runtime.submit("interrupt")
+        assert runtime.turn.interrupting
+        clock.now += INJECTED_TURN_STALE_SECONDS + 1
+        await _release(runtime)
+        row = await rig.store.get_chat_session(rig.session_key)
+        assert not runtime.turn.active and not runtime.turn.interrupting
+        assert not runtime.turn_running and row["status"] == "idle"
+
+
+async def test_f36_the_silence_limit_is_not_reached_before_the_limit_and_a_message_restarts_it(db):
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_injected(rig)
+        clock.now += INJECTED_TURN_STALE_SECONDS - 1
+        await _release(runtime)
+        assert runtime.turn.active  # not yet
+        process.push(assistant_text("still working", message_id="m-2"))  # the process speaks: the silence restarts
+        await asyncio.sleep(0.1)
+        clock.now += INJECTED_TURN_STALE_SECONDS - 1
+        await _release(runtime)
+        assert runtime.turn.active
+        clock.now += 2
+        await _release(runtime)
+        assert not runtime.turn_running
+
+
+async def test_f36_a_turn_the_user_started_is_never_let_go_however_long_it_is_silent(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        clock = _Clock(runtime)
+        await runtime.submit("send", text="a slow command")
+        await rig.wait_for(lambda: process.queries == ["a slow command"])
+        await runtime.submit("send", text="waits", client_msg_id="w")
+        clock.now += 10 * INJECTED_TURN_STALE_SECONDS
+        await _release(runtime)
+        assert runtime.turn.active and not runtime.turn.injected and process.queries == ["a slow command"]
+        await _drain_all(rig, runtime, process, 2)
+
+    assert process.queries == ["a slow command", "waits"]
+
+
+async def test_f36_an_injected_turn_waiting_for_an_approval_is_not_let_go(db):
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_injected(rig)
+        runtime.pending["p1"] = SimpleNamespace(created=clock.now)  # an approval nobody answered yet
+        clock.now += INJECTED_TURN_STALE_SECONDS + 1
+        await _release(runtime)
+        still_busy = runtime.turn.active
+        runtime.pending.clear()
+
+    assert still_busy
+
+
+async def test_f36_the_result_of_a_released_turn_arriving_late_loses_and_duplicates_nothing(db):
+    """The released turn was only slow: its `result` comes after the queue started again. Every message is
+    still written exactly once, in order, and the chat ends idle."""
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime, process, clock = await _start_injected(rig)
+        await runtime.submit("send", text="a", client_msg_id="a")
+        await runtime.submit("send", text="b", client_msg_id="b")
+        clock.now += INJECTED_TURN_STALE_SECONDS + 1
+        await _release(runtime)
+        assert process.queries == ["a"]
+        process.push(result_message())  # the late `result` of the injected turn
+        await rig.wait_for(lambda: len(process.queries) == 2)
+        process.push(result_message(), result_message())  # the real ones, for a and for b
+        await rig.wait_for(lambda: not runtime.turn_running)
+        await asyncio.sleep(0.1)
+        dequeued = await rig.events("message.dequeued")
+        row = await rig.store.get_chat_session(rig.session_key)
+        assert process.queries == ["a", "b"] and len(dequeued) == 2
+        assert row["status"] == "idle" and not runtime.turn.queue and not runtime.turn.active
+
+
+async def test_f36_the_housekeeping_pass_releases_an_injected_turn(db):
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_injected(rig)
+        manager = ChatManager(max_processes=2, idle_timeout=10**9, pending_ttl=10**9, clock=clock)
+        manager._runtimes[rig.session_key] = runtime
+        clock.now += INJECTED_TURN_STALE_SECONDS + 1
+        await manager.sweep()
+        await rig.wait_for(lambda: not runtime.turn_running)
+
+
+async def test_f36_a_delta_glued_to_a_result_does_not_mark_a_phantom_turn(db):
+    """A trailing top-level delta right after the `result` of the turn is the tail of that turn."""
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        clock = _Clock(runtime)
+        await runtime.submit("send", text="a")
+        process.push(result_message())
+        await rig.wait_for(lambda: not runtime.turn_running)
+        clock.now += LATE_DELTA_GRACE_SECONDS / 2
+        process.push(EngineMessage(kind="text_delta", message_id="late", text="x"))
+        await asyncio.sleep(0.1)
+        phantom = runtime.turn.active
+        row = await rig.store.get_chat_session(rig.session_key)
+
+    assert phantom is False and row["status"] == "idle"
+
+
+async def test_f36_an_assistant_right_after_a_result_and_a_delta_well_after_it_still_mark_an_injected_turn(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        clock = _Clock(runtime)
+        await runtime.submit("send", text="a")
+        process.push(result_message())
+        await rig.wait_for(lambda: not runtime.turn_running)
+        # An injected turn's own words come as an `assistant` message: marked even inside the window.
+        clock.now += LATE_DELTA_GRACE_SECONDS / 2
+        process.push(assistant_text("a background task finished", message_id="m-inj"))
+        await rig.wait_for(lambda: runtime.turn.active and runtime.turn.injected)
+        process.push(result_message())
+        await rig.wait_for(lambda: not runtime.turn_running)
+        # A delta outside the window is a turn of its own (and the silence limit is its way out).
+        clock.now += LATE_DELTA_GRACE_SECONDS + 1
+        process.push(EngineMessage(kind="text_delta", message_id="d", text="x"))
+        await rig.wait_for(lambda: runtime.turn.active and runtime.turn.injected)
 
 
 async def test_f36_an_interrupt_that_the_process_answers_with_a_result_frees_an_injected_turn(db):
@@ -330,19 +494,3 @@ async def test_f36_an_interrupt_that_the_process_answers_with_a_result_frees_an_
         await rig.wait_for(lambda: runtime.turn.active)
         await runtime.submit("interrupt")
         await rig.wait_for(lambda: not runtime.turn_running)
-
-
-async def test_f36_a_late_delta_after_the_result_marks_a_phantom_turn(db):
-    """A trailing top-level delta after the `result` of the turn marks a turn nobody will end."""
-    async with Rig(db) as rig:
-        _holding(rig)
-        runtime = await rig.start()
-        process = rig.engine.last
-        await runtime.submit("send", text="a")
-        process.push(result_message())
-        await rig.wait_for(lambda: not runtime.turn_running)
-        process.push(EngineMessage(kind="text_delta", message_id="late", text="x"))
-        await asyncio.sleep(0.1)
-        phantom = runtime.turn.active
-
-    assert phantom is True  # a stuck "processing" with no result to come
