@@ -640,3 +640,27 @@ async def test_in_accept_edits_a_monitor_command_asks_like_a_shell_and_is_not_ru
     assert request["tool_name"] == "Monitor"
     assert request["reason"] == "shell_in_accept_edits" and request["allow_session"] is False
     assert not written_while_pending and not target.exists()
+
+
+async def test_in_full_access_the_cli_runs_in_accept_edits_and_a_protected_write_and_a_shell_run_without_a_card(tmp_path, cli):
+    # Card 316: the CLI asks by itself for `.claude/**` in acceptEdits (03b-provas-fase2.md, A3); with the product in
+    # "allow everything" that ask must reach `can_use_tool` and be approved there, with no card.
+    protected = CWD / ".claude" / "contract-full-access.txt"
+    shell_target = CWD / "contract-out6.txt"
+    for path in (protected, shell_target):
+        path.unlink(missing_ok=True)
+    try:
+        async with _rig(tmp_path, cli, permission_mode="fullAccess") as rig:
+            runtime = await rig.start()
+            await _turn(rig, runtime, f"Use the Write tool to create {protected.as_posix()} with the text ok.")
+            await _turn(rig, runtime, f"Use the Bash tool to run exactly: touch {shell_target.as_posix()}")
+            started = (await rig.events("session.started"))[0]["payload"]
+            _note(started["claude_session_id"])
+            asked = await rig.events("permission.request")
+
+        assert started["permission_mode"] == "fullAccess"  # the CLI reported acceptEdits; the screen shows the product's
+        assert asked == []
+        assert protected.exists() and shell_target.exists()
+    finally:
+        for path in (protected, shell_target):
+            path.unlink(missing_ok=True)
