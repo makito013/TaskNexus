@@ -380,3 +380,28 @@ def test_unknown_message_types_are_reported_as_system_other():
     out, = _translate(Mystery())
 
     assert (out.kind, out.subtype) == ("system_other", "Mystery")
+
+
+def test_messages_carry_the_tool_use_that_spawned_their_author_so_the_runtime_can_tell_a_sub_agent_apart():
+    translator = SdkTranslator()
+    translator.translate(sdk.StreamEvent(uuid="u", session_id="s", event={"type": "message_start", "message": {"id": "msg_9"}}))
+    delta = sdk.StreamEvent(uuid="u", session_id="s", parent_tool_use_id="toolu_a", event={
+        "type": "content_block_delta", "delta": {"type": "text_delta", "text": "he"}})
+    assistant = sdk.AssistantMessage(content=[sdk.TextBlock(text="hi")], model="haiku", parent_tool_use_id="toolu_a")
+    result = sdk.UserMessage(content=[sdk.ToolResultBlock(tool_use_id="t1", content="out")], parent_tool_use_id="toolu_a")
+    text = sdk.UserMessage(content="hello", parent_tool_use_id="toolu_a")
+
+    assert translator.translate(delta)[0].parent_tool_use_id == "toolu_a"
+    assert translator.translate(assistant)[0].parent_tool_use_id == "toolu_a"
+    assert translator.translate(result)[0].parent_tool_use_id == "toolu_a"
+    assert translator.translate(text)[0].parent_tool_use_id == "toolu_a"
+
+
+def test_a_message_of_the_main_agent_has_no_parent_tool_use():
+    assistant = sdk.AssistantMessage(content=[sdk.TextBlock(text="hi")], model="haiku")
+    delta = sdk.StreamEvent(uuid="u", session_id="s", event={
+        "type": "content_block_delta", "delta": {"type": "text_delta", "text": "he"}})
+
+    assert _translate(assistant)[0].parent_tool_use_id is None
+    assert _translate(delta)[0].parent_tool_use_id is None
+    assert _translate(sdk.UserMessage(content="x"))[0].parent_tool_use_id is None

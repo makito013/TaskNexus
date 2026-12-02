@@ -118,6 +118,7 @@ class ChatManager:
         """One pass: close what has been idle too long; expire approvals nobody answered."""
         now = self.clock()
         for runtime in list(self.active().values()):
+            runtime.request_stale_turn_release()
             oldest_pending = min((p.created for p in runtime.pending.values()), default=None)
             if oldest_pending is not None and now - oldest_pending > self.pending_ttl:
                 await runtime.close("expired")

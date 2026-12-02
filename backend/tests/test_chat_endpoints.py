@@ -1640,3 +1640,41 @@ def test_two_clients_switching_during_the_start_end_with_one_mode_everywhere(env
         return modes[-1], runtime.permission_mode, row["permission_mode"], (await service.state_payload(key))["permission_mode"]
 
     assert len(set(env.client.portal.call(race))) == 1
+
+
+# -- the push waits for the last turn of a queue -----------------------------------------------------------
+
+
+def _stand_in(queue):
+    from types import SimpleNamespace
+
+    runtime = SimpleNamespace(stop_pushed_for_turn=False, turn=SimpleNamespace(queue=queue))
+    return SimpleNamespace(
+        manager=SimpleNamespace(get=lambda _key: runtime),
+        mark_needs_attention=AsyncMock(), dispatch_push=AsyncMock(),
+    ), runtime
+
+
+def test_the_stop_of_a_turn_with_a_message_waiting_marks_nothing_and_pushes_nothing():
+    from app.chat.service import ChatService
+
+    service, runtime = _stand_in(["a waiting message"])
+
+    asyncio.run(ChatService.on_stop(service, "k", {}))
+
+    service.mark_needs_attention.assert_not_awaited()
+    service.dispatch_push.assert_not_awaited()
+    assert runtime.stop_pushed_for_turn is False  # the next turn's Stop still counts
+
+
+def test_the_stop_of_the_last_turn_marks_attention_and_pushes_once():
+    from app.chat.service import ChatService
+
+    service, runtime = _stand_in([])
+
+    asyncio.run(ChatService.on_stop(service, "k", {}))
+    asyncio.run(ChatService.on_stop(service, "k", {}))
+
+    service.mark_needs_attention.assert_awaited_once_with("k")
+    service.dispatch_push.assert_awaited_once_with("k")
+    assert runtime.stop_pushed_for_turn is True

@@ -19,7 +19,7 @@ from app.chat.engine import ConnectorPolicy
 from app.chat.errors import ChatCommandError
 from app.chat.runtime import InitInfo
 from app.chat.store import ChatStore
-from tests.chat_fakes import KEY, Rig, init_message
+from tests.chat_fakes import KEY, Rig, init_message, result_message
 
 pytestmark = pytest.mark.asyncio
 
@@ -347,12 +347,13 @@ async def test_the_init_asks_the_process_for_its_info_from_the_owner_task_and_te
         }
 
         async def on_query(process, text):
-            process.push(init_message(process.session_id, slash_commands=["compact", "mine"]))
+            process.push(init_message(process.session_id, slash_commands=["compact", "mine"]), result_message())
 
         rig.engine.on_query = on_query
         runtime = await rig.start()
         await runtime.submit("send", text="one")
         await rig.wait_for(lambda: rig.inits)
+        await rig.wait_for(lambda: not runtime.turn_running)  # a message sent now would wait for the turn to end
         await runtime.submit("send", text="two")  # the same init again: nothing new to tell
         await rig.wait_for(lambda: rig.engine.last.server_info_calls == 2)
 

@@ -139,7 +139,8 @@ class SdkTranslator:
         delta = event.get("delta") or {}
         if event.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
             return [EngineMessage(
-                kind="text_delta", message_id=self._stream_message_id, text=delta.get("text", "")
+                kind="text_delta", message_id=self._stream_message_id, text=delta.get("text", ""),
+                parent_tool_use_id=message.parent_tool_use_id,
             )]
         return []
 
@@ -157,13 +158,14 @@ class SdkTranslator:
         self._stream_message_id = None
         return [EngineMessage(
             kind="assistant", message_id=getattr(message, "message_id", None),
-            model=message.model, blocks=blocks,
+            model=message.model, blocks=blocks, parent_tool_use_id=message.parent_tool_use_id,
         )]
 
     def _UserMessage(self, message: Any) -> list[EngineMessage]:
         content = message.content
+        parent = message.parent_tool_use_id
         if isinstance(content, str):
-            return [EngineMessage(kind="user_text", text=content)]
+            return [EngineMessage(kind="user_text", text=content, parent_tool_use_id=parent)]
         results, texts = [], []
         for block in content or []:
             name = type(block).__name__
@@ -173,8 +175,8 @@ class SdkTranslator:
             elif name == "TextBlock":
                 texts.append(block.text)
         if results:
-            return [EngineMessage(kind="user_tool_result", results=results)]
-        return [EngineMessage(kind="user_text", text="\n".join(texts))]
+            return [EngineMessage(kind="user_tool_result", results=results, parent_tool_use_id=parent)]
+        return [EngineMessage(kind="user_text", text="\n".join(texts), parent_tool_use_id=parent)]
 
     def _ResultMessage(self, message: Any) -> list[EngineMessage]:
         return [EngineMessage(kind="result", data={

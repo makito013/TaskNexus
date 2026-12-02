@@ -2104,6 +2104,92 @@
 }
 /* ==== permission mode control: end ==== */
 
+/* ==== the message queue (ADR-06) ==== */
+
+/* "Interromper": the count of the messages the click discards. Beside the label from 1280 (a small pill)... */
+.v3-chat-stop.v3-button {
+  position: relative;
+}
+.v3-chat-stop__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 var(--v3-space-1);
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-danger-ink);
+  color: var(--v3-surface);
+  font-size: var(--v3-type-micro-size);
+  line-height: var(--v3-type-micro-line);
+  font-weight: var(--v3-type-micro-weight);
+}
+/* ...and below 1280, where the button is only its icon, a dot over the corner of the icon (no extra width). */
+@media (max-width: 1279px) {
+  .v3-chat-composer .v3-chat-stop__label,
+  .v3-chat-composer .v3-chat-stop .v3-chat-kbd {
+    display: none;
+  }
+  .v3-chat-composer .v3-chat-stop.v3-button {
+    min-width: var(--v3-control);
+    min-height: var(--v3-control);
+    padding: 0;
+  }
+  .v3-chat-stop__count {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 16px;
+    min-width: 0;
+    padding: 0;
+  }
+}
+/* The group of waiting messages: the end of the log, below the turn indicator and the cards. */
+.v3-chat-queue {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--v3-space-2);
+}
+.v3-chat-queue__eyebrow {
+  align-self: flex-start;
+  margin: 0;
+  color: var(--v3-ink-muted);
+}
+/* Waiting: dashed and light, so it differs by shape and by text, not by colour alone. */
+.v3-chat-bubble--user.v3-chat-bubble--queued {
+  border: 1px dashed var(--v3-line-strong);
+  background-color: var(--v3-surface-2);
+  color: var(--v3-ink);
+}
+/* Discarded: back in the thread, solid and muted. */
+.v3-chat-bubble--user.v3-chat-bubble--discarded {
+  border: 1px solid var(--v3-line);
+  background-color: var(--v3-surface-2);
+  color: var(--v3-ink-muted);
+}
+/* A waiting message that starts its turn changes colour instead of snapping. */
+.v3-chat-bubble--user {
+  transition: background-color var(--v3-dur-base) var(--v3-ease-out), color var(--v3-dur-base) var(--v3-ease-out),
+    border-color var(--v3-dur-base) var(--v3-ease-out);
+}
+
+/* The 11th message: the warning replaces the support line and the box keeps the danger border while it exists. */
+.v3-chat-composer__note--danger {
+  color: var(--v3-danger-ink);
+}
+.v3-chat-composer__box--full,
+.v3-chat-composer__box--full:focus-within {
+  border-color: var(--v3-danger-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-chat-bubble--user {
+    transition: none;
+  }
+}
+/* ==== the message queue, end ==== */
+
 /* ---- file viewer docked beside the conversation (a 3rd column, only while it is open at >= 1280px) ----
    Every rule here starts with the attribute the screen writes while the dock exists. No width transition:
    the terminal measures its box in the middle of one. */
@@ -2251,4 +2337,23 @@
    the permission mode block). */
 .v3-chat[data-viewer-dock] .v3-chat-composer__mode-note {
   display: block;
+}
+
+/* Beside the docked viewer the composer is as narrow as below 1280. */
+.v3-chat[data-viewer-dock] .v3-chat-composer .v3-chat-stop__label,
+.v3-chat[data-viewer-dock] .v3-chat-composer .v3-chat-stop .v3-chat-kbd {
+  display: none;
+}
+.v3-chat[data-viewer-dock] .v3-chat-composer .v3-chat-stop.v3-button {
+  min-width: var(--v3-control);
+  min-height: var(--v3-control);
+  padding: 0;
+}
+.v3-chat[data-viewer-dock] .v3-chat-stop__count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  min-width: 0;
+  padding: 0;
 }

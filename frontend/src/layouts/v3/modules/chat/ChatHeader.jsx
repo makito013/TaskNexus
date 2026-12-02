@@ -6,6 +6,7 @@ import ViewerButton from '../viewer/ViewerButton.jsx'
 import ActionMenu from './ActionMenu.jsx'
 import { modeLabel } from './chatLabels.js'
 import RenameField from './RenameField.jsx'
+import StopButton from './StopButton.jsx'
 
 function BackIcon() {
   return (
@@ -42,14 +43,6 @@ function ConversationsIcon() {
   )
 }
 
-function StopIcon() {
-  return (
-    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
-      <rect x="5" y="5" width="10" height="10" rx="2" fill="currentColor" />
-    </svg>
-  )
-}
-
 // Header of the open conversation (Designer 4.1): the title (the page's only h1), the chips that say
 // where this chat stands and the actions. "Interromper" only exists while a turn runs.
 // Two strips (three on a phone), which the stylesheet arranges per profile (regular, compact, phone):
@@ -64,6 +57,7 @@ function StopIcon() {
 //                   otherwise it is a plain chip
 //   onOpenConnectors  when given, the menu offers "Conectores do agente…"
 //   onRename(name) -> Promise<boolean>      onEnd()      onInterrupt()
+//   queueCount     messages waiting behind the running turn: "Interromper" says how many it discards
 //   terminal       the header of a terminal view (codex, agy, the plain terminal, a claude conversation that was
 //                  sent to the terminal): no mode chip, no rename or connectors, no state chip
 //   onOpenTerminal when given (a chat of a Claude agent): the "Abrir no terminal" button and its menu item
@@ -87,6 +81,7 @@ export default function ChatHeader({
   stateInfo,
   running,
   interrupting,
+  queueCount = 0,
   disabled = false,
   renameError = false,
   renameBusy = false,
@@ -138,18 +133,7 @@ export default function ChatHeader({
         )}
         <div className="v3-chat-header__actions">
           {running ? (
-            <Button
-              size="sm"
-              className="v3-chat-stop"
-              aria-label={interrupting ? 'Interrompendo turno' : 'Interromper turno'}
-              aria-busy={interrupting ? 'true' : undefined}
-              aria-disabled={interrupting ? 'true' : undefined}
-              onClick={() => !interrupting && onInterrupt()}
-            >
-              <StopIcon />
-              <span className="v3-chat-stop__label">{interrupting ? 'Interrompendo…' : 'Interromper'}</span>
-              {interrupting ? null : <kbd className="v3-chat-kbd">Esc</kbd>}
-            </Button>
+            <StopButton size="sm" interrupting={interrupting} queueCount={queueCount} showKey onInterrupt={onInterrupt} />
           ) : null}
           {onOpenTerminal ? (
             <Button

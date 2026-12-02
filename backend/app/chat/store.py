@@ -408,6 +408,18 @@ class ChatStore:
         ]
         return events, (session["last_seq"] if session else 0), has_more
 
+    async def find_user_message(self, session_key: str, client_msg_id: str, *, window: int = 500) -> bool:
+        """Did the log of this conversation already take a `message.user` with this client id?
+        Only the last `window` rows are looked at (there is no index on the payload): the retry
+        this answers (a frame that left the socket twice) is always recent."""
+        async with self._conn.execute(
+            "SELECT 1 FROM (SELECT kind, payload FROM chat_events WHERE session_key = ? "
+            "ORDER BY seq DESC LIMIT ?) WHERE kind = 'message.user' "
+            "AND json_extract(payload, '$.client_msg_id') = ? LIMIT 1",
+            (session_key, window, client_msg_id),
+        ) as cursor:
+            return await cursor.fetchone() is not None
+
     async def has_event_kind(self, session_key: str, kinds: tuple[str, ...]) -> bool:
         marks = ", ".join("?" for _ in kinds)
         async with self._conn.execute(

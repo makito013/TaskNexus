@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 
 import pytest
 
 from app.chat.engine import ConnectorPolicy, ResumeFailed, SpawnFailed
 from app.chat.hub import MAX_READERS, OVERFLOW, TooManyReaders
 from app.chat.runtime import ChatCommandError
-from tests.chat_fakes import KEY, SESSION_UUID, Rig, assistant_text, init_message, result_message
+from tests.chat_fakes import KEY, SESSION_UUID, Rig, assistant_text, default_on_query, init_message, result_message
 
 pytestmark = pytest.mark.asyncio
 
@@ -46,7 +47,9 @@ async def test_the_user_message_is_in_the_log_before_the_query_goes_out(db):
 
     assert seen_at_query == [["message.user"]]
     event = (await rig.events("message.user"))[0]
-    assert event["payload"] == {"client_msg_id": "c1", "text": "hello", "origin": "ui"}
+    payload = dict(event["payload"])
+    assert re.fullmatch(r"[0-9a-f]{32}", payload.pop("message_id"))
+    assert payload == {"client_msg_id": "c1", "text": "hello", "origin": "ui", "delivery": "sent"}
 
 
 async def test_a_turn_produces_gapless_events_and_a_live_delta(db):
@@ -939,3 +942,375 @@ async def test_a_path_that_does_not_resolve_in_time_asks_with_the_outside_reason
 
     assert request["reason"] == "outside_folders" and ticks >= 5
     assert refused.value.code == "scope_not_allowed"
+
+
+# -- the message queue (ADR-06): the application queues, one message per turn ---------------------------------
+
+
+def _holding(rig):
+    """A process that answers the first words of a turn and holds its `result` until the test pushes it."""
+    rig.turns = []
+
+    async def on_query(process, text):
+        rig.turns.append(text)
+        if len(rig.turns) == 1:
+            process.push(init_message(process.session_id))  # the row turns "running" with it
+        process.push(assistant_text(f"working on: {text}", message_id=f"m{len(rig.turns)}"))
+
+    rig.engine.on_query = on_query
+
+
+def _frames(reader, kind):
+    frames = []
+    while not reader.queue.empty():
+        frames.append(reader.queue.get_nowait())
+    return [frame for frame in frames if frame["type"] == kind]
+
+
+async def test_a_message_sent_during_a_turn_waits_and_goes_out_when_the_turn_ends(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="first", client_msg_id="c1")
+        await runtime.submit("send", text="second", client_msg_id="c2")
+        await runtime.submit("send", text="third", client_msg_id="c3")
+
+        assert process.queries == ["first"]  # nothing else reaches the process while the turn runs
+        assert [m.text for m in runtime.turn.queue] == ["second", "third"]
+        assert runtime.turn_running and runtime.snapshot()["queued"] == 2
+
+        process.push(result_message())
+        await rig.wait_for(lambda: process.queries == ["first", "second"])
+        assert [m.text for m in runtime.turn.queue] == ["third"]
+        assert runtime.turn_running  # between two turns the chat is never "idle"
+
+        process.push(result_message())
+        await rig.wait_for(lambda: process.queries == ["first", "second", "third"])
+        process.push(result_message())
+        await rig.wait_for(lambda: not runtime.turn_running)
+
+        users = await rig.events("message.user")
+        kinds = await rig.kinds()
+
+    assert [(e["payload"]["text"], e["payload"]["delivery"]) for e in users] == [
+        ("first", "sent"), ("second", "queued"), ("third", "queued")]
+    assert all(re.fullmatch(r"[0-9a-f]{32}", e["payload"]["message_id"]) for e in users)
+    assert kinds.count("turn.ended") == 3 and kinds.count("message.dequeued") == 2
+    assert rig.engine.violations == []
+
+
+async def test_the_dequeued_event_names_the_message_and_comes_before_its_turn(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="first")
+        await runtime.submit("send", text="second", client_msg_id="c2")
+        process.push(result_message())
+        await rig.wait_for(lambda: len(process.queries) == 2)
+        process.push(result_message())
+        await rig.wait_for(lambda: not runtime.turn_running)
+        events, _, _ = await rig.store.events_since(KEY, 0, 100)
+
+    queued = next(e for e in events if e["kind"] == "message.user" and e["payload"]["delivery"] == "queued")
+    dequeued = next(e for e in events if e["kind"] == "message.dequeued")
+    assert dequeued["payload"] == {"message_id": queued["payload"]["message_id"]}
+    first_end = next(e for e in events if e["kind"] == "turn.ended")
+    assert queued["seq"] < first_end["seq"] < dequeued["seq"]
+
+
+async def test_the_row_and_the_state_say_idle_only_after_the_last_turn(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        reader, _ = await rig.hub.add_reader()
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="first")
+        await runtime.submit("send", text="second")
+        process.push(result_message())
+        await rig.wait_for(lambda: len(process.queries) == 2)
+        row = await rig.store.get_chat_session(KEY)
+        process.push(result_message())
+        await rig.wait_for(lambda: not runtime.turn_running)
+        await asyncio.sleep(0.05)
+        states = [f for f in _frames(reader, "session.state")]
+
+    assert row["status"] != "idle"  # still working on the second message
+    assert [(s["turn"], s["queued"]) for s in states if s["turn"] == "idle"] == [("idle", 0)]
+    assert states[-1]["turn"] == "idle" and states[-1]["queued"] == 0
+    running = [s["queued"] for s in states if s["turn"] == "running"]
+    assert running[0] == 0 and max(running) == 1 and running[-1] == 0  # the count goes 0 -> 1 -> 0
+
+
+async def test_the_eleventh_message_is_refused_and_nothing_is_logged_for_it(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        await runtime.submit("send", text="running")
+        for n in range(10):
+            await runtime.submit("send", text=f"q{n}", client_msg_id=f"c{n}")
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.submit("send", text="one too many", client_msg_id="c-late")
+        count = len(runtime.turn.queue)
+        users = await rig.events("message.user")
+
+    assert refused.value.code == "queue_full" and count == 10
+    assert all(e["payload"]["text"] != "one too many" for e in users) and len(users) == 11
+
+
+async def test_a_refused_message_can_be_sent_again_when_there_is_room(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="running")
+        for n in range(10):
+            await runtime.submit("send", text=f"q{n}")
+        with pytest.raises(ChatCommandError):
+            await runtime.submit("send", text="late", client_msg_id="c-late")
+        process.push(result_message())
+        await rig.wait_for(lambda: len(process.queries) == 2)
+        await runtime.submit("send", text="late", client_msg_id="c-late")
+
+        assert [m.text for m in runtime.turn.queue][-1] == "late"
+
+
+async def test_the_same_client_id_twice_is_one_message(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        await runtime.submit("send", text="first", client_msg_id="c1")
+        await runtime.submit("send", text="again", client_msg_id="c2")
+        await runtime.submit("send", text="again", client_msg_id="c2")  # the frame left the socket twice
+        users = await rig.events("message.user")
+        waiting = len(runtime.turn.queue)
+
+    assert [e["payload"]["text"] for e in users] == ["first", "again"]
+    assert waiting == 1
+
+
+async def test_a_client_id_already_in_the_log_is_one_message_even_for_a_new_runtime(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        await runtime.submit("send", text="hello", client_msg_id="c1")
+        await rig.wait_for(lambda: not runtime.turn_running)
+        await runtime.close("terminated")
+        second = await rig.start()
+        await second.submit("send", text="hello", client_msg_id="c1")  # a frame that survived the restart
+        await asyncio.sleep(0.05)
+        users = await rig.events("message.user")
+
+    assert [e["payload"]["text"] for e in users] == ["hello"]
+    assert rig.engine.processes[-1].queries == []
+
+
+async def test_interrupt_discards_the_queue_with_one_event_before_the_turn_ends(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="running")
+        for n in range(3):
+            await runtime.submit("send", text=f"q{n}")
+        queued_ids = [m.message_id for m in runtime.turn.queue]
+        await runtime.submit("interrupt")
+        await rig.wait_for(lambda: not runtime.turn_running)
+        events, _, _ = await rig.store.events_since(KEY, 0, 100)
+
+    discarded = [e for e in events if e["kind"] == "message.discarded"]
+    assert len(discarded) == 1
+    assert discarded[0]["payload"] == {"message_ids": queued_ids, "reason": "interrupted"}
+    assert [e["kind"] for e in events].index("message.discarded") < [e["kind"] for e in events].index("turn.ended")
+    assert process.queries == ["running"] and rig.engine.interrupts == 1
+    assert not runtime.turn.queue and not runtime.turn.interrupting
+
+
+async def test_an_interrupt_with_nothing_waiting_publishes_no_discard(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        await runtime.submit("send", text="running")
+        await runtime.submit("interrupt")
+        await rig.wait_for(lambda: not runtime.turn_running)
+
+        assert "message.discarded" not in await rig.kinds()
+
+
+async def test_a_message_sent_after_the_interrupt_goes_out_after_the_turn_ended(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        rig.engine.reply_to_interrupt = False  # the turn ends when the test says so
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="running")
+        await runtime.submit("send", text="dropped")
+        await runtime.submit("interrupt")
+        assert runtime.turn.interrupting
+        await runtime.submit("send", text="after the click", client_msg_id="c-after")  # still busy: it waits
+        assert [m.text for m in runtime.turn.queue] == ["after the click"]
+
+        process.push(result_message(subtype="error_during_execution", is_error=True, terminal_reason="aborted_streaming"))
+        await rig.wait_for(lambda: process.queries == ["running", "after the click"])
+        process.push(result_message())
+        await rig.wait_for(lambda: not runtime.turn_running)
+
+        assert not runtime.turn.interrupting
+
+
+async def test_a_process_that_ends_with_a_queue_discards_it_before_the_closed_status(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="running")
+        await runtime.submit("send", text="q1")
+        await runtime.submit("send", text="q2")
+        ids = [m.message_id for m in runtime.turn.queue]
+        process.die()
+        await rig.wait_for(lambda: rig.closed)
+        events, _, _ = await rig.store.events_since(KEY, 0, 100)
+
+    kinds = [e["kind"] for e in events]
+    discarded = events[kinds.index("message.discarded")]
+    assert discarded["payload"] == {"message_ids": ids, "reason": "closed"}
+    assert kinds.index("message.discarded") < kinds.index("status")
+    assert not runtime.turn.queue and not runtime.turn_running
+
+
+async def test_a_query_that_raises_on_a_direct_send_does_not_leave_the_turn_running(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+
+        async def broken(process_, text):
+            raise OSError("pipe closed")
+
+        rig.engine.on_query = broken
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.submit("send", text="lost", client_msg_id="c1")
+        assert refused.value.code == "process_error"
+        assert not runtime.turn.active and not runtime.turn_running
+        row = await rig.store.get_chat_session(KEY)
+
+        rig.engine.on_query = default_on_query
+        await runtime.submit("send", text="works now")  # the chat did not stay shut
+        await rig.wait_for(lambda: not runtime.turn_running)
+
+    assert row["status"] == "idle" and process.queries[-1] == "works now"
+
+
+async def test_a_query_that_raises_when_the_queue_dispatches_discards_the_message_and_frees_the_chat(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="running")
+        await runtime.submit("send", text="doomed")
+        await runtime.submit("send", text="collateral")
+        ids = [m.message_id for m in runtime.turn.queue]
+
+        async def broken(process_, text):
+            raise OSError("pipe closed")
+
+        rig.engine.on_query = broken
+        process.push(result_message())
+        await rig.wait_for(lambda: not runtime.turn_running)
+        events, _, _ = await rig.store.events_since(KEY, 0, 100)
+
+    discarded = [e for e in events if e["kind"] == "message.discarded"]
+    assert [e["payload"] for e in discarded] == [{"message_ids": ids, "reason": "dispatch_failed"}]
+    assert not runtime.turn.queue and not runtime.turn.active
+    assert rig.engine.violations == []
+
+
+async def test_a_stray_result_with_no_turn_running_changes_nothing(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        process.push(result_message())
+        await asyncio.sleep(0.05)
+
+        assert not runtime.turn_running and not runtime.turn.queue and process.queries == []
+
+
+async def test_the_first_top_level_words_of_a_turn_nobody_asked_for_mark_the_chat_busy(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        process.push(init_message(SESSION_UUID), assistant_text("a background task finished", message_id="m-injected"))
+        await rig.wait_for(lambda: runtime.turn.active)
+        assert runtime.turn.injected
+
+        await runtime.submit("send", text="meanwhile", client_msg_id="c1")  # waits for that turn's result
+        assert [m.text for m in runtime.turn.queue] == ["meanwhile"] and process.queries == []
+
+        process.push(result_message())
+        await rig.wait_for(lambda: process.queries == ["meanwhile"])
+
+        assert not runtime.turn.injected
+
+
+async def test_words_of_a_sub_agent_or_a_synthetic_message_do_not_mark_a_turn(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        sub = assistant_text("from a sub-agent", message_id="m-sub")
+        sub.parent_tool_use_id = "toolu_parent"
+        process.push(sub, assistant_text("No response requested.", message_id="m-syn", model="<synthetic>"))
+        await asyncio.sleep(0.05)
+
+        assert not runtime.turn.active and not runtime.turn_running
+
+
+async def test_a_streamed_delta_of_the_main_agent_marks_the_turn_but_one_of_a_sub_agent_does_not(db):
+    from app.chat.engine import EngineMessage
+
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        process.push(EngineMessage(kind="text_delta", message_id="m", text="x", parent_tool_use_id="toolu_parent"))
+        await asyncio.sleep(0.05)
+        assert not runtime.turn.active
+        process.push(EngineMessage(kind="text_delta", message_id="m2", text="y"))
+        await rig.wait_for(lambda: runtime.turn.active)
+
+
+async def test_a_runtime_with_a_waiting_message_is_not_idle_for_eviction(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        await runtime.submit("send", text="running")
+        await runtime.submit("send", text="waiting")
+        runtime.turn.active = False  # between two turns: only the queue keeps it busy
+        busy_with_queue = not runtime.idle
+        runtime.turn.queue.clear()
+        runtime.turn.active = False
+
+        assert busy_with_queue and runtime.idle
+
+
+async def test_a_question_while_an_approval_is_pending_waits_in_the_queue_and_never_decides_the_card(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        await runtime.submit("send", text="write a file")
+        task = process.ask_permission("Write", {"file_path": "a.txt"})
+        await rig.wait_for(lambda: runtime.pending)
+        await runtime.submit("send", text="yes, go ahead", client_msg_id="c-yes")
+
+        assert [m.text for m in runtime.turn.queue] == ["yes, go ahead"]
+        assert runtime.pending and not task.done()
+        await runtime.submit("interrupt")
+        await task
+
+
+async def test_a_slash_command_sent_during_a_turn_is_queued_as_plain_text(db):
+    async with Rig(db) as rig:
+        _holding(rig)
+        runtime = await rig.start()
+        await runtime.submit("send", text="running")
+        await runtime.submit("send", text="/compact")
+
+        assert [m.text for m in runtime.turn.queue] == ["/compact"]

@@ -182,7 +182,7 @@ describe('ChatScreen conversation (CA35)', () => {
     play(turnStart(1))
     expect(screen.getByText('Respondendo · turno 0:00')).toBeTruthy()
     expect(screen.getAllByRole('button', { name: 'Interromper turno' })).toHaveLength(2)
-    expect(screen.getByText('Aguardando a resposta. Esc interrompe.')).toBeTruthy()
+    expect(screen.getByText('Sua mensagem fica na fila e é enviada quando o agente terminar o turno atual.')).toBeTruthy()
     expect(screen.getAllByRole('status').some((node) => node.textContent === 'Claude está trabalhando. Aviso quando terminar.')).toBe(false) // that is the island's, not the thread's
     play(f('turn.ended', 2, { subtype: 'success', is_error: false, duration_ms: 42000, cost_usd: 0.03 }))
     expect(screen.queryByRole('button', { name: 'Interromper turno' })).toBeNull()
@@ -734,13 +734,19 @@ describe('ChatScreen composer and keyboard (CA37)', () => {
     expect(lastSocket().sent.at(-1)).toMatchObject({ type: 'send', text: 'oi' })
   })
 
-  it('while a turn runs Enter does not send, but the text stays editable', async () => {
+  it('while a turn runs Enter sends: the message waits in the queue group and the field is cleared', async () => {
     await ready()
     play(turnStart(1))
     fireEvent.change(composer(), { target: { value: 'próxima' } })
     fireEvent.keyDown(composer(), { key: 'Enter' })
-    expect(lastSocket().sent.filter((frame) => frame.type === 'send')).toHaveLength(0)
-    expect(composer().value).toBe('próxima')
+    const sent = lastSocket().sent.filter((frame) => frame.type === 'send')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ text: 'próxima' })
+    expect(composer().value).toBe('')
+    const group = screen.getByRole('region', { name: 'Mensagens na fila' })
+    expect(within(group).getByText('Na fila · 1')).toBeTruthy()
+    expect(within(group).getByText('Você · Na fila (1ª)')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Interromper turno e descartar 1 mensagem da fila' })).toHaveLength(2)
   })
 
   it('Esc interrupts a running turn from inside the panel', async () => {

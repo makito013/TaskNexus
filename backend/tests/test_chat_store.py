@@ -732,3 +732,34 @@ async def test_a_no_session_failure_does_not_hide_a_failed_read_before_it(store)
     await store.append_event(KEY, "history.import_failed", {"reason": "no_session"})
 
     assert await store.transcript_seen_since_last_reset(KEY) is True
+
+
+@pytest.mark.asyncio
+async def test_find_user_message_finds_a_client_id_inside_the_window(store):
+    await store.append_event(KEY, "message.user", {"client_msg_id": "c1", "text": "one"})
+    await store.append_event(KEY, "message.user", {"client_msg_id": None, "text": "no id"})
+    await store.append_event(KEY, "message.assistant", {"client_msg_id": "c2"})
+
+    assert await store.find_user_message(KEY, "c1") is True
+    assert await store.find_user_message(KEY, "c2") is False  # only user messages count
+    assert await store.find_user_message(KEY, "nope") is False
+
+
+@pytest.mark.asyncio
+async def test_find_user_message_does_not_look_beyond_its_window(store):
+    await store.append_event(KEY, "message.user", {"client_msg_id": "old", "text": "x"})
+    for n in range(5):
+        await store.append_event(KEY, "system.notice", {"n": n})
+
+    assert await store.find_user_message(KEY, "old", window=6) is True
+    assert await store.find_user_message(KEY, "old", window=5) is False
+
+
+@pytest.mark.asyncio
+async def test_find_user_message_does_not_mix_sessions(store):
+    other = "proj::claude::other"
+    await store.create_chat_session(_session_row(other))
+    await store.append_event(other, "message.user", {"client_msg_id": "c1", "text": "x"})
+
+    assert await store.find_user_message(KEY, "c1") is False
+    assert await store.find_user_message(other, "c1") is True
