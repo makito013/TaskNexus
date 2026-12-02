@@ -22,6 +22,7 @@ from . import connectors, permissions
 from .config import DEFAULT_COMMAND_TIMEOUT
 from .engine import (
     ALLOWED_PERMISSION_MODES,
+    FULL_ACCESS,
     ArgvValueError,
     ChatEngine,
     ChatProcess,
@@ -458,8 +459,12 @@ class ChatRuntime:
             self.closing_reason = self.closing_reason or "mode_not_saved"
             self.inbox.put_nowait(_Command("close", {"reason": "mode_not_saved"}))
             raise ChatCommandError("process_error", "the new mode could not be saved; the conversation was closed") from None
-        self.permission_mode = mode
+        # A stricter mode counts at once; "allow everything" only once the screen was told (`mode.changed` written and
+        # fanned out): if that event fails, the gates stay on the stricter side of the switch.
+        if mode != FULL_ACCESS:
+            self.permission_mode = mode
         await self.hub.publish("mode.changed", {"permission_mode": mode})
+        self.permission_mode = mode
         await self._emit_state()
 
     async def _cmd_init_info(self, slash_commands: list[str]) -> None:

@@ -1507,3 +1507,30 @@ async def test_the_start_of_a_conversation_in_full_access_shows_full_access_not_
         started = (await rig.events("session.started"))[0]["payload"]
 
     assert started["permission_mode"] == "fullAccess"
+
+
+@pytest.mark.parametrize("start,chosen,gates_after_failure", [
+    ("default", "fullAccess", "acceptEdits"),  # entering: never "allow everything" while the screen was not told
+    ("acceptEdits", "fullAccess", "acceptEdits"),
+    ("fullAccess", "default", "default"),  # leaving: the stricter mode already counts
+    ("fullAccess", "acceptEdits", "acceptEdits"),
+])
+async def test_full_access_counts_only_once_the_screen_was_told(db, start, chosen, gates_after_failure):
+    async with Rig(db) as rig:
+        await rig.store.update_chat_session(KEY, permission_mode=start)
+        runtime = await rig.start(permission_mode=start)
+        publish = rig.hub.publish
+
+        async def failing_publish(kind, payload):
+            if kind == "mode.changed":
+                raise OSError("the event could not be written")
+            return await publish(kind, payload)
+
+        rig.hub.publish = failing_publish
+        with pytest.raises(Exception):
+            await runtime.submit("set_permission_mode", mode=chosen)
+        gate_mode = runtime.permission_mode
+        callbacks_mode = rig.engine.last.callbacks.current_permission_mode()
+        rig.hub.publish = publish
+
+    assert gate_mode == callbacks_mode == gates_after_failure
