@@ -473,7 +473,9 @@ class ChatService:
             return None
         if runtime.pending:
             return "awaiting_permission"
-        return "running" if runtime.turn_running else "idle"
+        # Card 334: sub-agents still running in the background keep the conversation active in the lists, even
+        # after the main agent's turn ended (`session.state` keeps `turn` and `background_tasks` apart).
+        return "running" if runtime.turn_running or runtime.turn.background_tasks else "idle"
 
     async def active_snapshot(self) -> dict:
         meta = await self.store.get_all_meta()

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   chatStateOf,
+  subagentsWorkingText,
   chatTitle,
   clockTime,
   elapsedLabel,
@@ -216,5 +217,19 @@ describe('sub-agent description chosen by the model', () => {
   it('cuts the chip before marking, so a marker is never split', () => {
     const long = { description: `${'a'.repeat(25)}‮bbbbb` }
     expect(subagentOriginText(long)).toBe(`Subagente: ${'a'.repeat(25)}⟦U+202E⟧b…`)
+  })
+})
+
+describe('sub-agents working (card 334)', () => {
+  it('says how many sub-agents work, in the singular and the plural', () => {
+    expect(subagentsWorkingText(1)).toBe('1 subagente trabalhando…')
+    expect(subagentsWorkingText(3)).toBe('3 subagentes trabalhando…')
+  })
+
+  it('keeps a row running while only its sub-agents work, and says so', () => {
+    const idle = { live_status: 'idle', needs_attention: false }
+    expect(chatStateOf(idle, { running: true, subagentsWorking: 2, attentionSeen: true })).toMatchObject({ state: 'running', detail: '2 subagentes trabalhando…' })
+    expect(chatStateOf(idle, { running: true, tool: 'Bash', subagentsWorking: 0 }).detail).toBe('Usando Bash')
+    expect(chatStateOf(idle, { running: true }).detail).toBe('Respondendo…')
   })
 })

@@ -82,7 +82,8 @@ export function chatTitle(session, firstMessage = '') {
 export const STATE_ORDER = ['needs_you', 'running', 'stopped', 'resumable', 'failed']
 
 // State of one chat row (R-LISTA, priority order of the table). `overrides` comes from the open
-// conversation, which knows more than the poll: { pendingCount, running, tool, attentionSeen }.
+// conversation, which knows more than the poll: { pendingCount, running, tool, subagentsWorking, attentionSeen }.
+// `subagentsWorking`: sub-agents still running while the main agent is not (card 334): the row says so.
 // Returns { state, label, accent, className, detail }.
 export function chatStateOf(session, overrides = {}) {
   const pending = overrides.pendingCount ?? session?.pending_permissions ?? 0
@@ -102,7 +103,9 @@ export function chatStateOf(session, overrides = {}) {
       label: 'Rodando',
       accent: 'kan',
       className: '',
-      detail: overrides.tool ? `Usando ${overrides.tool}` : 'Respondendo…',
+      detail: overrides.tool
+        ? `Usando ${overrides.tool}`
+        : overrides.subagentsWorking > 0 ? subagentsWorkingText(overrides.subagentsWorking) : 'Respondendo…',
     }
   }
   if (session?.status === 'failed' && !session?.live_status) {
@@ -357,6 +360,12 @@ export function subagentsSummary(entries) {
   // "concluído" only when every one did complete: a failed, stopped or unresponsive one is not.
   const word = entries.every((entry) => entry.status === 'completed') ? 'concluído' : 'encerrado'
   return entries.length === 1 ? `1 ${word}` : `${entries.length} ${word}s`
+}
+
+// The line over the composer while sub-agents run (card 334): the conversation is not idle even when the main
+// agent's turn is over.
+export function subagentsWorkingText(count) {
+  return count === 1 ? '1 subagente trabalhando…' : `${count} subagentes trabalhando…`
 }
 
 export function subagentsButtonLabel(total, running) {

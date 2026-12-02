@@ -7,6 +7,7 @@ import {
   subagentStateText,
   subagentsButtonLabel,
   subagentsSummary,
+  subagentsWorkingText,
 } from './chatLabels.js'
 
 // The sub-agents of the conversation (fatia 4, read only): the entry button of the header and the folding strip
@@ -60,6 +61,27 @@ export const SubagentsButton = forwardRef(function SubagentsButton({ entries, ex
     </button>
   )
 })
+
+// The line over the composer while any sub-agent runs (card 334): without it a conversation whose main agent has
+// finished its turn looks stopped while its sub-agents still work. The composer stays free; the line opens the list.
+// No live region: the end of each sub-agent is already announced once (SubagentsAnnouncer).
+export function SubagentsWorking({ count, expanded, onOpen }) {
+  if (!count) return null
+  return (
+    <div className="v3-chat-working">
+      <span className="v3-chat-working__dot" aria-hidden="true" />
+      <button
+        type="button"
+        className="v3-chat-working__open"
+        aria-expanded={expanded}
+        aria-controls={SUBAGENTS_PANEL_ID}
+        onClick={onOpen}
+      >
+        {subagentsWorkingText(count)}
+      </button>
+    </div>
+  )
+}
 
 function SubagentRow({ entry, now, onOpen }) {
   return (

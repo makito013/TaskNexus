@@ -229,3 +229,39 @@ describe('a permission card of a sub-agent', () => {
     expect(within(card).queryByRole('button', { name: /^Subagente:/ })).toBeNull()
   })
 })
+
+describe('the "working" line over the composer (card 334)', () => {
+  const turnEnded = (seq) => f('turn.ended', seq, { subtype: 'success', is_error: false, terminal_reason: 'end_turn' })
+  const backgroundStarted = (seq, parent = P, taskId = 'a1') => f('subagent.started', seq, {
+    parent_tool_use_id: parent, task_id: taskId, description: 'Varrer os logs', task_type: 'local_agent', subagent_type: 'Explore', background: true,
+  })
+  const workingLine = () => screen.queryByRole('button', { name: /subagentes? trabalhando…$/ })
+
+  it('is not there in a conversation without a running sub-agent', async () => {
+    await ready(...running, ended(6))
+    expect(workingLine()).toBeNull()
+  })
+
+  it('stays after the main turn ended while a sub-agent works in the background, and the composer is free', async () => {
+    await ready(userMessage(1), spawn(2), backgroundStarted(3), turnEnded(4))
+    expect(workingLine().textContent).toBe('1 subagente trabalhando…')
+    expect(composer().disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Interromper' })).toBeNull()
+  })
+
+  it('counts every running sub-agent and opens the list', async () => {
+    await ready(userMessage(1), spawn(2), backgroundStarted(3), backgroundStarted(4, 'toolu_agent_two', 'a2'), turnEnded(5))
+    const line = workingLine()
+    expect(line.textContent).toBe('2 subagentes trabalhando…')
+    expect(line.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(line)
+    expect(strip()).toBeTruthy()
+    expect(workingLine().getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('goes away when the last sub-agent ends', async () => {
+    await ready(userMessage(1), spawn(2), backgroundStarted(3), turnEnded(4))
+    play(ended(5))
+    expect(workingLine()).toBeNull()
+  })
+})

@@ -801,6 +801,43 @@
   --v3-button-fg: var(--v3-fin-ink);
 }
 
+/* Sub-agents still working (card 334): a line over the composer, in the "running" colour, that opens the list. */
+.v3-chat-working {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  min-height: var(--v3-control);
+  padding: 0 var(--v3-space-4);
+  border-top: 1px solid var(--v3-line);
+  background-color: var(--v3-kan-tint);
+  color: var(--v3-kan-ink);
+}
+.v3-chat-working__dot {
+  flex: none;
+  width: var(--v3-space-2);
+  height: var(--v3-space-2);
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-kan);
+  animation: v3-chat-agent-pulse var(--v3-dur-slow) var(--v3-ease-out) infinite alternate;
+}
+.v3-chat-working__open {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--v3-control);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--v3-type-body-sm-size);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.v3-chat-working__open:hover {
+  text-decoration: underline;
+}
+
 .v3-chat-composer {
   position: relative;
   padding: var(--v3-space-3) var(--v3-space-4) var(--v3-space-4);
@@ -1485,7 +1522,8 @@
   .v3-chat-model {
     margin: 0 var(--v3-space-2) var(--v3-space-2);
   }
-  .v3-chat-pending {
+  .v3-chat-pending,
+  .v3-chat-working {
     padding: 0 var(--v3-space-3);
   }
   .v3-chat-composer {
@@ -2501,6 +2539,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .v3-chat-working__dot,
   .v3-chat-agents__mark--running,
   .v3-chat-agents__mark--completed {
     animation: none;
