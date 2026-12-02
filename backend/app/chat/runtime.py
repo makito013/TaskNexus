@@ -67,6 +67,9 @@ SUBAGENT_PROGRESS_MIN_INTERVAL = 1.0
 # Above the 10 minutes a single Bash command may take, so a sub-agent waiting on its slowest tool survives.
 # Its end is logged as `unresponsive`, never as completed; an approval still pending holds every release.
 BACKGROUND_TASK_STALE_SECONDS = 900.0
+# A terminal `task_updated` waits for its notification (it carries the summary), which the real CLI sends right
+# after it. With the process silent for this long, none is coming: the housekeeping pass lets the end go as is.
+PENDING_END_GRACE_SECONDS = 5.0
 
 
 # -- the runtime ----------------------------------------------------------------------------------
@@ -760,6 +763,24 @@ class ChatRuntime:
                 await self._handle_event(event)
         await self._emit_state()
 
+    def request_pending_ends_release(self) -> None:
+        """Called by the housekeeping pass: an end that came only as `task_updated` waits for the notification
+        that normally follows it at once; with the process quiet since, none is coming, and the end goes out as
+        it is (else a quiet chat would keep the sub-agent "running")."""
+        if self.alive and self._pending_ends_are_stale():
+            self.inbox.put_nowait(_Command("release_pending_ends", {}))
+
+    def _pending_ends_are_stale(self) -> bool:
+        return bool(self.normalizer.state.pending_ends) and (
+            self.clock() - self._last_process_message > PENDING_END_GRACE_SECONDS
+        )
+
+    async def _cmd_release_pending_ends(self) -> None:
+        if not self._pending_ends_are_stale():
+            return
+        for event in self.normalizer.release_pending_ends():
+            await self._handle_event(event)
+
     def _is_late_delta(self, message: EngineMessage) -> bool:
         return (
             message.kind == "text_delta" and self._last_turn_end is not None
@@ -894,12 +915,22 @@ class ChatRuntime:
             return await future
         finally:
             self.pending.pop(permission_id, None)
+            self._restart_silence_clocks()
             if not future.done() or future.cancelled():
                 # The CLI withdrew the request (for example it cancelled the other parallel tool
                 # calls after an interrupt) and this task is being cancelled: the card must not
                 # stay `pending`. Done in a task of our own, because the awaits of a task under
                 # the SDK's cancel scope are cancelled again.
                 self._spawn_background(self._withdraw(permission_id))
+
+    def _restart_silence_clocks(self) -> None:
+        """An approval was resolved (decided, cancelled, expired or withdrawn): whoever waited on it may now run
+        the tool, so the silence of the background sub-agents and the idle time count from here, not from the
+        last message before the wait (which may be hours old)."""
+        now = self.clock()
+        self.last_activity = now
+        for task_id in self.turn.background_tasks:
+            self._task_signal_at[task_id] = now
 
     def _spawn_background(self, coro) -> None:
         task = asyncio.ensure_future(coro)

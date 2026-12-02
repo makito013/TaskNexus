@@ -56,11 +56,20 @@ async def _start_background(rig, tasks=(("bg", P),)):
     return runtime, process, clock
 
 
-async def _sweep(rig, runtime, clock):
+async def _sweep(rig, runtime, clock, *, ends=None):
+    """One housekeeping pass. With `ends`, wait until the log holds that many `subagent.ended` (the owner task
+    runs the release); without, the pass must not have asked for any release (decided synchronously in it)."""
     manager = ChatManager(max_processes=2, idle_timeout=10**9, pending_ttl=10**9, clock=clock)
     manager._runtimes[rig.session_key] = runtime
     await manager.sweep()
-    await asyncio.sleep(0.1)  # the owner task runs the command
+    if ends is None:
+        assert runtime._stale_background_tasks() == []
+        return
+    for _ in range(400):
+        if len(await _ends(rig)) >= ends:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{ends} sub-agent end(s) never logged")
 
 
 async def _ends(rig):
@@ -71,7 +80,7 @@ async def test_a_silent_background_sub_agent_is_given_up_by_the_housekeeping_pas
     async with Rig(db) as rig:
         runtime, _process, clock = await _start_background(rig)
         clock.now += BACKGROUND_TASK_STALE_SECONDS + 1
-        await _sweep(rig, runtime, clock)
+        await _sweep(rig, runtime, clock, ends=1)
         ends = await _ends(rig)
         background, idle = set(runtime.turn.background_tasks), runtime.idle
         state = runtime.snapshot()
@@ -147,7 +156,7 @@ async def test_traffic_of_the_main_agent_or_of_another_sub_agent_does_not_keep_i
         process.push(result_message())
         await _settled(rig, process)
         clock.now += 20
-        await _sweep(rig, runtime, clock)
+        await _sweep(rig, runtime, clock, ends=1)
         ends = await _ends(rig)
         background = set(runtime.turn.background_tasks)
 
@@ -155,7 +164,7 @@ async def test_traffic_of_the_main_agent_or_of_another_sub_agent_does_not_keep_i
     assert background == {"bg2"}
 
 
-async def test_a_pending_approval_holds_the_release(db):
+async def test_a_pending_approval_holds_the_release_and_its_answer_restarts_the_silence(db):
     async with Rig(db) as rig:
         runtime, process, clock = await _start_background(rig)
         waiting = process.ask_permission("Write", {"file_path": "C:/work/proj/c.txt"}, tool_use_id="tw", agent_id="bg")
@@ -165,18 +174,51 @@ async def test_a_pending_approval_holds_the_release(db):
         held = (await _ends(rig), set(runtime.turn.background_tasks))
         await runtime.decide(next(iter(runtime.pending)), behavior="deny")
         await waiting
-        await _sweep(rig, runtime, clock)
+        await _sweep(rig, runtime, clock)  # the denied sub-agent goes on: its silence counts from the answer
+        after_answer = (await _ends(rig), set(runtime.turn.background_tasks))
+        clock.now += BACKGROUND_TASK_STALE_SECONDS + 1
+        await _sweep(rig, runtime, clock, ends=1)
         released = (await _ends(rig), set(runtime.turn.background_tasks))
 
     assert held == ([], {"bg"})
+    assert after_answer == ([], {"bg"})
     assert [end["status"] for end in released[0]] == ["unresponsive"] and released[1] == set()
+
+
+async def test_an_approval_answered_an_hour_later_neither_gives_the_sub_agent_up_nor_lets_the_runtime_idle(db):
+    """Reviewer's reproduction: the sub-agent is alive, running the tool just approved; with the default
+    housekeeping times (idle 30 min) it must be neither "unresponsive" nor evicted as idle."""
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_background(rig)
+        waiting = process.ask_permission("Write", {"file_path": "C:/work/proj/c.txt"}, tool_use_id="tw", agent_id="bg")
+        await rig.wait_for(lambda: runtime.pending)
+        clock.now += 3600
+        await runtime.decide(next(iter(runtime.pending)), behavior="allow")
+        await waiting
+        manager = ChatManager(max_processes=2, idle_timeout=1800, pending_ttl=14400, clock=clock)
+        manager._runtimes[rig.session_key] = runtime
+        asked = []
+        for _ in range(2):  # 30 s and 60 s after the answer
+            clock.now += 30
+            await manager.sweep()
+            # What the pass decided, synchronously: no release asked, and the idle time counts from the answer.
+            asked.append((runtime._stale_background_tasks(), clock.now - runtime.last_activity <= 60))
+        await _settled(rig, process)
+        after = (await _ends(rig), set(runtime.turn.background_tasks), runtime.idle, runtime.alive)
+        clock.now += BACKGROUND_TASK_STALE_SECONDS - 60 + 1  # 900 s of silence counted from the answer
+        await _sweep(rig, runtime, clock, ends=1)
+        released = [end["status"] for end in await _ends(rig)]
+
+    assert asked == [([], True), ([], True)]
+    assert after == ([], {"bg"}, False, True)
+    assert released == ["unresponsive"]
 
 
 async def test_a_real_end_that_comes_after_the_release_is_still_logged_and_the_close_adds_none(db):
     async with Rig(db) as rig:
         runtime, process, clock = await _start_background(rig)
         clock.now += BACKGROUND_TASK_STALE_SECONDS + 1
-        await _sweep(rig, runtime, clock)
+        await _sweep(rig, runtime, clock, ends=1)
         process.push(task_message("notification", "bg", tool_use_id=P, status="completed", summary="late"))
         await _settled(rig, process)
         await runtime.close("shutdown")
@@ -189,7 +231,7 @@ async def test_a_given_up_sub_agent_that_never_ends_gets_no_second_end_when_the_
     async with Rig(db) as rig:
         runtime, _process, clock = await _start_background(rig)
         clock.now += BACKGROUND_TASK_STALE_SECONDS + 1
-        await _sweep(rig, runtime, clock)
+        await _sweep(rig, runtime, clock, ends=1)
         await runtime.close("shutdown")
         ends = await _ends(rig)
 
