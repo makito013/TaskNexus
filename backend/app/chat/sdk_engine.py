@@ -97,6 +97,23 @@ def _safe_append(text: str | None) -> str | None:
 
 # -- SDK message -> EngineMessage --------------------------------------------------------------
 
+_TASK_FIELDS = (
+    "description", "task_type", "subagent_type", "status", "summary", "usage", "last_tool_name", "is_backgrounded",
+)
+
+
+def _usage(usage: Any) -> dict | None:
+    if not isinstance(usage, dict):
+        return None
+    return {key: usage[key] for key in ("total_tokens", "tool_uses", "duration_ms") if isinstance(usage.get(key), int)}
+
+
+def _task_message(event: str, message: Any, **fields: Any) -> EngineMessage:
+    data = {"event": event, "task_id": message.task_id, "tool_use_id": getattr(message, "tool_use_id", None)}
+    data.update({key: fields.get(key) for key in _TASK_FIELDS})
+    return EngineMessage(kind="task", data=data)
+
+
 
 class SdkTranslator:
     """Stateful only for the id of the assistant message a stream of deltas belongs to."""
@@ -188,6 +205,36 @@ class SdkTranslator:
             "num_turns": message.num_turns,
             "permission_denials": message.permission_denials or [],
         })]
+
+    # The task lifecycle (sub-agents, background shells...). Each class is a subclass of
+    # `SystemMessage`; the dispatch is by exact class name, so a task message never reaches
+    # `_SystemMessage`. What the real CLI sends is in 03b-provas-fase4.md (probe H-C).
+
+    def _TaskStartedMessage(self, message: Any) -> list[EngineMessage]:
+        data = message.data if isinstance(message.data, dict) else {}
+        return [_task_message(
+            "started", message, description=message.description, task_type=message.task_type,
+            # Only in the raw frame: the criterion of a background task (S6).
+            is_backgrounded=data.get("is_backgrounded") is True,
+            subagent_type=data.get("subagent_type") if isinstance(data.get("subagent_type"), str) else None,
+        )]
+
+    def _TaskProgressMessage(self, message: Any) -> list[EngineMessage]:
+        return [_task_message(
+            "progress", message, description=message.description, usage=_usage(message.usage),
+            last_tool_name=message.last_tool_name,
+        )]
+
+    def _TaskNotificationMessage(self, message: Any) -> list[EngineMessage]:
+        # `output_file` is a local path under the user's profile: it never leaves the engine.
+        return [_task_message(
+            "notification", message, status=message.status, summary=message.summary,
+            usage=_usage(message.usage),
+        )]
+
+    def _TaskUpdatedMessage(self, message: Any) -> list[EngineMessage]:
+        patch = message.patch if isinstance(message.patch, dict) else {}
+        return [_task_message("updated", message, status=message.status or patch.get("status"))]
 
     def _RateLimitEvent(self, message: Any) -> list[EngineMessage]:
         data = dataclasses.asdict(message) if dataclasses.is_dataclass(message) else {}

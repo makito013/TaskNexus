@@ -68,6 +68,9 @@ function ConversationsIcon() {
 //   modeControl    the <PermissionModeControl/> node, built by the screen. It lives in the zone of controls and takes
 //                  the place of the plain mode chip; without it (the terminal view, a screen that does not own the
 //                  mode) the chip stays
+//   subagents      the <SubagentsButton/> node (only once the conversation had a sub-agent), after the mode in the zone
+//                  of controls
+//   onOpenSubagents  when given, the "Subagentes" menu item (always there in the chat: the only way to the empty strip)
 //   onBack         phone only (the screen passes it below 768): "Chats", back to the list of chats, 44px tall,
 //                  arrow plus visible text. The stylesheet keeps only the agent and the state chips on a phone
 //                  and shrinks "Interromper" to its icon below 1280 (the button keeps its aria-label either way).
@@ -97,6 +100,8 @@ export default function ChatHeader({
   sessionKey = null,
   onOpenConversations,
   modeControl = null,
+  subagents = null,
+  onOpenSubagents,
 }) {
   const [renaming, setRenaming] = useState(false)
 
@@ -110,6 +115,7 @@ export default function ChatHeader({
     // The model chip hides in the compact header, below 1280 and beside the docked viewer: the menu keeps the function.
     ...(model && onOpenModel ? [{ id: 'model', label: 'Trocar modelo…', onSelect: () => !disabled && onOpenModel() }] : []),
     ...(onOpenConnectors ? [{ id: 'connectors', label: 'Conectores do agente…', onSelect: onOpenConnectors }] : []),
+    ...(onOpenSubagents && !terminal ? [{ id: 'subagents', label: 'Subagentes', onSelect: onOpenSubagents }] : []),
     { id: 'end', label: 'Encerrar chat', tone: 'danger', separatorBefore: true, onSelect: onEnd },
   ]
 
@@ -178,7 +184,7 @@ export default function ChatHeader({
           )
         ) : null}
         {terminal || modeControl ? null : <Chip className="v3-chat-chip-secondary">{modeLabel(mode)}</Chip>}
-        <div className="v3-chat-header__controls">{terminal ? null : modeControl}</div>
+        <div className="v3-chat-header__controls">{terminal ? null : modeControl}{terminal ? null : subagents}</div>
         {stateInfo ? <Chip tone="state" accent={stateInfo.accent} className={`v3-chat-chip-state ${stateInfo.className}`.trim()}>{stateInfo.label}</Chip> : null}
       </div>
     </header>

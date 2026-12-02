@@ -420,6 +420,24 @@ class ChatStore:
         ) as cursor:
             return await cursor.fetchone() is not None
 
+    async def open_subagents(self, session_key: str) -> list[dict]:
+        """The sub-agents the log still has running: a `subagent.started` with no `subagent.ended` for the same
+        parent tool use after it. `[{parent_tool_use_id, task_id}]` in start order."""
+        async with self._conn.execute(
+            "SELECT kind, json_extract(payload, '$.parent_tool_use_id') AS parent, "
+            "json_extract(payload, '$.task_id') AS task_id FROM chat_events "
+            "WHERE session_key = ? AND kind IN ('subagent.started', 'subagent.ended') ORDER BY seq",
+            (session_key,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        running: dict[str, str | None] = {}
+        for row in rows:
+            if row["kind"] == "subagent.started" and row["parent"]:
+                running[row["parent"]] = row["task_id"]
+            else:
+                running.pop(row["parent"], None)
+        return [{"parent_tool_use_id": parent, "task_id": task_id} for parent, task_id in running.items()]
+
     async def has_event_kind(self, session_key: str, kinds: tuple[str, ...]) -> bool:
         marks = ", ".join("?" for _ in kinds)
         async with self._conn.execute(

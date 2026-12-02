@@ -817,10 +817,10 @@ describe('ChatScreen header actions and the island', () => {
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toBeTruthy())
   })
 
-  it('the menu of the header offers rename, the terminal, the model, the connectors of the agent and ending the chat', async () => {
+  it('the menu of the header offers rename, the terminal, the model, the connectors of the agent, the sub-agents and ending the chat', async () => {
     await ready()
     fireEvent.click(screen.getByRole('button', { name: 'Mais ações do chat' }))
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Renomear chat', 'Abrir no terminal', 'Trocar modelo…', 'Conectores do agente…', 'Encerrar chat'])
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Renomear chat', 'Abrir no terminal', 'Trocar modelo…', 'Conectores do agente…', 'Subagentes', 'Encerrar chat'])
   })
 
   it('ending the chat asks first, with the focus on Cancelar, then terminates and goes back to Projects', async () => {

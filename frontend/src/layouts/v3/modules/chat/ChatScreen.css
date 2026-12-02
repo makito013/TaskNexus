@@ -1789,6 +1789,30 @@
     min-height: var(--v3-control);
     padding: 0;
   }
+
+  .v3-chat .v3-chat-header .v3-chat-agents-button {
+    justify-content: center;
+    min-width: var(--v3-control);
+    padding: 0;
+  }
+  .v3-chat .v3-chat-header .v3-chat-agents-button__label,
+  .v3-chat .v3-chat-header .v3-chat-agents-button__running {
+    display: none;
+  }
+  .v3-chat .v3-chat-header .v3-chat-agents-button__count {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0;
+    font-size: var(--v3-type-micro-size);
+    line-height: 16px;
+  }
+  .v3-chat .v3-chat-header .v3-chat-agents-button[data-running] .v3-chat-agents-button__count {
+    background-color: var(--v3-kan);
+    color: var(--v3-surface);
+  }
 }
 
 @media (max-width: 767px) {
@@ -2190,6 +2214,290 @@
 }
 /* ==== the message queue, end ==== */
 
+/* ==== sub-agents (fatia 4), begin ====
+ * The header entry, the strip between the notices and the thread, and the read-only detail that takes the place of
+ * the strip and the thread. Both keep their DOM while hidden: the `hidden` attribute must win over their display. */
+.v3-chat-thread-wrap[hidden],
+.v3-chat-agents[hidden] {
+  display: none;
+}
+.v3-chat-agents-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--v3-space-1);
+  min-height: var(--v3-control);
+  padding: 0 var(--v3-space-2);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-surface);
+  color: var(--v3-ink);
+  font: inherit;
+  font-size: var(--v3-type-body-sm-size);
+  cursor: pointer;
+}
+.v3-chat-agents-button[aria-expanded="true"] {
+  border-color: var(--v3-line-strong);
+  background-color: var(--v3-surface-2);
+}
+.v3-chat-agents-button__count {
+  min-width: var(--v3-space-5);
+  padding: 0 var(--v3-space-1);
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-surface-2);
+  font-size: var(--v3-type-caption-size);
+  text-align: center;
+}
+.v3-chat-agents-button__running {
+  padding: 0 var(--v3-space-2);
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-kan-tint);
+  color: var(--v3-kan-ink);
+  font-size: var(--v3-type-caption-size);
+}
+
+.v3-chat-agents {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: min(40%, 280px);
+  margin: var(--v3-space-2) var(--v3-space-4) 0;
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface);
+  overflow: hidden;
+}
+.v3-chat-agents[data-queue] {
+  max-height: min(30%, calc(var(--v3-control) * 4));
+}
+.v3-chat-agents__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--v3-space-2);
+  padding: var(--v3-space-1) var(--v3-space-2) var(--v3-space-1) var(--v3-space-3);
+  border-bottom: 1px solid var(--v3-line);
+}
+.v3-chat-agents__title {
+  margin: 0;
+}
+.v3-chat-agents__summary,
+.v3-chat-agents__queue {
+  color: var(--v3-ink-muted);
+}
+.v3-chat-agents__collapse {
+  margin-left: auto;
+}
+.v3-chat-agents__list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.v3-chat-agents__row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-1);
+  width: 100%;
+  min-height: var(--v3-control-lg);
+  padding: var(--v3-space-2) var(--v3-space-3);
+  border: 0;
+  border-bottom: 1px solid var(--v3-line);
+  background: none;
+  color: var(--v3-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.v3-chat-agents__item:last-child .v3-chat-agents__row {
+  border-bottom: 0;
+}
+.v3-chat-agents__row:hover {
+  background-color: var(--v3-surface-2);
+}
+.v3-chat-agents__line {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  min-width: 0;
+}
+.v3-chat-agents__mark {
+  flex: none;
+  width: var(--v3-space-2);
+  height: var(--v3-space-2);
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-ink-faint);
+}
+.v3-chat-agents__mark--running {
+  background-color: var(--v3-kan);
+  animation: v3-chat-agent-pulse var(--v3-dur-slow) var(--v3-ease-out) infinite alternate;
+}
+.v3-chat-agents__mark--completed {
+  background-color: var(--v3-ok-ink);
+  animation: v3-chat-agent-check var(--v3-dur-base) var(--v3-ease-out);
+}
+.v3-chat-agents__mark--failed {
+  background-color: var(--v3-danger-ink);
+}
+.v3-chat-agents__desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--v3-type-body-sm-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v3-chat-agents__state {
+  flex: none;
+  color: var(--v3-ink-muted);
+  font-size: var(--v3-type-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+.v3-chat-agents__state--completed {
+  color: var(--v3-ok-ink);
+}
+.v3-chat-agents__state--failed {
+  color: var(--v3-danger-ink);
+}
+.v3-chat-agents__meta {
+  padding-left: var(--v3-space-4);
+  overflow: hidden;
+  color: var(--v3-ink-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v3-chat-agents__empty,
+.v3-chat-agents__note {
+  margin: 0;
+  padding: var(--v3-space-3);
+  color: var(--v3-ink-muted);
+}
+.v3-chat-agents__empty .v3-chat-agents__note {
+  padding: 0;
+}
+.v3-chat-agents__empty-title {
+  margin: 0;
+  color: var(--v3-ink);
+}
+
+.v3-chat-agent-detail {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.v3-chat-agent-detail__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--v3-space-2);
+  padding: var(--v3-space-2) var(--v3-space-4);
+  border-bottom: 1px solid var(--v3-line);
+}
+.v3-chat-agent-detail__back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--v3-space-1);
+  min-height: var(--v3-control);
+  padding: 0 var(--v3-space-2);
+  border: 0;
+  border-radius: var(--v3-radius-md);
+  background: none;
+  color: var(--v3-tiq-ink);
+  font: inherit;
+  font-size: var(--v3-type-body-sm-size);
+  cursor: pointer;
+}
+.v3-chat-agent-detail__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--v3-type-title-sm-size);
+  font-weight: var(--v3-type-title-sm-weight);
+  line-height: var(--v3-type-title-sm-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v3-chat-agent-detail__state {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.v3-chat-agent-detail__note {
+  flex: none;
+  margin: 0;
+  padding: var(--v3-space-2) var(--v3-space-4);
+  color: var(--v3-ink-muted);
+}
+.v3-chat-agent-detail__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--v3-space-2);
+  min-height: calc(var(--v3-control) * 4);
+  padding: var(--v3-space-3) var(--v3-space-6) var(--v3-space-5);
+  overflow-y: auto;
+}
+.v3-chat-agent-detail__empty,
+.v3-chat-agent-detail__more {
+  margin: 0;
+  color: var(--v3-ink-muted);
+}
+
+/* "Ver subagente" sits beside the chip of the Agent tool, never inside its summary. */
+.v3-chat-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--v3-space-1);
+}
+.v3-chat-chip-row > .v3-chat-chip {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.v3-approval-origin {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes v3-chat-agent-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.35; }
+}
+@keyframes v3-chat-agent-check {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Phone: the icon and the count; the strip takes the width of the panel. */
+@media (max-width: 767px) {
+  .v3-chat-agents-button__label,
+  .v3-chat-agents-button__running {
+    display: none;
+  }
+  .v3-chat-agents {
+    margin: var(--v3-space-2) var(--v3-space-3) 0;
+  }
+  .v3-chat-agent-detail__head {
+    padding: var(--v3-space-2) var(--v3-space-3);
+  }
+  .v3-chat-agent-detail__body {
+    padding: var(--v3-space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-chat-agents__mark--running,
+  .v3-chat-agents__mark--completed {
+    animation: none;
+  }
+}
+/* ==== sub-agents, end ==== */
+
 /* ---- file viewer docked beside the conversation (a 3rd column, only while it is open at >= 1280px) ----
    Every rule here starts with the attribute the screen writes while the dock exists. No width transition:
    the terminal measures its box in the middle of one. */
@@ -2330,6 +2638,29 @@
 .v3-chat[data-viewer-dock] .v3-chat-header .v3-viewer-button.v3-button {
   min-width: var(--v3-control);
   min-height: var(--v3-control);
+}
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-agents-button {
+  justify-content: center;
+  min-width: var(--v3-control);
+  padding: 0;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-agents-button__label,
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-agents-button__running {
+  display: none;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-agents-button__count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0;
+  font-size: var(--v3-type-micro-size);
+  line-height: 16px;
+}
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-agents-button[data-running] .v3-chat-agents-button__count {
+  background-color: var(--v3-kan);
+  color: var(--v3-surface);
 }
 /* ==== chat path: compact header beside the docked viewer, end ==== */
 

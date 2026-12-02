@@ -13,12 +13,20 @@
 //                                                               | 'history_imported'
 //                                                               | 'queue_discarded' { reason, count }
 //                  error   { id, text, detail }                 a turn that ended with an error
-//   toolsById    { [tool_use_id]: { id, name, input, status, permissionId, result } }
+//   toolsById    { [tool_use_id]: { id, name, input, status, permissionId, result, parentToolUseId } }
 //                status: 'running' | 'waiting' | 'done' | 'failed' | 'denied' | 'cancelled'
-//   toolOrder    tool ids in arrival order
+//                `parentToolUseId`: the tool use that spawned the sub-agent that runs this tool (null for
+//                the main agent). A sub-agent's tool is never in `toolOrder` nor in `messages`.
+//   toolOrder    tool ids of the main agent in arrival order
+//   subagents    { order: [parentToolUseId] (start order), byId: { [parentToolUseId]: { id, taskId,
+//                description, type, background, status: 'running'|'completed'|'failed'|'stopped'|'unresponsive',
+//                startedAt,
+//                endedAt (ms), lastTool (live only), usage, summary, items: [tool_use_id], dropped } } }
+//                An entry is born only from `subagent.started` or an event that carries the parent (C17): the
+//                Agent/Task tool use of the main agent only enriches it, so an old log keeps an empty list.
 //   cards        permission cards: { id, kind: 'tool'|'question'|'plan', toolName, toolUseId, input,
 //                allowSession, suggestionsAvailable, connector, status: 'pending'|'allowed'|'denied'
-//                |'expired'|'cancelled', scope, by, message, decidedElsewhere }
+//                |'expired'|'cancelled', scope, by, message, decidedElsewhere, agentId, parentToolUseId }
 //   pendingCount cards still pending
 //   queue        messages sent during a turn that wait for the next one (ADR-06), in send order:
 //                  user { id, clientMsgId, messageId, requestId, text, status: 'queued', pending, seq, ts }
@@ -68,6 +76,7 @@ export function createChatState() {
     cards: [],
     pendingCount: 0,
     queue: [],
+    subagents: { order: [], byId: {} },
     turn: { running: false, startedAt: null, tool: null, interrupting: false },
     banner: null,
     closedReason: null,
@@ -232,12 +241,143 @@ function cancelOpenTools(state) {
   return toolsById === state.toolsById ? state : { ...state, toolsById }
 }
 
+// -- sub-agents (fatia 4) -----------------------------------------------------------------------
+
+export const SPAWNING_TOOLS = new Set(['Agent', 'Task'])
+
+// What the Agent/Task tool use of the main agent says about the sub-agent it spawns.
+function spawnInfo(state, parent) {
+  const tool = state.toolsById[parent]
+  const input = tool && SPAWNING_TOOLS.has(tool.name) && tool.input && typeof tool.input === 'object' ? tool.input : {}
+  return {
+    description: typeof input.description === 'string' ? input.description : '',
+    type: typeof input.subagent_type === 'string' ? input.subagent_type : null,
+    background: input.run_in_background === true,
+  }
+}
+
+function patchSubagent(state, parent, event, patch) {
+  if (!parent) return state
+  const existing = state.subagents.byId[parent]
+  const base = existing ?? {
+    id: parent,
+    taskId: null,
+    ...spawnInfo(state, parent),
+    status: 'running',
+    startedAt: nowMs(event),
+    endedAt: null,
+    lastTool: null,
+    usage: null,
+    summary: '',
+    items: [],
+    dropped: 0,
+  }
+  const entry = { ...base, ...(typeof patch === 'function' ? patch(base) : patch) }
+  return {
+    ...state,
+    subagents: {
+      order: existing ? state.subagents.order : [...state.subagents.order, parent],
+      byId: { ...state.subagents.byId, [parent]: entry },
+    },
+  }
+}
+
+function withItem(toolUseId) {
+  return (entry) => (entry.items.includes(toolUseId) ? {} : { items: [...entry.items, toolUseId] })
+}
+
+// A tool of a sub-agent: in `toolsById` with its parent, out of `toolOrder` (C18: it may have entered there
+// through a permission card that came before its call).
+function upsertSubagentTool(state, id, parent, patch) {
+  const next = upsertTool(state, id, { ...patch, parentToolUseId: parent })
+  return { ...next, toolOrder: next.toolOrder.filter((entry) => entry !== id) }
+}
+
+function onSubagentStarted(state, event) {
+  return patchSubagent(state, event.parent_tool_use_id, event, (entry) => ({
+    taskId: event.task_id ?? entry.taskId,
+    description: event.description || entry.description,
+    type: event.subagent_type ?? entry.type,
+    background: Boolean(event.background) || entry.background,
+    startedAt: nowMs(event),
+  }))
+}
+
+// `unresponsive`: a background sub-agent the server gave up on after a long silence (how it ended is not known).
+const SUBAGENT_END_STATUSES = new Set(['completed', 'failed', 'stopped', 'unresponsive'])
+
+function onSubagentEnded(state, event) {
+  return patchSubagent(state, event.parent_tool_use_id, event, (entry) => ({
+    status: SUBAGENT_END_STATUSES.has(event.status) ? event.status : 'failed',
+    endedAt: nowMs(event),
+    lastTool: null,
+    summary: event.summary ?? entry.summary,
+    usage: event.usage ?? entry.usage,
+    dropped: typeof event.dropped === 'number' ? Math.max(event.dropped, entry.dropped) : entry.dropped,
+  }))
+}
+
+function onSubagentProgress(state, event) {
+  const entry = state.subagents.byId[event.parent_tool_use_id]
+  if (!entry || entry.status !== 'running') return state
+  return patchSubagent(state, entry.id, event, { lastTool: event.last_tool_name ?? entry.lastTool, usage: event.usage ?? entry.usage })
+}
+
+function onSubagentTruncated(state, event) {
+  return patchSubagent(state, event.parent_tool_use_id, event, (entry) => ({
+    dropped: Math.max(typeof event.dropped === 'number' ? event.dropped : 0, entry.dropped),
+  }))
+}
+
+function onSubagentAssistant(state, event) {
+  const parent = event.parent_tool_use_id
+  let next = patchSubagent(state, parent, event, {})
+  for (const block of Array.isArray(event.blocks) ? event.blocks : []) {
+    if (block.type !== 'tool_use' || !block.id) continue
+    next = upsertSubagentTool(next, block.id, parent, {
+      name: block.name ?? null,
+      input: block.input ?? null,
+      ...(next.toolsById[block.id] ? {} : { status: 'running' }),
+    })
+    next = patchSubagent(next, parent, event, withItem(block.id))
+  }
+  return next
+}
+
+// Without a lifecycle (a CLI that sends no task messages) the result of the spawning tool ends a sub-agent
+// that runs in the foreground. A background one gets that result at once, so it never ends there.
+function endedBySpawningResult(state, event) {
+  const entry = state.subagents.byId[event.tool_use_id]
+  if (!entry || entry.taskId || entry.background || entry.status !== 'running') return state
+  return patchSubagent(state, entry.id, event, { status: event.is_error ? 'failed' : 'completed', endedAt: nowMs(event) })
+}
+
+// The turn was interrupted or the process is gone: the sub-agents it ran in the foreground stop, and their
+// open tools are cancelled. `everything` (the process closed) also stops the background ones.
+function stopSubagents(state, event, everything) {
+  let next = state
+  for (const id of state.subagents.order) {
+    const entry = next.subagents.byId[id]
+    if (entry.status !== 'running' || (entry.background && !everything)) continue
+    let toolsById = next.toolsById
+    for (const toolId of entry.items) {
+      const tool = toolsById[toolId]
+      if (tool && OPEN_TOOL_STATUSES.has(tool.status)) toolsById = { ...toolsById, [toolId]: { ...tool, status: 'cancelled' } }
+    }
+    next = patchSubagent({ ...next, toolsById }, id, event, { status: 'stopped', endedAt: nowMs(event), lastTool: null })
+  }
+  return next
+}
+
 // -- handlers ----------------------------------------------------------------------------------
 
+// A new process: whatever sub-agent an earlier one still had running died with it (a backend killed without closing
+// leaves no end in the log; the server writes one at boot and at the next start, this covers an older log and an
+// entry born without `subagent.started`). Read the same way on every replay, so no page keeps one running.
 function onSessionStarted(state, event) {
   const banner = state.banner && FAILED_BANNER_KINDS.has(state.banner.kind) ? null : state.banner
   return {
-    ...state,
+    ...stopSubagents(state, event, true),
     banner,
     closedReason: null,
     model: event.model || state.model,
@@ -353,6 +493,7 @@ function onMessageDelta(state, event) {
 }
 
 function onMessageAssistant(state, event) {
+  if (event.parent_tool_use_id) return onSubagentAssistant(state, event)
   const blocks = Array.isArray(event.blocks) ? event.blocks : []
   let next = state
   const parts = []
@@ -397,7 +538,7 @@ function onMessageAssistant(state, event) {
 function onToolResult(state, event) {
   const existing = state.toolsById[event.tool_use_id]
   const keepsStatus = existing && (existing.status === 'denied' || existing.status === 'cancelled')
-  return upsertTool(state, event.tool_use_id, {
+  const patch = {
     status: keepsStatus ? existing.status : event.is_error ? 'failed' : 'done',
     result: {
       summary: event.summary ?? '',
@@ -405,7 +546,11 @@ function onToolResult(state, event) {
       truncated: Boolean(event.truncated),
       isError: Boolean(event.is_error),
     },
-  })
+  }
+  const parent = event.parent_tool_use_id
+  if (!parent || !event.tool_use_id) return endedBySpawningResult(upsertTool(state, event.tool_use_id, patch), event)
+  const next = upsertSubagentTool(state, event.tool_use_id, parent, patch)
+  return patchSubagent(next, parent, event, withItem(event.tool_use_id))
 }
 
 function onSystemNotice(state, event) {
@@ -430,6 +575,8 @@ function onPermissionRequest(state, event) {
     // 'shell_in_accept_edits' | null (an older server sends none); the sub-agent that asks, null for the main agent.
     reason: event.reason ?? null,
     agentId: event.agent_id ?? null,
+    // The tool use that spawned the sub-agent asking (null: the main agent, or a server that does not say).
+    parentToolUseId: event.parent_tool_use_id ?? null,
     status: 'pending',
     scope: null,
     by: null,
@@ -441,12 +588,16 @@ function onPermissionRequest(state, event) {
   let next = { ...state, cards: [...state.cards, card] }
   const tool = next.toolsById[card.toolUseId]
   if (card.toolUseId && !(tool && tool.result)) {
-    next = upsertTool(next, card.toolUseId, {
+    const patch = {
       name: tool?.name ?? card.toolName,
       input: tool?.input ?? card.input,
       status: 'waiting',
       permissionId: card.id,
-    })
+    }
+    const parent = card.parentToolUseId ?? tool?.parentToolUseId ?? null
+    next = parent
+      ? patchSubagent(upsertSubagentTool(next, card.toolUseId, parent, patch), parent, event, withItem(card.toolUseId))
+      : upsertTool(next, card.toolUseId, patch)
   }
   return next
 }
@@ -507,7 +658,7 @@ function onTurnEnded(state, event) {
       permissionDenials: event.permission_denials ?? [],
     },
   }
-  return event.is_error ? cancelOpenTools(ended) : ended
+  return event.is_error ? stopSubagents(cancelOpenTools(ended), event, false) : ended
 }
 
 function onModelChanged(state, event) {
@@ -544,7 +695,7 @@ function onStatus(state, event) {
       return failPendingSends({ ...state, banner: { kind: 'engine_unavailable', detail: event.detail ?? null } }, event.code)
     case 'closed':
       return {
-        ...discardQueueLocally(state, 'closed'),
+        ...stopSubagents(discardQueueLocally(state, 'closed'), event, true),
         closedReason: event.reason ?? null,
         turn: { running: false, startedAt: null, tool: null, interrupting: false },
       }
@@ -679,6 +830,10 @@ const HANDLERS = {
   'message.delta': onMessageDelta,
   'message.assistant': onMessageAssistant,
   'tool.result': onToolResult,
+  'subagent.started': onSubagentStarted,
+  'subagent.progress': onSubagentProgress,
+  'subagent.truncated': onSubagentTruncated,
+  'subagent.ended': onSubagentEnded,
   'system.notice': onSystemNotice,
   'permission.request': onPermissionRequest,
   'permission.resolved': onPermissionResolved,

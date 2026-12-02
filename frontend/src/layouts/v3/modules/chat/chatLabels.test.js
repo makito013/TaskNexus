@@ -14,6 +14,9 @@ import {
   reasonForbidsSession,
   projectLabel,
   relativeTime,
+  subagentDescription,
+  subagentEndAnnouncement,
+  subagentOriginText,
   turnMeta,
 } from './chatLabels.js'
 
@@ -176,5 +179,24 @@ describe('islandFor', () => {
     expect(islandFor({ agentName: 'Claude', pendingCount: 0, running: false })).toEqual({ message: 'Chat aberto com Claude.', state: 'idle' })
     expect(islandFor({ agentName: 'Claude', failed: true, pendingCount: 2 })).toEqual({ message: 'Esse chat não abriu. Veja o aviso.', state: 'alert' })
     expect(islandFor({ notFound: true, failed: true })).toEqual({ message: 'Essa conversa não foi encontrada.', state: 'alert' })
+  })
+})
+
+describe('sub-agent description chosen by the model', () => {
+  const entry = { description: 'Leitura‮gnp.txt​ segura', status: 'completed' }
+  // eslint-disable-next-line no-control-regex
+  const RAW = /[​-‏‪-‮]/
+
+  it('never lets a bidi or zero-width character through raw, in the chip, the aria-label text, the title and the announcement', () => {
+    for (const text of [subagentDescription(entry), subagentOriginText(entry), subagentEndAnnouncement(entry)]) {
+      expect(RAW.test(text)).toBe(false)
+      expect(text).toContain('⟦U+202E⟧')
+      expect(text).toContain('⟦U+200B⟧')
+    }
+  })
+
+  it('cuts the chip before marking, so a marker is never split', () => {
+    const long = { description: `${'a'.repeat(25)}‮bbbbb` }
+    expect(subagentOriginText(long)).toBe(`Subagente: ${'a'.repeat(25)}⟦U+202E⟧b…`)
   })
 })

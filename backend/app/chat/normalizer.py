@@ -37,6 +37,53 @@ class ChatEvent:
     persist: bool = True
 
 
+# Sub-agents (fatia 4, ADR-07). Their tools and results are logged with the tool use that spawned
+# them, within ceilings per sub-agent; the probe H-C (03b-provas-fase4.md) measured 1 to 5 KB per
+# sub-agent, so the ceilings only guard against a runaway one.
+SUBAGENT_MAX_EVENTS = 200
+SUBAGENT_TOOL_RESULT_MAX_BYTES = 16 * 1024
+SUBAGENT_SUMMARY_MAX_BYTES = 2 * 1024
+# The `task_type` of the sub-agents of the Agent/Task tool on the real CLI (probe H-C). Other tasks
+# (background shells, monitors, workflows) are not sub-agents and are left out of the chat.
+SUBAGENT_TASK_TYPES = frozenset({"local_agent"})
+TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
+# The end the runtime writes for a background sub-agent it gave up on (no message of its own for too long):
+# how it really ended is not known, so it is neither "completed" nor "failed".
+UNRESPONSIVE_STATUS = "unresponsive"
+
+
+def orphan_subagent_end(parent_tool_use_id: str, task_id: str | None) -> ChatEvent:
+    """The end of a sub-agent the log still has running but whose process is gone without saying so (a backend
+    killed hard, QA phase 4 bug 4): it stopped with its process, how far it got is not known."""
+    return ChatEvent("subagent.ended", {
+        "parent_tool_use_id": parent_tool_use_id, "task_id": task_id, "status": "stopped", "summary": "",
+        "usage": None, "dropped": 0,
+    })
+
+
+def subagent_status(status: str | None) -> str:
+    """`killed` (raw, from `task_updated`) is what the notification calls `stopped`."""
+    if status == "killed":
+        return "stopped"
+    return status if status in ("completed", "failed", "stopped") else "failed"
+
+
+@dataclass
+class SubagentTask:
+    parent_tool_use_id: str
+    background: bool
+
+
+@dataclass
+class SubagentCounter:
+    """What one sub-agent (keyed by its parent tool use) has put in the log so far."""
+
+    persisted: int = 0
+    dropped: int = 0
+    kept_tool_ids: set = field(default_factory=set)
+    truncated_announced: bool = False
+
+
 @dataclass
 class NormalizerState:
     claude_session_id: str | None = None
@@ -44,6 +91,16 @@ class NormalizerState:
     # True when the process was started with `resume` (the first init is "resumed").
     resuming: bool = False
     started: bool = False
+    # Sub-agent tasks of this process by `task_id`: `task_updated` carries only the task id.
+    tasks: dict = field(default_factory=dict)
+    subagents: dict = field(default_factory=dict)  # parent_tool_use_id -> SubagentCounter
+    ended_tasks: set = field(default_factory=set)
+    # Background tasks the runtime gave up on (`give_up_task`): their end is in the log, but a real
+    # end that still comes is logged after it.
+    unresponsive_tasks: set = field(default_factory=set)
+    # A terminal `task_updated` waits here for the notification that follows it with the summary
+    # and the usage (observed order on the real CLI); any other message releases it as is.
+    pending_ends: dict = field(default_factory=dict)  # task_id -> subagent.ended payload
 
 
 def truncate_utf8(text: str, limit: int) -> tuple[str, bool]:
@@ -72,17 +129,24 @@ def _summary(text: str) -> str:
     return line if len(line) <= _SUMMARY_CHARS else line[: _SUMMARY_CHARS - 1] + "…"
 
 
-def tool_result_event(tool_use_id: str | None, is_error: bool, content: object) -> ChatEvent:
-    """The one place that shapes a `tool.result` event, for live results and imported history."""
+def tool_result_event(
+    tool_use_id: str | None, is_error: bool, content: object, *,
+    parent_tool_use_id: str | None = None, max_bytes: int = TOOL_RESULT_MAX_BYTES,
+) -> ChatEvent:
+    """The one place that shapes a `tool.result` event, for live results and imported history.
+    `parent_tool_use_id` is set only for a sub-agent's result (the key is absent otherwise)."""
     text = content_text(content)
-    clipped, truncated = truncate_utf8(text, TOOL_RESULT_MAX_BYTES)
-    return ChatEvent("tool.result", {
+    clipped, truncated = truncate_utf8(text, max_bytes)
+    payload = {
         "tool_use_id": tool_use_id,
         "is_error": bool(is_error),
         "summary": _summary(text),
         "content": clipped,
         "truncated": truncated,
-    })
+    }
+    if parent_tool_use_id is not None:
+        payload["parent_tool_use_id"] = parent_tool_use_id
+    return ChatEvent("tool.result", payload)
 
 
 @dataclass
@@ -90,11 +154,52 @@ class Normalizer:
     state: NormalizerState = field(default_factory=NormalizerState)
 
     def feed(self, message: EngineMessage) -> list[ChatEvent]:
+        events: list[ChatEvent] = []
+        if self.state.pending_ends and not self._completes_a_pending_end(message):
+            events.extend(self.release_pending_ends())
         handler = getattr(self, f"_on_{message.kind}", None)
         if handler is None:
             logger.debug("chat: ignoring engine message kind=%s", message.kind)
-            return []
-        return handler(message)
+            return events
+        return events + handler(message)
+
+    def release_pending_ends(self) -> list[ChatEvent]:
+        """The ends that came only as `task_updated` (no notification followed): emitted as they
+        are. Also called by the runtime when the process goes away."""
+        pending, self.state.pending_ends = self.state.pending_ends, {}
+        return [self._ended(task_id, payload) for task_id, payload in pending.items()]
+
+    def close_open_tasks(self) -> list[ChatEvent]:
+        """The process is gone: every sub-agent it ran has ended. The ends that were waiting go out as
+        they are, and the ones still running end as `stopped`, so the log never leaves one running."""
+        events = self.release_pending_ends()
+        for task_id, task in self.state.tasks.items():
+            if task_id not in self.state.ended_tasks and task_id not in self.state.unresponsive_tasks:
+                events.append(self._ended(task_id, self._ended_payload(task, {"task_id": task_id, "status": "stopped"})))
+        return events
+
+    def give_up_task(self, task_id: str) -> ChatEvent | None:
+        """A background sub-agent that sent nothing for too long ends in the log as `unresponsive`
+        (QA phase 4, bug 1). It is not marked ended: a real end that comes afterwards is still logged,
+        and the screen takes the last end. None for a task this process never saw start."""
+        task = self.state.tasks.get(task_id)
+        if task is None or task_id in self.state.ended_tasks or task_id in self.state.unresponsive_tasks:
+            return None
+        self.state.unresponsive_tasks.add(task_id)
+        return ChatEvent("subagent.ended", {
+            "parent_tool_use_id": task.parent_tool_use_id,
+            "task_id": task_id,
+            "status": UNRESPONSIVE_STATUS,
+            "summary": "",
+            "usage": None,
+            "dropped": self._counter(task.parent_tool_use_id).dropped,
+        })
+
+    def _completes_a_pending_end(self, message: EngineMessage) -> bool:
+        return (
+            message.kind == "task" and message.data.get("event") == "notification"
+            and message.data.get("task_id") in self.state.pending_ends
+        )
 
     # -- init ---------------------------------------------------------------------------
 
@@ -146,12 +251,16 @@ class Normalizer:
     # -- stream and turns ---------------------------------------------------------------
 
     def _on_text_delta(self, message: EngineMessage) -> list[ChatEvent]:
+        if message.parent_tool_use_id is not None:
+            return []  # a sub-agent's words are not shown (forward_subagent_text stays off)
         return [ChatEvent(
             "message.delta", {"message_id": message.message_id, "text": message.text or ""},
             persist=False,
         )]
 
     def _on_assistant(self, message: EngineMessage) -> list[ChatEvent]:
+        if message.parent_tool_use_id is not None:
+            return self._subagent_assistant(message)
         blocks = [b for b in message.blocks if b.get("type") in _KEPT_BLOCKS]
         if message.model == _SYNTHETIC_MODEL:
             text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
@@ -166,12 +275,27 @@ class Normalizer:
         })]
 
     def _on_user_tool_result(self, message: EngineMessage) -> list[ChatEvent]:
-        return [
-            tool_result_event(result.get("tool_use_id"), result.get("is_error"), result.get("content"))
-            for result in message.results
-        ]
+        parent = message.parent_tool_use_id
+        if parent is None:
+            return [
+                tool_result_event(result.get("tool_use_id"), result.get("is_error"), result.get("content"))
+                for result in message.results
+            ]
+        events: list[ChatEvent] = []
+        for result in message.results:
+            tool_use_id = result.get("tool_use_id")
+            # The result of a tool already in the log is always kept, so no action of the detail
+            # stays "running" for ever once the ceiling is reached.
+            if self._admit(parent, events, exempt=tool_use_id in self._counter(parent).kept_tool_ids):
+                events.append(tool_result_event(
+                    tool_use_id, result.get("is_error"), result.get("content"),
+                    parent_tool_use_id=parent, max_bytes=SUBAGENT_TOOL_RESULT_MAX_BYTES,
+                ))
+        return events
 
     def _on_user_text(self, message: EngineMessage) -> list[ChatEvent]:
+        if message.parent_tool_use_id is not None:
+            return []  # the prompt the main agent gave the sub-agent, not something the user typed
         text = message.text or ""
         if is_interrupt_notice(text):
             return []
@@ -197,3 +321,113 @@ class Normalizer:
 
     def _on_rate_limit(self, message: EngineMessage) -> list[ChatEvent]:
         return [ChatEvent("rate_limit", {"detail": message.data}, persist=False)]
+
+    # -- sub-agents -----------------------------------------------------------------------
+
+    def _counter(self, parent: str) -> SubagentCounter:
+        return self.state.subagents.setdefault(parent, SubagentCounter())
+
+    def _admit(self, parent: str, events: list[ChatEvent], *, exempt: bool = False) -> bool:
+        """One more event of this sub-agent in the log, or one more dropped past the ceiling. The
+        first drop is logged (`subagent.truncated`); later ones only update the live count."""
+        counter = self._counter(parent)
+        if counter.persisted < SUBAGENT_MAX_EVENTS or exempt:
+            counter.persisted += 1
+            return True
+        counter.dropped += 1
+        payload = {"parent_tool_use_id": parent, "dropped": counter.dropped}
+        events.append(ChatEvent("subagent.truncated", payload, persist=not counter.truncated_announced))
+        counter.truncated_announced = True
+        return False
+
+    def _subagent_assistant(self, message: EngineMessage) -> list[ChatEvent]:
+        """Only the tool calls of a sub-agent are kept: its words and thinking stay out (PO, USC02)."""
+        parent = message.parent_tool_use_id
+        blocks = [b for b in message.blocks if b.get("type") == "tool_use"]
+        if not blocks or message.model == _SYNTHETIC_MODEL:
+            return []
+        events: list[ChatEvent] = []
+        if self._admit(parent, events):
+            self._counter(parent).kept_tool_ids.update(b.get("id") for b in blocks if b.get("id"))
+            events.append(ChatEvent("message.assistant", {
+                "message_id": message.message_id,
+                "model": message.model,
+                "blocks": blocks,
+                "origin": "live",
+                "parent_tool_use_id": parent,
+            }))
+        return events
+
+    def _on_task(self, message: EngineMessage) -> list[ChatEvent]:
+        data = message.data
+        handler = getattr(self, f"_task_{data.get('event')}", None)
+        return handler(data) if handler else []
+
+    def _task_started(self, data: dict) -> list[ChatEvent]:
+        task_id, parent = data.get("task_id"), data.get("tool_use_id")
+        if data.get("task_type") not in SUBAGENT_TASK_TYPES or not task_id or not parent:
+            return []
+        if task_id in self.state.tasks:
+            return []
+        background = bool(data.get("is_backgrounded"))
+        self.state.tasks[task_id] = SubagentTask(parent_tool_use_id=parent, background=background)
+        self._counter(parent)
+        return [ChatEvent("subagent.started", {
+            "parent_tool_use_id": parent,
+            "task_id": task_id,
+            "description": data.get("description") or "",
+            "task_type": data.get("task_type"),
+            "subagent_type": data.get("subagent_type"),
+            "background": background,
+        })]
+
+    def _live_task(self, data: dict) -> SubagentTask | None:
+        """The sub-agent task a progress or end refers to; None for another kind of task, one this
+        process never saw start (it was resumed), or one that already ended."""
+        task_id = data.get("task_id")
+        task = self.state.tasks.get(task_id)
+        if task is None:
+            logger.debug("chat: ignoring task %s of an unknown task", data.get("event"))
+            return None
+        return None if task_id in self.state.ended_tasks else task
+
+    def _task_progress(self, data: dict) -> list[ChatEvent]:
+        task = self._live_task(data)
+        if task is None:
+            return []
+        return [ChatEvent("subagent.progress", {
+            "parent_tool_use_id": task.parent_tool_use_id,
+            "task_id": data.get("task_id"),
+            "last_tool_name": data.get("last_tool_name"),
+            "usage": data.get("usage"),
+        }, persist=False)]
+
+    def _task_updated(self, data: dict) -> list[ChatEvent]:
+        task = self._live_task(data)
+        if task is None or data.get("status") not in TERMINAL_TASK_STATUSES:
+            return []
+        self.state.pending_ends[data["task_id"]] = self._ended_payload(task, data)
+        return []
+
+    def _task_notification(self, data: dict) -> list[ChatEvent]:
+        task = self._live_task(data)
+        if task is None:
+            return []
+        self.state.pending_ends.pop(data["task_id"], None)
+        return [self._ended(data["task_id"], self._ended_payload(task, data))]
+
+    def _ended_payload(self, task: SubagentTask, data: dict) -> dict:
+        summary, _ = truncate_utf8(str(data.get("summary") or ""), SUBAGENT_SUMMARY_MAX_BYTES)
+        return {
+            "parent_tool_use_id": task.parent_tool_use_id,
+            "task_id": data.get("task_id"),
+            "status": subagent_status(data.get("status")),
+            "summary": summary,
+            "usage": data.get("usage"),
+        }
+
+    def _ended(self, task_id: str, payload: dict) -> ChatEvent:
+        """The one `subagent.ended` of a task, with the final count of what the ceiling left out."""
+        self.state.ended_tasks.add(task_id)
+        payload["dropped"] = self._counter(payload["parent_tool_use_id"]).dropped
+        return ChatEvent("subagent.ended", payload)

@@ -240,7 +240,7 @@ describe('chat -> terminal ("Abrir no terminal", Designer 8.2)', () => {
     openChatSocket()
     fireEvent.click(screen.getByRole('button', { name: 'Mais ações do chat' }))
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Renomear chat', 'Abrir no terminal', 'Trocar modelo…', 'Conectores do agente…', 'Encerrar chat',
+      'Renomear chat', 'Abrir no terminal', 'Trocar modelo…', 'Conectores do agente…', 'Subagentes', 'Encerrar chat',
     ])
   })
 

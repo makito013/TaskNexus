@@ -182,7 +182,7 @@ class ChatSpec:
 @dataclass
 class EngineMessage:
     """One normalised message of the process. `kind` is init | text_delta | assistant |
-    user_tool_result | user_text | result | rate_limit | system_other.
+    user_tool_result | user_text | result | rate_limit | task | system_other.
 
     Field use by kind:
       init             session_id, model, data (permission_mode, cwd, additional_directories,
@@ -194,6 +194,10 @@ class EngineMessage:
       result           data (subtype, is_error, terminal_reason, cost_usd, duration_ms,
                        num_turns, permission_denials)
       rate_limit       data
+      task             data (event: started | progress | notification | updated, task_id,
+                       tool_use_id (None on `updated`), description, task_type, subagent_type, status, summary,
+                       usage {total_tokens, tool_uses, duration_ms}, last_tool_name,
+                       is_backgrounded); fields a given event does not carry are None
       system_other     subtype
     """
 
