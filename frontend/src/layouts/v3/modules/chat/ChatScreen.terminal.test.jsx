@@ -184,7 +184,10 @@ describe('routing by engine and ia (CA46)', () => {
     await renderScreen({ chats: [meta({ engine: 'pty', status: 'switched_to_pty' })] })
     expect(terminalGroup('Claude')).toBeTruthy()
     expect(screen.getByRole('heading', { level: 1, name: 'Revisar o deploy' })).toBeTruthy()
-    expect(screen.getByRole('note').textContent).toContain('Esta conversa está no terminal. O chat fica fechado enquanto o terminal estiver aberto.')
+    expect(screen.queryByRole('note')).toBeNull()
+    expect(screen.queryByText(/O chat fica fechado enquanto o terminal estiver aberto/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Abrir no chat' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Sair do terminal' })).toBeTruthy()
     expect(composer()).toBeNull()
     expect(ptySockets()).toHaveLength(1)
   })
@@ -352,7 +355,7 @@ describe('terminal -> chat ("Abrir no chat", the R-AV)', () => {
 
   it('"Abrir no chat" of the strip opens the R-AV with the focus on Cancelar and no PTY socket is touched by it', async () => {
     await renderScreen({ chats: chatInTerminal() })
-    fireEvent.click(within(screen.getByRole('note')).getByRole('button', { name: 'Abrir no chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir no chat' }))
     expect(screen.getByRole('heading', { name: 'Abrir esta conversa no chat?' })).toBeTruthy()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancelar' }))
     expect(terminalGroup('Claude')).toBeTruthy()
@@ -369,7 +372,7 @@ describe('terminal -> chat ("Abrir no chat", the R-AV)', () => {
     const pty = ptySockets()[0]
     const chatsBefore = chatSockets().length
 
-    fireEvent.click(within(screen.getByRole('note')).getByRole('button', { name: 'Abrir no chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir no chat' }))
     await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Abrir no chat' })) })
     expect(chatApi.switchEngine).toHaveBeenCalledWith(CLAUDE_KEY, { engine: 'chat', confirm: true })
     expect(terminalGroup('Claude')).toBeNull()
@@ -382,7 +385,7 @@ describe('terminal -> chat ("Abrir no chat", the R-AV)', () => {
   it('a failed R-AV keeps the terminal', async () => {
     vi.spyOn(chatApi, 'switchEngine').mockRejectedValue(new ChatApiError({ status: 500, code: 'x', message: 'x' }))
     await renderScreen({ chats: chatInTerminal() })
-    fireEvent.click(within(screen.getByRole('note')).getByRole('button', { name: 'Abrir no chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir no chat' }))
     await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Abrir no chat' })) })
     expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toBe('Não foi possível abrir no chat. A conversa continua onde estava.')
     expect(terminalGroup('Claude')).toBeTruthy()

@@ -86,12 +86,13 @@ describe('TerminalView info strip (Designer 11.1, verbatim)', () => {
     expect(screen.queryByRole('button', { name: 'Abrir no chat' })).toBeNull()
   })
 
-  it('a Claude conversation sent to the terminal: its own sentence and the "Abrir no chat" button', () => {
+  it('a Claude conversation sent to the terminal: no notice, only the "Abrir no chat" and exit buttons', () => {
     const { onOpenChat } = renderView({ kind: 'claude', agentName: 'Claude' })
-    const note = screen.getByRole('note')
-    expect(note.textContent).toContain('Esta conversa está no terminal. O chat fica fechado enquanto o terminal estiver aberto.')
-    expect(note.textContent).not.toContain('Visão de terminal.')
-    fireEvent.click(within(note).getByRole('button', { name: 'Abrir no chat' }))
+    expect(screen.queryByRole('note')).toBeNull()
+    expect(screen.queryByText(/O chat fica fechado enquanto o terminal estiver aberto/)).toBeNull()
+    expect(screen.queryByText(/Visão de terminal\./)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Sair do terminal' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir no chat' }))
     expect(onOpenChat).toHaveBeenCalledTimes(1)
   })
 
@@ -123,11 +124,17 @@ describe('TerminalView keyboard way out (F6)', () => {
   })
 
   it('the way out stays reachable on a low screen (the sentence is clipped, the buttons are not removed)', () => {
-    renderView({ kind: 'claude', agentName: 'Claude' })
+    renderView({ kind: 'shell' })
     const note = screen.getByRole('note')
     expect(note.className).toContain('v3-term__strip--info')
     expect(within(note).getByRole('button', { name: 'Sair do terminal' })).toBeTruthy()
-    expect(within(note).getByRole('button', { name: 'Abrir no chat' })).toBeTruthy()
+  })
+
+  it('a Claude conversation keeps both buttons in a bar with no notice', () => {
+    renderView({ kind: 'claude', agentName: 'Claude' })
+    const bar = screen.getByRole('button', { name: 'Sair do terminal' }).closest('.v3-term__bar')
+    expect(bar).toBeTruthy()
+    expect(within(bar).getByRole('button', { name: 'Abrir no chat' })).toBeTruthy()
   })
 })
 
