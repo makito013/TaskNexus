@@ -37,7 +37,9 @@ from .engine import (
 )
 from .errors import ChatCommandError
 from .hub import SessionHub
-from .normalizer import SUBAGENT_TASK_TYPES, TERMINAL_TASK_STATUSES, ChatEvent, Normalizer, NormalizerState
+from .normalizer import (
+    SUBAGENT_TASK_TYPES, TERMINAL_TASK_STATUSES, ChatEvent, Normalizer, NormalizerState, orphan_subagent_end,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -508,6 +510,7 @@ class ChatRuntime:
     async def _owner_main(self) -> None:
         reader_task: asyncio.Task | None = None
         try:
+            await self._end_subagents_of_gone_processes()
             try:
                 self.process = await asyncio.wait_for(
                     self.engine.spawn(self.spec, self._callbacks()), self.spec.connect_timeout + 5
@@ -561,6 +564,17 @@ class ChatRuntime:
                 reader_task.cancel()
                 await asyncio.gather(reader_task, return_exceptions=True)
             await self._finish()
+
+    async def _end_subagents_of_gone_processes(self) -> None:
+        """Before this process starts, a sub-agent the log still has running belongs to a process that is gone
+        without closing it (QA phase 4, bug 4): its end goes in the log, so no screen keeps it running. The boot
+        does the same; this also covers a close that could not be written. Never stops the start."""
+        try:
+            for open_subagent in await self.store.open_subagents(self.session_key):
+                end = orphan_subagent_end(open_subagent["parent_tool_use_id"], open_subagent["task_id"])
+                await self.hub.publish(end.kind, end.payload)
+        except Exception:  # noqa: BLE001 - a log that cannot be tidied is not a conversation that cannot start
+            logger.exception("chat %s: could not end the sub-agents of an earlier process", self.session_key)
 
     async def _settle_connectors(self) -> None:
         loop = asyncio.get_running_loop()

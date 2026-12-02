@@ -371,10 +371,13 @@ function stopSubagents(state, event, everything) {
 
 // -- handlers ----------------------------------------------------------------------------------
 
+// A new process: whatever sub-agent an earlier one still had running died with it (a backend killed without closing
+// leaves no end in the log; the server writes one at boot and at the next start, this covers an older log and an
+// entry born without `subagent.started`). Read the same way on every replay, so no page keeps one running.
 function onSessionStarted(state, event) {
   const banner = state.banner && FAILED_BANNER_KINDS.has(state.banner.kind) ? null : state.banner
   return {
-    ...state,
+    ...stopSubagents(state, event, true),
     banner,
     closedReason: null,
     model: event.model || state.model,

@@ -10,6 +10,7 @@ from typing import Awaitable, Callable
 
 from .config import DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_PROCESSES, DEFAULT_PENDING_TTL
 from .engine import SpawnFailed
+from .normalizer import orphan_subagent_end
 from .runtime import ChatRuntime
 from .store import ChatStore
 
@@ -187,6 +188,10 @@ class ChatManager:
         stopped = 0
         for session in await store.list_chat_sessions():
             if session["status"] in _LIVE_STATUSES or session["runtime_owner_pid"] is not None:
+                # Its sub-agents died with the process: the log must not keep them running (QA phase 4, bug 4).
+                for open_subagent in await store.open_subagents(session["session_key"]):
+                    end = orphan_subagent_end(open_subagent["parent_tool_use_id"], open_subagent["task_id"])
+                    await store.append_event(session["session_key"], end.kind, end.payload)
                 await store.update_chat_session(
                     session["session_key"],
                     status="stopped" if session["status"] in _LIVE_STATUSES else session["status"],

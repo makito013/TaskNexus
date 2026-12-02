@@ -176,3 +176,24 @@ describe('a background sub-agent the server gave up on (QA phase 4, bug 1)', () 
     expect(state.subagents.byId[P]).toMatchObject({ status: 'completed', summary: 'late' })
   })
 })
+
+describe('a new process ends what an earlier one left running (QA phase 4, bug 4)', () => {
+  const sessionStarted = (type = 'session.started') => ev(type, { claude_session_id: 's2', model: 'haiku', permission_mode: 'default', cwd: 'C:/x' })
+
+  it('stops a running sub-agent of the earlier process and cancels its open tools, on start and on resume', () => {
+    for (const type of ['session.started', 'session.resumed']) {
+      const state = fold([userSent(), spawn(), started(P, { background: true }), subCall('t1'), sessionStarted(type)])
+
+      expect(state.subagents.byId[P].status).toBe('stopped')
+      expect(state.toolsById.t1.status).toBe('cancelled')
+    }
+  })
+
+  it('leaves an ended sub-agent as it ended and lets a sub-agent of the new process run', () => {
+    const Q = 'toolu_next'
+    const state = fold([userSent(), spawn(), started(), ended(P, { status: 'unresponsive' }), sessionStarted('session.resumed'), started(Q)])
+
+    expect(state.subagents.byId[P].status).toBe('unresponsive')
+    expect(state.subagents.byId[Q].status).toBe('running')
+  })
+})

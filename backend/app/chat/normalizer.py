@@ -52,6 +52,15 @@ TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
 UNRESPONSIVE_STATUS = "unresponsive"
 
 
+def orphan_subagent_end(parent_tool_use_id: str, task_id: str | None) -> ChatEvent:
+    """The end of a sub-agent the log still has running but whose process is gone without saying so (a backend
+    killed hard, QA phase 4 bug 4): it stopped with its process, how far it got is not known."""
+    return ChatEvent("subagent.ended", {
+        "parent_tool_use_id": parent_tool_use_id, "task_id": task_id, "status": "stopped", "summary": "",
+        "usage": None, "dropped": 0,
+    })
+
+
 def subagent_status(status: str | None) -> str:
     """`killed` (raw, from `task_updated`) is what the notification calls `stopped`."""
     if status == "killed":

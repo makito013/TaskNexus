@@ -106,7 +106,7 @@ describe('sub-agent reducer under adverse order', () => {
 
   // Known gap (QA phase 4, minor): the reducer only stops sub-agents on an interrupted turn or a closed status, so a
   // server killed without a close leaves the entry running after resume. `it.fails` flips to red once it is fixed.
-  it.fails('a resumed process does not leave a sub-agent of the previous process running (hard-killed server)', () => {
+  it('a resumed process does not leave a sub-agent of the previous process running (hard-killed server)', () => {
     const state = fold([
       user(), started(P, { background: true }), call('t1', P),
       ev('session.resumed', { claude_session_id: 's2', model: 'haiku', permission_mode: 'default', cwd: 'C:/x' }),
