@@ -125,10 +125,12 @@ def test_the_summary_is_cut_at_two_kilobytes_without_breaking_a_character():
     n = Normalizer()
     _started(n)
 
-    ended = n.feed(task_message("notification", tool_use_id=P, status="completed", summary="é" * 3000))
+    ended = n.feed(task_message("notification", tool_use_id=P, status="completed", summary="x" + "é" * 3000))
 
+    # One 1-byte character first puts the limit in the middle of an "é": a plain byte cut would split it.
     summary = ended[0].payload["summary"]
-    assert len(summary.encode("utf-8")) <= SUBAGENT_SUMMARY_MAX_BYTES and set(summary) == {"é"}
+    assert len(summary.encode("utf-8")) == SUBAGENT_SUMMARY_MAX_BYTES - 1
+    assert summary[0] == "x" and set(summary[1:]) == {"é"}
 
 
 def test_sub_agent_tool_calls_and_results_carry_the_parent_and_its_words_stay_out():

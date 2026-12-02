@@ -94,8 +94,8 @@ describe('a request that arrives while the detail is open', () => {
     allow_session: true, suggestions_available: false, connector: null, reason: null, ...extra,
   })
 
-  // Known bug (QA phase 4, important): the thread is hidden while a detail is open, so `viewPending` finds a card it
-  // cannot focus and "Ver pedido" does nothing. `it.fails` flips to red once the detail closes or the card shows.
+  // QA phase 4, bug 2 (fixed): the thread is hidden while a detail is open, so "Ver pedido" first closes the detail
+  // and then focuses the waiting card.
   it('the pending strip stays visible and "Ver pedido" brings the card into view instead of doing nothing', async () => {
     await ready(...running)
     openDetailFromStrip()
@@ -121,8 +121,8 @@ describe('a dropped socket and replay with the detail open', () => {
     expect(screen.getByRole('region', { name: /^Subagente / }).querySelector('[data-tool-id="t1"]')).not.toBeNull()
   })
 
-  // Known gap (QA phase 4, minor): when the replayed end and `replay.complete` land in the same render, the
-  // announcer takes the replayed end for a live one. `it.fails` flips to red once it is fixed.
+  // QA phase 4, bug 3 (fixed): a replayed end that lands in the same render as `replay.complete` is history, not a
+  // live end to announce.
   it('a replayed history shows no announcement and no duplicate entry', async () => {
     await ready(...running, ended(6))
     expect(agentsButton().getAttribute('aria-label')).toBe('Subagentes: 1')
