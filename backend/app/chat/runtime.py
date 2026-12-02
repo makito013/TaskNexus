@@ -59,6 +59,12 @@ LATE_DELTA_GRACE_SECONDS = 2.0
 # The live-only `subagent.progress` of one task reaches the screen at most once per this many seconds
 # (S2): the CLI sends one per tool call, and five sub-agents in parallel would flood the readers.
 SUBAGENT_PROGRESS_MIN_INTERVAL = 1.0
+# A sub-agent in the background that sends nothing at all for this long (no task message, no tool call or
+# result of its own or of a sub-agent it spawned) is given up (QA phase 4, bug 1): without a terminal signal
+# it would keep the runtime from ever being idle and hold a slot of `max_processes` until the process dies.
+# Above the 10 minutes a single Bash command may take, so a sub-agent waiting on its slowest tool survives.
+# Its end is logged as `unresponsive`, never as completed; an approval still pending holds every release.
+BACKGROUND_TASK_STALE_SECONDS = 900.0
 
 
 # -- the runtime ----------------------------------------------------------------------------------
@@ -190,6 +196,7 @@ class ChatRuntime:
         # permission card which sub-agent asks. Entries of a sub-agent go when it ends.
         self.agent_tool_parent: dict[str, str] = {}
         self._progress_sent_at: dict[str, float] = {}  # task_id -> clock of its last live progress
+        self._task_signal_at: dict[str, float] = {}  # background task_id -> clock of its last message
 
     # -- lifecycle ------------------------------------------------------------------------------
 
@@ -571,6 +578,7 @@ class ChatRuntime:
         self.alive = False
         self.turn.active = self.turn.injected = self.turn.interrupting = False  # a dead process runs no turn
         self.turn.background_tasks.clear()  # nor any task in the background
+        self._task_signal_at.clear()
         self.agent_tool_parent.clear()
         self._progress_sent_at.clear()
         reason = self.closing_reason or "shutdown"
@@ -639,6 +647,7 @@ class ChatRuntime:
         self._note_injected_turn(message)
         if message.kind == "task" and self._track_background_task(message.data):
             await self._emit_state()
+        self._note_background_signal(message)
         if message.kind == "init":
             exposed = connectors.audit(
                 {"mcpServers": message.data.get("mcp_servers")}, message.data.get("tools"), self.spec.connector_policy
@@ -678,11 +687,64 @@ class ChatRuntime:
             and data.get("task_type") in SUBAGENT_TASK_TYPES and task_id not in tasks
         ):
             tasks.add(task_id)
+            self._task_signal_at[task_id] = self.clock()
             return True
         if data.get("status") in TERMINAL_TASK_STATUSES and task_id in tasks:
             tasks.discard(task_id)
+            self._task_signal_at.pop(task_id, None)
             return True
         return False
+
+    def _note_background_signal(self, message: EngineMessage) -> None:
+        """Any raw message of a background sub-agent restarts its silence clock, the throttled progress and
+        what the ceiling drops included: a task message names its task, anything else its parent tool use.
+        A sub-agent it spawned counts for it too (walked up through the tool that spawned each one)."""
+        tasks = self.turn.background_tasks
+        if not tasks:
+            return
+        known = self.normalizer.state.tasks
+        if message.kind == "task":
+            task = known.get(message.data.get("task_id"))
+            parent = task.parent_tool_use_id if task is not None else None
+        else:
+            parent = message.parent_tool_use_id
+        now, seen = self.clock(), set()
+        while parent and parent not in seen:
+            seen.add(parent)
+            for task_id in tasks:
+                task = known.get(task_id)
+                if task is not None and task.parent_tool_use_id == parent:
+                    self._task_signal_at[task_id] = now
+            parent = self.agent_tool_parent.get(parent)
+
+    def request_stale_task_release(self) -> None:
+        """Called by the housekeeping pass: ask the owner task to give up the background sub-agents that
+        have been silent for too long (it re-checks, the state may have moved on by the time it runs)."""
+        if self.alive and self._stale_background_tasks():
+            self.inbox.put_nowait(_Command("release_stale_tasks", {}))
+
+    def _stale_background_tasks(self) -> list[str]:
+        if self.pending:
+            return []  # an approval waits: whoever asked is legitimately silent, nothing is given up
+        now = self.clock()
+        return [
+            task_id for task_id in self.turn.background_tasks
+            if now - self._task_signal_at.get(task_id, self._last_process_message) > BACKGROUND_TASK_STALE_SECONDS
+        ]
+
+    async def _cmd_release_stale_tasks(self) -> None:
+        stale = self._stale_background_tasks()
+        if not stale:
+            return
+        for task_id in stale:
+            logger.warning("chat %s: background task %s sent no message for %gs, giving it up", self.session_key,
+                           task_id, BACKGROUND_TASK_STALE_SECONDS)
+            self.turn.background_tasks.discard(task_id)
+            self._task_signal_at.pop(task_id, None)
+            event = self.normalizer.give_up_task(task_id)
+            if event is not None:
+                await self._handle_event(event)
+        await self._emit_state()
 
     def _is_late_delta(self, message: EngineMessage) -> bool:
         return (

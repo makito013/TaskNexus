@@ -207,7 +207,7 @@ async def test_a_background_sub_agent_that_never_ends_pins_the_runtime_against_i
         await rig.wait_for(lambda: runtime.turn.background_tasks)
         runtime.last_activity -= 10_000  # a very long silence
 
-        assert runtime.idle is False  # known risk (06b T3): no time limit frees it, only a terminal signal or close
+        assert runtime.idle is False  # only the housekeeping pass gives a silent one up (test_chat_subagents_stale.py)
 
 
 async def test_a_sub_agent_message_with_an_unknown_parent_is_logged_with_that_parent_and_breaks_nothing(db):

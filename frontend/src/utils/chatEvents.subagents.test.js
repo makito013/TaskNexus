@@ -162,3 +162,17 @@ describe('permission cards of sub-agents', () => {
     expect(state.cards[0].parentToolUseId).toBeNull()
   })
 })
+
+describe('a background sub-agent the server gave up on (QA phase 4, bug 1)', () => {
+  it('keeps the unresponsive end as such, neither running nor failed nor completed', () => {
+    const state = fold([userSent(), spawn(P, { run_in_background: true }), started(P, { background: true }), ended(P, { status: 'unresponsive', summary: '', usage: null })])
+
+    expect(state.subagents.byId[P].status).toBe('unresponsive')
+  })
+
+  it('a real end that comes after it replaces it', () => {
+    const state = fold([started(P, { background: true }), ended(P, { status: 'unresponsive' }), ended(P, { status: 'completed', summary: 'late' })])
+
+    expect(state.subagents.byId[P]).toMatchObject({ status: 'completed', summary: 'late' })
+  })
+})

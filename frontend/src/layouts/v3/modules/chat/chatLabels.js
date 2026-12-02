@@ -300,7 +300,7 @@ export function durationLabel(ms) {
   return total >= 60 ? `${Math.floor(total / 60)} min ${total % 60} s` : `${total} s`
 }
 
-const SUBAGENT_STATE = { running: 'Rodando', completed: 'Concluído', failed: 'Falhou', stopped: 'Parado' }
+const SUBAGENT_STATE = { running: 'Rodando', completed: 'Concluído', failed: 'Falhou', stopped: 'Parado', unresponsive: 'Sem resposta' }
 
 // "Rodando · 0:42" while it runs (a ticking clock, never a live region), "Concluído · 42 s" after.
 export function subagentStateText(entry, now = Date.now()) {
@@ -341,18 +341,20 @@ export function orderSubagents(subagents) {
 export function subagentsSummary(entries) {
   const running = entries.filter((entry) => entry.status === 'running').length
   if (running > 0) return `${running} rodando`
-  return entries.length === 1 ? '1 concluído' : `${entries.length} concluídos`
+  // "concluído" only when every one did complete: a failed, stopped or unresponsive one is not.
+  const word = entries.every((entry) => entry.status === 'completed') ? 'concluído' : 'encerrado'
+  return entries.length === 1 ? `1 ${word}` : `${entries.length} ${word}s`
 }
 
 export function subagentsButtonLabel(total, running) {
   return running > 0 ? `Subagentes: ${total}, ${running} rodando` : `Subagentes: ${total}`
 }
 
-const SUBAGENT_END_WORD = { completed: 'concluído', failed: 'falhou', stopped: 'parado' }
+const SUBAGENT_END_WORD = { completed: 'concluído', failed: 'falhou', stopped: 'parado', unresponsive: 'sem resposta' }
 
 // The one announcement of a sub-agent: its end (RNF-C03, never each tool).
 export function subagentEndAnnouncement(entry) {
-  return `Subagente "${subagentDescription(entry)}" ${SUBAGENT_END_WORD[entry.status] ?? 'concluído'}.`
+  return `Subagente "${subagentDescription(entry)}" ${SUBAGENT_END_WORD[entry.status] ?? 'encerrado'}.`
 }
 
 const ORIGIN_MAX = 28

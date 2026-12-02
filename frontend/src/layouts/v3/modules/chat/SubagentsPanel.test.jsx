@@ -4,9 +4,11 @@ import SubagentsPanel, { SubagentsButton } from './SubagentsPanel.jsx'
 import {
   durationLabel,
   orderSubagents,
+  subagentEndAnnouncement,
   subagentMetaText,
   subagentOriginText,
   subagentStateText,
+  subagentsSummary,
 } from './chatLabels.js'
 
 afterEach(cleanup)
@@ -41,6 +43,15 @@ describe('sub-agent labels', () => {
       },
     }
     expect(orderSubagents(subagents).map((item) => item.id)).toEqual(['b', 'c', 'a'])
+  })
+
+  it('a sub-agent given up after a long silence reads "Sem resposta", never as completed', () => {
+    const lost = entry('a', { status: 'unresponsive', endedAt: 43_000 })
+    expect(subagentStateText(lost)).toBe('Sem resposta · 42 s')
+    expect(subagentEndAnnouncement(lost)).toBe('Subagente "Subagente a" sem resposta.')
+    expect(subagentsSummary([lost])).toBe('1 encerrado')
+    expect(subagentsSummary([entry('b', { status: 'completed' }), entry('c', { status: 'failed' })])).toBe('2 encerrados')
+    expect(subagentsSummary([entry('b', { status: 'completed' }), entry('c', { status: 'completed' })])).toBe('2 concluídos')
   })
 
   it('cuts the description of the card chip at 28 characters', () => {

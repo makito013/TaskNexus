@@ -19,7 +19,8 @@
 //                the main agent). A sub-agent's tool is never in `toolOrder` nor in `messages`.
 //   toolOrder    tool ids of the main agent in arrival order
 //   subagents    { order: [parentToolUseId] (start order), byId: { [parentToolUseId]: { id, taskId,
-//                description, type, background, status: 'running'|'completed'|'failed'|'stopped', startedAt,
+//                description, type, background, status: 'running'|'completed'|'failed'|'stopped'|'unresponsive',
+//                startedAt,
 //                endedAt (ms), lastTool (live only), usage, summary, items: [tool_use_id], dropped } } }
 //                An entry is born only from `subagent.started` or an event that carries the parent (C17): the
 //                Agent/Task tool use of the main agent only enriches it, so an old log keeps an empty list.
@@ -302,7 +303,8 @@ function onSubagentStarted(state, event) {
   }))
 }
 
-const SUBAGENT_END_STATUSES = new Set(['completed', 'failed', 'stopped'])
+// `unresponsive`: a background sub-agent the server gave up on after a long silence (how it ended is not known).
+const SUBAGENT_END_STATUSES = new Set(['completed', 'failed', 'stopped', 'unresponsive'])
 
 function onSubagentEnded(state, event) {
   return patchSubagent(state, event.parent_tool_use_id, event, (entry) => ({

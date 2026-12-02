@@ -47,6 +47,9 @@ SUBAGENT_SUMMARY_MAX_BYTES = 2 * 1024
 # (background shells, monitors, workflows) are not sub-agents and are left out of the chat.
 SUBAGENT_TASK_TYPES = frozenset({"local_agent"})
 TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
+# The end the runtime writes for a background sub-agent it gave up on (no message of its own for too long):
+# how it really ended is not known, so it is neither "completed" nor "failed".
+UNRESPONSIVE_STATUS = "unresponsive"
 
 
 def subagent_status(status: str | None) -> str:
@@ -83,6 +86,9 @@ class NormalizerState:
     tasks: dict = field(default_factory=dict)
     subagents: dict = field(default_factory=dict)  # parent_tool_use_id -> SubagentCounter
     ended_tasks: set = field(default_factory=set)
+    # Background tasks the runtime gave up on (`give_up_task`): their end is in the log, but a real
+    # end that still comes is logged after it.
+    unresponsive_tasks: set = field(default_factory=set)
     # A terminal `task_updated` waits here for the notification that follows it with the summary
     # and the usage (observed order on the real CLI); any other message releases it as is.
     pending_ends: dict = field(default_factory=dict)  # task_id -> subagent.ended payload
@@ -159,9 +165,26 @@ class Normalizer:
         they are, and the ones still running end as `stopped`, so the log never leaves one running."""
         events = self.release_pending_ends()
         for task_id, task in self.state.tasks.items():
-            if task_id not in self.state.ended_tasks:
+            if task_id not in self.state.ended_tasks and task_id not in self.state.unresponsive_tasks:
                 events.append(self._ended(task_id, self._ended_payload(task, {"task_id": task_id, "status": "stopped"})))
         return events
+
+    def give_up_task(self, task_id: str) -> ChatEvent | None:
+        """A background sub-agent that sent nothing for too long ends in the log as `unresponsive`
+        (QA phase 4, bug 1). It is not marked ended: a real end that comes afterwards is still logged,
+        and the screen takes the last end. None for a task this process never saw start."""
+        task = self.state.tasks.get(task_id)
+        if task is None or task_id in self.state.ended_tasks or task_id in self.state.unresponsive_tasks:
+            return None
+        self.state.unresponsive_tasks.add(task_id)
+        return ChatEvent("subagent.ended", {
+            "parent_tool_use_id": task.parent_tool_use_id,
+            "task_id": task_id,
+            "status": UNRESPONSIVE_STATUS,
+            "summary": "",
+            "usage": None,
+            "dropped": self._counter(task.parent_tool_use_id).dropped,
+        })
 
     def _completes_a_pending_end(self, message: EngineMessage) -> bool:
         return (

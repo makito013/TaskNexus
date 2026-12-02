@@ -1,0 +1,196 @@
+"""A background sub-agent that goes silent is given up (QA phase 4, bug 1): scripted engine, real SQLite and hub,
+a clock moved by hand."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.chat.manager import ChatManager
+from app.chat.runtime import BACKGROUND_TASK_STALE_SECONDS
+from tests.chat_fakes import Rig, assistant_text, result_message, subagent_tool_use, task_message
+
+pytestmark = pytest.mark.asyncio
+
+P = "toolu_bg"
+Q = "toolu_bg_two"
+
+
+@pytest.fixture
+def db(tmp_path):
+    return tmp_path / "chat.db"
+
+
+class _Clock:
+    """A clock the test moves by hand, installed over the runtime's own (no real waiting)."""
+
+    def __init__(self, runtime):
+        self.now = runtime.clock()
+        runtime.clock = self
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def _settled(rig, process):
+    """Every message pushed so far was handled by the runtime (a marker message goes through)."""
+    marker = f"marker-{len(await rig.kinds())}"
+    process.push(assistant_text(marker, message_id=marker))
+    for _ in range(400):
+        events = await rig.events("message.assistant")
+        if any(e["payload"].get("message_id") == marker for e in events):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("marker never logged")
+
+
+async def _start_background(rig, tasks=(("bg", P),)):
+    runtime = await rig.start()
+    process = rig.engine.last
+    clock = _Clock(runtime)
+    for task_id, parent in tasks:
+        process.push(task_message("started", task_id, tool_use_id=parent, is_backgrounded=True))
+    process.push(result_message())
+    await rig.wait_for(lambda: len(runtime.turn.background_tasks) == len(tasks))
+    await _settled(rig, process)
+    return runtime, process, clock
+
+
+async def _sweep(rig, runtime, clock):
+    manager = ChatManager(max_processes=2, idle_timeout=10**9, pending_ttl=10**9, clock=clock)
+    manager._runtimes[rig.session_key] = runtime
+    await manager.sweep()
+    await asyncio.sleep(0.1)  # the owner task runs the command
+
+
+async def _ends(rig):
+    return [e["payload"] for e in await rig.events("subagent.ended")]
+
+
+async def test_a_silent_background_sub_agent_is_given_up_by_the_housekeeping_pass_and_frees_the_runtime(db):
+    async with Rig(db) as rig:
+        runtime, _process, clock = await _start_background(rig)
+        clock.now += BACKGROUND_TASK_STALE_SECONDS + 1
+        await _sweep(rig, runtime, clock)
+        ends = await _ends(rig)
+        background, idle = set(runtime.turn.background_tasks), runtime.idle
+        state = runtime.snapshot()
+
+    assert ends == [{"parent_tool_use_id": P, "task_id": "bg", "status": "unresponsive", "summary": "",
+                     "usage": None, "dropped": 0}]
+    assert background == set() and idle is True and state["background_tasks"] == 0
+
+
+async def test_nothing_is_given_up_before_the_limit(db):
+    async with Rig(db) as rig:
+        runtime, _process, clock = await _start_background(rig)
+        clock.now += BACKGROUND_TASK_STALE_SECONDS - 1
+        await _sweep(rig, runtime, clock)
+        ends = await _ends(rig)
+        background = set(runtime.turn.background_tasks)
+
+    assert ends == [] and background == {"bg"}
+
+
+async def test_a_message_of_that_sub_agent_restarts_its_clock(db):
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_background(rig)
+        clock.now += BACKGROUND_TASK_STALE_SECONDS - 10
+        process.push(subagent_tool_use(P, "t1", message_id="sub-1"))
+        await _settled(rig, process)
+        clock.now += 20  # past the limit counted from the start, not from its last message
+        await _sweep(rig, runtime, clock)
+        ends = await _ends(rig)
+        background = set(runtime.turn.background_tasks)
+
+    assert ends == [] and background == {"bg"}
+
+
+async def test_a_task_progress_restarts_its_clock_even_when_it_is_not_sent_to_the_screen(db):
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_background(rig)
+        clock.now += BACKGROUND_TASK_STALE_SECONDS - 10
+        process.push(task_message("progress", "bg", last_tool_name="Grep"))
+        process.push(task_message("progress", "bg", last_tool_name="Read"))  # throttled, still a sign of life
+        await _settled(rig, process)
+        clock.now += 20
+        await _sweep(rig, runtime, clock)
+        ends = await _ends(rig)
+
+    assert ends == []
+
+
+async def test_a_sub_agent_it_spawned_keeps_it_alive(db):
+    inner = "toolu_inner"
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_background(rig)
+        process.push(subagent_tool_use(P, inner, name="Agent", message_id="m-inner"))
+        process.push(task_message("started", "inner", tool_use_id=inner))
+        await _settled(rig, process)
+        clock.now += BACKGROUND_TASK_STALE_SECONDS - 10
+        process.push(subagent_tool_use(inner, "deep", message_id="m-deep"))
+        await _settled(rig, process)
+        clock.now += 20
+        await _sweep(rig, runtime, clock)
+        ends = await _ends(rig)
+        background = set(runtime.turn.background_tasks)
+
+    assert ends == [] and background == {"bg"}
+
+
+async def test_traffic_of_the_main_agent_or_of_another_sub_agent_does_not_keep_it_alive(db):
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_background(rig, (("bg", P), ("bg2", Q)))
+        clock.now += BACKGROUND_TASK_STALE_SECONDS - 10
+        process.push(subagent_tool_use(Q, "tq", message_id="sub-q"))
+        process.push(assistant_text("main words", message_id="main-1"))
+        process.push(result_message())
+        await _settled(rig, process)
+        clock.now += 20
+        await _sweep(rig, runtime, clock)
+        ends = await _ends(rig)
+        background = set(runtime.turn.background_tasks)
+
+    assert [end["task_id"] for end in ends] == ["bg"]
+    assert background == {"bg2"}
+
+
+async def test_a_pending_approval_holds_the_release(db):
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_background(rig)
+        waiting = process.ask_permission("Write", {"file_path": "C:/work/proj/c.txt"}, tool_use_id="tw", agent_id="bg")
+        await rig.wait_for(lambda: runtime.pending)
+        clock.now += BACKGROUND_TASK_STALE_SECONDS * 2
+        await _sweep(rig, runtime, clock)
+        held = (await _ends(rig), set(runtime.turn.background_tasks))
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+        await _sweep(rig, runtime, clock)
+        released = (await _ends(rig), set(runtime.turn.background_tasks))
+
+    assert held == ([], {"bg"})
+    assert [end["status"] for end in released[0]] == ["unresponsive"] and released[1] == set()
+
+
+async def test_a_real_end_that_comes_after_the_release_is_still_logged_and_the_close_adds_none(db):
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_background(rig)
+        clock.now += BACKGROUND_TASK_STALE_SECONDS + 1
+        await _sweep(rig, runtime, clock)
+        process.push(task_message("notification", "bg", tool_use_id=P, status="completed", summary="late"))
+        await _settled(rig, process)
+        await runtime.close("shutdown")
+        ends = await _ends(rig)
+
+    assert [(end["status"], end["summary"]) for end in ends] == [("unresponsive", ""), ("completed", "late")]
+
+
+async def test_a_given_up_sub_agent_that_never_ends_gets_no_second_end_when_the_process_closes(db):
+    async with Rig(db) as rig:
+        runtime, _process, clock = await _start_background(rig)
+        clock.now += BACKGROUND_TASK_STALE_SECONDS + 1
+        await _sweep(rig, runtime, clock)
+        await runtime.close("shutdown")
+        ends = await _ends(rig)
+
+    assert [end["status"] for end in ends] == ["unresponsive"]
