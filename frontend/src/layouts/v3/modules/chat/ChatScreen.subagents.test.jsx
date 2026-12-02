@@ -199,6 +199,18 @@ describe('a permission card of a sub-agent', () => {
     expect(screen.getByRole('region', { name: /^Subagente / }).querySelector('[data-tool-id="tw"]')).not.toBeNull()
   })
 
+  it('"Ver pedido" with the detail opened from the card closes the detail and focuses the card in the thread', async () => {
+    await ready(...running, request(6))
+    fireEvent.click(screen.getByRole('button', { name: 'Subagente: Explorar o módulo de autent…' }))
+    expect(screen.getByRole('region', { name: /^Subagente / })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ver pedido' }))
+
+    expect(screen.queryByRole('region', { name: /^Subagente / })).toBeNull()
+    expect(thread().closest('.v3-chat-thread-wrap').hidden).toBe(false)
+    expect(document.activeElement.getAttribute('data-pending')).toBe('true')
+  })
+
   it('a card of the main agent has no chip', async () => {
     await ready(userMessage(1), f('permission.request', 2, {
       id: 'perm-2', kind: 'tool', tool_name: 'Write', tool_use_id: 'tw2', input: { file_path: 'd.txt', content: 'x' },

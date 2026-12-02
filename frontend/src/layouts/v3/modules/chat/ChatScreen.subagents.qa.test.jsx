@@ -96,7 +96,7 @@ describe('a request that arrives while the detail is open', () => {
 
   // Known bug (QA phase 4, important): the thread is hidden while a detail is open, so `viewPending` finds a card it
   // cannot focus and "Ver pedido" does nothing. `it.fails` flips to red once the detail closes or the card shows.
-  it.fails('the pending strip stays visible and "Ver pedido" brings the card into view instead of doing nothing', async () => {
+  it('the pending strip stays visible and "Ver pedido" brings the card into view instead of doing nothing', async () => {
     await ready(...running)
     openDetailFromStrip()
     play(request(6, { tool_use_id: 'tw-main' }))

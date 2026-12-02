@@ -364,6 +364,13 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     agentsFocusRef.current = agentsButtonRef.current ?? '.v3-chat-menu__button'
     setAgentsView(AGENTS_CLOSED)
   }
+  // "Ver pedido": the first card still waiting, in view and focused.
+  const focusPendingCard = useCallback(() => {
+    const card = threadRef.current?.querySelector('[data-pending="true"]')
+    if (!card) return
+    card.scrollIntoView?.({ block: 'center' })
+    card.focus()
+  }, [])
   useEffect(() => {
     setAgentsView(AGENTS_CLOSED)
   }, [sessionKey])
@@ -373,11 +380,12 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     agentsFocusRef.current = null
     const root = screenRef.current
     if (target === 'detail') agentsHeadingRef.current?.focus()
+    else if (target === 'pending') focusPendingCard()
     else if (target === 'list') (root?.querySelector('.v3-chat-agents__row') ?? root?.querySelector('.v3-chat-agents__collapse'))?.focus()
     else if (typeof target === 'string') root?.querySelector(target)?.focus()
     else if (target.row) [...(root?.querySelectorAll('[data-agent-id]') ?? [])].find((node) => node.getAttribute('data-agent-id') === target.row)?.focus()
     else if (target instanceof Element && target.isConnected) target.focus()
-  }, [agentsView])
+  }, [agentsView, focusPendingCard])
 
   const projectChats = useMemo(
     () => (meta ? chats.filter((chat) => chat.project_ref === projectRef) : chats),
@@ -493,10 +501,13 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   }, [permissionMode, sessionKey])
 
   const viewPending = () => {
-    const card = threadRef.current?.querySelector('[data-pending="true"]')
-    if (!card) return
-    card.scrollIntoView?.({ block: 'center' })
-    card.focus()
+    if (agentsLevel === 'detail') {
+      // The thread is hidden behind the detail: go back to where the detail came from, then the card.
+      agentsFocusRef.current = 'pending'
+      setAgentsView({ ...AGENTS_CLOSED, level: agentsView.back })
+      return
+    }
+    focusPendingCard()
   }
 
   // Esc interrupts a running turn from anywhere inside the panel. Whatever handles Esc itself
