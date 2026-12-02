@@ -1,5 +1,6 @@
 // Pure view helpers of the chat screens (pt-BR texts of the Designer, section 3.2 and 6). No React,
 // no I/O. The list row and the header chip read the same state function so they never disagree.
+import { markInvisibleChars } from '../../../../utils/visibleControlChars.js'
 
 const MONTHS = ['jan.', 'fev.', 'mar.', 'abr.', 'mai.', 'jun.', 'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.']
 const MINUTE = 60
@@ -325,8 +326,14 @@ export function subagentMetaText(entry) {
   ].filter(Boolean).join(' · ')
 }
 
-export function subagentDescription(entry) {
+// The description is chosen by the model: invisible and bidi characters are shown as ⟦U+…⟧ everywhere it appears
+// (text, aria-label, title), like the rest of the model's text on the approval card.
+function rawSubagentDescription(entry) {
   return entry?.description || 'Subagente'
+}
+
+export function subagentDescription(entry) {
+  return markInvisibleChars(rawSubagentDescription(entry))
 }
 
 // Running first, then the most recent start first.
@@ -361,7 +368,7 @@ const ORIGIN_MAX = 28
 
 // The chip of a permission card asked by a sub-agent: "Subagente: {description cut at 28 characters}".
 export function subagentOriginText(entry) {
-  const description = subagentDescription(entry)
+  const description = rawSubagentDescription(entry)
   const cut = description.length > ORIGIN_MAX ? `${description.slice(0, ORIGIN_MAX - 1)}…` : description
-  return `Subagente: ${cut}`
+  return `Subagente: ${markInvisibleChars(cut)}`
 }
