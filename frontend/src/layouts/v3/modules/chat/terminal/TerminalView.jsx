@@ -93,30 +93,27 @@ export default function TerminalView({ sessionKey, agentName, folderLabel = '', 
   // An agent that is itself called "terminal" would read "O terminal roda em terminal".
   const isPlainTerminal = agentName.trim().toLowerCase() === 'terminal'
 
+  const exitActions = (
+    <>
+      {kind === 'claude' ? <Button onClick={onOpenChat}>Abrir no chat</Button> : null}
+      <Button onClick={onExit} title={SHORTCUT_HINT} aria-keyshortcuts="F6" {...{ [EXIT_ATTRIBUTE]: 'true' }}>
+        Sair do terminal
+      </Button>
+    </>
+  )
+
   return (
     <div className="v3-term" data-kind={kind}>
       <div className="v3-term__notes" ref={notesRef}>
-        <Strip
-          tone="tiq"
-          info
-          actions={(
-            <>
-              {kind === 'claude' ? <Button onClick={onOpenChat}>Abrir no chat</Button> : null}
-              <Button onClick={onExit} title={SHORTCUT_HINT} aria-keyshortcuts="F6" {...{ [EXIT_ATTRIBUTE]: 'true' }}>
-                Sair do terminal
-              </Button>
-            </>
-          )}
-        >
-          {kind === 'claude' ? (
-            'Esta conversa está no terminal. O chat fica fechado enquanto o terminal estiver aberto.'
-          ) : (
-            <>
-              <b className="v3-term__strip-title">Visão de terminal.</b>
-              {' '}{isPlainTerminal ? 'O terminal' : `O ${agentName} roda em terminal e`} não tem conversa em bolhas, cartões nem comandos / do chat.
-            </>
-          )}
-        </Strip>
+        {kind === 'claude' ? (
+          // A Claude conversation in the terminal has no notice: only the buttons (the exit stays before the frame).
+          <div className="v3-term__bar">{exitActions}</div>
+        ) : (
+          <Strip tone="tiq" info actions={exitActions}>
+            <b className="v3-term__strip-title">Visão de terminal.</b>
+            {' '}{isPlainTerminal ? 'O terminal' : `O ${agentName} roda em terminal e`} não tem conversa em bolhas, cartões nem comandos / do chat.
+          </Strip>
+        )}
         {state ? (
           <Strip
             id="terminal-state"
