@@ -154,6 +154,15 @@ class Normalizer:
         pending, self.state.pending_ends = self.state.pending_ends, {}
         return [self._ended(task_id, payload) for task_id, payload in pending.items()]
 
+    def close_open_tasks(self) -> list[ChatEvent]:
+        """The process is gone: every sub-agent it ran has ended. The ends that were waiting go out as
+        they are, and the ones still running end as `stopped`, so the log never leaves one running."""
+        events = self.release_pending_ends()
+        for task_id, task in self.state.tasks.items():
+            if task_id not in self.state.ended_tasks:
+                events.append(self._ended(task_id, self._ended_payload(task, {"task_id": task_id, "status": "stopped"})))
+        return events
+
     def _completes_a_pending_end(self, message: EngineMessage) -> bool:
         return (
             message.kind == "task" and message.data.get("event") == "notification"

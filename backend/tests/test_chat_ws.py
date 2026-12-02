@@ -495,4 +495,4 @@ def test_a_conversation_without_a_runtime_says_zero_waiting(env):
     with open_ws(env, key) as ws:
         state = read_until(ws, "replay.complete")[0]
 
-    assert state["type"] == "session.state" and state["queued"] == 0 and state["process"] == "stopped"
+    assert state["type"] == "session.state" and state["queued"] == 0 and state["process"] == "stopped" and state["background_tasks"] == 0
