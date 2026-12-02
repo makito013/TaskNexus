@@ -1,5 +1,6 @@
 // Pure view helpers of the chat screens (pt-BR texts of the Designer, section 3.2 and 6). No React,
 // no I/O. The list row and the header chip read the same state function so they never disagree.
+import { markInvisibleChars } from '../../../../utils/visibleControlChars.js'
 
 const MONTHS = ['jan.', 'fev.', 'mar.', 'abr.', 'mai.', 'jun.', 'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.']
 const MINUTE = 60
@@ -296,4 +297,84 @@ export function queueDiscardedText({ reason, count }) {
   return count === 1
     ? `${lead} 1 mensagem da fila foi descartada.`
     : `${lead} ${count} mensagens da fila foram descartadas.`
+}
+
+// -- sub-agents (fatia 4) ------------------------------------------------------------------------
+
+// "42 s" / "1 min 5 s" (the format of turnMeta).
+export function durationLabel(ms) {
+  const total = Math.max(0, Math.round((typeof ms === 'number' ? ms : 0) / 1000))
+  return total >= 60 ? `${Math.floor(total / 60)} min ${total % 60} s` : `${total} s`
+}
+
+const SUBAGENT_STATE = { running: 'Rodando', completed: 'Concluído', failed: 'Falhou', stopped: 'Parado', unresponsive: 'Sem resposta' }
+
+// "Rodando · 0:42" while it runs (a ticking clock, never a live region), "Concluído · 42 s" after.
+export function subagentStateText(entry, now = Date.now()) {
+  const label = SUBAGENT_STATE[entry.status] ?? SUBAGENT_STATE.running
+  if (entry.status === 'running') return `${label} · ${elapsedLabel(entry.startedAt, now)}`
+  if (typeof entry.endedAt !== 'number' || typeof entry.startedAt !== 'number') return label
+  return `${label} · ${durationLabel(entry.endedAt - entry.startedAt)}`
+}
+
+export function subagentActionCount(entry) {
+  const reported = entry.usage?.tool_uses
+  return typeof reported === 'number' ? Math.max(reported, entry.items.length) : entry.items.length
+}
+
+// Second line of a row: the type (when known), "{N} ações" and, live only, the tool in use.
+export function subagentMetaText(entry) {
+  const count = subagentActionCount(entry)
+  return [
+    entry.type,
+    count === 1 ? '1 ação' : `${count} ações`,
+    entry.status === 'running' && entry.lastTool ? `usando ${entry.lastTool}` : null,
+  ].filter(Boolean).join(' · ')
+}
+
+// The description is chosen by the model: invisible and bidi characters are shown as ⟦U+…⟧ everywhere it appears
+// (text, aria-label, title), like the rest of the model's text on the approval card.
+function rawSubagentDescription(entry) {
+  return entry?.description || 'Subagente'
+}
+
+export function subagentDescription(entry) {
+  return markInvisibleChars(rawSubagentDescription(entry))
+}
+
+// Running first, then the most recent start first.
+export function orderSubagents(subagents) {
+  const entries = subagents.order.map((id) => subagents.byId[id])
+  return entries.sort((a, b) => {
+    const running = Number(b.status === 'running') - Number(a.status === 'running')
+    return running !== 0 ? running : (b.startedAt ?? 0) - (a.startedAt ?? 0)
+  })
+}
+
+export function subagentsSummary(entries) {
+  const running = entries.filter((entry) => entry.status === 'running').length
+  if (running > 0) return `${running} rodando`
+  // "concluído" only when every one did complete: a failed, stopped or unresponsive one is not.
+  const word = entries.every((entry) => entry.status === 'completed') ? 'concluído' : 'encerrado'
+  return entries.length === 1 ? `1 ${word}` : `${entries.length} ${word}s`
+}
+
+export function subagentsButtonLabel(total, running) {
+  return running > 0 ? `Subagentes: ${total}, ${running} rodando` : `Subagentes: ${total}`
+}
+
+const SUBAGENT_END_WORD = { completed: 'concluído', failed: 'falhou', stopped: 'parado', unresponsive: 'sem resposta' }
+
+// The one announcement of a sub-agent: its end (RNF-C03, never each tool).
+export function subagentEndAnnouncement(entry) {
+  return `Subagente "${subagentDescription(entry)}" ${SUBAGENT_END_WORD[entry.status] ?? 'encerrado'}.`
+}
+
+const ORIGIN_MAX = 28
+
+// The chip of a permission card asked by a sub-agent: "Subagente: {description cut at 28 characters}".
+export function subagentOriginText(entry) {
+  const description = rawSubagentDescription(entry)
+  const cut = description.length > ORIGIN_MAX ? `${description.slice(0, ORIGIN_MAX - 1)}…` : description
+  return `Subagente: ${markInvisibleChars(cut)}`
 }

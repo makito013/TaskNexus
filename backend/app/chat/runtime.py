@@ -38,7 +38,9 @@ from .engine import (
 )
 from .errors import ChatCommandError
 from .hub import SessionHub
-from .normalizer import ChatEvent, Normalizer, NormalizerState
+from .normalizer import (
+    SUBAGENT_TASK_TYPES, TERMINAL_TASK_STATUSES, ChatEvent, Normalizer, NormalizerState, orphan_subagent_end,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +58,18 @@ INJECTED_TURN_STALE_SECONDS = 120.0
 # start of a new one: marking it would invent a turn that nothing ends. A real injected turn also
 # brings an `assistant` message, which marks it regardless of this window.
 LATE_DELTA_GRACE_SECONDS = 2.0
+# The live-only `subagent.progress` of one task reaches the screen at most once per this many seconds
+# (S2): the CLI sends one per tool call, and five sub-agents in parallel would flood the readers.
+SUBAGENT_PROGRESS_MIN_INTERVAL = 1.0
+# A sub-agent in the background that sends nothing at all for this long (no task message, no tool call or
+# result of its own or of a sub-agent it spawned) is given up (QA phase 4, bug 1): without a terminal signal
+# it would keep the runtime from ever being idle and hold a slot of `max_processes` until the process dies.
+# Above the 10 minutes a single Bash command may take, so a sub-agent waiting on its slowest tool survives.
+# Its end is logged as `unresponsive`, never as completed; an approval still pending holds every release.
+BACKGROUND_TASK_STALE_SECONDS = 900.0
+# A terminal `task_updated` waits for its notification (it carries the summary), which the real CLI sends right
+# after it. With the process silent for this long, none is coming: the housekeeping pass lets the end go as is.
+PENDING_END_GRACE_SECONDS = 5.0
 
 
 # -- the runtime ----------------------------------------------------------------------------------
@@ -185,6 +199,11 @@ class ChatRuntime:
         self._ready: asyncio.Future | None = None
         self._background: set[asyncio.Task] = set()
         self.alive = False
+        # tool_use_id of a sub-agent's tool -> the tool use that spawned that sub-agent (S4): tells the
+        # permission card which sub-agent asks. Entries of a sub-agent go when it ends.
+        self.agent_tool_parent: dict[str, str] = {}
+        self._progress_sent_at: dict[str, float] = {}  # task_id -> clock of its last live progress
+        self._task_signal_at: dict[str, float] = {}  # background task_id -> clock of its last message
 
     # -- lifecycle ------------------------------------------------------------------------------
 
@@ -234,6 +253,7 @@ class ChatRuntime:
             "turn": "running" if self.turn.busy else "idle",
             "queued": len(self.turn.queue),
             "pending_permissions": len(self.pending),
+            "background_tasks": len(self.turn.background_tasks),
         }
 
     # -- commands (the only way in) -------------------------------------------------------------
@@ -498,6 +518,7 @@ class ChatRuntime:
     async def _owner_main(self) -> None:
         reader_task: asyncio.Task | None = None
         try:
+            await self._end_subagents_of_gone_processes()
             try:
                 self.process = await asyncio.wait_for(
                     self.engine.spawn(self.spec, self._callbacks()), self.spec.connect_timeout + 5
@@ -552,6 +573,17 @@ class ChatRuntime:
                 await asyncio.gather(reader_task, return_exceptions=True)
             await self._finish()
 
+    async def _end_subagents_of_gone_processes(self) -> None:
+        """Before this process starts, a sub-agent the log still has running belongs to a process that is gone
+        without closing it (QA phase 4, bug 4): its end goes in the log, so no screen keeps it running. The boot
+        does the same; this also covers a close that could not be written. Never stops the start."""
+        try:
+            for open_subagent in await self.store.open_subagents(self.session_key):
+                end = orphan_subagent_end(open_subagent["parent_tool_use_id"], open_subagent["task_id"])
+                await self.hub.publish(end.kind, end.payload)
+        except Exception:  # noqa: BLE001 - a log that cannot be tidied is not a conversation that cannot start
+            logger.exception("chat %s: could not end the sub-agents of an earlier process", self.session_key)
+
     async def _settle_connectors(self) -> None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.connector_settle_seconds
@@ -567,6 +599,10 @@ class ChatRuntime:
         process, then the row. Runs on every exit, cancellation included."""
         self.alive = False
         self.turn.active = self.turn.injected = self.turn.interrupting = False  # a dead process runs no turn
+        self.turn.background_tasks.clear()  # nor any task in the background
+        self._task_signal_at.clear()
+        self.agent_tool_parent.clear()
+        self._progress_sent_at.clear()
         reason = self.closing_reason or "shutdown"
         pending_status = "expired" if reason in ("idle", "expired") else "cancelled"
         try:
@@ -593,6 +629,9 @@ class ChatRuntime:
                 )
                 # What was still waiting will never be sent: the log says so before it says "closed".
                 await self._discard_queue("closed")
+                # Nor will a sub-agent of this process run on: none stays "running" in the log.
+                for event in self.normalizer.close_open_tasks():
+                    await self.hub.publish(event.kind, event.payload)
                 await self.hub.publish("status", {"code": "closed", "reason": reason})
                 await self._emit_state()
             else:
@@ -628,6 +667,9 @@ class ChatRuntime:
     async def _handle_message(self, message: EngineMessage) -> None:
         self.last_activity = self._last_process_message = self.clock()
         self._note_injected_turn(message)
+        if message.kind == "task" and self._track_background_task(message.data):
+            await self._emit_state()
+        self._note_background_signal(message)
         if message.kind == "init":
             exposed = connectors.audit(
                 {"mcpServers": message.data.get("mcp_servers")}, message.data.get("tools"), self.spec.connector_policy
@@ -657,6 +699,93 @@ class ChatRuntime:
             self.turn.active = True
             self.turn.injected = True
 
+    def _track_background_task(self, data: dict) -> bool:
+        """Sub-agents in the background keep the process from being evicted (S6). One enters on its
+        start (`is_backgrounded`, probe H-C) and leaves on its FIRST terminal signal, whichever of
+        `task_updated` and `task_notification` comes first. True when the set changed."""
+        task_id, tasks = data.get("task_id"), self.turn.background_tasks
+        if (
+            data.get("event") == "started" and data.get("is_backgrounded")
+            and data.get("task_type") in SUBAGENT_TASK_TYPES and task_id not in tasks
+        ):
+            tasks.add(task_id)
+            self._task_signal_at[task_id] = self.clock()
+            return True
+        if data.get("status") in TERMINAL_TASK_STATUSES and task_id in tasks:
+            tasks.discard(task_id)
+            self._task_signal_at.pop(task_id, None)
+            return True
+        return False
+
+    def _note_background_signal(self, message: EngineMessage) -> None:
+        """Any raw message of a background sub-agent restarts its silence clock, the throttled progress and
+        what the ceiling drops included: a task message names its task, anything else its parent tool use.
+        A sub-agent it spawned counts for it too (walked up through the tool that spawned each one)."""
+        tasks = self.turn.background_tasks
+        if not tasks:
+            return
+        known = self.normalizer.state.tasks
+        if message.kind == "task":
+            task = known.get(message.data.get("task_id"))
+            parent = task.parent_tool_use_id if task is not None else None
+        else:
+            parent = message.parent_tool_use_id
+        now, seen = self.clock(), set()
+        while parent and parent not in seen:
+            seen.add(parent)
+            for task_id in tasks:
+                task = known.get(task_id)
+                if task is not None and task.parent_tool_use_id == parent:
+                    self._task_signal_at[task_id] = now
+            parent = self.agent_tool_parent.get(parent)
+
+    def request_stale_task_release(self) -> None:
+        """Called by the housekeeping pass: ask the owner task to give up the background sub-agents that
+        have been silent for too long (it re-checks, the state may have moved on by the time it runs)."""
+        if self.alive and self._stale_background_tasks():
+            self.inbox.put_nowait(_Command("release_stale_tasks", {}))
+
+    def _stale_background_tasks(self) -> list[str]:
+        if self.pending:
+            return []  # an approval waits: whoever asked is legitimately silent, nothing is given up
+        now = self.clock()
+        return [
+            task_id for task_id in self.turn.background_tasks
+            if now - self._task_signal_at.get(task_id, self._last_process_message) > BACKGROUND_TASK_STALE_SECONDS
+        ]
+
+    async def _cmd_release_stale_tasks(self) -> None:
+        stale = self._stale_background_tasks()
+        if not stale:
+            return
+        for task_id in stale:
+            logger.warning("chat %s: background task %s sent no message for %gs, giving it up", self.session_key,
+                           task_id, BACKGROUND_TASK_STALE_SECONDS)
+            self.turn.background_tasks.discard(task_id)
+            self._task_signal_at.pop(task_id, None)
+            event = self.normalizer.give_up_task(task_id)
+            if event is not None:
+                await self._handle_event(event)
+        await self._emit_state()
+
+    def request_pending_ends_release(self) -> None:
+        """Called by the housekeeping pass: an end that came only as `task_updated` waits for the notification
+        that normally follows it at once; with the process quiet since, none is coming, and the end goes out as
+        it is (else a quiet chat would keep the sub-agent "running")."""
+        if self.alive and self._pending_ends_are_stale():
+            self.inbox.put_nowait(_Command("release_pending_ends", {}))
+
+    def _pending_ends_are_stale(self) -> bool:
+        return bool(self.normalizer.state.pending_ends) and (
+            self.clock() - self._last_process_message > PENDING_END_GRACE_SECONDS
+        )
+
+    async def _cmd_release_pending_ends(self) -> None:
+        if not self._pending_ends_are_stale():
+            return
+        for event in self.normalizer.release_pending_ends():
+            await self._handle_event(event)
+
     def _is_late_delta(self, message: EngineMessage) -> bool:
         return (
             message.kind == "text_delta" and self._last_turn_end is not None
@@ -665,7 +794,8 @@ class ChatRuntime:
 
     async def _handle_event(self, event: ChatEvent) -> None:
         if not event.persist:
-            self.hub.emit(event.kind, event.payload)
+            if event.kind != "subagent.progress" or self._progress_due(event.payload.get("task_id")):
+                self.hub.emit(event.kind, event.payload)
             return
         if event.kind in ("session.started", "session.resumed") and "permission_mode" in event.payload:
             # The CLI reports the mode IT runs in ("acceptEdits" for "allow everything"); the screen shows the product's.
@@ -673,6 +803,10 @@ class ChatRuntime:
                 event.payload["permission_mode"], self.permission_mode
             )
         await self.hub.publish(event.kind, event.payload)
+        if event.kind == "message.assistant" and event.payload.get("parent_tool_use_id"):
+            self._note_subagent_tools(event.payload)
+        elif event.kind == "subagent.ended":
+            self._forget_subagent(event.payload)
         if event.kind in ("session.started", "session.resumed"):
             await self.store.update_chat_session(self.session_key, status="running")
         elif event.kind == "session.id_changed":
@@ -691,6 +825,35 @@ class ChatRuntime:
                 self.inbox.put_nowait(_Command("dispatch_next", {}))
             else:
                 await self._settle_idle()
+
+    def _progress_due(self, task_id: str | None) -> bool:
+        now = self.clock()
+        last = self._progress_sent_at.get(task_id)
+        if last is not None and now - last < SUBAGENT_PROGRESS_MIN_INTERVAL:
+            return False
+        self._progress_sent_at[task_id] = now
+        return True
+
+    def _note_subagent_tools(self, payload: dict) -> None:
+        parent = payload["parent_tool_use_id"]
+        for block in payload.get("blocks") or []:
+            if block.get("type") == "tool_use" and block.get("id"):
+                self.agent_tool_parent[block["id"]] = parent
+
+    def _forget_subagent(self, payload: dict) -> None:
+        parent = payload.get("parent_tool_use_id")
+        for tool_use_id in [key for key, value in self.agent_tool_parent.items() if value == parent]:
+            del self.agent_tool_parent[tool_use_id]
+        self._progress_sent_at.pop(payload.get("task_id"), None)
+
+    def _subagent_of(self, context: PermissionContext) -> str | None:
+        """The tool use that spawned the sub-agent asking (S4): by the tool's own id when its call is
+        already in the log, else by the asking agent (its `agent_id` is the task id, probe H-C)."""
+        parent = self.agent_tool_parent.get(context.tool_use_id)
+        if parent is None and context.agent_id:
+            task = self.normalizer.state.tasks.get(context.agent_id)
+            parent = task.parent_tool_use_id if task is not None else None
+        return parent
 
     async def _connector_exposed(self, names: list[str]) -> None:
         detail = "connectors loaded outside the allowlist: " + ", ".join(names)
@@ -757,6 +920,7 @@ class ChatRuntime:
             "connector": connector,
             "reason": reason,
             "agent_id": context.agent_id,
+            "parent_tool_use_id": self._subagent_of(context),
         })
         await self._emit_state()
         await self.hooks.on_permission_pending(self.session_key)
@@ -764,12 +928,22 @@ class ChatRuntime:
             return await future
         finally:
             self.pending.pop(permission_id, None)
+            self._restart_silence_clocks()
             if not future.done() or future.cancelled():
                 # The CLI withdrew the request (for example it cancelled the other parallel tool
                 # calls after an interrupt) and this task is being cancelled: the card must not
                 # stay `pending`. Done in a task of our own, because the awaits of a task under
                 # the SDK's cancel scope are cancelled again.
                 self._spawn_background(self._withdraw(permission_id))
+
+    def _restart_silence_clocks(self) -> None:
+        """An approval was resolved (decided, cancelled, expired or withdrawn): whoever waited on it may now run
+        the tool, so the silence of the background sub-agents and the idle time count from here, not from the
+        last message before the wait (which may be hours old)."""
+        now = self.clock()
+        self.last_activity = now
+        for task_id in self.turn.background_tasks:
+            self._task_signal_at[task_id] = now
 
     def _spawn_background(self, coro) -> None:
         task = asyncio.ensure_future(coro)

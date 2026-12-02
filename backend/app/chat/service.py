@@ -439,6 +439,8 @@ class ChatService:
             "process": "running" if runtime else "stopped",
             "turn": "running" if runtime and runtime.turn_running else "idle",
             "queued": len(runtime.turn.queue) if runtime else 0,
+            # Sub-agents still running in the background (S6): they do not make the turn busy.
+            "background_tasks": len(runtime.turn.background_tasks) if runtime else 0,
             "model": row["model"], "permission_mode": row["permission_mode"], "cwd": row["cwd"],
             "add_dirs": row["add_dirs"], "pending_permissions": pending, "status": row["status"],
             "last_error": public_last_error(row["last_error"]), "last_seq": row["last_seq"],

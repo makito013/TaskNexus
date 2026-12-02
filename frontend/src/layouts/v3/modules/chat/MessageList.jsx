@@ -47,6 +47,7 @@ function placeCards(messages, cards) {
 //   live: the replay is over (only then is a finished turn announced)
 //   onResend(text) / onResendDiscarded(text): "Enviar de novo" of a refused message / of a discarded one (a chat that
 //          closed with messages waiting offers none until it is open again)
+//   hidden: the detail of a sub-agent took the place of the thread; it stays mounted (scroll, stick-to-end) out of view
 //   queue: the messages waiting for the next turn. They are NOT part of the flow (the running turn keeps
 //          adding its bubbles at the end): they sit in a group at the very end of the log
 export default function MessageList({
@@ -62,6 +63,7 @@ export default function MessageList({
   onResendDiscarded,
   logRef,
   live = true,
+  hidden = false,
 }) {
   const ownRef = useRef(null)
   const scrollRef = logRef ?? ownRef
@@ -158,7 +160,7 @@ export default function MessageList({
   )
 
   return (
-    <div className="v3-chat-thread-wrap">
+    <div className="v3-chat-thread-wrap" hidden={hidden}>
       <div
         ref={scrollRef}
         className="v3-chat-thread"

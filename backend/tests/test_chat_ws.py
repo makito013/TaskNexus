@@ -495,7 +495,43 @@ def test_a_conversation_without_a_runtime_says_zero_waiting(env):
     with open_ws(env, key) as ws:
         state = read_until(ws, "replay.complete")[0]
 
-    assert state["type"] == "session.state" and state["queued"] == 0 and state["process"] == "stopped"
+    assert state["type"] == "session.state" and state["queued"] == 0 and state["process"] == "stopped" and state["background_tasks"] == 0
+
+
+def test_five_sub_agents_at_their_ceiling_replay_in_pages_without_closing_the_reader(env):
+    """CA-C07/USC05: the most a conversation logs for sub-agents (5 at the ceiling) replays through the
+    paginated replay and the bounded reader queue, with no 4408."""
+    from app.chat.normalizer import SUBAGENT_MAX_EVENTS
+    from tests.chat_fakes import subagent_tool_result, subagent_tool_use, task_message
+
+    extra_pairs = 10
+
+    async def on_query(process, text):
+        process.push(init_message(process.session_id))
+        for n in range(5):
+            parent = f"toolu_agent_{n}"
+            process.push(task_message("started", f"task{n}", tool_use_id=parent))
+            for i in range(SUBAGENT_MAX_EVENTS // 2 + extra_pairs):
+                process.push(subagent_tool_use(parent, f"t{n}_{i}"))
+                process.push(subagent_tool_result(parent, f"t{n}_{i}", content="r" * 1024))
+            process.push(task_message("notification", f"task{n}", tool_use_id=parent, status="completed", summary="s"))
+        process.push(result_message())
+
+    env.engine.on_query = on_query
+    key = env.create(first_message="go")
+    # the events endpoint pages: ask the database itself for the end of the turn
+    wait_until(lambda: env.sql("SELECT COUNT(*) FROM chat_events WHERE session_key = ? AND kind = 'turn.ended'",
+                               (key,))[0][0] == 1, timeout=60)
+
+    with open_ws(env, key) as ws:
+        frames = read_until(ws, "replay.complete", limit=2000, timeout=60)
+
+    sub = [f for f in frames if f.get("parent_tool_use_id") and f["type"] in ("message.assistant", "tool.result")]
+    ended = [f for f in frames if f["type"] == "subagent.ended"]
+    assert len(sub) == 5 * SUBAGENT_MAX_EVENTS
+    assert len([f for f in frames if f["type"] == "subagent.truncated"]) == 5
+    assert [f["dropped"] for f in ended] == [2 * extra_pairs] * 5
+    assert frames[-1]["type"] == "replay.complete"
 
 
 # -- "allow everything" (card 316) -----------------------------------------------------------------------------

@@ -37,6 +37,28 @@ def assistant_text(text: str, message_id: str = "msg-1", model: str = "haiku") -
                          blocks=[{"type": "text", "text": text}])
 
 
+def task_message(event: str, task_id: str = "a1", **data: Any) -> EngineMessage:
+    """A task lifecycle message as the translator builds it (shapes of probe H-C)."""
+    base = {"event": event, "task_id": task_id, "tool_use_id": None, "description": None, "task_type": None,
+            "subagent_type": None, "status": None, "summary": None, "usage": None, "last_tool_name": None,
+            "is_backgrounded": None}
+    if event == "started":
+        base.update(task_type="local_agent", description="Read two files", subagent_type="general-purpose",
+                    is_backgrounded=False)
+    base.update(data)
+    return EngineMessage(kind="task", data=base)
+
+
+def subagent_tool_use(parent: str, tool_id: str, name: str = "Read", message_id: str = "sub-msg") -> EngineMessage:
+    return EngineMessage(kind="assistant", message_id=message_id, model="haiku", parent_tool_use_id=parent,
+                         blocks=[{"type": "tool_use", "id": tool_id, "name": name, "input": {"file_path": "a.txt"}}])
+
+
+def subagent_tool_result(parent: str, tool_id: str, content: str = "out", is_error: bool = False) -> EngineMessage:
+    return EngineMessage(kind="user_tool_result", parent_tool_use_id=parent,
+                         results=[{"tool_use_id": tool_id, "is_error": is_error, "content": content}])
+
+
 def result_message(**data: Any) -> EngineMessage:
     base = {"subtype": "success", "is_error": False, "terminal_reason": "end_turn",
             "cost_usd": 0.001, "duration_ms": 10, "num_turns": 1, "permission_denials": []}

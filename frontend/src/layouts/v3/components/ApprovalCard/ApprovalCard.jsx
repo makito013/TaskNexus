@@ -19,6 +19,8 @@ import './ApprovalCard.css'
 //   pendingAction  which button is busy while status is "sending": allow | allowSession | deny | denyStop
 //   denyMessage    the reason the user gave, shown on a denied card
 //   label          aria-label of the group ("Pedido de permissão", "Pergunta do agente"...)
+//   origin         node shown after who asks (the chat's "Subagente: …" chip of a request of a sub-agent), or null;
+//                  on a phone it sits under the summary button, never inside it
 //   onOpenSummary  phone: when given, the summary (who asks + what) is ONE button of its own that calls
 //                  it (the screen opens the approval sheet); the decision buttons stay beside it, never
 //                  inside it. Without it (desktop, tablet) the summary is plain text, as before.
@@ -65,6 +67,7 @@ export default function ApprovalCard({
   pendingAction = null,
   denyMessage = null,
   label = 'Pedido de permissão',
+  origin = null,
   onOpenSummary = null,
   summaryRef = null,
   buttonSize = 'md',
@@ -154,10 +157,12 @@ export default function ApprovalCard({
         <div className="v3-approval__head">
           <span className="v3-approval__dot" aria-hidden="true" />
           <b className="v3-approval__who">{agentName}</b>
+          {origin}
           <span className="v3-approval__quer">quer {verb}</span>
           {context ? <span className="v3-approval__context v3-type-mono-sm">{context}</span> : null}
         </div>
       )}
+      {phoneSummary && origin ? <div className="v3-approval__origin">{origin}</div> : null}
       <span id={requestId} className="v3-approval__sr-only">
         {agentName} quer {shortSummary}
       </span>

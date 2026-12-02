@@ -664,3 +664,31 @@ async def test_in_full_access_the_cli_runs_in_accept_edits_and_a_protected_write
     finally:
         for path in (protected, shell_target):
             path.unlink(missing_ok=True)
+
+
+async def test_a_sub_agent_is_logged_with_its_lifecycle_and_its_tools_tied_to_the_spawning_tool_use(tmp_path, cli):
+    """Probe H-C, case C1, through the product (fatia 4): the translator dispatches the task messages by
+    exact class name, so a CLI or SDK update that renames them falls into `system_other` silently; this
+    catches it. One foreground sub-agent that reads one file of the scratch folder."""
+    (CWD / "contract-sub.txt").write_text("sub-agent contract line\n", encoding="utf-8")
+    async with _rig(tmp_path, cli) as rig:
+        runtime = await rig.start()
+        await _turn(rig, runtime, "Use the Agent tool exactly once, subagent_type general-purpose, with this prompt: "
+                                  "'Use the Read tool to read contract-sub.txt in the current folder and reply with its "
+                                  "line.' Wait for its answer, then reply with only DONE. Use no other tool yourself.",
+                    timeout=180.0)
+        events = await rig.events()
+        _note((await rig.events("session.started"))[0]["payload"]["claude_session_id"])
+
+    started = [e["payload"] for e in events if e["kind"] == "subagent.started"]
+    ended = [e["payload"] for e in events if e["kind"] == "subagent.ended"]
+    assert len(started) == 1 and started[0]["task_type"] == "local_agent"
+    parent = started[0]["parent_tool_use_id"]
+    spawning = [b for e in events if e["kind"] == "message.assistant" and not e["payload"].get("parent_tool_use_id")
+                for b in e["payload"]["blocks"] if b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task")]
+    assert [b["id"] for b in spawning] == [parent]
+    sub_calls = [e for e in events if e["kind"] == "message.assistant" and e["payload"].get("parent_tool_use_id") == parent]
+    sub_results = [e for e in events if e["kind"] == "tool.result" and e["payload"].get("parent_tool_use_id") == parent]
+    assert sub_calls and sub_results
+    assert len(ended) == 1 and ended[0]["parent_tool_use_id"] == parent and ended[0]["status"] == "completed"
+    assert ended[0]["summary"] and "output_file" not in ended[0]
