@@ -1314,3 +1314,196 @@ async def test_a_slash_command_sent_during_a_turn_is_queued_as_plain_text(db):
         await runtime.submit("send", text="/compact")
 
         assert [m.text for m in runtime.turn.queue] == ["/compact"]
+
+
+# -- "allow everything" (card 316) -----------------------------------------------------------------------------
+
+FULL_ACCESS_FREED = [
+    ("Bash", {"command": "ls"}), ("PowerShell", {"command": "Get-ChildItem"}), ("Monitor", {"command": "tail -f x"}),
+    ("Write", {"file_path": "C:/elsewhere/a.txt"}), ("Write", {"file_path": "C:/work/proj/.claude/settings.json"}),
+    ("Edit", {"file_path": "C:/work/proj/.git/config"}), ("Edit", {"file_path": "C:/work/proj/.mcp.json"}),
+    ("NotebookEdit", {"notebook_path": "C:/elsewhere/n.ipynb"}),
+    ("EnterWorktree", {"name": "x"}), ("ExitWorktree", {"action": "keep"}), ("CronCreate", {"cron": "* * * * *"}),
+    ("ScheduleWakeup", {"delaySeconds": 60}), ("SendMessage", {"to": "x"}), ("DesignSync", {"project": "x"}),
+    ("WebFetch", {"url": "https://example.com"}),
+]
+
+
+@pytest.mark.parametrize("tool_name,tool_input", FULL_ACCESS_FREED)
+async def test_in_full_access_can_use_tool_allows_with_no_request(db, tool_name, tool_input):
+    async with Rig(db) as rig:
+        runtime = await rig.start(permission_mode="fullAccess")
+        decision = await rig.engine.last.ask_permission(tool_name, tool_input, decision_reason="shell_in_accept_edits",
+                                                        suggestions=[{"type": "addRules", "behavior": "allow",
+                                                                      "rules": [{"toolName": tool_name}],
+                                                                      "destination": "localSettings"}])
+        pending = dict(runtime.pending)
+        requests = await rig.events("permission.request")
+        stored = await rig.store.pending_count(KEY)
+
+    assert decision.behavior == "allow"
+    assert decision.updated_permissions == [] and decision.updated_input is None  # nothing remembered, nothing changed
+    assert pending == {} and requests == [] and stored == 0
+
+
+async def test_in_full_access_a_question_still_goes_to_the_user(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start(permission_mode="fullAccess")
+        waiting = rig.engine.last.ask_permission("AskUserQuestion", {"questions": [{"question": "Which?"}]})
+        await rig.wait_for(lambda: runtime.pending)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+
+    assert request["kind"] == "question"
+
+
+async def test_a_runtime_spawned_in_full_access_believes_it(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start(permission_mode="fullAccess")
+        mode = runtime.permission_mode
+        callbacks_mode = rig.engine.last.callbacks.current_permission_mode()
+        spec_mode = rig.engine.specs[-1].permission_mode
+
+    assert mode == callbacks_mode == spec_mode == "fullAccess"
+
+
+@pytest.mark.parametrize("start,chosen,during,after", [
+    ("default", "fullAccess", "acceptEdits", "fullAccess"),
+    ("acceptEdits", "fullAccess", "acceptEdits", "fullAccess"),
+    ("plan", "fullAccess", "acceptEdits", "fullAccess"),
+    ("fullAccess", "default", "acceptEdits", "default"),
+    ("fullAccess", "acceptEdits", "acceptEdits", "acceptEdits"),
+    ("fullAccess", "plan", "acceptEdits", "plan"),
+])
+async def test_full_access_counts_only_once_confirmed_and_stops_counting_before_the_cli_is_told(db, start, chosen, during, after):
+    """Entering: the gates keep asking until the CLI confirmed and the row stored it, so the screen is told the same
+    moment the mode counts. Leaving: the gates ask again before the CLI is even told."""
+    seen: list[tuple[str, str, str]] = []
+
+    async with Rig(db) as rig:
+        await rig.store.update_chat_session(KEY, permission_mode=start)
+        runtime = await rig.start(permission_mode=start)
+        process = rig.engine.last
+        original = process.set_permission_mode
+        store_update = rig.store.update_chat_session
+
+        async def spy(mode):
+            seen.append(("cli", mode, runtime.permission_mode))
+            await original(mode)
+
+        async def store_spy(key, **fields):
+            if "permission_mode" in fields:
+                seen.append(("row", fields["permission_mode"], runtime.permission_mode))
+            return await store_update(key, **fields)
+
+        process.set_permission_mode = spy
+        rig.store.update_chat_session = store_spy
+        await runtime.submit("set_permission_mode", mode=chosen)
+        rig.store.update_chat_session = store_update
+        row = await rig.store.get_chat_session(KEY)
+
+    assert seen == [("cli", chosen, during), ("row", chosen, during)]
+    assert runtime.permission_mode == after and row["permission_mode"] == chosen
+
+
+async def test_a_refused_switch_into_full_access_changes_nothing(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        rig.engine.set_permission_mode_error = RuntimeError("the CLI refused")
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.submit("set_permission_mode", mode="fullAccess")
+        row = await rig.store.get_chat_session(KEY)
+        mode_events = await rig.events("mode.changed")
+
+    assert refused.value.code == "process_error"
+    assert runtime.permission_mode == "default" and row["permission_mode"] == "default" and mode_events == []
+
+
+async def test_a_refused_switch_out_of_full_access_keeps_what_the_screen_shows(db):
+    """The CLI stayed in acceptEdits and the screen still says "allow everything": both agree with the gates."""
+    async with Rig(db) as rig:
+        await rig.store.update_chat_session(KEY, permission_mode="fullAccess")
+        runtime = await rig.start(permission_mode="fullAccess")
+        rig.engine.set_permission_mode_error = RuntimeError("the CLI refused")
+        with pytest.raises(ChatCommandError):
+            await runtime.submit("set_permission_mode", mode="default")
+        row = await rig.store.get_chat_session(KEY)
+
+    assert runtime.permission_mode == "fullAccess" and row["permission_mode"] == "fullAccess"
+
+
+@pytest.mark.parametrize("start,chosen", [
+    ("default", "fullAccess"), ("fullAccess", "default"), ("fullAccess", "plan"), ("acceptEdits", "fullAccess"),
+])
+async def test_full_access_the_row_cannot_store_is_never_what_the_gates_read(db, monkeypatch, start, chosen):
+    async with Rig(db) as rig:
+        await rig.store.update_chat_session(KEY, permission_mode=start)
+        runtime = await rig.start(permission_mode=start)
+        original = rig.store.update_chat_session
+
+        async def failing(key, **fields):
+            if "permission_mode" in fields:
+                raise OSError("disk full")
+            return await original(key, **fields)
+
+        monkeypatch.setattr(rig.store, "update_chat_session", failing)
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.submit("set_permission_mode", mode=chosen)
+        await rig.wait_for(lambda: rig.engine.last.closed)
+        gate_mode = runtime.permission_mode
+        monkeypatch.undo()
+        row = await rig.store.get_chat_session(KEY)
+
+    assert refused.value.code == "process_error"
+    assert await rig.events("mode.changed") == []
+    assert row["permission_mode"] == start
+    assert gate_mode == "acceptEdits"  # the CLI is (or may be) in acceptEdits, and never "allow everything"
+
+
+async def test_entering_full_access_leaves_a_pending_card_for_the_user(db):
+    """Decision of card 316: nothing is approved after the fact; the card waits for the user."""
+    async with Rig(db) as rig:
+        runtime = await rig.start(permission_mode="acceptEdits")
+        waiting = rig.engine.last.ask_permission("Bash", {"command": "ls"})
+        await rig.wait_for(lambda: runtime.pending)
+        await runtime.submit("set_permission_mode", mode="fullAccess")
+        pid = next(iter(runtime.pending))
+        row = await rig.store.get_permission(pid)
+        still_waiting = not waiting.done()
+        await runtime.decide(pid, behavior="deny")
+        decision = await waiting
+
+    assert still_waiting and row["status"] == "pending" and decision.behavior == "deny"
+
+
+async def test_leaving_full_access_with_a_live_process_asks_again(db):
+    async with Rig(db) as rig:
+        await rig.store.update_chat_session(KEY, permission_mode="fullAccess")
+        runtime = await rig.start(permission_mode="fullAccess")
+        freed = await rig.engine.last.ask_permission("Bash", {"command": "ls"})
+        await runtime.submit("set_permission_mode", mode="acceptEdits")
+        waiting = rig.engine.last.ask_permission("Bash", {"command": "ls"})
+        await rig.wait_for(lambda: runtime.pending)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+
+    assert freed.behavior == "allow"
+    assert request["reason"] == "shell_in_accept_edits" and request["allow_session"] is False
+
+
+async def test_the_start_of_a_conversation_in_full_access_shows_full_access_not_the_cli_mode(db):
+    async def on_query(process, text):
+        process._turns += 1
+        process.push(init_message(process.session_id, model=process.model, permission_mode="acceptEdits"),
+                     assistant_text("ok"), result_message())
+
+    async with Rig(db) as rig:
+        rig.engine.on_query = on_query
+        runtime = await rig.start(permission_mode="fullAccess")
+        await runtime.submit("send", text="hi")
+        await rig.wait_for(lambda: not runtime.turn_running)
+        started = (await rig.events("session.started"))[0]["payload"]
+
+    assert started["permission_mode"] == "fullAccess"

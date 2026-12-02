@@ -153,7 +153,7 @@ class ChatService:
         self._require_sdk()
         mode = permission_mode or "default"
         if mode not in ALLOWED_PERMISSION_MODES:
-            raise ChatError("mode_not_allowed", "only default, acceptEdits and plan are allowed")
+            raise ChatError("mode_not_allowed", "only default, acceptEdits, plan and fullAccess are allowed")
         if model is not None:
             await self._require_model_in_catalog(model)
         if first_message is not None and len(first_message) > MAX_SEND_CHARS:
@@ -373,7 +373,7 @@ class ChatService:
 
     async def set_permission_mode(self, key: str, mode: str) -> None:
         if mode not in ALLOWED_PERMISSION_MODES:
-            raise ChatCommandError("mode_not_allowed", "only default, acceptEdits and plan are allowed")
+            raise ChatCommandError("mode_not_allowed", "only default, acceptEdits, plan and fullAccess are allowed")
         # The mode the user is told about must be the mode of the process. `manager.get` is None
         # while a start is still in flight (the key holds only a reservation), and that start has
         # already read the row (`_build_and_start`) to build its spec: a row written in that window

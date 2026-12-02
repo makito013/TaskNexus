@@ -42,7 +42,6 @@ from .normalizer import ChatEvent, Normalizer, NormalizerState
 logger = logging.getLogger(__name__)
 
 MAX_SEND_CHARS = 100_000
-ACCEPT_EDITS = "acceptEdits"
 # Messages the user may have waiting while a turn runs (ADR-06); the 11th is refused.
 MAX_QUEUED = 10
 # `client_msg_id`s remembered in memory to drop a frame that reaches the runtime twice (FIFO).
@@ -169,9 +168,11 @@ class ChatRuntime:
         self.process: ChatProcess | None = None
         self.turn = TurnState()
         self._seen_client_ids: dict[str, None] = {}
-        # The mode this runtime believes the process is in. The shell gate (a hook of the product)
-        # reads it: it turns to "acceptEdits" BEFORE the process does and leaves it only AFTER the
-        # process confirms, so the window of a switch always has the gate on.
+        # The PRODUCT mode the gates of the product read (the shell gate, and "allow everything"). While a
+        # switch is in flight they read the stricter side (`permissions.gate_mode_during_switch`): it turns to
+        # "acceptEdits" BEFORE the process does and leaves it only AFTER the process confirms, and it becomes
+        # "allow everything" only once the process and the row have it, so the window of a switch always has
+        # the gates on.
         self.permission_mode = spec.permission_mode
         self.last_activity = clock()
         self._last_process_message = clock()  # the last time the PROCESS said anything (not the user)
@@ -436,10 +437,9 @@ class ChatRuntime:
 
     async def _cmd_set_permission_mode(self, mode: str) -> None:
         if mode not in ALLOWED_PERMISSION_MODES:
-            raise ChatCommandError("mode_not_allowed", "only default, acceptEdits and plan are allowed")
+            raise ChatCommandError("mode_not_allowed", "only default, acceptEdits, plan and fullAccess are allowed")
         previous = self.permission_mode
-        if mode == ACCEPT_EDITS:
-            self.permission_mode = mode
+        self.permission_mode = permissions.gate_mode_during_switch(previous, mode)
         try:
             await self.process.set_permission_mode(mode)
         except BaseException:
@@ -454,7 +454,7 @@ class ChatRuntime:
             # conversation closes, so the next start reads the row, which is what the user last saw
             # confirmed. Until it closes the gate keeps the stricter reading of the two modes.
             logger.exception("chat %s: could not store the new permission mode", self.session_key)
-            self.permission_mode = ACCEPT_EDITS if ACCEPT_EDITS in (previous, mode) else mode
+            self.permission_mode = permissions.gate_mode_during_switch(previous, mode, applied=True)
             self.closing_reason = self.closing_reason or "mode_not_saved"
             self.inbox.put_nowait(_Command("close", {"reason": "mode_not_saved"}))
             raise ChatCommandError("process_error", "the new mode could not be saved; the conversation was closed") from None
@@ -662,6 +662,11 @@ class ChatRuntime:
         if not event.persist:
             self.hub.emit(event.kind, event.payload)
             return
+        if event.kind in ("session.started", "session.resumed") and "permission_mode" in event.payload:
+            # The CLI reports the mode IT runs in ("acceptEdits" for "allow everything"); the screen shows the product's.
+            event.payload["permission_mode"] = permissions.product_mode_for_screen(
+                event.payload["permission_mode"], self.permission_mode
+            )
         await self.hub.publish(event.kind, event.payload)
         if event.kind in ("session.started", "session.resumed"):
             await self.store.update_chat_session(self.session_key, status="running")
@@ -717,6 +722,9 @@ class ChatRuntime:
         self, tool_name: str, tool_input: dict, context: PermissionContext
     ) -> PermissionDecision:
         """Runs in the SDK's own task and may wait for as long as the user takes."""
+        if permissions.full_access_allows(self.permission_mode, tool_name):
+            # "Allow everything": approved here, with no request, no card and no rule remembered.
+            return PermissionDecision(behavior="allow")
         kind = permissions.classify(tool_name)
         suggestions = permissions.sanitize_suggestions(context.suggestions)
         connector = connectors.connector_of_tool(tool_name, self.spec.connector_policy)

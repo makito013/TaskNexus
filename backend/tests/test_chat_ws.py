@@ -496,3 +496,54 @@ def test_a_conversation_without_a_runtime_says_zero_waiting(env):
         state = read_until(ws, "replay.complete")[0]
 
     assert state["type"] == "session.state" and state["queued"] == 0 and state["process"] == "stopped"
+
+
+# -- "allow everything" (card 316) -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["fullaccess", "FullAccess", "fullAccess "])
+def test_full_access_is_accepted_only_by_its_exact_name(env, mode):
+    key = env.create(first_message="hello")
+    wait_until(lambda: "turn.ended" in env.kinds(key))
+    calls_before = list(env.engine.last.calls)
+
+    with open_ws(env, key, since=env.events(key)["last_seq"]) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "set_permission_mode", "mode": mode, "request_id": "f0"})
+        rejected = read_until(ws, "command.rejected")[-1]
+
+    assert rejected["code"] == "mode_not_allowed"
+    assert env.engine.last.calls == calls_before and env.session(key)["permission_mode"] == "default"
+
+
+def test_full_access_with_a_live_process_reaches_the_engine_is_announced_and_persisted(env):
+    key = env.create(first_message="hello")
+    wait_until(lambda: "turn.ended" in env.kinds(key))
+
+    with open_ws(env, key, since=env.events(key)["last_seq"]) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "set_permission_mode", "mode": "fullAccess", "request_id": "f1"})
+        changed = read_until(ws, "mode.changed")[-1]
+        state = read_until(ws, "session.state")[-1]
+
+    assert changed["permission_mode"] == "fullAccess" and state["permission_mode"] == "fullAccess"
+    # The engine maps it for the CLI (`SdkProcess`, proved in test_chat_sdk_translate): the fake records the product's.
+    assert ("set_permission_mode", "fullAccess") in env.engine.last.calls
+    assert env.session(key)["permission_mode"] == "fullAccess"
+    assert env.engine.last.callbacks.current_permission_mode() == "fullAccess"
+
+
+def test_full_access_without_a_process_is_persisted_and_announced_without_spawning(env):
+    key = env.create()
+    wait_until(lambda: env.session(key)["status"] != "new")
+    env.client.post(f"/api/chat/sessions/{key}/close")
+    spawns = env.engine.spawns
+
+    with open_ws(env, key) as ws:
+        read_until(ws, "replay.complete")
+        ws.send_json({"type": "set_permission_mode", "mode": "fullAccess", "request_id": "f2"})
+        changed = read_until(ws, "mode.changed")[-1]
+
+    assert changed["permission_mode"] == "fullAccess"
+    assert env.session(key)["permission_mode"] == "fullAccess"
+    assert env.engine.spawns == spawns

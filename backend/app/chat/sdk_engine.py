@@ -219,7 +219,8 @@ class SdkProcess:
         await self._client.set_model(alias)
 
     async def set_permission_mode(self, mode: str) -> None:
-        await self._client.set_permission_mode(mode)
+        # `mode` is the product's; the CLI hears the mode it runs in (never one outside its three).
+        await self._client.set_permission_mode(permissions.cli_permission_mode(mode))
 
     async def get_mcp_status(self) -> dict:
         return await self._client.get_mcp_status()
@@ -350,9 +351,14 @@ class AgentSdkEngine:
         # gates could not agree on which reason wins. A hook that raises or times out blocks the
         # tool (`on_failure="block"`): a gate that fails open would let the edit through silently.
         async def edit_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+            tool_name = str(input_data.get("tool_name", ""))
+            # "Allow everything": no opinion (`{}`, not "allow"), so the user's own deny rules still hold; whatever the
+            # CLI then asks, `can_use_tool` approves under the same rule. Read before any path is resolved.
+            if permissions.full_access_allows(callbacks.current_permission_mode(), tool_name):
+                return {}
             # Off the event loop: resolving a path on a share that does not answer blocks for tens of seconds.
             reason = await permissions.edit_gate_reason_off_loop(
-                str(input_data.get("tool_name", "")), input_data.get("tool_input"), spec.cwd, spec.add_dirs
+                tool_name, input_data.get("tool_input"), spec.cwd, spec.add_dirs
             )
             return {} if reason is None else ask(reason)
 
@@ -360,9 +366,12 @@ class AgentSdkEngine:
         # parallel). The shells: the "accept edits" mode approves some commands that write on its own (proved on the
         # real CLI, see 03b-provas-fase2.md), so in that mode every shell call asks; the stricter of the runtime's mode
         # and the CLI's own wins. The worktree pair, the schedulers, `SendMessage` and `DesignSync`: they act outside
-        # the edit gate in every mode, so they ask on every call.
+        # the edit gate in every mode, so they ask on every call. "Allow everything" lets all of them through: it reads
+        # the runtime's mode alone, first, since the CLI reports "acceptEdits" in that mode.
         async def mode_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
             tool_name = str(input_data.get("tool_name", ""))
+            if permissions.full_access_allows(callbacks.current_permission_mode(), tool_name):
+                return {}
             if tool_name in permissions.ALWAYS_ASK_TOOLS:
                 return ask(permissions.REASON_PROTECTED_TOOL)
             modes = (callbacks.current_permission_mode(), input_data.get("permission_mode"))
@@ -374,7 +383,7 @@ class AgentSdkEngine:
             add_dirs=list(spec.add_dirs),
             env=env,
             model=spec.model,
-            permission_mode=spec.permission_mode,
+            permission_mode=permissions.cli_permission_mode(spec.permission_mode),
             system_prompt=system_prompt,
             setting_sources=list(spec.setting_sources),
             include_partial_messages=spec.include_partial_messages,

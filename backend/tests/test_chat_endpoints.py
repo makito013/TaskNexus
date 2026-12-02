@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from app.chat import permissions
 from app.chat.availability import CliInfo, SdkStatus
 from app.chat.engine import ResumeFailed, SpawnFailed
 from tests.chat_fakes import FakeChatEngine, init_message
@@ -1678,3 +1679,63 @@ def test_the_stop_of_the_last_turn_marks_attention_and_pushes_once():
     service.mark_needs_attention.assert_awaited_once_with("k")
     service.dispatch_push.assert_awaited_once_with("k")
     assert runtime.stop_pushed_for_turn is True
+
+
+# -- "allow everything" (card 316) -----------------------------------------------------------------------------
+
+
+def test_a_conversation_created_in_full_access_spawns_in_it_and_the_runtime_knows_it(env):
+    key = env.create(permission_mode="fullAccess")
+    wait_until(lambda: env.session(key)["status"] != "new")
+
+    assert env.engine.specs[-1].permission_mode == "fullAccess"  # the product mode; the engine maps it for the CLI
+    assert permissions.cli_permission_mode(env.engine.specs[-1].permission_mode) == "acceptEdits"
+    assert env.session(key)["permission_mode"] == "fullAccess"
+    assert env.engine.last.callbacks.current_permission_mode() == "fullAccess"
+
+
+@pytest.mark.parametrize("stored,chosen", [
+    ("default", "fullAccess"), ("plan", "fullAccess"), ("acceptEdits", "fullAccess"),
+    ("fullAccess", "default"), ("fullAccess", "acceptEdits"), ("fullAccess", "plan"),
+])
+@pytest.mark.parametrize("via", ["send", "open"])
+def test_full_access_confirmed_during_the_start_of_a_resumed_chat_is_the_mode_of_the_process(env, stored, chosen, via):
+    key = _stopped_chat(env, stored)
+
+    facts = env.client.portal.call(_start_and_switch_during_it, env, key, chosen, via)
+
+    assert facts["resumed"] is True
+    assert facts["waited"] is True and facts["row_while_starting"] == stored
+    # The fake process records the product mode it was handed; `SdkProcess` maps it (test_chat_sdk_translate).
+    assert (facts["process_mode"], facts["runtime_mode"], facts["callback_mode"], facts["row_mode"],
+            facts["state_mode"]) == (chosen,) * 5
+    confirmed = [e["payload"]["permission_mode"] for e in env.events(key)["events"] if e["kind"] == "mode.changed"]
+    assert confirmed == [chosen]
+
+
+def test_leaving_full_access_during_the_start_asks_for_a_shell_again(env):
+    key = _stopped_chat(env, "fullAccess")
+    env.client.portal.call(_start_and_switch_during_it, env, key, "acceptEdits", "send")
+    _ask_on_query(env, tool="Bash", tool_input={"command": "ls"})
+
+    env.client.portal.call(env.main.chat_service.send, key, "ASK shell")
+    pid = _pending_id(env, key)
+    request = next(e["payload"] for e in env.events(key)["events"] if e["kind"] == "permission.request")
+    env.client.post(f"/api/chat/permissions/{pid}/decide", json={"behavior": "deny"})
+
+    assert request["reason"] == "shell_in_accept_edits"
+
+
+@pytest.mark.parametrize("tool,tool_input", [
+    ("Bash", {"command": "ls"}), ("Write", {"file_path": "C:/elsewhere/x.txt"}), ("SendMessage", {"to": "x"}),
+])
+def test_a_conversation_in_full_access_answers_the_cli_with_no_request(env, tool, tool_input):
+    _ask_on_query(env, tool=tool, tool_input=tool_input)
+    key = env.create(permission_mode="fullAccess", first_message="ASK anything")
+    wait_until(lambda: env.engine.processes and env.engine.last.permission_tasks
+               and all(task.done() for task in env.engine.last.permission_tasks))
+    decision = env.engine.last.permission_tasks[0].result()
+
+    assert decision.behavior == "allow"
+    assert [e for e in env.events(key)["events"] if e["kind"] == "permission.request"] == []
+    assert env.session(key)["pending_permissions"] == 0

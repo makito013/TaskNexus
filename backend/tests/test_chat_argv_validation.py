@@ -97,6 +97,12 @@ def test_only_the_three_modes_may_reach_the_cli(mode):
         _spec(permission_mode=mode).validate()
 
 
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "plan", "fullAccess"])
+def test_the_four_product_modes_pass_the_spec_and_the_engine_maps_them_for_the_cli(mode):
+    """The spec carries the PRODUCT mode; "fullAccess" reaches the CLI as acceptEdits (test_chat_sdk_translate)."""
+    _spec(permission_mode=mode).validate()
+
+
 # -- nothing invalid reaches the SDK ------------------------------------------------------------------------
 
 

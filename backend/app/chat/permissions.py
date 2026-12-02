@@ -16,7 +16,7 @@ import asyncio
 import os
 from typing import Iterable
 
-from .engine import PermissionDecision
+from .engine import ALLOWED_PERMISSION_MODES, CLI_PERMISSION_MODES, FULL_ACCESS, PermissionDecision
 
 QUESTION_TOOL = "AskUserQuestion"
 PLAN_TOOL = "ExitPlanMode"
@@ -55,6 +55,9 @@ REASON_PROTECTED_TOOL = "protected_tool"
 GATE_REASONS = frozenset({REASON_OUTSIDE, REASON_PROTECTED, REASON_SHELL, REASON_PROTECTED_TOOL})
 
 
+ACCEPT_EDITS = "acceptEdits"
+
+
 class ScopeNotAllowed(Exception):
     """`session` was asked for a tool that cannot be remembered."""
 
@@ -66,6 +69,51 @@ def classify(tool_name: str) -> str:
     if tool_name == PLAN_TOOL:
         return "plan"
     return "tool"
+
+
+# -- the "allow everything" mode (card 316) ------------------------------------------------------
+
+
+def cli_permission_mode(mode: str) -> str:
+    """The mode the CLI process runs in for a product mode: the one mapping, used when the process is spawned and
+    when its mode is switched. "Allow everything" runs the CLI in "acceptEdits" (the gates of the product approve
+    the rest, see `full_access_allows`), so `bypassPermissions` and `dontAsk` can never reach the CLI. Anything that
+    is not a product mode raises."""
+    if mode not in ALLOWED_PERMISSION_MODES:
+        raise ValueError(f"not a permission mode of the product: {mode!r}")
+    cli_mode = ACCEPT_EDITS if mode == FULL_ACCESS else mode
+    if cli_mode not in CLI_PERMISSION_MODES:  # a new product mode that forgot its mapping fails here, never at the CLI
+        raise ValueError(f"no CLI mode for {mode!r}")
+    return cli_mode
+
+
+def full_access_allows(mode: str, tool_name: str) -> bool:
+    """The single rule of the "allow everything" mode: every tool call passes with no request (shells, edits in any
+    folder, protected paths, `ALWAYS_ASK_TOOLS`, connector tools of the allowlist), read by the PreToolUse gates and
+    by `can_use_tool` alike. A question or a plan is not an approval (the user's answer is the input of the tool), so
+    it still goes to the user. Connector tools OUTSIDE the allowlist stay denied by their own gate."""
+    return mode == FULL_ACCESS and classify(tool_name) == "tool"
+
+
+def gate_mode_during_switch(previous: str, chosen: str, *, applied: bool = False) -> str:
+    """The mode the gates read while a switch from `previous` to `chosen` is not confirmed: never looser than either
+    side. A CLI in "acceptEdits" on either side (where it approves edits and some shell writes) means the gates read
+    "acceptEdits"; otherwise the side the CLI is on (`previous` before it is told, `chosen` once it `applied` the
+    switch). Never "allow everything": that mode counts only once the CLI, the row and the screen all have it."""
+    if ACCEPT_EDITS in (cli_permission_mode(previous), cli_permission_mode(chosen)):
+        return ACCEPT_EDITS
+    return chosen if applied else previous
+
+
+def product_mode_for_screen(reported: str | None, product_mode: str) -> str | None:
+    """The mode to show for the one the CLI reports in its `init`: the product mode when the CLI is exactly where that
+    mode puts it (full access runs the CLI in "acceptEdits"), else what the CLI said."""
+    try:
+        if reported is not None and cli_permission_mode(product_mode) == reported:
+            return product_mode
+    except ValueError:
+        pass
+    return reported
 
 
 def _session_rule(rules: list[dict]) -> dict:
