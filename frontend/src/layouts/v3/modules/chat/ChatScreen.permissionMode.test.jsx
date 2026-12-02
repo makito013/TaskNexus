@@ -270,3 +270,46 @@ describe('ChatScreen: the permission mode control', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 })
+
+describe('ChatScreen: "Liberar tudo" (card 316)', () => {
+  it('choosing it sends fullAccess and the header changes only when the server confirms', async () => {
+    await ready()
+    chooseMode(/Liberar tudo/)
+
+    expect(modeFrames()).toHaveLength(1)
+    expect(modeFrames()[0]).toMatchObject({ type: 'set_permission_mode', mode: 'fullAccess' })
+    expect(modeButton().getAttribute('aria-label')).toBe('Modo de permissão: Pede aprovação. Alterar')
+    expect(modeButton().className).not.toContain('v3-chat-mode--fullAccess')
+
+    play(f('mode.changed', nextSeq(), { permission_mode: 'fullAccess' }))
+
+    // regular header: the label; compact header (CSS keeps only the icon): the class of the tone and the composer line
+    expect(modeButton().getAttribute('aria-label')).toBe('Modo de permissão: Liberar tudo. Alterar')
+    expect(modeButton().querySelector('.v3-chat-mode__label').textContent).toBe('Liberar tudo')
+    expect(modeButton().className).toContain('v3-chat-mode--fullAccess')
+    expect(document.querySelector('.v3-chat-composer__mode-note').textContent).toBe(
+      'Liberar tudo ligado. Nada pede aprovação, nem comandos de shell nem alterações em .claude e .git.',
+    )
+  })
+
+  it('a conversation stored in it opens showing it, and the start of the process does not turn it back into "Aceita edições"', async () => {
+    await ready({ ...META, permission_mode: 'fullAccess' })
+    expect(modeButton().getAttribute('aria-label')).toBe('Modo de permissão: Liberar tudo. Alterar')
+
+    play(f('session.started', nextSeq(), { model: 'haiku', permission_mode: 'fullAccess', cwd: 'C:/work' }))
+
+    expect(modeButton().getAttribute('aria-label')).toBe('Modo de permissão: Liberar tudo. Alterar')
+  })
+
+  it('leaving it goes back to the chosen mode once confirmed', async () => {
+    await ready({ ...META, permission_mode: 'fullAccess' })
+    chooseMode(/Aceita edições/)
+    expect(modeFrames()[0]).toMatchObject({ mode: 'acceptEdits' })
+    expect(modeButton().getAttribute('aria-label')).toBe('Modo de permissão: Liberar tudo. Alterar')
+
+    play(f('mode.changed', nextSeq(), { permission_mode: 'acceptEdits' }))
+
+    expect(modeButton().getAttribute('aria-label')).toBe('Modo de permissão: Aceita edições. Alterar')
+    expect(modeButton().className).not.toContain('v3-chat-mode--fullAccess')
+  })
+})

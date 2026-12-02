@@ -149,6 +149,7 @@ const MODE_LABELS = {
   default: 'Pede aprovação',
   acceptEdits: 'Aceita edições',
   plan: 'Modo plano',
+  fullAccess: 'Liberar tudo',
 }
 
 export function modeLabel(mode) {
@@ -156,16 +157,19 @@ export function modeLabel(mode) {
 }
 
 // The modes the control offers, in the order of its menu, with the support line of each (Designer t2 2.3).
-// `bypassPermissions` and `dontAsk` are never here: the server refuses them (ADR-40).
+// `bypassPermissions` and `dontAsk` are never here: the server refuses them (ADR-40). "Liberar tudo" (`fullAccess`) is the
+// product's own mode: the CLI runs in "acceptEdits" and the server's gates approve everything else (card 316).
 export const PERMISSION_MODES = [
   { value: 'default', label: MODE_LABELS.default, support: 'Pergunta antes de editar arquivos e de rodar comandos.' },
   { value: 'acceptEdits', label: MODE_LABELS.acceptEdits, support: 'Edita arquivos das pastas desta conversa sem perguntar.' },
   { value: 'plan', label: MODE_LABELS.plan, support: 'Só planeja. Nada é editado nem executado até você aprovar o plano.' },
+  { value: 'fullAccess', label: MODE_LABELS.fullAccess, support: 'Roda comandos, edições e ferramentas sem pedir — inclusive em .claude e .git.' },
 ]
 
 // What the control says about the modes that are not the default, beyond the menu.
 export const MODE_HINT = {
   acceptEdits: 'Edições de arquivo passam sem perguntar. Comandos de shell continuam pedindo.',
+  fullAccess: 'Nada pede aprovação: comandos, edições em qualquer pasta e ferramentas rodam direto, inclusive em .claude e .git.',
 }
 
 // The line above the shortcuts of the composer while the mode is not the default: in the compact header
@@ -173,12 +177,14 @@ export const MODE_HINT = {
 export const MODE_COMPOSER_NOTE = {
   acceptEdits: 'Aceita edições ligado. Edições de arquivo passam sem perguntar; comandos de shell continuam pedindo.',
   plan: 'Modo plano ligado. O agente só planeja até você aprovar o plano.',
+  fullAccess: 'Liberar tudo ligado. Nada pede aprovação, nem comandos de shell nem alterações em .claude e .git.',
 }
 
-// The two lines at the foot of the menu (always visible), and the one for a pending request.
+// The lines at the foot of the menu (always visible), and the one for a pending request.
 export const MODE_MENU_FOOTER = [
   'No modo Aceita edições, todo comando de shell (Bash e PowerShell) pede aprovação. No modo padrão vale a regra do seu perfil.',
-  'Alterações em .claude, .git e .mcp.json também pedem aprovação em qualquer modo.',
+  'Alterações em .claude, .git e .mcp.json também pedem aprovação, em todo modo menos Liberar tudo.',
+  'Em Liberar tudo nada pede aprovação: nem comandos, nem edições, nem essas pastas.',
 ]
 export const MODE_MENU_PENDING_NOTE = 'Há um pedido aguardando. Trocar o modo não decide o pedido.'
 
@@ -190,9 +196,9 @@ export const MODE_STATUS = {
 
 // The sentence a permission card adds when a gate of the product (not the user's own rules) asked.
 const REASON_TEXTS = {
-  protected_path: 'Este arquivo é de configuração do projeto ou do agente (.claude, .git ou .mcp.json). Pede aprovação em qualquer modo e só vale desta vez.',
+  protected_path: 'Este arquivo é de configuração do projeto ou do agente (.claude, .git ou .mcp.json). Pede aprovação em todo modo menos Liberar tudo, e só vale desta vez.',
   shell_in_accept_edits: 'No modo Aceita edições, todo comando de shell pede aprovação.',
-  protected_tool: 'Esta ação grava na pasta .claude ou no .git do projeto (um worktree, uma tarefa agendada). Pede aprovação em qualquer modo e só vale desta vez.',
+  protected_tool: 'Esta ação grava na pasta .claude ou no .git do projeto (um worktree, uma tarefa agendada). Pede aprovação em todo modo menos Liberar tudo, e só vale desta vez.',
   outside_folders: 'Este arquivo fica fora das pastas desta conversa.',
 }
 

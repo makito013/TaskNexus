@@ -24,7 +24,7 @@ const ICON_PROPS = {
 }
 
 // Shape and drawing of each mode (the cue never rests on colour alone, Designer t2 2.2): a shield, a pencil
-// inside a filled disc, a clipboard.
+// inside a filled disc, a clipboard, and an open padlock for "Liberar tudo" (card 316).
 function ModeIcon({ mode }) {
   if (mode === 'acceptEdits') {
     return (
@@ -33,6 +33,14 @@ function ModeIcon({ mode }) {
           <path d="M13.5 3.5l3 3L7 16H4v-3z" />
         </svg>
       </span>
+    )
+  }
+  if (mode === 'fullAccess') {
+    return (
+      <svg {...ICON_PROPS}>
+        <rect x="4" y="9" width="12" height="8.5" rx="2" />
+        <path d="M7 9V6.5a3 3 0 0 1 5.8-1.1M10 12.25v2" />
+      </svg>
     )
   }
   if (mode === 'plan') {
