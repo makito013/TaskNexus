@@ -24,6 +24,7 @@ const SUBAGENT_STATE = {
   completed: ['feito', 'ok'],
   failed: ['falhou', 'danger'],
   stopped: ['parado', 'neutral'],
+  unresponsive: ['sem resposta', 'neutral'],
 }
 const STATE_TONE = {
   running: 'neutral',

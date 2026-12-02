@@ -119,6 +119,15 @@ describe('the thread and the detail', () => {
     expect(within(thread()).getByRole('button', { name: 'Ver subagente' })).toBeTruthy()
   })
 
+  it('a sub-agent the server gave up on reads "sem resposta" in its thread chip and its row, never as running or done', async () => {
+    await ready(...running, ended(6, { status: 'unresponsive', summary: '', usage: null }))
+    const chip = thread().querySelector(`[data-tool-id="${P}"] .v3-chat-chip__state`)
+    expect(chip.textContent).toContain('sem resposta')
+    expect(chip.textContent).not.toMatch(/em execução|feito/)
+    fireEvent.click(agentsButton())
+    expect(within(strip()).getByRole('button', { name: /Explorar o módulo de autenticação/ }).textContent).toContain('Sem resposta')
+  })
+
   it('a row opens the detail in place of the strip and the thread, and "Subagentes" goes back to the row', async () => {
     await ready(...running)
     fireEvent.click(agentsButton())
