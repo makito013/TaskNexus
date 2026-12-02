@@ -279,8 +279,16 @@ class ChatRuntime:
             if len(self.turn.queue) >= MAX_QUEUED:
                 raise ChatCommandError("queue_full", "the queue holds at most %d messages" % MAX_QUEUED)
             self._remember_client_id(client_msg_id)
-            self.turn.queue.append(QueuedMessage(message_id, client_msg_id, text, self.last_activity))
-            await self.hub.publish("message.user", self._user_payload(message_id, client_msg_id, text, "queued"))
+            item = QueuedMessage(message_id, client_msg_id, text, self.last_activity)
+            self.turn.queue.append(item)
+            try:
+                await self.hub.publish("message.user", self._user_payload(message_id, client_msg_id, text, "queued"))
+            except BaseException:
+                # Not written: the client is told it failed, so it must be able to send it again.
+                if item in self.turn.queue:
+                    self.turn.queue.remove(item)
+                    self._forget_client_id(client_msg_id)
+                raise
             await self._emit_state()
             return
         self._remember_client_id(client_msg_id)
@@ -288,7 +296,11 @@ class ChatRuntime:
         self.stop_pushed_for_turn = False
         try:
             # Persisted BEFORE the query: a crash between the two leaves the user's words in the log.
-            await self.hub.publish("message.user", self._user_payload(message_id, client_msg_id, text, "sent"))
+            try:
+                await self.hub.publish("message.user", self._user_payload(message_id, client_msg_id, text, "sent"))
+            except BaseException:
+                self._forget_client_id(client_msg_id)  # not written: a resend must not be taken as a duplicate
+                raise
             await self._emit_state()
             await self.process.query(text)
         except BaseException as exc:
@@ -316,6 +328,10 @@ class ChatRuntime:
         self._seen_client_ids[client_msg_id] = None
         while len(self._seen_client_ids) > SEEN_CLIENT_IDS_MAX:
             del self._seen_client_ids[next(iter(self._seen_client_ids))]
+
+    def _forget_client_id(self, client_msg_id: str | None) -> None:
+        if client_msg_id:
+            self._seen_client_ids.pop(client_msg_id, None)
 
     async def _cmd_dispatch_next(self) -> None:
         """Write the first waiting message to the process (the turn before it just ended). Runs in
