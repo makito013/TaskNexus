@@ -1963,6 +1963,16 @@
 .v3-chat-mode--plan:hover {
   background-color: var(--v3-kan-tint);
 }
+/* "Liberar tudo": nothing asks, so it wears the alert tone; its open padlock tells it apart without the colour, and in
+   the compact header (an icon of 44) the tone and the padlock are all it shows. */
+.v3-chat-mode--fullAccess {
+  border-color: var(--v3-danger-ink);
+  background-color: var(--v3-danger-tint);
+  color: var(--v3-danger-ink);
+}
+.v3-chat-mode--fullAccess:hover {
+  background-color: var(--v3-danger-tint);
+}
 .v3-chat-mode--busy .v3-chat-mode__face {
   opacity: 0.72;
 }

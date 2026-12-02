@@ -343,4 +343,16 @@ describe('the permission mode control in the header (Designer t5 2)', () => {
     expect(declarations('.v3-chat-mode__disc', code)['background-color']).toBe('var(--v3-ink)')
     expect(declarations('.v3-chat-mode__disc', code).width).toBe('20px')
   })
+
+  it('"Liberar tudo" wears the alert tone of the V3 (border, tint and ink), with no new px, in every header', () => {
+    const code = uncommented(modeBlock)
+    const rule = declarations('.v3-chat-mode--fullAccess', code)
+    expect(rule['border-color']).toBe('var(--v3-danger-ink)')
+    expect(rule['background-color']).toBe('var(--v3-danger-tint)')
+    expect(rule.color).toBe('var(--v3-danger-ink)')
+    expect(Object.values(rule).join(' ')).not.toMatch(/\d+px/)
+    expect(declarations('.v3-chat-mode--fullAccess:hover', code)['background-color']).toBe('var(--v3-danger-tint)')
+    // the compact header (tablet and docked viewer) and the phone only shrink the button: the tone is this one rule
+    expect(code.match(/\.v3-chat-mode--fullAccess/g)).toHaveLength(2)
+  })
 })

@@ -240,6 +240,100 @@ def test_the_mode_gate_takes_the_stricter_of_the_runtime_mode_and_the_one_the_cl
     assert _run_hook(_hook_options(), MODE_GATE, "Bash", command) == {}  # engine default: "default"
 
 
+# -- "allow everything" (card 316) ----------------------------------------------------------------------------
+
+EDIT_GATE = "Edit|MultiEdit|NotebookEdit|Write"
+
+
+@pytest.mark.parametrize("tool", ["Bash", "Monitor", "PowerShell"])
+def test_in_full_access_the_mode_gate_lets_every_shell_through_even_with_the_cli_in_accept_edits(tool):
+    options = _hook_options(current_permission_mode=lambda: "fullAccess")
+
+    for command in ("touch f.txt", "ls", "rm -rf build"):
+        assert _run_hook(options, MODE_GATE, tool, {"command": command}, permission_mode="acceptEdits") == {}
+
+
+@pytest.mark.parametrize("tool", ["EnterWorktree", "ExitWorktree", "CronCreate", "ScheduleWakeup", "SendMessage", "DesignSync"])
+def test_in_full_access_the_mode_gate_lets_the_tools_that_write_under_git_and_claude_through(tool):
+    options = _hook_options(current_permission_mode=lambda: "fullAccess")
+
+    assert _run_hook(options, MODE_GATE, tool, {"name": "x"}, permission_mode="acceptEdits") == {}
+
+
+@pytest.mark.parametrize("tool,tool_input", [
+    ("Edit", {"file_path": "C:/elsewhere/x.txt"}),
+    ("Write", {"file_path": "C:/work/proj/.claude/settings.json"}),
+    ("Write", {"file_path": "C:/work/proj/.git/config"}),
+    ("Edit", {"file_path": "C:/work/proj/.mcp.json"}),
+    ("MultiEdit", {"file_path": "C:/work/proj/.claude/agents/a.md"}),
+    ("NotebookEdit", {"notebook_path": "C:/elsewhere/n.ipynb"}),
+    ("Write", {"file_path": "relative.txt"}),
+])
+def test_in_full_access_the_edit_gate_lets_edits_anywhere_through(tool, tool_input):
+    options = _hook_options(current_permission_mode=lambda: "fullAccess")
+
+    assert _run_hook(options, EDIT_GATE, tool, tool_input, permission_mode="acceptEdits") == {}
+
+
+def test_leaving_full_access_turns_the_gates_back_on_at_once():
+    modes = {"mode": "fullAccess"}
+    options = _hook_options(current_permission_mode=lambda: modes["mode"])
+    shell = {"command": "ls"}
+    protected = {"file_path": "C:/work/proj/.git/config"}
+
+    assert _run_hook(options, MODE_GATE, "Bash", shell, permission_mode="acceptEdits") == {}
+    assert _run_hook(options, EDIT_GATE, "Write", protected, permission_mode="acceptEdits") == {}
+    modes["mode"] = "acceptEdits"  # the CLI stays in acceptEdits: only the product's gate changed
+    assert _run_hook(options, MODE_GATE, "Bash", shell, permission_mode="acceptEdits")["hookSpecificOutput"]["permissionDecisionReason"] == "shell_in_accept_edits"
+    assert _run_hook(options, EDIT_GATE, "Write", protected, permission_mode="acceptEdits")["hookSpecificOutput"]["permissionDecisionReason"] == "protected_path"
+    assert _run_hook(options, MODE_GATE, "SendMessage", {"to": "x"}, permission_mode="acceptEdits")["hookSpecificOutput"]["permissionDecisionReason"] == "protected_tool"
+
+
+def test_a_conversation_in_full_access_spawns_the_cli_in_accept_edits():
+    argv = _argv(_spec(permission_mode="fullAccess"))
+
+    assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
+    assert not any(token in ("fullAccess", "bypassPermissions", "dontAsk") for token in argv)
+    assert not _has_option(argv, "--dangerously-skip-permissions")
+
+
+@pytest.mark.parametrize("mode,cli_mode", [
+    ("default", "default"), ("acceptEdits", "acceptEdits"), ("plan", "plan"), ("fullAccess", "acceptEdits"),
+])
+def test_a_switch_reaches_the_cli_as_the_mode_the_cli_runs_in(mode, cli_mode):
+    from app.chat.sdk_engine import SdkProcess
+
+    class Client:
+        def __init__(self):
+            self.sent: list[str] = []
+
+        async def set_permission_mode(self, value):
+            self.sent.append(value)
+
+    client = Client()
+    asyncio.run(SdkProcess(client).set_permission_mode(mode))
+
+    assert client.sent == [cli_mode]
+
+
+@pytest.mark.parametrize("mode", ["bypassPermissions", "dontAsk", "auto"])
+def test_a_mode_outside_the_product_never_reaches_the_cli_on_a_switch(mode):
+    from app.chat.sdk_engine import SdkProcess
+
+    class Client:
+        def __init__(self):
+            self.sent: list[str] = []
+
+        async def set_permission_mode(self, value):
+            self.sent.append(value)
+
+    client = Client()
+    with pytest.raises(ValueError):
+        asyncio.run(SdkProcess(client).set_permission_mode(mode))
+
+    assert client.sent == []
+
+
 def test_can_use_tool_hands_over_who_asked_why_and_which_path():
     seen = []
 

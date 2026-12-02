@@ -406,3 +406,14 @@ describe('resyncing (a drop until the next replay.complete)', () => {
     expect(reduceChat(lost, { type: 'local.connection_lost', keep: [] })).toBe(lost)
   })
 })
+
+describe('the "Liberar tudo" mode (card 316)', () => {
+  it('takes fullAccess from session.started, mode.changed and session.state like any other mode', () => {
+    let state = fold([ev('session.started', { model: 'm', permission_mode: 'fullAccess' })])
+    expect(state.mode).toBe('fullAccess')
+    state = fold([ev('mode.changed', { permission_mode: 'default' })], state)
+    expect(state.mode).toBe('default')
+    state = fold([live('session.state', { model: 'm', permission_mode: 'fullAccess', turn: 'idle', pending_permissions: 0 })], state)
+    expect(state.mode).toBe('fullAccess')
+  })
+})

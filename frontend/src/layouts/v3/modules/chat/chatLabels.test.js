@@ -6,6 +6,8 @@ import {
   elapsedLabel,
   islandFor,
   MODE_COMPOSER_NOTE,
+  MODE_HINT,
+  MODE_MENU_FOOTER,
   MODE_STATUS,
   modeLabel,
   orderChats,
@@ -84,17 +86,33 @@ describe('small formatters', () => {
     expect(modeLabel('bypassPermissions')).toBe('Pede aprovação')
   })
 
-  it('PERMISSION_MODES offers the three modes the server allows and never a mode that releases everything', () => {
-    expect(PERMISSION_MODES.map((item) => item.value)).toEqual(['default', 'acceptEdits', 'plan'])
-    expect(PERMISSION_MODES.map((item) => item.label)).toEqual(['Pede aprovação', 'Aceita edições', 'Modo plano'])
+  it('PERMISSION_MODES offers the four modes the server allows and never a mode of the CLI that releases everything', () => {
+    expect(PERMISSION_MODES.map((item) => item.value)).toEqual(['default', 'acceptEdits', 'plan', 'fullAccess'])
+    expect(PERMISSION_MODES.map((item) => item.label)).toEqual(['Pede aprovação', 'Aceita edições', 'Modo plano', 'Liberar tudo'])
     expect(PERMISSION_MODES.every((item) => item.support.length > 0)).toBe(true)
     expect(PERMISSION_MODES.some((item) => /bypass|dontAsk/i.test(item.value))).toBe(false)
   })
 
-  it('the composer note exists only for the modes that are not the default, and says the shell still asks', () => {
+  it('"Liberar tudo" says plainly that nothing asks, .claude and .git included', () => {
+    const fullAccess = PERMISSION_MODES.find((item) => item.value === 'fullAccess')
+    expect(modeLabel('fullAccess')).toBe('Liberar tudo')
+    expect(fullAccess.support).toBe('Roda comandos, edições e ferramentas sem pedir — inclusive em .claude e .git.')
+    expect(MODE_HINT.fullAccess).toMatch(/Nada pede aprovação/)
+    expect(MODE_STATUS.confirmed('fullAccess')).toBe('Modo: Liberar tudo.')
+  })
+
+  it('the composer note exists only for the modes that are not the default, and says what still asks', () => {
     expect(MODE_COMPOSER_NOTE.default).toBeUndefined()
     expect(MODE_COMPOSER_NOTE.acceptEdits).toContain('comandos de shell continuam pedindo')
     expect(MODE_COMPOSER_NOTE.plan).toContain('Modo plano ligado')
+    expect(MODE_COMPOSER_NOTE.fullAccess).toBe('Liberar tudo ligado. Nada pede aprovação, nem comandos de shell nem alterações em .claude e .git.')
+  })
+
+  it('no text promises that something asks "em qualquer modo" now that "Liberar tudo" exists', () => {
+    const texts = [...MODE_MENU_FOOTER, permissionReasonText('protected_path'), permissionReasonText('protected_tool')]
+    expect(texts.some((text) => /qualquer modo/.test(text))).toBe(false)
+    expect(permissionReasonText('protected_path')).toMatch(/menos Liberar tudo/)
+    expect(permissionReasonText('protected_tool')).toMatch(/menos Liberar tudo/)
   })
 
   it('MODE_STATUS names the mode that was confirmed', () => {

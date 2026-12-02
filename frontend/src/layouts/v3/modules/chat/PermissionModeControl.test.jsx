@@ -34,6 +34,7 @@ describe('PermissionModeControl button', () => {
     ['default', 'Pergunta antes de editar arquivos e de rodar comandos.'],
     ['acceptEdits', 'Edições de arquivo passam sem perguntar. Comandos de shell continuam pedindo.'],
     ['plan', 'Só planeja. Nada é editado nem executado até você aprovar o plano.'],
+    ['fullAccess', 'Nada pede aprovação: comandos, edições em qualquer pasta e ferramentas rodam direto, inclusive em .claude e .git.'],
   ])('carries the supporting sentence of %s as its title', (mode, text) => {
     setup({ mode })
     expect(button().getAttribute('title')).toBe(text)
@@ -46,15 +47,15 @@ describe('PermissionModeControl button', () => {
 })
 
 describe('PermissionModeControl menu', () => {
-  it('opens with a click and lists the three modes as menuitemradio, the current one checked', () => {
+  it('opens with a click and lists the four modes as menuitemradio, the current one checked', () => {
     setup({ mode: 'plan' })
     fireEvent.click(button())
 
     const menu = screen.getByRole('menu', { name: 'Modo de permissão' })
     const items = within(menu).getAllByRole('menuitemradio')
-    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true'])
-    expect(items.map((item) => within(item).getByText(/Pede aprovação|Aceita edições|Modo plano/).textContent)).toEqual([
-      'Pede aprovação', 'Aceita edições', 'Modo plano',
+    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true', 'false'])
+    expect(items.map((item) => within(item).getByText(/Pede aprovação|Aceita edições|Modo plano|Liberar tudo/).textContent)).toEqual([
+      'Pede aprovação', 'Aceita edições', 'Modo plano', 'Liberar tudo',
     ])
     expect(within(items[2]).getByText('Atual')).toBeTruthy()
     expect(button().getAttribute('aria-expanded')).toBe('true')
@@ -71,18 +72,18 @@ describe('PermissionModeControl menu', () => {
   it('walks with the arrows around the ends, and Home and End jump', () => {
     setup()
     fireEvent.click(button())
-    const [first, second, third] = screen.getAllByRole('menuitemradio')
+    const [first, second, , last] = screen.getAllByRole('menuitemradio')
     expect(document.activeElement).toBe(first)
 
     fireEvent.keyDown(first, { key: 'ArrowDown' })
     expect(document.activeElement).toBe(second)
     fireEvent.keyDown(second, { key: 'End' })
-    expect(document.activeElement).toBe(third)
-    fireEvent.keyDown(third, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(last)
+    fireEvent.keyDown(last, { key: 'ArrowDown' })
     expect(document.activeElement).toBe(first)
     fireEvent.keyDown(first, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(third)
-    fireEvent.keyDown(third, { key: 'Home' })
+    expect(document.activeElement).toBe(last)
+    fireEvent.keyDown(last, { key: 'Home' })
     expect(document.activeElement).toBe(first)
   })
 
@@ -139,7 +140,7 @@ describe('PermissionModeControl menu', () => {
     fireEvent.click(button())
 
     expect(screen.queryByRole('menuitemradio', { name: /Aceita edições/ })).toBeNull()
-    expect(screen.getAllByRole('menuitemradio')).toHaveLength(2)
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(3)
   })
 
   it('still shows the label of a mode the list does not offer when the server is in it', () => {
@@ -150,13 +151,14 @@ describe('PermissionModeControl menu', () => {
     expect(screen.getAllByRole('menuitemradio').every((item) => item.getAttribute('aria-checked') === 'false')).toBe(true)
   })
 
-  it('says in the menu that the shell, .claude, .git and .mcp.json always ask, and that a pending request is not decided', () => {
+  it('says in the menu when the shell, .claude, .git and .mcp.json ask, that "Liberar tudo" asks nothing, and that a pending request is not decided', () => {
     setup({ pendingCount: 1 })
     fireEvent.click(button())
     const menu = screen.getByRole('menu')
 
     expect(within(menu).getByText('No modo Aceita edições, todo comando de shell (Bash e PowerShell) pede aprovação. No modo padrão vale a regra do seu perfil.')).toBeTruthy()
-    expect(within(menu).getByText('Alterações em .claude, .git e .mcp.json também pedem aprovação em qualquer modo.')).toBeTruthy()
+    expect(within(menu).getByText('Alterações em .claude, .git e .mcp.json também pedem aprovação, em todo modo menos Liberar tudo.')).toBeTruthy()
+    expect(within(menu).getByText('Em Liberar tudo nada pede aprovação: nem comandos, nem edições, nem essas pastas.')).toBeTruthy()
     expect(within(menu).getByText('Há um pedido aguardando. Trocar o modo não decide o pedido.')).toBeTruthy()
   })
 
@@ -224,8 +226,35 @@ describe('PermissionModeControl on a phone', () => {
 
     expect(screen.queryByRole('menu')).toBeNull()
     const group = screen.getByRole('radiogroup')
-    expect(within(group).getAllByRole('radio')).toHaveLength(3)
+    expect(within(group).getAllByRole('radio')).toHaveLength(4)
     fireEvent.click(within(group).getByRole('radio', { name: /Modo plano/ }))
     expect(onSelect).toHaveBeenCalledWith('plan')
+  })
+})
+
+describe('PermissionModeControl: "Liberar tudo"', () => {
+  it('is offered last, with its risk said in the menu, and choosing it asks for fullAccess', () => {
+    const { onSelect } = setup({ mode: 'acceptEdits' })
+    fireEvent.click(button())
+    const item = screen.getByRole('menuitemradio', { name: /Liberar tudo/ })
+
+    expect(within(item).getByText('Roda comandos, edições e ferramentas sem pedir — inclusive em .claude e .git.')).toBeTruthy()
+    fireEvent.click(item)
+    expect(onSelect).toHaveBeenCalledWith('fullAccess')
+  })
+
+  it('the button says it by its label, its own class (the alert tone) and an icon of its own', () => {
+    setup({ mode: 'fullAccess' })
+    const icons = (mode) => {
+      cleanup()
+      setup({ mode })
+      return button().querySelector('.v3-chat-mode__face svg, .v3-chat-mode__face .v3-chat-mode__disc').outerHTML
+    }
+
+    expect(button().getAttribute('aria-label')).toBe('Modo de permissão: Liberar tudo. Alterar')
+    expect(button().className).toContain('v3-chat-mode--fullAccess')
+    expect(button().querySelector('.v3-chat-mode__label').textContent).toBe('Liberar tudo')
+    const fullAccessIcon = icons('fullAccess')
+    expect(['default', 'acceptEdits', 'plan'].map(icons)).not.toContain(fullAccessIcon)
   })
 })

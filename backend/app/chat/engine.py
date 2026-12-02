@@ -76,8 +76,17 @@ def validate_add_dirs(paths: object) -> list[str]:
     return checked
 
 
-# The modes a conversation may use: never bypassPermissions or dontAsk (ADR-40).
-ALLOWED_PERMISSION_MODES = ("default", "acceptEdits", "plan")
+# The modes the CLI process may ever be put in: never bypassPermissions or dontAsk (ADR-40).
+CLI_PERMISSION_MODES = ("default", "acceptEdits", "plan")
+# The product's own "allow everything" mode (card 316). The CLI never hears this name: it runs in
+# "acceptEdits" and the gates of the product approve the rest (`permissions.cli_permission_mode`,
+# `permissions.full_access_allows`).
+FULL_ACCESS = "fullAccess"
+# The modes a conversation may use (stored in `chat_sessions.permission_mode`, shown on screen).
+ALLOWED_PERMISSION_MODES = (*CLI_PERMISSION_MODES, FULL_ACCESS)
+# The modes a conversation may be CREATED in. "Allow everything" is turned on only by the mode command of the
+# chat's socket (the selector of the screen), never as the initial mode of a new conversation (card 316).
+CREATION_PERMISSION_MODES = CLI_PERMISSION_MODES
 
 
 # -- errors ----------------------------------------------------------------------------------
@@ -142,6 +151,7 @@ class ChatSpec:
     session_id: str | None = None
     resume: str | None = None
     model: str | None = None
+    # The PRODUCT mode (one of `ALLOWED_PERMISSION_MODES`); the engine maps it to the CLI's.
     permission_mode: str = "default"
     system_prompt_append: str | None = None
     mcp_servers: dict[str, Any] = field(default_factory=dict)
@@ -272,6 +282,7 @@ class ChatProcess(Protocol):
 
     async def set_model(self, alias: str) -> None: ...
 
+    # `mode` is a PRODUCT mode; the engine maps it to the CLI's (`permissions.cli_permission_mode`).
     async def set_permission_mode(self, mode: str) -> None: ...
 
     async def get_mcp_status(self) -> dict: ...
