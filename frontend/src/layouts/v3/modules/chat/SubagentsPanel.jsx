@@ -85,16 +85,22 @@ function SubagentRow({ entry, now, onOpen }) {
 // The end of each sub-agent seen live is announced once (RNF-C03), whether the strip is open or not; what the
 // replay brings back is history. Rendered by the screen beside the strip, never inside it (a hidden strip
 // would silence it).
+// The ends already there on the first live render are history too, even when the last replayed one landed in the
+// same render as the end of the replay. Several ends in one render are read together, and a text equal to the one
+// on screen gets a trailing no-break space so the region changes and is read again.
 export function SubagentsAnnouncer({ entries, live }) {
   const seenRef = useRef(null)
   const [text, setText] = useState('')
   useEffect(() => {
-    const ended = new Set(entries.filter((entry) => entry.status !== 'running').map((entry) => entry.id))
+    const ended = new Map(entries.filter((entry) => entry.status !== 'running').map((entry) => [entry.id, entry.status]))
     const previous = seenRef.current
-    seenRef.current = ended
+    seenRef.current = live ? ended : null
     if (!live || previous === null) return
-    const fresh = entries.find((entry) => ended.has(entry.id) && !previous.has(entry.id))
-    if (fresh) setText(subagentEndAnnouncement(fresh))
+    // New ends, and a later end that changes one (a real end after "sem resposta" or after a provisional stop).
+    const fresh = entries.filter((entry) => ended.has(entry.id) && previous.get(entry.id) !== entry.status)
+    if (fresh.length === 0) return
+    const next = fresh.map(subagentEndAnnouncement).join(' ')
+    setText((current) => (current === next ? `${next} ` : next))
   }, [entries, live])
   return <div className="v3-chat-sr-only" role="status">{text}</div>
 }

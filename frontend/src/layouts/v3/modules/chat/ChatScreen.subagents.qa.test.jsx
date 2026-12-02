@@ -123,7 +123,7 @@ describe('a dropped socket and replay with the detail open', () => {
 
   // Known gap (QA phase 4, minor): when the replayed end and `replay.complete` land in the same render, the
   // announcer takes the replayed end for a live one. `it.fails` flips to red once it is fixed.
-  it.fails('a replayed history shows no announcement and no duplicate entry', async () => {
+  it('a replayed history shows no announcement and no duplicate entry', async () => {
     await ready(...running, ended(6))
     expect(agentsButton().getAttribute('aria-label')).toBe('Subagentes: 1')
     expect(screen.getAllByRole('status').map((node) => node.textContent).join('')).not.toContain('concluído')

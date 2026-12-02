@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, within } from '@testing-library/react'
-import SubagentsPanel, { SubagentsButton } from './SubagentsPanel.jsx'
+import SubagentsPanel, { SubagentsAnnouncer, SubagentsButton } from './SubagentsPanel.jsx'
 import {
   durationLabel,
   orderSubagents,
@@ -98,5 +98,45 @@ describe('SubagentsButton', () => {
     expect(button.textContent).toBe('Subagentes21 rodando')
     expect(button.getAttribute('data-running')).toBe('true')
     expect(button.getAttribute('aria-controls')).toBe('v3-chat-agents-panel')
+  })
+})
+
+describe('SubagentsAnnouncer', () => {
+  const region = () => screen.getByRole('status')
+  const done = (id, extra = {}) => entry(id, { status: 'completed', endedAt: 5000, ...extra })
+
+  it('takes an end that lands in the same render as the end of the replay for history', () => {
+    const { rerender } = render(<SubagentsAnnouncer entries={[entry('a')]} live={false} />)
+    rerender(<SubagentsAnnouncer entries={[done('a')]} live />)
+
+    expect(region().textContent).toBe('')
+  })
+
+  it('reads every end that arrives in the same render', () => {
+    const { rerender } = render(<SubagentsAnnouncer entries={[entry('a'), entry('b')]} live />)
+    rerender(<SubagentsAnnouncer entries={[done('a'), done('b', { status: 'failed' })]} live />)
+
+    expect(region().textContent).toBe('Subagente "Subagente a" concluído. Subagente "Subagente b" falhou.')
+  })
+
+  it('reads again an end whose text equals the one already on screen', () => {
+    const twin = { description: 'Mesma tarefa' }
+    const { rerender } = render(<SubagentsAnnouncer entries={[entry('a', twin), entry('b', twin)]} live />)
+    rerender(<SubagentsAnnouncer entries={[done('a', twin), entry('b', twin)]} live />)
+    const first = region().textContent
+    rerender(<SubagentsAnnouncer entries={[done('a', twin), done('b', twin)]} live />)
+
+    expect(first).toBe('Subagente "Mesma tarefa" concluído.')
+    expect(region().textContent).not.toBe(first)
+    expect(region().textContent.trim()).toBe(first)
+  })
+
+  it('reads a real end that comes after a sub-agent was given up', () => {
+    const { rerender } = render(<SubagentsAnnouncer entries={[entry('a')]} live />)
+    rerender(<SubagentsAnnouncer entries={[done('a', { status: 'unresponsive' })]} live />)
+    expect(region().textContent).toBe('Subagente "Subagente a" sem resposta.')
+    rerender(<SubagentsAnnouncer entries={[done('a')]} live />)
+
+    expect(region().textContent).toBe('Subagente "Subagente a" concluído.')
   })
 })
