@@ -145,7 +145,8 @@ export default function SubagentsPanel({ entries, loading = false, queueCount = 
         <h2 className="v3-chat-agents__title v3-type-label">Subagentes</h2>
         {entries.length > 0 && !loading ? <span className="v3-chat-agents__summary v3-type-caption">{subagentsSummary(entries)}</span> : null}
         {queueCount > 0 ? <span className="v3-chat-agents__queue v3-type-caption">Na fila: {queueCount}</span> : null}
-        <Button variant="text" size="sm" className="v3-chat-agents__collapse" onClick={onCollapse}>Recolher</Button>
+        {/* The control size (44 px) at every width: "44 em toque" (05-design-layout-t2 4.3), and a touch screen can be wide. */}
+        <Button variant="text" className="v3-chat-agents__collapse" onClick={onCollapse}>Recolher</Button>
       </div>
       {body}
     </section>

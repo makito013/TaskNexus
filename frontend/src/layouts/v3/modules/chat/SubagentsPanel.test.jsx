@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, within } from '@testing-library/react'
 import SubagentsPanel, { SubagentsAnnouncer, SubagentsButton } from './SubagentsPanel.jsx'
@@ -12,6 +15,9 @@ import {
 } from './chatLabels.js'
 
 afterEach(cleanup)
+
+const V3 = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const readV3 = (relative) => readFileSync(path.join(V3, relative), 'utf8')
 
 const entry = (id, extra = {}) => ({
   id, taskId: `task-${id}`, description: `Subagente ${id}`, type: 'Explore', background: false, status: 'running',
@@ -88,6 +94,19 @@ describe('SubagentsPanel', () => {
     expect(onOpen).toHaveBeenCalledWith('a', row)
     expect(onCollapse).toHaveBeenCalled()
     expect(screen.getByText('1 concluído')).toBeTruthy()
+  })
+})
+
+describe('the "Recolher" button', () => {
+  it('has the control size, the 44 px touch target, not the 36 px small one', () => {
+    render(<SubagentsPanel entries={[entry('a')]} onOpen={vi.fn()} onCollapse={vi.fn()} />)
+    const collapse = screen.getByRole('button', { name: 'Recolher' })
+
+    expect(collapse.classList.contains('v3-button--md')).toBe(true)
+    expect(collapse.classList.contains('v3-button--sm')).toBe(false)
+    expect(readV3('components/Button/Button.css'))
+      .toMatch(/\.v3-button\s*\{[^}]*min-height:\s*var\(--v3-control\)/)
+    expect(readV3('theme/tokens.css')).toMatch(/--v3-control:\s*44px/)
   })
 })
 
