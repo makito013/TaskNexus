@@ -84,6 +84,9 @@ CLI_PERMISSION_MODES = ("default", "acceptEdits", "plan")
 FULL_ACCESS = "fullAccess"
 # The modes a conversation may use (stored in `chat_sessions.permission_mode`, shown on screen).
 ALLOWED_PERMISSION_MODES = (*CLI_PERMISSION_MODES, FULL_ACCESS)
+# The modes a conversation may be CREATED in. "Allow everything" is turned on only by the mode command of the
+# chat's socket (the selector of the screen), never as the initial mode of a new conversation (card 316).
+CREATION_PERMISSION_MODES = CLI_PERMISSION_MODES
 
 
 # -- errors ----------------------------------------------------------------------------------

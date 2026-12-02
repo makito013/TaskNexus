@@ -1684,9 +1684,39 @@ def test_the_stop_of_the_last_turn_marks_attention_and_pushes_once():
 # -- "allow everything" (card 316) -----------------------------------------------------------------------------
 
 
-def test_a_conversation_created_in_full_access_spawns_in_it_and_the_runtime_knows_it(env):
-    key = env.create(permission_mode="fullAccess")
+def _stopped_chat_in(env, stored):
+    """`_stopped_chat` in any product mode: "allow everything" cannot be asked for at creation (decision of the user,
+    card 316), so the chat is created in the default mode and switched by the mode command before it stops."""
+    if stored != "fullAccess":
+        return _stopped_chat(env, stored)
+    key = _stopped_chat(env, "default")
+    env.client.portal.call(env.main.chat_service.set_permission_mode, key, "fullAccess")
+    assert env.session(key)["permission_mode"] == "fullAccess"
+    return key
+
+
+def test_a_conversation_cannot_be_created_in_full_access(env):
+    """Only the mode selector of the screen (the mode command of the socket) turns "allow everything" on."""
+    response = env.client.post("/api/chat/sessions", json={"project_ref": PROJECT, "agent_id": "claude",
+                                                           "permission_mode": "fullAccess", "first_message": "hi"})
+
+    assert response.status_code == 422 and response.json()["detail"]["code"] == "mode_not_allowed"
+    assert env.engine.spawns == 0
+    assert all(s["permission_mode"] != "fullAccess" for s in env.sessions())
+
+
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "plan"])
+def test_the_other_three_modes_are_still_accepted_at_creation(env, mode):
+    key = env.create(permission_mode=mode)
     wait_until(lambda: env.session(key)["status"] != "new")
+
+    assert env.session(key)["permission_mode"] == mode and env.engine.specs[-1].permission_mode == mode
+
+
+def test_a_chat_stored_in_full_access_spawns_in_it_and_the_runtime_knows_it(env):
+    key = _stopped_chat_in(env, "fullAccess")
+
+    env.client.portal.call(env.main.chat_service.open, key)
 
     assert env.engine.specs[-1].permission_mode == "fullAccess"  # the product mode; the engine maps it for the CLI
     assert permissions.cli_permission_mode(env.engine.specs[-1].permission_mode) == "acceptEdits"
@@ -1700,7 +1730,8 @@ def test_a_conversation_created_in_full_access_spawns_in_it_and_the_runtime_know
 ])
 @pytest.mark.parametrize("via", ["send", "open"])
 def test_full_access_confirmed_during_the_start_of_a_resumed_chat_is_the_mode_of_the_process(env, stored, chosen, via):
-    key = _stopped_chat(env, stored)
+    key = _stopped_chat_in(env, stored)
+    before = env.events(key)["last_seq"]
 
     facts = env.client.portal.call(_start_and_switch_during_it, env, key, chosen, via)
 
@@ -1709,12 +1740,13 @@ def test_full_access_confirmed_during_the_start_of_a_resumed_chat_is_the_mode_of
     # The fake process records the product mode it was handed; `SdkProcess` maps it (test_chat_sdk_translate).
     assert (facts["process_mode"], facts["runtime_mode"], facts["callback_mode"], facts["row_mode"],
             facts["state_mode"]) == (chosen,) * 5
-    confirmed = [e["payload"]["permission_mode"] for e in env.events(key)["events"] if e["kind"] == "mode.changed"]
+    confirmed = [e["payload"]["permission_mode"] for e in env.events(key)["events"]
+                 if e["kind"] == "mode.changed" and e["seq"] > before]
     assert confirmed == [chosen]
 
 
 def test_leaving_full_access_during_the_start_asks_for_a_shell_again(env):
-    key = _stopped_chat(env, "fullAccess")
+    key = _stopped_chat_in(env, "fullAccess")
     env.client.portal.call(_start_and_switch_during_it, env, key, "acceptEdits", "send")
     _ask_on_query(env, tool="Bash", tool_input={"command": "ls"})
 
@@ -1731,8 +1763,11 @@ def test_leaving_full_access_during_the_start_asks_for_a_shell_again(env):
 ])
 def test_a_conversation_in_full_access_answers_the_cli_with_no_request(env, tool, tool_input):
     _ask_on_query(env, tool=tool, tool_input=tool_input)
-    key = env.create(permission_mode="fullAccess", first_message="ASK anything")
-    wait_until(lambda: env.engine.processes and env.engine.last.permission_tasks
+    key = env.create()
+    wait_until(lambda: env.session(key)["status"] != "new")
+    env.client.portal.call(env.main.chat_service.set_permission_mode, key, "fullAccess")
+    env.client.portal.call(env.main.chat_service.send, key, "ASK anything")
+    wait_until(lambda: env.engine.last.permission_tasks
                and all(task.done() for task in env.engine.last.permission_tasks))
     decision = env.engine.last.permission_tasks[0].result()
 

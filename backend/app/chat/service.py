@@ -19,6 +19,7 @@ from .config import ChatConfig
 from .connector_admin import ConnectorAdmin
 from .engine import (
     ALLOWED_PERMISSION_MODES,
+    CREATION_PERMISSION_MODES,
     ChatEngine,
     ChatSpec,
     ConnectorPolicy,
@@ -152,8 +153,9 @@ class ChatService:
     ) -> dict:
         self._require_sdk()
         mode = permission_mode or "default"
-        if mode not in ALLOWED_PERMISSION_MODES:
-            raise ChatError("mode_not_allowed", "only default, acceptEdits, plan and fullAccess are allowed")
+        if mode not in CREATION_PERMISSION_MODES:
+            # fullAccess included: it is turned on only by the mode selector of the screen, after the chat exists.
+            raise ChatError("mode_not_allowed", "a chat is created in default, acceptEdits or plan")
         if model is not None:
             await self._require_model_in_catalog(model)
         if first_message is not None and len(first_message) > MAX_SEND_CHARS:

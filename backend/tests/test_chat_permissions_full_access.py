@@ -80,3 +80,10 @@ def test_after_the_cli_applied_a_switch_the_row_could_not_store_the_gates_keep_t
 ])
 def test_the_mode_the_cli_reports_is_shown_as_the_product_mode_it_stands_for(reported, product, shown):
     assert permissions.product_mode_for_screen(reported, product) == shown
+
+
+def test_a_new_conversation_may_start_in_the_three_modes_of_the_cli_but_never_in_full_access():
+    from app.chat.engine import CREATION_PERMISSION_MODES
+
+    assert CREATION_PERMISSION_MODES == ("default", "acceptEdits", "plan")
+    assert FULL_ACCESS not in CREATION_PERMISSION_MODES
