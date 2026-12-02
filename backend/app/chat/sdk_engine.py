@@ -97,7 +97,9 @@ def _safe_append(text: str | None) -> str | None:
 
 # -- SDK message -> EngineMessage --------------------------------------------------------------
 
-_TASK_FIELDS = ("description", "task_type", "status", "summary", "usage", "last_tool_name", "is_backgrounded")
+_TASK_FIELDS = (
+    "description", "task_type", "subagent_type", "status", "summary", "usage", "last_tool_name", "is_backgrounded",
+)
 
 
 def _usage(usage: Any) -> dict | None:
@@ -214,6 +216,7 @@ class SdkTranslator:
             "started", message, description=message.description, task_type=message.task_type,
             # Only in the raw frame: the criterion of a background task (S6).
             is_backgrounded=data.get("is_backgrounded") is True,
+            subagent_type=data.get("subagent_type") if isinstance(data.get("subagent_type"), str) else None,
         )]
 
     def _TaskProgressMessage(self, message: Any) -> list[EngineMessage]:

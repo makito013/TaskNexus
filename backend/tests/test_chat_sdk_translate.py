@@ -426,6 +426,7 @@ def test_task_started_becomes_a_task_message_with_the_spawning_tool_use_and_the_
     assert out.data["event"] == "started" and out.data["task_id"] == "a1" and out.data["tool_use_id"] == "toolu_p"
     assert out.data["task_type"] == "local_agent" and out.data["description"] == "Read two files"
     assert out.data["is_backgrounded"] is False and background.data["is_backgrounded"] is True
+    assert out.data["subagent_type"] is None and _translate(_task_started(subagent_type="Explore"))[0].data["subagent_type"] == "Explore"
     assert "secret prompt" not in repr(out)
 
 

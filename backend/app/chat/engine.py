@@ -195,7 +195,7 @@ class EngineMessage:
                        num_turns, permission_denials)
       rate_limit       data
       task             data (event: started | progress | notification | updated, task_id,
-                       tool_use_id (None on `updated`), description, task_type, status, summary,
+                       tool_use_id (None on `updated`), description, task_type, subagent_type, status, summary,
                        usage {total_tokens, tool_uses, duration_ms}, last_tool_name,
                        is_backgrounded); fields a given event does not carry are None
       system_other     subtype
