@@ -405,3 +405,64 @@ def test_a_message_of_the_main_agent_has_no_parent_tool_use():
     assert _translate(assistant)[0].parent_tool_use_id is None
     assert _translate(delta)[0].parent_tool_use_id is None
     assert _translate(sdk.UserMessage(content="x"))[0].parent_tool_use_id is None
+
+
+# -- task lifecycle (sub-agents), shapes seen on the real CLI in probe H-C ------------------------------------
+
+
+def _task_started(**extra):
+    data = {"subtype": "task_started", "task_id": "a1", "tool_use_id": "toolu_p", "task_type": "local_agent",
+            "description": "Read two files", "is_backgrounded": False, "spawn_depth": 1, "prompt": "secret prompt"}
+    data.update(extra)
+    return sdk.TaskStartedMessage(subtype="task_started", data=data, task_id="a1", description="Read two files",
+                                  uuid="u", session_id="s", tool_use_id="toolu_p", task_type="local_agent")
+
+
+def test_task_started_becomes_a_task_message_with_the_spawning_tool_use_and_the_background_flag():
+    out, = _translate(_task_started())
+    background, = _translate(_task_started(is_backgrounded=True))
+
+    assert out.kind == "task"
+    assert out.data["event"] == "started" and out.data["task_id"] == "a1" and out.data["tool_use_id"] == "toolu_p"
+    assert out.data["task_type"] == "local_agent" and out.data["description"] == "Read two files"
+    assert out.data["is_backgrounded"] is False and background.data["is_backgrounded"] is True
+    assert "secret prompt" not in repr(out)
+
+
+def test_task_progress_carries_the_last_tool_and_the_usage():
+    message = sdk.TaskProgressMessage(
+        subtype="task_progress", data={}, task_id="a1", description="Reading a.txt", uuid="u", session_id="s",
+        usage={"total_tokens": 10, "tool_uses": 1, "duration_ms": 5}, tool_use_id="toolu_p", last_tool_name="Read")
+
+    out, = _translate(message)
+
+    assert (out.kind, out.data["event"], out.data["last_tool_name"]) == ("task", "progress", "Read")
+    assert out.data["usage"] == {"total_tokens": 10, "tool_uses": 1, "duration_ms": 5}
+
+
+def test_task_notification_keeps_status_summary_and_usage_but_never_the_local_output_file():
+    message = sdk.TaskNotificationMessage(
+        subtype="task_notification", data={}, task_id="a1", status="completed", uuid="u", session_id="s",
+        output_file="C:/Users/someone/AppData/Local/Temp/task.output", summary="done",
+        tool_use_id="toolu_p", usage={"total_tokens": 3, "tool_uses": 2, "duration_ms": 9})
+
+    out, = _translate(message)
+
+    assert (out.data["event"], out.data["status"], out.data["summary"]) == ("notification", "completed", "done")
+    assert out.data["usage"]["tool_uses"] == 2
+    assert "AppData" not in repr(out) and "output_file" not in out.data
+
+
+def test_task_updated_has_no_tool_use_and_takes_the_status_from_the_patch():
+    message = sdk.TaskUpdatedMessage(subtype="task_updated", data={}, task_id="a1",
+                                     patch={"status": "killed", "end_time": 1}, status=None)
+
+    out, = _translate(message)
+
+    assert (out.kind, out.data["event"], out.data["status"], out.data["tool_use_id"]) == ("task", "updated", "killed", None)
+
+
+def test_a_plain_system_message_is_still_system_other_next_to_the_task_handlers():
+    out, = _translate(sdk.SystemMessage(subtype="background_tasks_changed", data={"tasks": []}))
+
+    assert (out.kind, out.subtype) == ("system_other", "background_tasks_changed")
