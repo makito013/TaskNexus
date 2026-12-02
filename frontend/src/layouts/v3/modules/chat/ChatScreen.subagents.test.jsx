@@ -264,4 +264,24 @@ describe('the "working" line over the composer (card 334)', () => {
     play(ended(5))
     expect(workingLine()).toBeNull()
   })
+
+  it('closes the list on a second click, like the header button', async () => {
+    await ready(userMessage(1), spawn(2), backgroundStarted(3), turnEnded(4))
+    fireEvent.click(workingLine())
+    fireEvent.click(workingLine())
+    expect(strip()).toBeNull()
+    expect(workingLine().getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('does not stick after the conversation is reset', async () => {
+    await ready(userMessage(1), spawn(2), backgroundStarted(3), turnEnded(4))
+    play(f('session.reset', 5))
+    expect(workingLine()).toBeNull()
+  })
+
+  it('does not stick when the server says there is no process, whatever the log left open', async () => {
+    await ready(userMessage(1), spawn(2), backgroundStarted(3), turnEnded(4))
+    play({ type: 'session.state', session_key: KEY, process: 'stopped', turn: 'idle', queued: 0, background_tasks: 0 })
+    expect(workingLine()).toBeNull()
+  })
 })

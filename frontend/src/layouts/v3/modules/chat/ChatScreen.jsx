@@ -338,8 +338,13 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
 
   const subagentEntries = useMemo(() => orderSubagents(state.subagents), [state.subagents])
   // Card 334: sub-agents still running keep the conversation active (row, island, the line over the composer) even
-  // after the main agent's turn ended. The turn itself (`running`) is untouched: the composer stays free.
-  const subagentsWorking = useMemo(() => subagentEntries.filter((entry) => entry.status === 'running').length, [subagentEntries])
+  // after the main agent's turn ended. The turn itself (`running`) is untouched: the composer stays free. With no
+  // process (the server's `session.state` says so) nothing can still be working, whatever the log left open.
+  const processStopped = state.sessionState?.process === 'stopped'
+  const subagentsWorking = useMemo(
+    () => (processStopped ? 0 : subagentEntries.filter((entry) => entry.status === 'running').length),
+    [subagentEntries, processStopped],
+  )
   const active = running || subagentsWorking > 0
   const detailEntry = agentsView.level === 'detail' ? state.subagents.byId[agentsView.id] ?? null : null
   const agentsLevel = agentsView.level === 'detail' && !detailEntry ? 'closed' : agentsView.level
@@ -418,8 +423,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     : chatStateOf(meta ?? {}, overrides[sessionKey])
 
   const island = useMemo(
-    () => islandFor({ agentName, pendingCount: state.pendingCount, running: active, failed: Boolean(failureBanner), notFound: notFound && ptyLookup === 'none' }),
-    [agentName, state.pendingCount, active, failureBanner, notFound, ptyLookup],
+    () => islandFor({ agentName, pendingCount: state.pendingCount, running, subagentsWorking, failed: Boolean(failureBanner), notFound: notFound && ptyLookup === 'none' }),
+    [agentName, state.pendingCount, running, subagentsWorking, failureBanner, notFound, ptyLookup],
   )
   useIslandReport('projects', island)
 
@@ -808,7 +813,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
                 }}
               />
             ) : null}
-            <SubagentsWorking count={subagentsWorking} expanded={agentsLevel !== 'closed'} onOpen={() => showSubagents('list')} />
+            <SubagentsWorking count={subagentsWorking} expanded={agentsLevel !== 'closed'} onOpen={toggleSubagents} />
             <PendingStrip count={state.pendingCount} firstKind={pending[0]?.kind} onView={viewPending} />
             <Composer
               ref={composerRef}

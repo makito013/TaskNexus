@@ -63,8 +63,9 @@ export const SubagentsButton = forwardRef(function SubagentsButton({ entries, ex
 })
 
 // The line over the composer while any sub-agent runs (card 334): without it a conversation whose main agent has
-// finished its turn looks stopped while its sub-agents still work. The composer stays free; the line opens the list.
-// No live region: the end of each sub-agent is already announced once (SubagentsAnnouncer).
+// finished its turn looks stopped while its sub-agents still work. The composer stays free; the line opens and
+// closes the list, like the header's button. No live region: the end of each sub-agent is already announced once
+// (SubagentsAnnouncer).
 export function SubagentsWorking({ count, expanded, onOpen }) {
   if (!count) return null
   return (

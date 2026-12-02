@@ -232,4 +232,11 @@ describe('sub-agents working (card 334)', () => {
     expect(chatStateOf(idle, { running: true, tool: 'Bash', subagentsWorking: 0 }).detail).toBe('Usando Bash')
     expect(chatStateOf(idle, { running: true }).detail).toBe('Respondendo…')
   })
+
+  it('the island says the sub-agents work, without promising a notice at their end', () => {
+    expect(islandFor({ agentName: 'Claude', pendingCount: 0, running: false, subagentsWorking: 2 }))
+      .toEqual({ message: 'Claude tem 2 subagentes trabalhando…', state: 'thinking' })
+    expect(islandFor({ agentName: 'Claude', pendingCount: 0, running: true, subagentsWorking: 2 }).message)
+      .toBe('Claude está trabalhando. Aviso quando terminar.')
+  })
 })

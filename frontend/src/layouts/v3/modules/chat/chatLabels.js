@@ -216,12 +216,15 @@ export function reasonForbidsSession(reason) {
 }
 
 // Island phrase and pet state of the chat route (Designer 3.1).
-export function islandFor({ agentName, pendingCount, running, failed, notFound }) {
+// `subagentsWorking`: sub-agents still running after the turn (card 334); no "Aviso quando terminar": the end of
+// the turn was already notified and nothing notifies the end of a sub-agent.
+export function islandFor({ agentName, pendingCount, running, subagentsWorking = 0, failed, notFound }) {
   const name = agentName || 'O agente'
   if (notFound) return { message: 'Essa conversa não foi encontrada.', state: 'alert' }
   if (failed) return { message: 'Esse chat não abriu. Veja o aviso.', state: 'alert' }
   if (pendingCount > 0) return { message: `${name} está esperando você.`, state: 'alert' }
   if (running) return { message: `${name} está trabalhando. Aviso quando terminar.`, state: 'thinking' }
+  if (subagentsWorking > 0) return { message: `${name} tem ${subagentsWorkingText(subagentsWorking)}`, state: 'thinking' }
   return { message: `Chat aberto com ${name}.`, state: 'idle' }
 }
 

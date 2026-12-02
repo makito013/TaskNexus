@@ -402,8 +402,9 @@ function onSessionIdChanged(state, event) {
 
 function onSessionReset(state, event) {
   const cards = state.cards.map((card) => (card.status === 'pending' ? { ...card, status: 'cancelled', by: 'system' } : card))
+  // The conversation starts over: no sub-agent of the old one is still working (card 334 reads `running` entries).
   return cancelOpenTools({
-    ...state,
+    ...stopSubagents(state, event, true),
     cards,
     banner: null,
     closedReason: null,
