@@ -121,6 +121,7 @@ class ChatManager:
         for runtime in list(self.active().values()):
             runtime.request_stale_turn_release()
             runtime.request_stale_task_release()
+            runtime.request_pending_ends_release()
             oldest_pending = min((p.created for p in runtime.pending.values()), default=None)
             if oldest_pending is not None and now - oldest_pending > self.pending_ttl:
                 await runtime.close("expired")
@@ -189,9 +190,13 @@ class ChatManager:
         for session in await store.list_chat_sessions():
             if session["status"] in _LIVE_STATUSES or session["runtime_owner_pid"] is not None:
                 # Its sub-agents died with the process: the log must not keep them running (QA phase 4, bug 4).
-                for open_subagent in await store.open_subagents(session["session_key"]):
-                    end = orphan_subagent_end(open_subagent["parent_tool_use_id"], open_subagent["task_id"])
-                    await store.append_event(session["session_key"], end.kind, end.payload)
+                # Tidying one conversation's log never keeps the backend from coming up (the next start retries).
+                try:
+                    for open_subagent in await store.open_subagents(session["session_key"]):
+                        end = orphan_subagent_end(open_subagent["parent_tool_use_id"], open_subagent["task_id"])
+                        await store.append_event(session["session_key"], end.kind, end.payload)
+                except Exception:  # noqa: BLE001
+                    logger.exception("chat %s: could not end the sub-agents left running", session["session_key"])
                 await store.update_chat_session(
                     session["session_key"],
                     status="stopped" if session["status"] in _LIVE_STATUSES else session["status"],

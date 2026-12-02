@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from app.chat.manager import ChatManager
-from app.chat.runtime import BACKGROUND_TASK_STALE_SECONDS
+from app.chat.runtime import BACKGROUND_TASK_STALE_SECONDS, PENDING_END_GRACE_SECONDS
 from tests.chat_fakes import Rig, assistant_text, result_message, subagent_tool_use, task_message
 
 pytestmark = pytest.mark.asyncio
@@ -236,3 +236,19 @@ async def test_a_given_up_sub_agent_that_never_ends_gets_no_second_end_when_the_
         ends = await _ends(rig)
 
     assert [end["status"] for end in ends] == ["unresponsive"]
+
+
+async def test_an_end_that_came_only_as_task_updated_is_released_by_the_pass_once_the_process_is_quiet(db):
+    async with Rig(db) as rig:
+        runtime, process, clock = await _start_background(rig)
+        process.push(task_message("updated", "bg", status="completed"))
+        await rig.wait_for(lambda: not runtime.turn.background_tasks and runtime.normalizer.state.pending_ends)
+        clock.now += PENDING_END_GRACE_SECONDS - 1
+        await _sweep(rig, runtime, clock)
+        early = (await _ends(rig), runtime._pending_ends_are_stale())
+        clock.now += 2
+        await _sweep(rig, runtime, clock, ends=1)
+        ends = await _ends(rig)
+
+    assert early == ([], False)
+    assert [(end["task_id"], end["status"]) for end in ends] == [("bg", "completed")]

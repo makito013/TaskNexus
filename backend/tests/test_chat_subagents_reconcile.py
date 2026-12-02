@@ -99,3 +99,25 @@ async def test_starting_the_conversation_again_ends_what_an_earlier_process_left
     ends = [e["payload"] for e in events if e["kind"] == "subagent.ended"]
     assert [end["task_id"] for end in ends] == ["a2", "a1"] and ends[1]["status"] == "stopped"
     assert kinds.index("subagent.ended", kinds.index("subagent.ended") + 1) < kinds.index("session.started")
+
+
+async def test_a_failure_to_end_the_sub_agents_of_one_session_does_not_stop_the_boot(store, monkeypatch):
+    for key in ("bad", "good"):
+        await store.create_chat_session({"session_key": key, "project_ref": "p", "agent_id": "a", "cwd": "x",
+                                         "status": "running", "runtime_owner_pid": 4242})
+        await _log_two_sub_agents(store, key)
+    original = store.open_subagents
+
+    async def failing_for_bad(session_key):
+        if session_key == "bad":
+            raise RuntimeError("unreadable log")
+        return await original(session_key)
+
+    monkeypatch.setattr(store, "open_subagents", failing_for_bad)
+
+    result = await ChatManager.reconcile_on_boot(store)
+
+    sessions = {s["session_key"]: s for s in await store.list_chat_sessions()}
+    assert result["stopped"] == 2
+    assert sessions["bad"]["status"] == "stopped" and sessions["bad"]["runtime_owner_pid"] is None
+    assert [end["task_id"] for end in await _ends(store, "good")] == ["a2", "a1"]
