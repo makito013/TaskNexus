@@ -6,7 +6,7 @@ import { useIslandReport } from '../../IslandContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { parseSessionKey } from '../projects/agentBoard.js'
 import { agentInitials } from '../projects/AgentCard.jsx'
-import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, chatStateOf, chatTitle, islandFor } from './chatLabels.js'
+import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, chatStateOf, chatTitle, islandFor, orderSubagents } from './chatLabels.js'
 import { resolveChatPlace } from './chatPlace.js'
 import { useChatSessionContext } from './ChatSessionHost.jsx'
 import ModelCard from './cards/ModelCard.jsx'
@@ -23,6 +23,9 @@ import PermissionCard from './PermissionCard.jsx'
 import PermissionModeControl from './PermissionModeControl.jsx'
 import { UI_COMMAND_CARDS } from './slashCommands.js'
 import StatusBanner, { FAILURE_BANNER_ID, FAILURE_BANNER_KINDS } from './StatusBanner.jsx'
+import SubagentDetail from './SubagentDetail.jsx'
+import { SubagentLinkContext } from './subagentLinks.js'
+import SubagentsPanel, { SubagentsAnnouncer, SubagentsButton } from './SubagentsPanel.jsx'
 import SwitchEngineDialog from './SwitchEngineDialog.jsx'
 import { useChatCommands } from './useChatCommands.js'
 import { useChatListActions } from './useChatListActions.js'
@@ -44,6 +47,7 @@ import './ChatScreen.css'
 // gives a command (`config.DEFAULT_COMMAND_TIMEOUT`), so its own `process_error` always arrives first.
 export const MODE_CHANGE_TIMEOUT_MS = 35000
 const REFUSED_STATES = ['not_found']
+const AGENTS_CLOSED = { level: 'closed', id: null, back: 'closed', from: null }
 const WAITING_STATES = ['connecting', 'open', 'idle']
 
 function ThreadSkeleton() {
@@ -253,6 +257,14 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const viewerShell = useViewerShell()
   const viewerLayout = useChatViewerLayout(screenRef)
   const [conversationsOpen, setConversationsOpen] = useState(false)
+  // The sub-agents in three levels (05-design-layout-t3 1.2): the strip 'closed', its 'list', or the 'detail' of one
+  // (`id`), which hides the strip and the thread without unmounting them. `back` is where the detail returns ('list'
+  // when it was opened from a row, else 'closed'), and `from` the element of the thread (a "Ver subagente" or the
+  // chip of a card) that gets the focus back in that case. `agentsFocusRef` is the focus to move after the render.
+  const [agentsView, setAgentsView] = useState(AGENTS_CLOSED)
+  const agentsFocusRef = useRef(null)
+  const agentsButtonRef = useRef(null)
+  const agentsHeadingRef = useRef(null)
   const listFolded = Boolean(viewerLayout?.collapseList)
   useEffect(() => {
     if (!listFolded) setConversationsOpen(false)
@@ -323,6 +335,49 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   // the refusals): the observer of the stick-to-end hook is attached again each time that flips.
   const emptyChat = state.replayComplete && state.messages.length === 0 && state.queue.length === 0 && state.cards.length === 0 && !failureBanner
   useStickToEnd(threadRef, vision === 'chat' && !notFound && !loading && !emptyChat)
+
+  const subagentEntries = useMemo(() => orderSubagents(state.subagents), [state.subagents])
+  const detailEntry = agentsView.level === 'detail' ? state.subagents.byId[agentsView.id] ?? null : null
+  const agentsLevel = agentsView.level === 'detail' && !detailEntry ? 'closed' : agentsView.level
+  const openSubagent = useCallback((id, from) => {
+    agentsFocusRef.current = 'detail'
+    setAgentsView((current) => (current.level === 'list'
+      ? { level: 'detail', id, back: 'list', from: null }
+      : { level: 'detail', id, back: 'closed', from: from ?? null }))
+  }, [])
+  const subagentLinks = useMemo(() => ({ byId: state.subagents.byId, open: openSubagent }), [state.subagents.byId, openSubagent])
+  const showSubagents = (focus) => {
+    agentsFocusRef.current = focus
+    setAgentsView({ ...AGENTS_CLOSED, level: 'list' })
+  }
+  const closeSubagentDetail = () => {
+    agentsFocusRef.current = agentsView.back === 'list' ? { row: agentsView.id } : agentsView.from ?? agentsButtonRef.current
+    setAgentsView({ ...AGENTS_CLOSED, level: agentsView.back })
+  }
+  // The header button: closed -> list -> closed; from the detail it goes back to the list, on the row of origin.
+  const toggleSubagents = () => {
+    if (agentsLevel === 'closed') showSubagents(null)
+    else if (agentsLevel === 'detail') showSubagents({ row: agentsView.id })
+    else setAgentsView(AGENTS_CLOSED)
+  }
+  const collapseSubagents = () => {
+    agentsFocusRef.current = agentsButtonRef.current ?? '.v3-chat-menu__button'
+    setAgentsView(AGENTS_CLOSED)
+  }
+  useEffect(() => {
+    setAgentsView(AGENTS_CLOSED)
+  }, [sessionKey])
+  useEffect(() => {
+    const target = agentsFocusRef.current
+    if (!target) return
+    agentsFocusRef.current = null
+    const root = screenRef.current
+    if (target === 'detail') agentsHeadingRef.current?.focus()
+    else if (target === 'list') (root?.querySelector('.v3-chat-agents__row') ?? root?.querySelector('.v3-chat-agents__collapse'))?.focus()
+    else if (typeof target === 'string') root?.querySelector(target)?.focus()
+    else if (target.row) [...(root?.querySelectorAll('[data-agent-id]') ?? [])].find((node) => node.getAttribute('data-agent-id') === target.row)?.focus()
+    else if (target instanceof Element && target.isConnected) target.focus()
+  }, [agentsView])
 
   const projectChats = useMemo(
     () => (meta ? chats.filter((chat) => chat.project_ref === projectRef) : chats),
@@ -639,6 +694,10 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
                   onSelect={chooseMode}
                 />
               )}
+              subagents={subagentEntries.length > 0 ? (
+                <SubagentsButton ref={agentsButtonRef} entries={subagentEntries} expanded={agentsLevel !== 'closed'} onToggle={toggleSubagents} />
+              ) : null}
+              onOpenSubagents={() => showSubagents('list')}
               stateInfo={stateInfo}
               running={running}
               interrupting={state.turn.interrupting}
@@ -665,14 +724,29 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
                 Não foi possível concluir a ação. Tente de novo.
               </p>
             ) : null}
+            <SubagentLinkContext.Provider value={subagentLinks}>
+            {agentsLevel !== 'closed' ? (
+              <SubagentsPanel
+                entries={subagentEntries}
+                loading={!state.replayComplete}
+                queueCount={queueCount}
+                hidden={agentsLevel === 'detail'}
+                onOpen={openSubagent}
+                onCollapse={collapseSubagents}
+              />
+            ) : null}
             {loading ? (
               <ThreadSkeleton />
             ) : emptyChat ? (
               <EmptyThread agentName={agentName} />
             ) : (
               <FileLinkScope sessionKey={sessionKey}>
+                {detailEntry ? (
+                  <SubagentDetail ref={agentsHeadingRef} entry={detailEntry} toolsById={state.toolsById} onBack={closeSubagentDetail} />
+                ) : null}
                 <MessageList
                   logRef={threadRef}
+                  hidden={Boolean(detailEntry)}
                   live={state.replayComplete}
                   messages={state.messages}
                   queue={state.queue}
@@ -692,11 +766,15 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
                       onDecide={session.decide}
                       focusAfterDecision={focusComposer}
                       phone={phone}
+                      subagent={state.subagents.byId[card.parentToolUseId ?? state.toolsById[card.toolUseId]?.parentToolUseId] ?? null}
+                      onOpenSubagent={openSubagent}
                     />
                   )}
                 />
               </FileLinkScope>
             )}
+            </SubagentLinkContext.Provider>
+            <SubagentsAnnouncer entries={subagentEntries} live={state.replayComplete} />
             {modelOpen ? (
               <ModelCard
                 currentModel={state.model ?? meta?.model ?? null}

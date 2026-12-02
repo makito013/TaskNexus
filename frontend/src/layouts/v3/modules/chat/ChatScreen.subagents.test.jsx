@@ -1,0 +1,210 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
+import { api } from '../../../../services/api.js'
+import { chatApi } from '../../../../services/chatApi.js'
+import { IslandProvider } from '../../IslandContext.jsx'
+import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
+import ChatScreen from './ChatScreen.jsx'
+import ChatSessionHost from './ChatSessionHost.jsx'
+import { FakeWebSocket, frames, lastSocket, resetSockets } from './chatTestKit.js'
+
+// The sub-agents on the screen (fatia 4): the header entry, the strip, the detail in three levels, the links from
+// the thread and from a permission card, and the keyboard (Esc in the detail never interrupts the turn).
+
+vi.mock('shiki', () => ({
+  codeToTokens: vi.fn(async (code) => ({
+    tokens: code.replace(/\n$/, '').split('\n').map((line) => [{ content: line, color: '#aa0000', fontStyle: 0 }]),
+  })),
+}))
+
+installDialogElementStub()
+
+const KEY = 'Pessoal/tn-sandbox::claude::k3x9q2'
+const f = frames(KEY)
+const META = {
+  session_key: KEY, project_ref: 'Pessoal/tn-sandbox', agent_id: 'claude', display_name: 'Revisar o deploy', engine: 'chat',
+  origin: 'v3', status: 'idle', live_status: 'idle', pending_permissions: 0, needs_attention: false, model: 'haiku',
+  permission_mode: 'default', last_error: null, updated_at: Date.now() / 1000,
+}
+const P = 'toolu_agent'
+
+beforeEach(() => {
+  resetSockets()
+  vi.stubGlobal('WebSocket', FakeWebSocket)
+  vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
+  vi.spyOn(chatApi, 'openSession').mockResolvedValue({ status: 'idle' })
+  vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+const SESSIONS = { ...INERT_SESSIONS, chats: [META], graceKeys: [], loaded: true, liveAvailable: true, goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() }
+const tree = () => (
+  <IslandProvider value={() => {}}>
+    <ProjectsSessionsContext.Provider value={SESSIONS}>
+      <ChatSessionHost activeKey={KEY}>
+        <ChatScreen sessionKey={KEY} />
+      </ChatSessionHost>
+    </ProjectsSessionsContext.Provider>
+  </IslandProvider>
+)
+
+const play = (...events) => act(() => events.forEach((event) => lastSocket().receive(event)))
+
+async function ready(...history) {
+  const view = render(tree())
+  await act(async () => {})
+  act(() => lastSocket().open())
+  play(...history, f('replay.complete', null, { last_seq: history.length }))
+  return view
+}
+
+const userMessage = (seq) => f('message.user', seq, { client_msg_id: 'c1', message_id: 'id-c1', text: 'investigue', origin: 'ui', delivery: 'sent' })
+const spawn = (seq) => f('message.assistant', seq, {
+  message_id: 'm1', model: 'haiku', origin: 'live',
+  blocks: [{ type: 'tool_use', id: P, name: 'Agent', input: { description: 'Explorar auth', subagent_type: 'Explore', prompt: 'p' } }],
+})
+const started = (seq) => f('subagent.started', seq, {
+  parent_tool_use_id: P, task_id: 'a1', description: 'Explorar o módulo de autenticação', task_type: 'local_agent', subagent_type: 'Explore', background: false,
+})
+const subCall = (seq, id = 't1', name = 'Read', input = { file_path: 'src/auth.py' }) => f('message.assistant', seq, {
+  message_id: `s-${id}`, model: 'haiku', origin: 'live', parent_tool_use_id: P, blocks: [{ type: 'tool_use', id, name, input }],
+})
+const subResult = (seq, id = 't1') => f('tool.result', seq, { tool_use_id: id, is_error: false, summary: 'conteúdo', content: 'conteúdo do arquivo', truncated: false, parent_tool_use_id: P })
+const ended = (seq, extra = {}) => f('subagent.ended', seq, { parent_tool_use_id: P, task_id: 'a1', status: 'completed', summary: 's', usage: { tool_uses: 1 }, dropped: 0, ...extra })
+const running = [userMessage(1), spawn(2), started(3), subCall(4), subResult(5)]
+
+const agentsButton = () => screen.queryByRole('button', { name: /^Subagentes: / })
+const thread = () => screen.getByRole('log', { hidden: true })
+const strip = () => screen.queryByRole('region', { name: 'Subagentes' })
+const composer = () => screen.getByRole('combobox', { name: 'Mensagem para o agente' })
+
+describe('the entry of the header', () => {
+  it('is not rendered in a conversation without sub-agents, and the menu still opens the empty strip', async () => {
+    await ready(userMessage(1))
+    expect(agentsButton()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Mais ações do chat' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Subagentes' }))
+    expect(within(strip()).getByText('Nenhum subagente nesta conversa.')).toBeTruthy()
+    expect(within(strip()).getByText('Quando o agente abrir um, ele aparece aqui.')).toBeTruthy()
+  })
+
+  it('names the count and how many run, and toggles the strip', async () => {
+    await ready(...running)
+    const button = agentsButton()
+    expect(button.getAttribute('aria-label')).toBe('Subagentes: 1, 1 rodando')
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(button)
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(within(strip()).getByText('1 rodando')).toBeTruthy()
+    fireEvent.click(button)
+    expect(strip()).toBeNull()
+  })
+
+  it('drops "rodando" once the last sub-agent ended', async () => {
+    await ready(...running, ended(6))
+    expect(agentsButton().getAttribute('aria-label')).toBe('Subagentes: 1')
+  })
+})
+
+describe('the thread and the detail', () => {
+  it('keeps the tools of the sub-agent out of the thread', async () => {
+    await ready(...running)
+    expect(within(thread()).queryByText('src/auth.py', { exact: false })).toBeNull()
+    expect(within(thread()).getByRole('button', { name: 'Ver subagente' })).toBeTruthy()
+  })
+
+  it('a row opens the detail in place of the strip and the thread, and "Subagentes" goes back to the row', async () => {
+    await ready(...running)
+    fireEvent.click(agentsButton())
+    const row = within(strip()).getByRole('button', { name: /Explorar o módulo de autenticação/ })
+    expect(row.textContent).toContain('Rodando · ')
+    expect(row.textContent).toContain('Explore · 1 ação')
+    fireEvent.click(row)
+
+    const detail = screen.getByRole('region', { name: 'Subagente Explorar o módulo de autenticação' })
+    expect(document.activeElement).toBe(within(detail).getByRole('heading', { level: 2 }))
+    expect(within(detail).getByText('Somente leitura. Você não pode parar nem responder a este subagente.')).toBeTruthy()
+    expect(detail.querySelector('[data-tool-id="t1"]')).not.toBeNull()
+    expect(thread().closest('.v3-chat-thread-wrap').hidden).toBe(true)
+    expect(document.getElementById('v3-chat-agents-panel').hidden).toBe(true)
+    expect(agentsButton().getAttribute('aria-expanded')).toBe('true')
+
+    fireEvent.click(within(detail).getByRole('button', { name: 'Subagentes' }))
+    expect(screen.queryByRole('region', { name: /^Subagente / })).toBeNull()
+    expect(strip().hidden).toBe(false)
+    expect(document.activeElement.getAttribute('data-agent-id')).toBe(P)
+  })
+
+  it('Esc inside the detail closes only the detail and never interrupts the running turn', async () => {
+    await ready(...running)
+    fireEvent.click(agentsButton())
+    fireEvent.click(within(strip()).getByRole('button', { name: /Explorar/ }))
+    const detail = screen.getByRole('region', { name: /^Subagente / })
+    fireEvent.keyDown(within(detail).getByRole('heading', { level: 2 }), { key: 'Escape' })
+
+    expect(screen.queryByRole('region', { name: /^Subagente / })).toBeNull()
+    expect(lastSocket().sent.filter((frame) => frame.type === 'interrupt')).toHaveLength(0)
+    fireEvent.keyDown(composer(), { key: 'Escape' })
+    expect(lastSocket().sent.filter((frame) => frame.type === 'interrupt')).toHaveLength(1)
+  })
+
+  it('"Ver subagente" in the thread opens the detail and the way back returns the focus there, strip closed', async () => {
+    await ready(...running)
+    const link = within(thread()).getByRole('button', { name: 'Ver subagente' })
+    fireEvent.click(link)
+    const detail = screen.getByRole('region', { name: /^Subagente / })
+    fireEvent.click(within(detail).getByRole('button', { name: 'Subagentes' }))
+
+    expect(strip()).toBeNull()
+    expect(document.activeElement).toBe(link)
+  })
+
+  it('the detail follows the live actions, says when nothing ran yet and counts what the ceiling left out', async () => {
+    await ready(userMessage(1), spawn(2), started(3))
+    fireEvent.click(within(thread()).getByRole('button', { name: 'Ver subagente' }))
+    const detail = () => screen.getByRole('region', { name: /^Subagente / })
+    expect(within(detail()).getByText('Esse subagente ainda não chamou nenhuma ferramenta.')).toBeTruthy()
+    play(subCall(4), f('subagent.truncated', 5, { parent_tool_use_id: P, dropped: 3 }))
+    expect(detail().querySelector('[data-tool-id="t1"]')).not.toBeNull()
+    expect(within(detail()).getByText('mais 3 eventos não exibidos')).toBeTruthy()
+  })
+
+  it('announces the end of a sub-agent seen live once, never the replayed ones', async () => {
+    await ready(...running)
+    const regions = () => screen.getAllByRole('status').map((node) => node.textContent)
+    expect(regions()).not.toContain('Subagente "Explorar o módulo de autenticação" concluído.')
+    play(ended(6))
+    expect(regions()).toContain('Subagente "Explorar o módulo de autenticação" concluído.')
+  })
+})
+
+describe('a permission card of a sub-agent', () => {
+  const request = (seq) => f('permission.request', seq, {
+    id: 'perm-1', kind: 'tool', tool_name: 'Write', tool_use_id: 'tw', input: { file_path: 'c.txt', content: 'x' },
+    allow_session: true, suggestions_available: false, connector: null, reason: null, agent_id: 'a1', parent_tool_use_id: P,
+  })
+
+  it('names the sub-agent in a chip that opens its detail, and the card is still decided as before', async () => {
+    await ready(...running, request(6))
+    const card = screen.getByRole('group', { name: 'Pedido do subagente Explorar o módulo de autenticação. Pedido de permissão' })
+    const chip = within(card).getByRole('button', { name: 'Subagente: Explorar o módulo de autent…' })
+    expect(within(card).getByRole('button', { name: 'Permitir' })).toBeTruthy()
+    fireEvent.click(chip)
+    expect(screen.getByRole('region', { name: /^Subagente / }).querySelector('[data-tool-id="tw"]')).not.toBeNull()
+  })
+
+  it('a card of the main agent has no chip', async () => {
+    await ready(userMessage(1), f('permission.request', 2, {
+      id: 'perm-2', kind: 'tool', tool_name: 'Write', tool_use_id: 'tw2', input: { file_path: 'd.txt', content: 'x' },
+      allow_session: true, suggestions_available: false, connector: null, reason: null,
+    }))
+    const card = screen.getByRole('group', { name: 'Pedido de permissão' })
+    expect(within(card).queryByRole('button', { name: /^Subagente:/ })).toBeNull()
+  })
+})

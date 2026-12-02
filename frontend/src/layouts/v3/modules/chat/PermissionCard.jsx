@@ -3,7 +3,7 @@ import ApprovalCard from '../../components/ApprovalCard/ApprovalCard.jsx'
 import { summarizeTool } from '../../../../utils/toolSummaries.js'
 import { markInvisibleChars } from '../../../../utils/visibleControlChars.js'
 import ApprovalSheet from './ApprovalSheet.jsx'
-import { cardStatus, permissionReasonText, reasonForbidsSession } from './chatLabels.js'
+import { cardStatus, permissionReasonText, reasonForbidsSession, subagentDescription, subagentOriginText } from './chatLabels.js'
 import PlanCard from './cards/PlanCard.jsx'
 import QuestionCard from './cards/QuestionCard.jsx'
 
@@ -39,7 +39,11 @@ function toolDetails(summary, card) {
 
 // `phone`: the summary of a generic request becomes a button that opens the approval sheet and the
 // decisions are 52px (Designer 10). The question and plan cards stay inline on every width.
-export default function PermissionCard({ card, agentName, context, decision, onDecide, focusAfterDecision, phone = false }) {
+// `subagent`: the entry of the sub-agent that asks (null for the main agent, or when the server does not say):
+// the card names it in a chip that opens its detail (`onOpenSubagent(id, element)`); deciding does not change.
+export default function PermissionCard({
+  card, agentName, context, decision, onDecide, focusAfterDecision, phone = false, subagent = null, onOpenSubagent,
+}) {
   const status = cardStatus(card, decision)
   if (card.kind === 'question') {
     return (
@@ -70,6 +74,8 @@ export default function PermissionCard({ card, agentName, context, decision, onD
       card={card}
       agentName={agentName}
       context={context}
+      subagent={subagent}
+      onOpenSubagent={onOpenSubagent}
       status={status}
       decision={decision}
       onDecide={onDecide}
@@ -82,7 +88,21 @@ export default function PermissionCard({ card, agentName, context, decision, onD
 // A request to use a tool: the ApprovalCard, plus (on a phone) the sheet that shows it in full. The
 // card and the sheet get the same status and the same decision callbacks; a decision taken in the sheet
 // closes it and hands the focus to the composer, a sheet closed without one decides nothing.
-function ToolPermission({ card, agentName, context, status, decision, onDecide, focusAfterDecision, phone }) {
+function SubagentOrigin({ subagent, onOpen }) {
+  return (
+    <button
+      type="button"
+      className="v3-chip v3-chip--neutral v3-chat-link-button v3-approval-origin"
+      title="Ver subagente"
+      data-subagent-link={subagent.id}
+      onClick={(event) => onOpen?.(subagent.id, event.currentTarget)}
+    >
+      {subagentOriginText(subagent)}
+    </button>
+  )
+}
+
+function ToolPermission({ card, agentName, context, subagent, onOpenSubagent, status, decision, onDecide, focusAfterDecision, phone }) {
   const summaryRef = useRef(null)
   const focusPendingRef = useRef(false)
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -135,7 +155,8 @@ function ToolPermission({ card, agentName, context, status, decision, onDecide, 
         allowSession={allowSession}
         notice={notice}
         details={details}
-        label="Pedido de permissão"
+        label={subagent ? `Pedido do subagente ${subagentDescription(subagent)}. Pedido de permissão` : 'Pedido de permissão'}
+        origin={subagent ? <SubagentOrigin subagent={subagent} onOpen={onOpenSubagent} /> : null}
         status={status}
         pendingAction={decision?.kind ?? null}
         denyMessage={card.message}

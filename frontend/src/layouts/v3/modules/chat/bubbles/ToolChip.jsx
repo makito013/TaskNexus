@@ -1,6 +1,8 @@
 import { summarizeTool } from '../../../../../utils/toolSummaries.js'
 import Button from '../../../components/Button/Button.jsx'
+import { SPAWNING_TOOLS } from '../../../../../utils/chatEvents.js'
 import { useFileLinks } from '../../viewer/FileLinkScope.jsx'
+import { useSubagentLinks } from '../subagentLinks.js'
 import '../ChatLeaf.css'
 
 // One tool of the conversation as a foldable chip (Designer 4.3): every tool the agent used appears,
@@ -14,6 +16,14 @@ const STATE_TEXT = {
   failed: 'falhou',
   denied: 'negado',
   cancelled: 'cancelado',
+}
+// The Agent/Task tool of the main agent with a known sub-agent says how the SUB-AGENT stands (its tool result is
+// immediate for one in the background), and offers its detail.
+const SUBAGENT_STATE = {
+  running: ['em execução', 'neutral'],
+  completed: ['feito', 'ok'],
+  failed: ['falhou', 'danger'],
+  stopped: ['parado', 'neutral'],
 }
 const STATE_TONE = {
   running: 'neutral',
@@ -43,20 +53,24 @@ function ToolIcon({ name }) {
 
 export default function ToolChip({ tool }) {
   const fileLinks = useFileLinks()
+  const subagentLinks = useSubagentLinks()
+  const subagent = subagentLinks && SPAWNING_TOOLS.has(tool.name) ? subagentLinks.byId[tool.id] ?? null : null
   const summary = summarizeTool(tool.name, tool.input)
-  const stateText = STATE_TEXT[tool.status] ?? STATE_TEXT.running
-  const tone = STATE_TONE[tool.status] ?? 'neutral'
+  const [subagentText, subagentTone] = subagent ? SUBAGENT_STATE[subagent.status] ?? SUBAGENT_STATE.running : []
+  const status = subagent ? (subagent.status === 'running' ? 'running' : tool.status) : tool.status
+  const stateText = subagentText ?? STATE_TEXT[tool.status] ?? STATE_TEXT.running
+  const tone = subagentTone ?? STATE_TONE[tool.status] ?? 'neutral'
   const result = tool.result
 
-  return (
-    <details className={`v3-chat-chip v3-chat-chip--${tool.status}`} data-tool-id={tool.id}>
+  const chip = (
+    <details className={`v3-chat-chip v3-chat-chip--${status}`} data-tool-id={tool.id}>
       <summary className="v3-chat-chip__summary">
         <span className="v3-chat-chip__chevron" aria-hidden="true" />
         <ToolIcon name={tool.name} />
         <span className="v3-chat-chip__label">{summary.label}</span>
         <span className="v3-chat-sr-only">, </span>
         <span className={`v3-chat-chip__state v3-chat-chip__state--${tone}`}>
-          {tool.status === 'running' ? <span className="v3-chat-chip__spinner" aria-hidden="true" /> : null}
+          {status === 'running' ? <span className="v3-chat-chip__spinner" aria-hidden="true" /> : null}
           {stateText}
         </span>
       </summary>
@@ -86,5 +100,20 @@ export default function ToolChip({ tool }) {
         ) : null}
       </div>
     </details>
+  )
+  if (!subagent) return chip
+  // Beside the <details>, never inside its <summary> (a button there would nest interactive elements).
+  return (
+    <div className="v3-chat-chip-row">
+      {chip}
+      <button
+        type="button"
+        className="v3-chat-link-button v3-chat-chip-row__link"
+        data-subagent-link={tool.id}
+        onClick={(event) => subagentLinks.open(tool.id, event.currentTarget)}
+      >
+        Ver subagente
+      </button>
+    </div>
   )
 }
