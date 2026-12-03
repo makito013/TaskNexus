@@ -125,6 +125,11 @@ describe('AllChatsScreen: address and filters', () => {
     expect(within(screen.getByRole('button', { name: /Rodando/ })).getByText('1')).toBeTruthy()
   })
 
+  it('keeps the header totals unfiltered whatever the search and chips say', async () => {
+    await renderScreen({ url: '/projects/chats?state=running&live=active&q=rotina' })
+    expect(screen.getByText('5 chats · 1 esperando você')).toBeTruthy()
+  })
+
   it('goes back to the previous filter on the browser Back button, text included (CA01)', async () => {
     await renderScreen()
     fireEvent.click(screen.getByRole('button', { name: /Rodando/ }))

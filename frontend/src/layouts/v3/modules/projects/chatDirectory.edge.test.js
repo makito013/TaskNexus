@@ -15,7 +15,7 @@ const rowsOf = (persisted, active = {}) => filterSessions(listSessions({ registr
 describe('buildChatDirectory edge cases (QA)', () => {
   it('returns an empty, well-formed directory for no rows', () => {
     expect(buildChatDirectory({ rows: [] })).toEqual({
-      workspaces: [], total: 0, overall: 0, counts: { all: 0, needs_you: 0, running: 0, stopped: 0 },
+      workspaces: [], total: 0, overall: 0, overallWaiting: 0, counts: { all: 0, needs_you: 0, running: 0, stopped: 0 },
     })
   })
 

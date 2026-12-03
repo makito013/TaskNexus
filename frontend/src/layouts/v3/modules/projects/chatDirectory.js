@@ -37,7 +37,7 @@ const compareGroups = (a, b) => (a.kind === 'root') - (b.kind === 'root') || com
 // query / state / live: the filters of chatDirectoryQuery ('all' = no filter).
 // -> {
 //   workspaces: [{ key, name, dot, archived, outside, groups: ChatGroup[], waitingCount, total }],
-//   total: rows shown, overall: rows before any filter,
+//   total: rows shown, overall / overallWaiting: rows (and those that need you) before any filter,
 //   counts: { all, needs_you, running, stopped }  // over the search and live filters, NOT the state filter,
 //                                                  // so the chip being pressed does not zero the others
 // }
@@ -97,12 +97,15 @@ export function buildChatDirectory({ rows, updatedAtByKey = {}, query = '', stat
       rows: all,
     }
   })
-  workspaces.sort((a, b) => a.outside - b.outside || compareByActivity(a, b))
+  // compareByActivity breaks ties on `title`; a workspace carries its name there.
+  workspaces.sort((a, b) => a.outside - b.outside
+    || compareByActivity({ rows: a.rows, title: a.name }, { rows: b.rows, title: b.name }))
 
   return {
     workspaces: workspaces.map(({ rows: ignored, ...workspace }) => workspace),
     total: workspaces.reduce((sum, workspace) => sum + workspace.total, 0),
     overall: rows.length,
+    overallWaiting: rows.filter((row) => row.state === 'needs_you').length,
     counts,
   }
 }

@@ -117,7 +117,7 @@ export default function AllChatsScreen({ search, navigate, replace }) {
           <h1 tabIndex={-1} className="v3-type-title-lg v3-screen__title">Todos os chats</h1>
           {directory && (
             <p className="v3-ws-home__meta v3-type-body-sm">
-              {plural(directory.overall, 'chat', 'chats')} · {directory.counts.needs_you} esperando você
+              {plural(directory.overall, 'chat', 'chats')} · {directory.overallWaiting} esperando você
             </p>
           )}
         </div>

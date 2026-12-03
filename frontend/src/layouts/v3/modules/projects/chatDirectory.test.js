@@ -104,6 +104,15 @@ describe('buildChatDirectory — order', () => {
     expect(workspaceNames(byTime)[0]).toBe('Estudos')
   })
 
+  it('breaks a state and activity tie between workspaces by name, whatever the input order', () => {
+    const entries = [
+      ['Pessoal/a::claude', { display_name: 'Pix pago', needs_attention: false }],
+      ['Estudos/x::claude', { display_name: 'Estudo', needs_attention: false }],
+    ]
+    expect(workspaceNames(build({ persisted: Object.fromEntries(entries) }))).toEqual(['Estudos', 'Pessoal'])
+    expect(workspaceNames(build({ persisted: Object.fromEntries([...entries].reverse()) }))).toEqual(['Estudos', 'Pessoal'])
+  })
+
   it('puts "Sem projeto" after the project groups of the workspace', () => {
     const persisted = { ...persistedBase, Pessoal: { display_name: 'Raiz', needs_attention: true } }
     const titles = groupTitles(workspaceOf(build({ persisted }), 'Pessoal'))
@@ -168,6 +177,13 @@ describe('buildChatDirectory — filters', () => {
 
   it('reports the number of chats before any filter', () => {
     expect(build({ query: 'nada disso' }).overall).toBe(6)
+  })
+
+  it('reports the number of chats that wait for you before any filter', () => {
+    const persisted = { ...persistedBase, 'Pessoal/a::claude': { display_name: 'Pix pago', needs_attention: true } }
+    expect(build({ persisted }).overallWaiting).toBe(1)
+    expect(build({ persisted, query: 'nada disso' }).overallWaiting).toBe(1)
+    expect(build({ persisted, state: 'running', live: 'active' }).overallWaiting).toBe(1)
   })
 })
 
