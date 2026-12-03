@@ -269,3 +269,23 @@ async def test_an_update_only_end_releases_the_background_task_and_ends_when_the
 
     assert "subagent.ended" not in before
     assert _of(events, "subagent.ended")[0]["status"] == "stopped"
+
+
+async def test_a_background_sub_agent_keeps_the_conversation_running_in_the_lists_after_the_turn_ends(db):
+    """Card 334: the lists (`live_status`) say "running" while a sub-agent works in the background, even with the
+    main agent's turn over, and go back to "idle" when it ends."""
+    from app.chat.service import ChatService
+
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        process.push(task_message("started", "bg", tool_use_id=P, is_backgrounded=True))
+        process.push(result_message())
+        await rig.wait_for(lambda: runtime.turn.background_tasks and not runtime.turn_running)
+        while_working = ChatService._live_status(runtime)
+        process.push(task_message("updated", "bg", status="killed"))
+        await rig.wait_for(lambda: not runtime.turn.background_tasks)
+        after = ChatService._live_status(runtime)
+
+    assert while_working == "running"
+    assert after == "idle"
