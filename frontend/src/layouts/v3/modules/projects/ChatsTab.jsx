@@ -1,11 +1,7 @@
 import { useMemo } from 'react'
 import Button from '../../components/Button/Button.jsx'
-import Chip from '../../components/Chip/Chip.jsx'
-import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
-import { relativeTime } from '../chat/chatLabels.js'
-import { StateChip, agentInitials } from './AgentCard.jsx'
-import { internalLinkHandler } from './internalLink.js'
+import ChatRowItem from './ChatRowItem.jsx'
 import { NO_WORKSPACE_VALUE } from './registryIndex.js'
 import { buildWorkspaceChats } from './workspaceChats.js'
 
@@ -111,34 +107,5 @@ function ChatsEmpty({ workspaceKey, workspaceName, newChat }) {
         <Button variant="primary" onClick={(event) => newChat.onAddProject(event.currentTarget)}>Adicionar projeto</Button>
       )}
     </div>
-  )
-}
-
-function ChatRowItem({ row, openChat }) {
-  const when = relativeTime(row.updatedAt)
-  return (
-    <li>
-      <a href={chatPath(row.key)} className="v3-ws-chat" onClick={internalLinkHandler(openChat, row.key)}>
-        <span className="v3-ws-chat__title v3-type-body-sm">
-          <b>{row.title}</b>
-          {row.item.archived && <> <Chip>arquivado</Chip></>}
-        </span>
-        <span className="v3-ws-chat__agent v3-type-body-sm">
-          <span className="v3-agent-card__avatar v3-agent-card__avatar--small" aria-hidden="true">
-            {agentInitials(row.agentName)}
-          </span>
-          {row.agentName}
-        </span>
-        <span className="v3-ws-chat__state"><StateChip item={row.item} /></span>
-        <span className="v3-ws-chat__when v3-type-mono-sm">
-          {when || (
-            <>
-              <span aria-hidden="true">—</span>
-              <span className="v3-ws-sr">sem horário</span>
-            </>
-          )}
-        </span>
-      </a>
-    </li>
   )
 }

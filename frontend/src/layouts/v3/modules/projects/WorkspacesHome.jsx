@@ -6,6 +6,8 @@ import { useProjectsView } from '../../ProjectsViewContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { relativeTime } from '../chat/chatLabels.js'
 import { hasUnassignedPlaces, projectsIslandMessage } from './agentBoard.js'
+import AllChatsNav from './AllChatsNav.jsx'
+import { allChatsPath } from './chatDirectoryQuery.js'
 import { LoadingState, PartialNotices, TotalFailure } from './ProjectsStates.jsx'
 import { internalLinkHandler } from './internalLink.js'
 import { useProjectsOverview } from './useProjectsOverview.js'
@@ -16,6 +18,8 @@ import { useWorkspacesViewMode } from './workspacesViewMode.js'
 import './Workspaces.css'
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
+
+const waitingPath = allChatsPath({ state: 'needs_you' })
 
 const lastActivityText = (lastActivity) => (lastActivity === null
   ? 'Sem atividade registrada'
@@ -36,7 +40,6 @@ export default function WorkspacesHome() {
   const [mode, setMode] = useWorkspacesViewMode()
   const [dialog, setDialog] = useState(null)
   const h1Ref = useRef(null)
-  const listRef = useRef(null)
 
   useEffect(() => {
     document.title = 'Projetos · TaskNexus'
@@ -64,9 +67,8 @@ export default function WorkspacesHome() {
   )
 
   const waitingTotal = board ? board.waiting.length : 0
-  const focusFirstWaiting = useCallback(() => {
-    listRef.current?.querySelector('[data-waiting="true"]')?.focus()
-  }, [])
+  // "Ver quem espera" opens the global list already filtered by who waits.
+  const showWaiting = useCallback(() => goTo(waitingPath), [goTo])
   const base = projectsIslandMessage({
     loading,
     failed: totalFailure,
@@ -77,9 +79,9 @@ export default function WorkspacesHome() {
   const islandContent = useMemo(() => {
     let actions = []
     if (totalFailure) actions = [{ label: 'Tentar de novo', onClick: refetch }]
-    else if (!loading && waitingTotal > 0) actions = [{ label: 'Ver quem espera', onClick: focusFirstWaiting }]
+    else if (!loading && waitingTotal > 0) actions = [{ label: 'Ver quem espera', onClick: showWaiting }]
     return { message: base.text, state: base.state, actions }
-  }, [base.text, base.state, totalFailure, loading, waitingTotal, refetch, focusFirstWaiting])
+  }, [base.text, base.state, totalFailure, loading, waitingTotal, refetch, showWaiting])
   useIslandReport('projects', islandContent)
 
   // Focus goes back to the button that opened the dialog; when it is gone, to the h1.
@@ -98,10 +100,22 @@ export default function WorkspacesHome() {
     <div className="v3-screen v3-projects v3-ws-home">
       <header className="v3-ws-home__header">
         <div className="v3-ws-home__heading">
+          <AllChatsNav current="home" goTo={goTo} />
           <h1 ref={h1Ref} tabIndex={-1} className="v3-type-title-lg v3-screen__title">Workspaces</h1>
           {summaries && (
             <p className="v3-ws-home__meta v3-type-body-sm">
-              {plural(summaries.totals.workspaces, 'workspace', 'workspaces')} · {plural(summaries.totals.chats, 'chat', 'chats')} · {summaries.totals.waiting} esperando você
+              {plural(summaries.totals.workspaces, 'workspace', 'workspaces')} · {plural(summaries.totals.chats, 'chat', 'chats')} ·{' '}
+              {summaries.totals.waiting > 0
+                ? (
+                  <a
+                    href={waitingPath}
+                    className="v3-ws-home__waiting"
+                    onClick={internalLinkHandler(goTo, waitingPath)}
+                  >
+                    {summaries.totals.waiting} esperando você — ver
+                  </a>
+                )
+                : '0 esperando você'}
             </p>
           )}
         </div>
@@ -141,13 +155,12 @@ export default function WorkspacesHome() {
             </div>
           )}
           {items.length > 0 && mode === 'cards' && (
-            <ul ref={listRef} className="v3-ws-grid" aria-label="Workspaces">
+            <ul className="v3-ws-grid" aria-label="Workspaces">
               {items.map((item) => (
                 <li key={item.key}>
                   <a
                     href={item.path}
                     className="v3-ws-card"
-                    data-waiting={item.waitingCount > 0 ? 'true' : undefined}
                     onClick={enter(item.path)}
                   >
                     <span className="v3-ws-card__top">
@@ -183,13 +196,12 @@ export default function WorkspacesHome() {
                 <span>Atenção</span>
                 <span>Última atividade</span>
               </div>
-              <ul ref={listRef} className="v3-ws-rows" aria-label="Workspaces">
+              <ul className="v3-ws-rows" aria-label="Workspaces">
                 {items.map((item) => (
                   <li key={item.key}>
                     <a
                       href={item.path}
                       className="v3-ws-row v3-ws-row--link"
-                      data-waiting={item.waitingCount > 0 ? 'true' : undefined}
                       onClick={enter(item.path)}
                     >
                       <span className="v3-ws-row__name">

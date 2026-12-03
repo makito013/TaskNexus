@@ -20,6 +20,7 @@ import ChatScreen from './modules/chat/ChatScreen.jsx'
 import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
 import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
 import { NARROW_SHELL_QUERY } from './modules/chat/viewport.js'
+import AllChatsScreen from './modules/projects/AllChatsScreen.jsx'
 import ProjectsScreen from './modules/projects/ProjectsScreen.jsx'
 import WorkspacesHome from './modules/projects/WorkspacesHome.jsx'
 import ProjectsSessionsProvider, { chatPath } from './sessions/ProjectsSessionsProvider.jsx'
@@ -56,7 +57,7 @@ function PushLinkRedirect({ sessionKey, replace }) {
 // drive it through IslandContext; the others show their static phrase.
 export default function AppV3({ initialTheme, onSwitchToV2 }) {
   const { theme, toggleTheme } = useV3Theme({ initialTheme })
-  const [path, navigate, replace] = useRoute()
+  const [path, navigate, replace, search] = useRoute()
   const [islandReport, setIslandReport] = useState(null)
 
   // Read once: after the redirect the query string is gone from the address.
@@ -67,6 +68,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   const routed = route ? moduleById(route.moduleId) : null
   const isChat = route?.view === 'chat'
   const isWorkspace = route?.view === 'workspace'
+  const isAllChats = route?.view === 'allChats'
   const activeModule = routed || moduleById(DEFAULT_MODULE_ID)
 
   // After the redirect `path` is the replaced one (useRoute.replace updates it),
@@ -108,13 +110,14 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     document.querySelector('.v3-shell__screen h1')?.focus()
   }, [activeId])
 
-  // Inside Projetos, going between the Workspaces home and a workspace (or between two workspaces) moves
-  // focus to the new heading too, and so does LEAVING a chat for one of them (the link that was clicked
+  // Inside Projetos, going between the Workspaces home, "Todos os chats" and a workspace (or between two
+  // workspaces) moves focus to the new heading too, and so does LEAVING a chat for one of them (the link that was clicked
   // unmounts with the chat and the focus would fall on the body). Not on the first load, not when entering a
   // chat (the chat looks after its own focus) and not on the push redirect to a chat ('chat' is a level of
-  // its own: going from chat to chat changes nothing).
+  // its own: going from chat to chat changes nothing). The level never carries the query string: changing a
+  // filter of "Todos os chats" does not move the focus.
   const projectsLevel = activeId === 'projects' && route
-    ? (isChat ? 'chat' : isWorkspace ? `workspace:${route.workspaceKey}` : 'home')
+    ? (isChat ? 'chat' : isAllChats ? 'allChats' : isWorkspace ? `workspace:${route.workspaceKey}` : 'home')
     : null
   const previousLevelRef = useRef(projectsLevel)
   useEffect(() => {
@@ -136,6 +139,10 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   if (isChat) {
     Screen = ChatScreen
     screenProps = { sessionKey: route.sessionKey }
+  } else if (isAllChats) {
+    // No key: a new filter must not remount the screen (it would lose the typed text and the collapses).
+    Screen = AllChatsScreen
+    screenProps = { search, navigate, replace }
   } else if (isWorkspace) {
     Screen = ProjectsScreen
     // A key per workspace: each one starts with a clean screen state.

@@ -79,6 +79,8 @@ const CHAT_PREFIX = '/projects/chat/'
 const WORKSPACE_PREFIX = '/projects/w/'
 export const PROJECTS_HOME_PATH = '/projects'
 export const UNASSIGNED_PATH = '/projects/unassigned'
+// The "Todos os chats" screen. Its filters live in the query string, which useRoute keeps apart from the path.
+export const ALL_CHATS_PATH = '/projects/chats'
 // Scope value of "outside every workspace" (registryIndex.js NO_WORKSPACE_VALUE), spelled here so that the
 // route table does not import the Projetos module.
 const NO_WORKSPACE_KEY = '__none'
@@ -106,6 +108,7 @@ function isSafeWorkspaceKey(key) {
 //                                                        the key is decoded once; an empty or
 //                                                        malformed key is no route
 //   /projects/w/<encodeURIComponent(workspace key)>   -> the screen of that workspace (level 2 of Projetos)
+//   /projects/chats                                   -> "Todos os chats", every chat of every workspace
 //   /projects/unassigned                              -> the same screen scoped to "outside every workspace"
 //   anything else                                     -> moduleForPath (a module's own screen)
 export function routeForPath(pathname) {
@@ -120,6 +123,9 @@ export function routeForPath(pathname) {
     }
     // A key the app could never have made (a `..` segment, `?`, `#`...) is no route: nothing is requested for it.
     return isSafeSessionKey(sessionKey) ? { moduleId: 'projects', view: 'chat', sessionKey } : null
+  }
+  if (normalized === ALL_CHATS_PATH) {
+    return { moduleId: 'projects', view: 'allChats', sessionKey: null }
   }
   if (normalized === UNASSIGNED_PATH) {
     return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: NO_WORKSPACE_KEY }

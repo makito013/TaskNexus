@@ -2,7 +2,7 @@
 // /projects/unassigned) is the workspace screen. URL as the source of truth: the back button goes up a level,
 // a deep link opens a workspace cold, the rail goes to the home, a key nobody could have made is no route.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, act, cleanup, waitFor, within } from '@testing-library/react'
 import { api } from '../../services/api.js'
 import { chatApi } from '../../services/chatApi.js'
 import { workspacesApi } from '../../services/workspacesApi.js'
@@ -145,6 +145,65 @@ describe('AppV3: Projetos level 1 and level 2', () => {
     startAt(`/?session=${encodeURIComponent('Pessoal/tn-sandbox::codex')}`)
     render(<AppV3 initialTheme="light" />)
     await waitFor(() => expect(window.location.pathname).toBe('/projects'))
+    expect(await h1('Workspaces')).toBeTruthy()
+  })
+
+  it('/projects/chats is the "Todos os chats" screen, filtered by the address', async () => {
+    startAt('/projects/chats?state=needs_you')
+    render(<AppV3 initialTheme="light" />)
+    expect(await h1('Todos os chats')).toBeTruthy()
+    expect(window.location.pathname).toBe('/projects/chats')
+    expect(await screen.findByRole('link', { name: /Aprovar/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Esperando você/ }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('a query on the address is no reason to leave for /tasks, and typing keeps the screen (D1)', async () => {
+    startAt('/projects/chats')
+    render(<AppV3 initialTheme="light" />)
+    await h1('Todos os chats')
+    const box = await screen.findByRole('searchbox', { name: 'Buscar chat' })
+    fireEvent.change(box, { target: { value: 'aprov' } })
+    expect(window.location.pathname + window.location.search).toBe('/projects/chats?q=aprov')
+    expect(screen.getByRole('heading', { level: 1, name: 'Todos os chats' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Aprovar/ })).toBeTruthy()
+  })
+
+  it('from the home, one click reaches the list with the focus on its h1, and one more opens a chat (CA03, CA07)', async () => {
+    startAt('/projects')
+    render(<AppV3 initialTheme="light" />)
+    await h1('Workspaces')
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Projetos' })).getByRole('link', { name: /Todos os chats/ }))
+    expect(window.location.pathname).toBe('/projects/chats')
+    const heading = await h1('Todos os chats')
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+    fireEvent.click(await screen.findByRole('link', { name: /Aprovar/ }))
+    expect(window.location.pathname).toBe(`/projects/chat/${encodeURIComponent('Pessoal/tn-sandbox::claude')}`)
+  })
+
+  it('the "esperando você — ver" link of the home opens the list already filtered (CA04)', async () => {
+    startAt('/projects')
+    render(<AppV3 initialTheme="light" />)
+    fireEvent.click(await screen.findByRole('link', { name: /esperando você — ver/ }))
+    expect(window.location.pathname + window.location.search).toBe('/projects/chats?state=needs_you')
+    expect(await h1('Todos os chats')).toBeTruthy()
+  })
+
+  it('the browser Back button restores the filter of the list (CA01)', async () => {
+    startAt('/projects/chats')
+    render(<AppV3 initialTheme="light" />)
+    await h1('Todos os chats')
+    fireEvent.click(await screen.findByRole('button', { name: /Esperando você/ }))
+    expect(window.location.search).toBe('?state=needs_you')
+    popTo('/projects/chats')
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Todos/ }).getAttribute('aria-pressed')).toBe('true'))
+  })
+
+  it('the rail "Projetos" button goes from the list to the Workspaces home', async () => {
+    startAt('/projects/chats')
+    render(<AppV3 initialTheme="light" />)
+    await h1('Todos os chats')
+    fireEvent.click(screen.getByRole('button', { name: 'Projetos e agentes' }))
+    expect(window.location.pathname).toBe('/projects')
     expect(await h1('Workspaces')).toBeTruthy()
   })
 
