@@ -81,13 +81,38 @@ describe('Workspaces home', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(screen.getByRole('heading', { level: 1, name: 'Workspaces' }).getAttribute('tabindex')).toBe('-1')
     expect(document.title).toBe('Projetos · TaskNexus')
-    expect(screen.getByText('2 workspaces · 3 chats · 1 esperando você')).toBeTruthy()
+    expect(document.querySelector('.v3-ws-home__meta').textContent).toBe('2 workspaces · 3 chats · 1 esperando você — ver')
     expect(screen.getByRole('button', { name: 'Cards' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByRole('button', { name: 'Lista' }).getAttribute('aria-pressed')).toBe('false')
     expect(document.querySelector('.v3-ws-grid')).toBeTruthy()
     // the one that waits comes first; the archived one is hidden
-    const links = screen.getAllByRole('link')
+    const links = within(screen.getByRole('list', { name: 'Workspaces' })).getAllByRole('link')
     expect(links.map((link) => link.getAttribute('href'))).toEqual(['/projects/w/Pessoal', '/projects/w/Estudos'])
+  })
+
+  it('has the "Workspaces | Todos os chats" navigation, with Workspaces as the current page (CA03)', async () => {
+    const { goTo } = await renderHome()
+    const nav = screen.getByRole('navigation', { name: 'Projetos' })
+    expect(within(nav).getByRole('link', { name: 'Workspaces' }).getAttribute('aria-current')).toBe('page')
+    const all = within(nav).getByRole('link', { name: /Todos os chats/ })
+    expect(all.getAttribute('href')).toBe('/projects/chats')
+    expect(all.getAttribute('aria-current')).toBeNull()
+    fireEvent.click(all)
+    expect(goTo).toHaveBeenCalledWith('/projects/chats')
+  })
+
+  it('the "N esperando você — ver" link goes to the list filtered by who waits (CA04)', async () => {
+    const { goTo } = await renderHome()
+    const link = screen.getByRole('link', { name: '1 esperando você — ver' })
+    expect(link.getAttribute('href')).toBe('/projects/chats?state=needs_you')
+    fireEvent.click(link)
+    expect(goTo).toHaveBeenCalledWith('/projects/chats?state=needs_you')
+  })
+
+  it('keeps plain text when nobody waits', async () => {
+    await renderHome({ persisted: { 'Estudos/x::claude': { display_name: 'Ler', needs_attention: false } }, active: {} })
+    expect(document.querySelector('.v3-ws-home__meta').textContent).toBe('2 workspaces · 1 chat · 0 esperando você')
+    expect(screen.queryByRole('link', { name: /esperando você — ver/ })).toBeNull()
   })
 
   it('shows the counts with readable labels and the project tags', async () => {
@@ -226,14 +251,14 @@ describe('Workspaces home', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  it('the island says who waits and "Ver quem espera" focuses the first workspace with a badge', async () => {
-    const { lastReport } = await renderHome()
+  it('the island says who waits and "Ver quem espera" opens the list filtered by who waits (CA04)', async () => {
+    const { lastReport, goTo } = await renderHome()
     await waitFor(() => expect(lastReport()?.actions?.map((action) => action.label)).toEqual(['Ver quem espera']))
     lastReport().actions[0].onClick()
-    expect(document.activeElement).toBe(screen.getByRole('link', { name: /Pessoal/ }))
+    expect(goTo).toHaveBeenCalledWith('/projects/chats?state=needs_you')
   })
 
-  it('shows an archived workspace where someone waits, with the toggle off, and "Ver quem espera" focuses it', async () => {
+  it('shows an archived workspace where someone waits, with the toggle off', async () => {
     const registry = {
       seeded: null,
       workspaces: [
@@ -249,10 +274,8 @@ describe('Workspaces home', () => {
     const link = screen.getByRole('link', { name: /Velho/ })
     expect(within(link).getByText('arquivado')).toBeTruthy()
     expect(within(link).getByText('1 esperando você')).toBeTruthy()
-    expect(screen.getByText('2 workspaces · 1 chat · 1 esperando você')).toBeTruthy()
+    expect(document.querySelector('.v3-ws-home__meta').textContent).toBe('2 workspaces · 1 chat · 1 esperando você — ver')
     await waitFor(() => expect(lastReport()?.actions?.map((action) => action.label)).toEqual(['Ver quem espera']))
-    lastReport().actions[0].onClick()
-    expect(document.activeElement).toBe(link)
   })
 
   it('has no "Ver quem espera" when nobody waits', async () => {

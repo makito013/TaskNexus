@@ -372,6 +372,128 @@
   border: 0;
 }
 
+/* ---- "Workspaces | Todos os chats" navigation (home and the global list) ---- */
+.v3-allchats-nav {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: var(--v3-space-1);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface);
+}
+.v3-allchats-nav__item {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--v3-control-sm);
+  padding: 0 var(--v3-space-3);
+  border-radius: var(--v3-radius-md);
+  color: var(--v3-ink-muted);
+  text-decoration: none;
+}
+.v3-allchats-nav__item:hover {
+  color: var(--v3-ink);
+}
+.v3-allchats-nav__item[aria-current="page"] {
+  background-color: var(--v3-surface-2);
+  color: var(--v3-ink);
+  font-weight: 500;
+}
+.v3-ws-home__waiting {
+  color: var(--v3-kan-ink);
+}
+
+/* ---- "Todos os chats": toolbar and the workspace sections ---- */
+.v3-allchats {
+  gap: var(--v3-space-5);
+}
+.v3-allchats__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--v3-space-3);
+}
+.v3-allchats__search {
+  flex: 1 1 16rem;
+  width: auto;
+  min-width: 0;
+}
+.v3-allchats__chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--v3-space-1);
+}
+.v3-allchats__chip {
+  min-height: var(--v3-control-sm);
+  padding: 0 var(--v3-space-3);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface);
+  color: var(--v3-ink-muted);
+  font-family: var(--v3-font-sans);
+  cursor: pointer;
+}
+.v3-allchats__chip:hover {
+  color: var(--v3-ink);
+}
+.v3-allchats__chip[aria-pressed="true"] {
+  border-color: var(--v3-line-strong);
+  background-color: var(--v3-surface-2);
+  color: var(--v3-ink);
+  font-weight: 500;
+}
+.v3-allchats__chip-count {
+  color: var(--v3-ink-muted);
+}
+.v3-allchats__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-6);
+}
+.v3-allchats__workspace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-3);
+}
+.v3-allchats__workspace-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--v3-space-2) var(--v3-space-3);
+}
+.v3-allchats__workspace-title {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-3);
+  margin: 0;
+  font-family: var(--v3-font-display);
+  overflow-wrap: anywhere;
+}
+.v3-allchats__workspace-meta {
+  color: var(--v3-ink-muted);
+}
+/* The group title is a button that folds the group (the heading keeps its level). */
+.v3-allchats__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  min-height: var(--v3-control-sm);
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.v3-allchats__caret {
+  flex: none;
+  width: 1ch;
+  color: var(--v3-ink-muted);
+}
+
 /* ---- phone and narrow tablet: cards stay one column (the grid already collapses), the list stacks ---- */
 @media (max-width: 767px) {
   .v3-ws-row--head {

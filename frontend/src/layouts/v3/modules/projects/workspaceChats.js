@@ -4,7 +4,7 @@
 import { stateRank } from './agentBoard.js'
 import { NO_WORKSPACE_VALUE } from './registryIndex.js'
 
-const COLLATOR = new Intl.Collator('pt-BR')
+export const COLLATOR = new Intl.Collator('pt-BR')
 
 const timeOf = (updatedAtByKey, key) => {
   const value = updatedAtByKey[key]
@@ -20,7 +20,7 @@ const byNewest = (a, b) => (b ?? -Infinity) - (a ?? -Infinity)
 export const isRootProject = (project) => project.key === project.workspaceKey
 
 // Which group a row falls in, when the scope is one workspace (or "Sem workspace").
-function groupOfRow(row, workspaceKey) {
+export function groupOfRow(row, workspaceKey) {
   const { resolved } = row
   if (workspaceKey === NO_WORKSPACE_VALUE) {
     return { id: row.projectKey, kind: 'outside', project: null, title: row.location }
@@ -65,6 +65,33 @@ function groupOfRowAnywhere(row) {
  * }} ChatGroup
  */
 
+// The ChatRow of a session row (what a list line shows).
+export function toChatRow(row, updatedAtByKey) {
+  return {
+    key: row.key,
+    title: row.label,
+    agentName: row.agentName,
+    agentKind: row.agentKind,
+    state: row.state,
+    item: row,
+    updatedAt: timeOf(updatedAtByKey, row.key),
+  }
+}
+
+// Rows of a group: best state first, then the newest.
+export const compareChatRows = (a, b) => stateRank(a.state) - stateRank(b.state) || byNewest(a.updatedAt, b.updatedAt)
+
+// Groups (of rows) and workspaces: the best state of their rows first, then the most recent, then by title.
+// Each side is { rows: ChatRow[], title: string }.
+export function compareByActivity(a, b) {
+  const bestRank = (side) => Math.min(...side.rows.map((row) => stateRank(row.state)))
+  const newest = (side) => side.rows.reduce(
+    (latest, row) => (row.updatedAt !== null && row.updatedAt > (latest ?? -Infinity) ? row.updatedAt : latest),
+    null,
+  )
+  return bestRank(a) - bestRank(b) || byNewest(newest(a), newest(b)) || COLLATOR.compare(a.title, b.title)
+}
+
 // rows:     the session rows already filtered by filterSessions (so "Só quem espera você" and
 //           "Mostrar arquivados" apply here as in the Sessões tab)
 // registry: the registry index (only for the projects that have no chat yet)
@@ -81,24 +108,15 @@ export function buildWorkspaceChats({ rows, registry, workspaceKey, updatedAtByK
       group = { ...spec, rows: [] }
       byId.set(spec.id, group)
     }
-    group.rows.push({
-      key: row.key,
-      title: row.label,
-      agentName: row.agentName,
-      agentKind: row.agentKind,
-      state: row.state,
-      item: row,
-      updatedAt: timeOf(updatedAtByKey, row.key),
-    })
+    group.rows.push(toChatRow(row, updatedAtByKey))
   }
 
   const groups = [...byId.values()]
-  for (const group of groups) {
-    group.rows.sort((a, b) => stateRank(a.state) - stateRank(b.state) || byNewest(a.updatedAt, b.updatedAt))
-  }
-  const bestRank = (group) => Math.min(...group.rows.map((row) => stateRank(row.state)))
-  const newest = (group) => group.rows.reduce((latest, row) => (row.updatedAt !== null && row.updatedAt > (latest ?? -Infinity) ? row.updatedAt : latest), null)
-  groups.sort((a, b) => bestRank(a) - bestRank(b) || byNewest(newest(a), newest(b)) || COLLATOR.compare(a.title, b.title))
+  for (const group of groups) group.rows.sort(compareChatRows)
+  groups.sort((a, b) => compareByActivity(
+    { rows: a.rows, title: a.title },
+    { rows: b.rows, title: b.title },
+  ))
 
   // A project of the workspace with no session at all (the tab offers "Projetos sem chat" for it).
   let idleProjects = []

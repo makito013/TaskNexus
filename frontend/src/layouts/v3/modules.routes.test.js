@@ -3,6 +3,21 @@ import { moduleForPath, routeForPath } from './modules.js'
 
 const KEY = 'Pessoal/tn-sandbox::claude::k3x9q2'
 
+describe('routeForPath — all chats', () => {
+  it('resolves /projects/chats to the all chats view of Projetos', () => {
+    expect(routeForPath('/projects/chats')).toEqual({ moduleId: 'projects', view: 'allChats', sessionKey: null })
+  })
+
+  it('ignores a trailing slash', () => {
+    expect(routeForPath('/projects/chats/')).toEqual({ moduleId: 'projects', view: 'allChats', sessionKey: null })
+  })
+
+  it('does not match a longer segment, and leaves the chat route alone', () => {
+    expect(routeForPath('/projects/chatsx')).toBeNull()
+    expect(routeForPath('/projects/chat/abc')).toEqual({ moduleId: 'projects', view: 'chat', sessionKey: 'abc' })
+  })
+})
+
 describe('routeForPath', () => {
   it('resolves the chat route and decodes the key once', () => {
     expect(routeForPath(`/projects/chat/${encodeURIComponent(KEY)}`)).toEqual({

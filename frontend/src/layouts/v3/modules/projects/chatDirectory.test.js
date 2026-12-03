@@ -1,0 +1,187 @@
+import { describe, it, expect } from 'vitest'
+import { filterSessions, listSessions } from './agentBoard.js'
+import { buildChatDirectory } from './chatDirectory.js'
+import { NO_WORKSPACE_VALUE, buildRegistryIndex } from './registryIndex.js'
+
+const folder = (path) => [{ id: 1, path, is_primary: true, position: 0, exists: true }]
+const project = (id, key, name, archived = false) => ({
+  id, key, name, origin: 'seed', archived, primary_locked: false, folders: folder(`D:\\x\\${name}`),
+})
+
+const registry = buildRegistryIndex({
+  seeded: null,
+  workspaces: [
+    { id: 1, key: 'Pessoal', name: 'Pessoal', origin: 'seed', archived: false, projects: [
+      project(1, 'Pessoal/a', 'alfa'), project(2, 'Pessoal/b', 'beta'), project(4, 'Pessoal/old', 'old', true),
+    ] },
+    { id: 2, key: 'Estudos', name: 'Estudos', origin: 'user', archived: false, projects: [project(5, 'Estudos/x', 'xis')] },
+    { id: 3, key: 'Velho', name: 'Velho', origin: 'user', archived: true, projects: [project(6, 'Velho/z', 'zeta')] },
+  ],
+})
+const agents = [{ id: 'claude', nome: 'Claude', ia: 'claude' }, { id: 'codex', nome: 'Codex', ia: 'codex' }]
+
+const persistedBase = {
+  'Pessoal/a::claude': { display_name: 'Pix pago', needs_attention: false },
+  'Pessoal/b::claude': { display_name: 'Ação de rotina', needs_attention: false },
+  Pessoal: { display_name: 'Raiz', needs_attention: false },
+  'Pessoal/lab::claude': { display_name: 'Lab', needs_attention: false },
+  'Estudos/x::claude': { display_name: 'Estudo', needs_attention: false },
+  'NewCo/x::claude': { display_name: 'Fora', needs_attention: false },
+  'Pessoal/old::claude': { display_name: 'Chat antigo', needs_attention: false },
+  'Velho/z::claude': { display_name: 'Chat velho', needs_attention: false },
+}
+
+function build({
+  persisted = persistedBase, active = {}, updatedAtByKey = {}, showArchived = false, ...filters
+} = {}) {
+  const all = listSessions({ registry, agents, active, persisted })
+  const rows = filterSessions(all, { showArchived })
+  return buildChatDirectory({ rows, updatedAtByKey, ...filters })
+}
+
+const workspaceNames = (directory) => directory.workspaces.map((workspace) => workspace.name)
+const workspaceOf = (directory, key) => directory.workspaces.find((workspace) => workspace.key === key)
+const groupTitles = (workspace) => workspace.groups.map((group) => group.title)
+
+describe('buildChatDirectory — structure', () => {
+  it('groups workspace > project, with the registered projects as project groups', () => {
+    const directory = build()
+    const pessoal = workspaceOf(directory, 'Pessoal')
+    expect(pessoal).toMatchObject({ name: 'Pessoal', archived: false, outside: false })
+    const alfa = pessoal.groups.find((group) => group.id === 'Pessoal/a')
+    expect(alfa).toMatchObject({ kind: 'project', title: 'alfa' })
+    expect(alfa.rows.map((row) => row.title)).toEqual(['Pix pago'])
+  })
+
+  it('puts the root of a workspace under "Sem projeto" (kind root)', () => {
+    const root = workspaceOf(build(), 'Pessoal').groups.find((group) => group.kind === 'root')
+    expect(root).toMatchObject({ id: 'root:Pessoal', title: 'Sem projeto', project: null })
+    expect(root.rows.map((row) => row.title)).toEqual(['Raiz'])
+  })
+
+  it('shows a folder that is not registered as its own group', () => {
+    const lab = workspaceOf(build(), 'Pessoal').groups.find((group) => group.id === 'Pessoal/lab')
+    expect(lab).toMatchObject({ kind: 'unregistered', title: 'lab (não cadastrada)' })
+  })
+
+  it('collects what lives outside any workspace under "Sem workspace"', () => {
+    const outside = workspaceOf(build(), NO_WORKSPACE_VALUE)
+    expect(outside).toMatchObject({ name: 'Sem workspace', outside: true })
+    expect(outside.groups[0]).toMatchObject({ kind: 'outside', id: 'NewCo/x' })
+  })
+
+  it('sends a key the registry does not know to "Sem workspace" too', () => {
+    const directory = build({ persisted: { '.w9/.p9::claude': { display_name: 'Perdido', needs_attention: false } } })
+    expect(workspaceNames(directory)).toEqual(['Sem workspace'])
+  })
+
+  it('lists no workspace that has no chat', () => {
+    const directory = build({ persisted: { 'Estudos/x::claude': { display_name: 'Estudo', needs_attention: false } } })
+    expect(workspaceNames(directory)).toEqual(['Estudos'])
+  })
+
+  it('totals the workspace and counts the ones that wait', () => {
+    const persisted = { ...persistedBase, 'Pessoal/a::claude': { display_name: 'Pix pago', needs_attention: true } }
+    const pessoal = workspaceOf(build({ persisted }), 'Pessoal')
+    expect(pessoal.total).toBe(4)
+    expect(pessoal.waitingCount).toBe(1)
+  })
+})
+
+describe('buildChatDirectory — order', () => {
+  it('puts "Sem workspace" last even when it holds a chat that needs you', () => {
+    const persisted = { ...persistedBase, 'NewCo/x::claude': { display_name: 'Fora', needs_attention: true } }
+    const names = workspaceNames(build({ persisted }))
+    expect(names[names.length - 1]).toBe('Sem workspace')
+    expect(names[0]).not.toBe('Sem workspace')
+  })
+
+  it('orders workspaces by the best state, then the newest chat, then the name', () => {
+    const persisted = { ...persistedBase, 'Estudos/x::claude': { display_name: 'Estudo', needs_attention: true } }
+    expect(workspaceNames(build({ persisted }))[0]).toBe('Estudos')
+
+    const byTime = build({ updatedAtByKey: { 'Estudos/x::claude': 500, 'Pessoal/a::claude': 100 } })
+    expect(workspaceNames(byTime)[0]).toBe('Estudos')
+  })
+
+  it('puts "Sem projeto" after the project groups of the workspace', () => {
+    const persisted = { ...persistedBase, Pessoal: { display_name: 'Raiz', needs_attention: true } }
+    const titles = groupTitles(workspaceOf(build({ persisted }), 'Pessoal'))
+    expect(titles[titles.length - 1]).toBe('Sem projeto')
+  })
+
+  it('orders the rows of a group by state, then recency, a row without time last', () => {
+    const persisted = {
+      'Pessoal/a::claude': { display_name: 'Velho', needs_attention: false },
+      'Pessoal/a::codex': { display_name: 'Sem horario', needs_attention: false },
+      'Pessoal/a::claude::2': { display_name: 'Novo', needs_attention: false },
+      'Pessoal/a::claude::3': { display_name: 'Espera', needs_attention: true },
+    }
+    const updatedAtByKey = { 'Pessoal/a::claude': 10, 'Pessoal/a::claude::2': 99, 'Pessoal/a::claude::3': 1 }
+    const group = workspaceOf(build({ persisted, updatedAtByKey }), 'Pessoal').groups[0]
+    expect(group.rows.map((row) => row.title)).toEqual(['Espera', 'Novo', 'Velho', 'Sem horario'])
+  })
+})
+
+describe('buildChatDirectory — filters', () => {
+  const live = { 'Pessoal/a::claude': { status: 'running' } }
+
+  it('filters by state', () => {
+    const directory = build({ active: live, state: 'running' })
+    expect(directory.total).toBe(1)
+    expect(workspaceNames(directory)).toEqual(['Pessoal'])
+  })
+
+  it('keeps "stopped" for live sessions that are not running, and lists "free" only under all', () => {
+    const active = { 'Pessoal/a::claude': { status: 'idle' } }
+    expect(build({ active, state: 'stopped' }).total).toBe(1)
+    expect(build({ active, state: 'all' }).total).toBe(6) // the archived ones are hidden
+  })
+
+  it('filters by live: active = alive, saved = not alive', () => {
+    const active = { 'Pessoal/a::claude': { status: 'idle' } }
+    expect(build({ active, live: 'active' }).total).toBe(1)
+    expect(build({ active, live: 'saved' }).total).toBe(5)
+  })
+
+  it('searches ignoring case and accents, over title, agent, group and workspace', () => {
+    expect(build({ query: 'acao' }).total).toBe(1)
+    expect(build({ query: 'PIX' }).total).toBe(1)
+    expect(build({ query: 'estudos' }).total).toBe(1) // workspace name
+    expect(build({ query: 'xis' }).total).toBe(1) // project name
+    expect(build({ query: 'claude' }).total).toBe(5) // agent name; the root session has no known agent
+    expect(build({ query: 'nada disso' }).total).toBe(0)
+  })
+
+  it('counts the chips over the search and live filters but not over the state filter', () => {
+    const active = { 'Pessoal/a::claude': { status: 'running' } }
+    const persisted = { ...persistedBase, 'Pessoal/b::claude': { display_name: 'Ação de rotina', needs_attention: true } }
+    const all = build({ persisted, active })
+    const narrowed = build({ persisted, active, state: 'running' })
+    expect(narrowed.counts).toEqual(all.counts)
+    expect(all.counts).toMatchObject({ needs_you: 1, running: 1, stopped: 0 })
+    expect(all.counts.all).toBe(all.total)
+
+    const searched = build({ persisted, active, query: 'pix' })
+    expect(searched.counts).toMatchObject({ all: 1, running: 1, needs_you: 0 })
+  })
+
+  it('reports the number of chats before any filter', () => {
+    expect(build({ query: 'nada disso' }).overall).toBe(6)
+  })
+})
+
+describe('buildChatDirectory — archived', () => {
+  it('hides an archived workspace and project unless asked, except a chat that needs you', () => {
+    expect(workspaceNames(build())).not.toContain('Velho')
+    const persisted = { ...persistedBase, 'Velho/z::claude': { display_name: 'Chat velho', needs_attention: true } }
+    expect(workspaceNames(build({ persisted }))).toContain('Velho')
+    const pessoal = workspaceOf(build({ persisted: { ...persistedBase, 'Pessoal/old::claude': { display_name: 'Chat antigo', needs_attention: true } } }), 'Pessoal')
+    expect(pessoal.groups.some((group) => group.id === 'Pessoal/old')).toBe(true)
+  })
+
+  it('shows archived ones with showArchived and flags the workspace', () => {
+    const directory = build({ showArchived: true })
+    expect(workspaceOf(directory, 'Velho')).toMatchObject({ archived: true })
+  })
+})

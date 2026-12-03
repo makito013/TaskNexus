@@ -10,26 +10,39 @@
 
 import { useState, useEffect, useCallback } from 'react';
 
+const currentLocation = () => ({
+  pathname: window.location.pathname,
+  search: window.location.search,
+});
+
+// `to` may carry a query string (and a hash, which the router ignores). `path` stays the bare
+// pathname, so route tables keep matching; the query is exposed apart as `search` ('' or '?a=b').
+function splitTarget(to) {
+  const url = new URL(to, window.location.origin);
+  return { pathname: url.pathname, search: url.search };
+}
+
 export function useRoute() {
-  const [path, setPath] = useState(window.location.pathname);
+  const [location, setLocation] = useState(currentLocation);
 
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname);
+    const onPop = () => setLocation(currentLocation());
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
   const navigate = useCallback((to) => {
     window.history.pushState({}, '', to);
-    setPath(to);
+    setLocation(splitTarget(to));
   }, []);
 
   // Like navigate, but swaps the current history entry instead of adding one
   // (redirects). Additive third element: App.jsx destructures only two.
   const replace = useCallback((to) => {
     window.history.replaceState({}, '', to);
-    setPath(to);
+    setLocation(splitTarget(to));
   }, []);
 
-  return [path, navigate, replace];
+  // The fourth element (the query string) is additive too.
+  return [location.pathname, navigate, replace, location.search];
 }

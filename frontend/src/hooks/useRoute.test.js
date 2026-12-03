@@ -77,3 +77,56 @@ describe('useRoute — replace', () => {
   });
 });
 
+describe('useRoute — search (query string)', () => {
+  beforeEach(() => { window.history.pushState({}, '', '/'); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('reads window.location.search on mount', () => {
+    window.history.pushState({}, '', '/projects/chats?state=running');
+    const { result } = renderHook(() => useRoute());
+    expect(result.current[0]).toBe('/projects/chats');
+    expect(result.current[3]).toBe('?state=running');
+  });
+
+  it('keeps only the pathname in path when navigating to a path with a query', () => {
+    const { result } = renderHook(() => useRoute());
+    act(() => { result.current[1]('/projects/chats?state=running'); });
+    expect(result.current[0]).toBe('/projects/chats');
+    expect(result.current[3]).toBe('?state=running');
+    expect(window.location.pathname + window.location.search).toBe('/projects/chats?state=running');
+  });
+
+  it('clears search when the next navigation has no query', () => {
+    const { result } = renderHook(() => useRoute());
+    act(() => { result.current[1]('/projects/chats?q=pix'); });
+    act(() => { result.current[1]('/projects'); });
+    expect(result.current[0]).toBe('/projects');
+    expect(result.current[3]).toBe('');
+  });
+
+  it('replace swaps the history entry and updates search', () => {
+    const { result } = renderHook(() => useRoute());
+    act(() => { result.current[1]('/projects/chats'); });
+    const before = window.history.length;
+    act(() => { result.current[2]('/projects/chats?q=pix'); });
+    expect(window.history.length).toBe(before);
+    expect(result.current[0]).toBe('/projects/chats');
+    expect(result.current[3]).toBe('?q=pix');
+  });
+
+  it('updates search on popstate', () => {
+    const { result } = renderHook(() => useRoute());
+    act(() => { result.current[1]('/projects/chats?q=pix'); });
+    window.history.pushState({}, '', '/projects/chats?state=running');
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+    expect(result.current[3]).toBe('?state=running');
+  });
+
+  it('ignores a hash fragment', () => {
+    const { result } = renderHook(() => useRoute());
+    act(() => { result.current[1]('/projects/chats?q=pix#top'); });
+    expect(result.current[0]).toBe('/projects/chats');
+    expect(result.current[3]).toBe('?q=pix');
+  });
+});
+
