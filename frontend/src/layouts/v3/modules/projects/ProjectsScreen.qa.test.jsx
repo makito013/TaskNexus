@@ -283,16 +283,20 @@ describe('Projetos e agentes: the "Esperando você" strip and "Gerenciar projeto
     expect(screen.queryByText('Ainda não disponível para este agente')).toBeNull()
   })
 
-  it('the board summary sits on top of the Board tab, read-only and with no "Abrir board" (you are already there)', async () => {
+  it('the board summary is a read-only modal behind a button of the Board tab, with no "Abrir board" (you are already there)', async () => {
     await renderLoaded({ cards: [{ id: 1, projeto_id: 'Pessoal/tn-sandbox', status: 'a_fazer', parent_id: null }] })
-    expect(screen.queryByRole('region', { name: 'Board, resumo' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resumo do board' })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    const summary = screen.getByRole('region', { name: 'Board, resumo' })
+    // the summary no longer sits on the page, only behind the button
+    expect(screen.queryByRole('region', { name: 'Board, resumo' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Resumo do board' }))
+    const summary = await screen.findByRole('dialog', { name: 'Board · resumo' })
     expect(within(summary).getByRole('heading', { name: 'Board · resumo' })).toBeTruthy()
     expect(within(summary).getByText('todos os workspaces')).toBeTruthy()
     expect(within(summary).queryByRole('button', { name: 'Abrir board' })).toBeNull()
     expect(screen.queryByText(/Só leitura por enquanto/)).toBeNull()
     expect(within(summary).getByText('A fazer')).toBeTruthy()
+    // the page behind the modal is inert in a browser; here the filter is still reachable, and the open dialog follows it
     fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'podesubir' } })
     expect(within(summary).getByText('podesubir')).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')

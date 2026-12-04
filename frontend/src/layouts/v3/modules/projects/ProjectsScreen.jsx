@@ -4,6 +4,7 @@ import LazyBoundary from '../../components/LazyBoundary/LazyBoundary.jsx'
 import NarrowNotice, { useNarrowWindow } from '../../components/NarrowNotice/NarrowNotice.jsx'
 import NewChatDialog from '../chat/NewChatDialog.jsx'
 import { useIslandReport } from '../../IslandContext.jsx'
+import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { PROJECTS_HOME_PATH, workspacePath } from '../../modules.js'
 import { useProjectsView } from '../../ProjectsViewContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
@@ -14,6 +15,7 @@ import {
   projectsIslandMessage,
 } from './agentBoard.js'
 import BoardSummary from './BoardSummary.jsx'
+import { buildChatDirectory } from './chatDirectory.js'
 import ChatFilterBar from './ChatFilterBar.jsx'
 import ChatsTab from './ChatsTab.jsx'
 import ManageProjectsDialog from './ManageProjectsDialog.jsx'
@@ -25,6 +27,7 @@ import { NO_WORKSPACE_VALUE, workspaceOptions } from './registryIndex.js'
 import { useProjectsOverview } from './useProjectsOverview.js'
 import { useRegistryMutations } from './useRegistryMutations.js'
 import WaitingStrip from './WaitingStrip.jsx'
+import WorkspaceChatColumn from './WorkspaceChatColumn.jsx'
 import WorkspaceDialog from './WorkspaceDialog.jsx'
 import WorkspaceFilter from './WorkspaceFilter.jsx'
 import WorkspaceHeader from './WorkspaceHeader.jsx'
@@ -57,6 +60,8 @@ const ENTRY_TAB = 'chats'
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 const NO_CHAT_FILTERS = { q: '', state: 'all', live: 'all' }
 const NO_CHAT_COUNTS = { all: 0, needs_you: 0, running: 0, stopped: 0 }
+// The persistent chats column only exists on a wide window: below it nothing is mounted (no hidden copy).
+const WIDE_WINDOW_QUERY = '(min-width: 1280px)'
 
 export default function ProjectsScreen({ workspaceKey: routeKey }) {
   const routed = routeKey !== undefined
@@ -73,7 +78,10 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     setUnassignedKnown,
     getChatsFilters,
     setChatsFilters,
+    getColumnState,
+    setColumnState,
   } = useProjectsView()
+  const wideWindow = useMediaQuery(WIDE_WINDOW_QUERY)
   // Entering a workspace other than the last visited opens on the entry tab, derived here so that the old
   // tab (the Board, say) never mounts for a frame; the effect below writes the same to the context.
   const entering = routed && contextWorkspaceKey !== routeKey
@@ -91,6 +99,8 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   // "Gerenciar projetos" (`manage`: { trigger } while that one is open), which stays where it was.
   const [dialog, setDialog] = useState(null)
   const [manage, setManage] = useState(null)
+  // "Board · resumo": { trigger } while its dialog is open.
+  const [summaryDialog, setSummaryDialog] = useState(null)
   const manageBodyRef = useRef(null)
   const [busyProjectId, setBusyProjectId] = useState(null)
   const [busyWorkspaceId, setBusyWorkspaceId] = useState(null)
@@ -104,7 +114,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     extraLive: projectsLive,
   })
   const mutations = useRegistryMutations({ onDone: refetch })
-  const { goTo, chats } = useProjectsSessions()
+  const { goTo, chats, openChat } = useProjectsSessions()
   const newChatLauncher = useNewChatLauncher()
   // session_key -> updated_at of the chats (terminal sessions have no time at all).
   const updatedAtByKey = useMemo(
@@ -312,6 +322,16 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   }, [routed, ready, routeWorkspace, scopeSessions, registry, workspaceKey, updatedAtByKey, showArchived])
   const canNewChat = newChatChoices.length > 0 && !routeMissing
   const openNewChat = (projectRef, trigger) => newChatLauncher.openDialog(projectRef, trigger)
+  // The chats column of this workspace (wide window only). It reads the rows this screen already holds: the one
+  // overview poll feeds it, it has no hook of its own. Its search and chip live in the view context, per workspace.
+  const showColumn = routed && ready && !routeMissing && wideWindow
+  const columnState = getColumnState(workspaceKey)
+  const columnDirectory = useMemo(
+    () => (showColumn
+      ? buildChatDirectory({ rows: scopeSessions, updatedAtByKey, query: columnState.query, state: columnState.state })
+      : null),
+    [showColumn, scopeSessions, updatedAtByKey, columnState.query, columnState.state],
+  )
   let routedTitle = 'Workspace'
   if (routeMissing) routedTitle = 'Workspace não encontrado'
   else if (workspaceKey === NO_WORKSPACE_VALUE) routedTitle = 'Sem workspace'
@@ -333,11 +353,17 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     <Button variant="secondary" onClick={(event) => setManage({ trigger: event.currentTarget })}>Gerenciar projetos</Button>
   )
 
+  // The summary is a dialog behind a quiet button of the Board tab's header: it no longer takes room on the page.
+  const summaryButton = tab === 'board' && ready && !routeMissing
+    ? <Button variant="text" onClick={(event) => setSummaryDialog({ trigger: event.currentTarget })}>Resumo do board</Button>
+    : null
+
   return (
     <div className="v3-screen v3-projects">
       {routed ? (
         <header className="v3-projects__header v3-projects__header--routed">
           <WorkspaceHeader title={routedTitle} meta={routedMeta} dot={routedDot} h1Ref={h1Ref}>
+            {summaryButton}
             {ready && !routeMissing ? manageButton : null}
             {canAddProject
               ? (
@@ -358,6 +384,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
           <ProjectTabs tab={tab} onSelect={setTab} />
           {ready && (
             <div className="v3-projects__actions">
+              {summaryButton}
               {manageButton}
               <Button variant="secondary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo workspace</Button>
               <Button
@@ -397,6 +424,22 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
       )}
 
       {!routeMissing && (
+        <div className={showColumn ? 'v3-projects__body v3-projects__body--column' : 'v3-projects__body'}>
+          {showColumn && (
+            <WorkspaceChatColumn
+              key={workspaceKey}
+              workspaceKey={workspaceKey}
+              workspaceName={routedTitle}
+              directory={columnDirectory}
+              openChat={openChat}
+              onBackToAll={goTo}
+              onNewChat={canNewChat ? openNewChat : undefined}
+              loadError={Boolean(errors.persisted)}
+              onRetry={refetch}
+              state={columnState}
+              onStateChange={(patch) => setColumnState(workspaceKey, patch)}
+            />
+          )}
         <div role="tabpanel" id={TABPANEL_ID} aria-labelledby={tabId(tab)} className="v3-projects__layout">
           <div className="v3-projects__main">
             {loading && <LoadingState />}
@@ -444,9 +487,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
                       )}
                   </>
                 )}
-                {tab === 'board' && (
-                  <BoardSummary summary={boardSummary} scopeLabel={scopeLabel} unavailable={Boolean(errors.cards)} />
-                )}
                 {workspaceTab && narrowWindow && <NarrowNotice />}
                 {workspaceTab && !narrowWindow && (
                   <LazyBoundary key={tab} label={tab === 'board' ? 'Carregando o board…' : 'Carregando os artefatos…'}>
@@ -473,6 +513,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
             )}
           </div>
         </div>
+        </div>
       )}
 
       {manage && registry && manageBoard && (
@@ -487,6 +528,15 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
           onClose={closeManage}
           returnFocusTo={returnFocusTo(manage.trigger)}
           bodyRef={manageBodyRef}
+        />
+      )}
+      {summaryDialog && (
+        <BoardSummary
+          summary={boardSummary}
+          scopeLabel={scopeLabel}
+          unavailable={Boolean(errors.cards)}
+          onClose={() => setSummaryDialog(null)}
+          returnFocusTo={returnFocusTo(summaryDialog.trigger)}
         />
       )}
       {newChatLauncher.open && routeWorkspace && (

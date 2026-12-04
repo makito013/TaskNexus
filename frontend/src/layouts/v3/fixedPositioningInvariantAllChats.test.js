@@ -22,6 +22,9 @@ const ALL_CHATS_CHAIN_SOURCES = [
   './modules/projects/chatDirectory.js',
   './modules/projects/chatDirectoryQuery.js',
   './modules/projects/Workspaces.css',
+  './modules/projects/WorkspaceChatColumn.jsx',
+  './modules/projects/columnState.js',
+  './modules/projects/ProjectsScreen.css',
 ]
 
 const offendersIn = (source) =>

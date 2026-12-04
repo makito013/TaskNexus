@@ -6,12 +6,19 @@ import { internalLinkHandler } from './internalLink.js'
 
 // One line of a chat list: a real link to the conversation (or the terminal view). A plain click opens it in
 // the app through `openChat`; a modified click is left to the browser. Shared by the workspace's Chats tab and
-// the "Todos os chats" screen. `row` is a ChatRow of workspaceChats.js.
-export default function ChatRowItem({ row, openChat }) {
+// the "Todos os chats" screen. `row` is a ChatRow of workspaceChats.js. `compact` is the narrow variant of the
+// chats column; `active` marks the open chat (aria-current).
+export default function ChatRowItem({ row, openChat, compact = false, active = false }) {
   const when = relativeTime(row.updatedAt)
+  const rowClass = `v3-ws-chat${compact ? ' v3-ws-chat--compact' : ''}`
   return (
     <li>
-      <a href={chatPath(row.key)} className="v3-ws-chat" onClick={internalLinkHandler(openChat, row.key)}>
+      <a
+        href={chatPath(row.key)}
+        className={rowClass}
+        aria-current={active ? 'true' : undefined}
+        onClick={internalLinkHandler(openChat, row.key)}
+      >
         <span className="v3-ws-chat__title v3-type-body-sm">
           <b>{row.title}</b>
           {row.item.archived && <> <Chip>arquivado</Chip></>}

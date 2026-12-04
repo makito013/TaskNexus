@@ -342,17 +342,48 @@ describe('Chats tab: its own search and chips (CA15)', () => {
   })
 })
 
-describe('Board tab: the summary on top (CA16)', () => {
-  it('shows "Board · resumo" at the top of the Board tab, without "Abrir board", and not on the Chats tab', async () => {
+// The Board tab is a lazy chunk: the first import in a cold run can take longer than the 1000 ms default.
+const LAZY_BOARD_TIMEOUT = 8000
+
+describe('Board tab: the summary lives in a dialog, not on top (CA16)', () => {
+  const summaryButton = () => screen.getByRole('button', { name: 'Resumo do board' })
+
+  it('keeps "Board · resumo" off the top of the Board tab: a quiet button opens it, and the Chats tab has none', async () => {
     await renderTab('Pessoal')
-    expect(screen.queryByRole('region', { name: 'Board, resumo' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resumo do board' })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    const summary = screen.getByRole('region', { name: 'Board, resumo' })
-    expect(within(summary).getByText('Pessoal')).toBeTruthy()
-    expect(within(summary).queryByRole('button', { name: 'Abrir board' })).toBeNull()
-    // it sits above the board itself (the board's own heading follows it in document order)
-    const boardHeading = await screen.findByRole('heading', { level: 2, name: 'Board' })
-    expect(summary.compareDocumentPosition(boardHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // nothing of the summary takes room on the page
+    expect(screen.queryByRole('region', { name: 'Board, resumo' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Board · resumo' })).toBeNull()
+    expect(summaryButton()).toBeTruthy()
+    await screen.findByRole('heading', { level: 2, name: 'Board' }, { timeout: LAZY_BOARD_TIMEOUT })
+    // the button is in the header, outside the tab panel and before it
+    expect(screen.getByRole('tabpanel').contains(summaryButton())).toBe(false)
+    fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
+    expect(screen.queryByRole('button', { name: 'Resumo do board' })).toBeNull()
+  })
+
+  it('opens a modal with the same summary (scope and counts, no "Abrir board"), closes with the button and with Escape, and gives the focus back', async () => {
+    await renderTab('Pessoal')
+    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
+    await screen.findByRole('heading', { level: 2, name: 'Board' }, { timeout: LAZY_BOARD_TIMEOUT })
+    const trigger = summaryButton()
+    trigger.focus()
+    fireEvent.click(trigger)
+    const dialog = await screen.findByRole('dialog', { name: 'Board · resumo' })
+    expect(within(dialog).getByRole('heading', { name: 'Board · resumo' })).toBeTruthy()
+    expect(within(dialog).getByText('Pessoal')).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: 'Abrir board' })).toBeNull()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fechar' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(summaryButton())
+
+    fireEvent.click(summaryButton())
+    await screen.findByRole('dialog', { name: 'Board · resumo' })
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(summaryButton())
   })
 })
 
