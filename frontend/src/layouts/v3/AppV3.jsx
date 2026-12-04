@@ -133,12 +133,21 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   const baseState = liveReport?.state ?? (activeModule.ready ? 'idle' : 'sleeping')
   const petState = useTalkingPulse(baseState, message)
 
+  // Where the open chat came from, so the list beside it can follow ("Todos os chats" lists every chat, anything else
+  // the workspace of the chat). Every route that is not a chat writes it; the chat route only reads it, so opening
+  // another chat from the list keeps the scope. It lives in the shell, not in the address: the chat's URL stays the
+  // same, and a reload or a link falls back to "the workspace of the chat". (React lets a component set its own state
+  // while rendering when the value is derived from what it just read.)
+  const originNow = isChat ? undefined : isAllChats ? 'all' : null
+  const [chatOrigin, setChatOrigin] = useState(null)
+  if (originNow !== undefined && originNow !== chatOrigin) setChatOrigin(originNow)
+
   let Screen = SCREENS[activeModule.id]
   let screenProps
   let screenKey
   if (isChat) {
     Screen = ChatScreen
-    screenProps = { sessionKey: route.sessionKey }
+    screenProps = { sessionKey: route.sessionKey, origin: chatOrigin }
   } else if (isAllChats) {
     // No key: a new filter must not remount the screen (it would lose the typed text and the collapses).
     Screen = AllChatsScreen

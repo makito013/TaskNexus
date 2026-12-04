@@ -3,11 +3,15 @@ import Button from '../../components/Button/Button.jsx'
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { api } from '../../../../services/api.js'
 import { useIslandReport } from '../../IslandContext.jsx'
+import { useProjectsView } from '../../ProjectsViewContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { parseSessionKey } from '../projects/agentBoard.js'
 import { agentInitials } from '../projects/AgentCard.jsx'
+import ChatFilterBar from '../projects/ChatFilterBar.jsx'
+import { toggleCollapsed } from '../projects/columnState.js'
 import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, chatStateOf, chatTitle, islandFor, orderSubagents } from './chatLabels.js'
 import { resolveChatPlace } from './chatPlace.js'
+import { chatColumnScope, groupChatsByProject, singleProjectColumn } from './groupChatsByProject.js'
 import { useChatSessionContext } from './ChatSessionHost.jsx'
 import ModelCard from './cards/ModelCard.jsx'
 import ChatBreadcrumb from './ChatBreadcrumb.jsx'
@@ -124,6 +128,14 @@ function InTerminal() {
 
 const hasOwn = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key)
 
+// Where the list's search, chips and folds are kept in the view context: the workspace's own entry (shared with the
+// chats column of the workspace screen), one for "Todos os chats", one per project when no workspace owns it.
+const ALL_CHATS_COLUMN_KEY = '@all-chats'
+const columnKeyOf = (scope) => {
+  if (scope.kind === 'workspace') return scope.workspaceKey
+  return scope.kind === 'all' ? ALL_CHATS_COLUMN_KEY : `project:${scope.projectRef}`
+}
+
 // Which motor shows this key (CA46, CA47; a key is never both). Only ONE of the two views is ever mounted:
 //   'terminal'  an agent that is not Claude (codex, agy, the plain terminal), a Claude conversation the user sent
 //               to the terminal (its chat row says engine 'pty', or the switch just answered)
@@ -187,7 +199,7 @@ function usePtyLookup(sessionKey, refused, livePty) {
 // (reached by "Voltar"). Both stay mounted and the stylesheet shows one: switching views never touches
 // the socket (it lives in the host) nor the thread's scroll. The view is plain local state: it needs no
 // provider because nothing outside this screen reads it.
-function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOverride }) {
+function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOverride, origin }) {
   const sessions = useProjectsSessions()
   const { chats, liveByKey, graceKeys, loaded, liveAvailable, refresh, openChat, registerCreated, setFocusedKey, goTo } = sessions
   const { state, connection } = session
@@ -398,9 +410,39 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     else if (target instanceof Element && target.isConnected) target.focus()
   }, [agentsView, focusPendingCard])
 
+  // The list beside the chat (Phase 5). Where it comes from depends on where the chat was opened: from "Todos os
+  // chats" it is every chat, otherwise the workspace of the chat (a link, or a workspace, say the same). The search,
+  // the chips and the folds live in the view context under the same key as the chats column of the workspace.
+  // The registry decides how much can be placed: loading -> the project of the chat as ONE group (the id it will
+  // have later, so nothing moves when the rest arrives); failed -> the flat list of the project, as before.
+  const { getColumnState, setColumnState, showArchived } = useProjectsView()
+  const scope = useMemo(
+    () => chatColumnScope({ fromAllChats: origin === 'all', place, projectRef }),
+    [origin, place, projectRef],
+  )
+  const columnKey = columnKeyOf(scope)
+  const column = getColumnState(columnKey)
+  const columnLive = column.live ?? 'all'
+  const registryIndex = registry.status === 'ready' ? registry.index : null
+  const listModel = useMemo(() => {
+    if (registryIndex) {
+      return groupChatsByProject({
+        chats,
+        liveByKey,
+        registryIndex,
+        agents,
+        scope,
+        filters: { q: column.query, state: column.state, live: columnLive },
+        showArchived,
+        activeKey: sessionKey,
+      })
+    }
+    if (registry.status === 'loading') return singleProjectColumn({ chats, projectRef, projectName: projectName || projectRef })
+    return null
+  }, [registryIndex, registry.status, chats, liveByKey, agents, scope, column.query, column.state, columnLive, showArchived, sessionKey, projectRef, projectName])
   const projectChats = useMemo(
-    () => (meta ? chats.filter((chat) => chat.project_ref === projectRef) : chats),
-    [chats, meta, projectRef],
+    () => (listModel ? listModel.groups.flatMap((group) => group.chats) : chats.filter((chat) => chat.project_ref === projectRef)),
+    [listModel, chats, projectRef],
   )
   const overrides = useMemo(
     () => ({
@@ -630,8 +672,31 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     />
   )
 
+  const filtering = column.query.trim() !== '' || column.state !== 'all' || columnLive !== 'all'
+  const listToolbar = listModel?.counts ? (
+    <div className="v3-chat-list__filters">
+      <ChatFilterBar
+        text={column.query}
+        onTextChange={(query) => setColumnState(columnKey, { query })}
+        state={column.state}
+        onStateChange={(next) => setColumnState(columnKey, { state: next })}
+        live={columnLive}
+        onLiveChange={(live) => setColumnState(columnKey, { live })}
+        counts={listModel.counts}
+      />
+    </div>
+  ) : null
   const chatList = (
     <ChatList
+      groups={listModel?.groups}
+      collapsed={column.collapsed}
+      onToggleGroup={(id) => setColumnState(columnKey, { collapsed: toggleCollapsed(column.collapsed, id) })}
+      toolbar={listToolbar}
+      filtering={filtering}
+      othersEmpty={listModel?.others === 0}
+      onClearFilters={() => setColumnState(columnKey, { query: '', state: 'all', live: 'all' })}
+      listLabel={scope.kind === 'all' ? 'Todos os chats' : scope.kind === 'workspace' ? 'Chats do workspace' : 'Chats do projeto'}
+      emptyText={scope.kind === 'all' ? 'Nenhum chat ainda.' : scope.kind === 'workspace' ? 'Nenhum chat neste workspace ainda.' : undefined}
       chats={projectChats}
       activeKey={sessionKey}
       overrides={overrides}
@@ -922,7 +987,9 @@ function useEngineOverrides() {
   return [overrides, setOverride]
 }
 
-export default function ChatScreen({ sessionKey }) {
+// origin: 'all' when the chat was opened from "Todos os chats" (the shell keeps it while the route stays on a chat),
+// null otherwise. It only widens the list beside the chat; a link, a workspace or no origin all mean "the workspace".
+export default function ChatScreen({ sessionKey, origin = null }) {
   const session = useChatSessionContext()
   const [engineOverrides, setEngineOverride] = useEngineOverrides()
   // ONE read of the workspace registry per visit to the chat route: this component is not remounted when the
@@ -941,5 +1008,5 @@ export default function ChatScreen({ sessionKey }) {
       </section>
     )
   }
-  return <ChatView key={sessionKey} sessionKey={sessionKey} session={session} registry={registry} engineOverrides={engineOverrides} setEngineOverride={setEngineOverride} />
+  return <ChatView key={sessionKey} sessionKey={sessionKey} session={session} registry={registry} engineOverrides={engineOverrides} setEngineOverride={setEngineOverride} origin={origin} />
 }

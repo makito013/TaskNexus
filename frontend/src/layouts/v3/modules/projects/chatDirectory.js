@@ -34,19 +34,23 @@ const countState = (placed, state) => placed.filter((entry) => entry.row.state =
 //   counts: { all, needs_you, running, stopped }  // over the search and live filters, NOT the state filter,
 //                                                  // so the chip being pressed does not zero the others
 // }
-export function buildChatDirectory({ rows, updatedAtByKey = {}, query = '', state = 'all', live = 'all' }) {
+// pinnedKey: a row that is listed whatever the search / state / live filters say (the chat that is open: the list
+//   always shows where you are). It is never counted by `counts` unless it passes the search and live filters.
+export function buildChatDirectory({ rows, updatedAtByKey = {}, query = '', state = 'all', live = 'all', pinnedKey = null }) {
   const needle = fold(query.trim())
   const placed = []
+  const pinned = []
   for (const row of rows) {
-    if (live === 'active' && !row.live) continue
-    if (live === 'saved' && row.live) continue
     const workspace = workspaceOfRow(row)
     const group = groupOfRow(row, workspace.outside ? NO_WORKSPACE_VALUE : workspace.key)
-    if (needle) {
+    const entry = { row, workspace, group }
+    let matches = !(live === 'active' && !row.live) && !(live === 'saved' && row.live)
+    if (matches && needle) {
       const haystack = fold(`${row.label} ${row.agentName} ${group.title} ${workspace.name}`)
-      if (!haystack.includes(needle)) continue
+      matches = haystack.includes(needle)
     }
-    placed.push({ row, workspace, group })
+    if (matches) placed.push(entry)
+    else if (pinnedKey !== null && row.key === pinnedKey) pinned.push(entry)
   }
 
   const counts = {
@@ -57,8 +61,8 @@ export function buildChatDirectory({ rows, updatedAtByKey = {}, query = '', stat
   }
 
   const workspacesByKey = new Map()
-  for (const entry of placed) {
-    if (state !== 'all' && entry.row.state !== state) continue
+  const shown = placed.filter((entry) => state === 'all' || entry.row.state === state || entry.row.key === pinnedKey)
+  for (const entry of [...shown, ...pinned]) {
     const { workspace, group } = entry
     let bucket = workspacesByKey.get(workspace.key)
     if (!bucket) {

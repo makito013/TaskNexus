@@ -40,6 +40,15 @@ function PlusIcon() {
 //   onLeave         phone only: "Voltar para <workspace>", or "Voltar para Projetos" when the workspace is not
 //                   known (the shell rail is hidden there, so the list view is the way out of the chat route)
 //   leaveLabel      the text of that button (default "Voltar para Projetos")
+//   groups          optional: [{ id, title, workspaceLabel, chats }]. Without it the list is flat, as it always was.
+//                   With it each project is a folding header over its rows (`chats` then only decides the loading /
+//                   failure states). `collapsed` is the ids folded and `onToggleGroup(id)` flips one: the state
+//                   belongs to the screen. The group of the open chat never folds.
+//   toolbar         a node under the head (the search and chips of the screen)
+//   filtering       a filter is on: an empty list says "no chat for these filters" with `onClearFilters`
+//   othersEmpty     with a filter on, the only chat left is the open one (it is listed whatever the filters say):
+//                   a line under it says "no other chat for these filters", with the same way out
+//   listLabel / emptyText   the landmark name and the empty sentence (they name the scope: project, workspace, all)
 export default function ChatList({
   chats,
   activeKey = null,
@@ -56,15 +65,75 @@ export default function ChatList({
   leaveLabel = 'Voltar para Projetos',
   onOpenTerminal,
   onOpenChat,
+  groups,
+  collapsed = [],
+  onToggleGroup,
+  toolbar = null,
+  filtering = false,
+  othersEmpty = false,
+  onClearFilters,
+  listLabel = 'Chats do projeto',
+  emptyText = 'Nenhum chat neste projeto ainda.',
 }) {
   const [renamingKey, setRenamingKey] = useState(null)
+  const grouped = Array.isArray(groups)
   const ordered = orderChats(chats, overrides)
-  const failedTotal = loaded && !available && chats.length === 0
+  // A filter that empties the list is not a failure: the filter message (with its way out) says it.
+  const failedTotal = loaded && !available && chats.length === 0 && !filtering
   const partial = loaded && !available && chats.length > 0
 
   const open = (event, key) => {
     event.preventDefault()
     onOpen(key)
+  }
+
+  // One row, flat or inside a group: the same link, rename field and "⋯" menu.
+  const renderRow = ({ session, info }) => {
+    const key = session.session_key
+    const title = chatTitle(session, fallbackTitles[key])
+    const active = key === activeKey
+    return (
+      <li key={key} className={`v3-chat-row${active ? ' v3-chat-row--active' : ''}`}>
+        {renamingKey === key ? (
+          <RenameField
+            initial={session.display_name || ''}
+            label={`Novo nome do chat ${title}`}
+            error={actions.renameError === key}
+            busy={actions.busyKey === key}
+            onSave={(name) => actions.renameChat(key, name)}
+            onCancel={() => {
+              actions.clearRenameError()
+              setRenamingKey(null)
+            }}
+          />
+        ) : (
+          <a
+            className="v3-chat-row__link"
+            href={chatPath(key)}
+            aria-current={active ? 'true' : undefined}
+            onClick={(event) => open(event, key)}
+          >
+            <span className="v3-chat-row__title">{title}</span>
+            <span className="v3-chat-row__meta">
+              <Chip tone="state" accent={info.accent} className={info.className}>{info.label}</Chip>
+              <span className="v3-chat-row__detail v3-type-caption">{info.detail}</span>
+            </span>
+            {session.origin === 'imported_from_pty' ? (
+              <span className="v3-chat-row__seal"><Chip>importado do terminal</Chip></span>
+            ) : null}
+          </a>
+        )}
+        <ActionMenu
+          label={`Ações do chat ${title}`}
+          items={[
+            { id: 'open', label: 'Abrir', onSelect: () => onOpen(key) },
+            { id: 'rename', label: 'Renomear', onSelect: () => setRenamingKey(key) },
+            ...engineItems(session, { onOpenTerminal, onOpenChat }),
+            { id: 'end', label: 'Encerrar', tone: 'danger', separatorBefore: true, onSelect: () => onEnd(session) },
+          ]}
+        />
+      </li>
+    )
   }
 
   let body
@@ -84,69 +153,63 @@ export default function ChatList({
         <Button size="sm" onClick={onRetry}>Tentar de novo</Button>
       </div>
     )
-  } else if (ordered.length === 0) {
-    body = (
+  } else if (grouped ? groups.every((group) => group.chats.length === 0) : ordered.length === 0) {
+    body = filtering ? (
       <div className="v3-chat-state">
-        <p className="v3-chat-state__title">Nenhum chat neste projeto ainda.</p>
+        <p className="v3-chat-state__title">Nenhum chat para esses filtros.</p>
+        <Button size="sm" onClick={onClearFilters}>Limpar filtros</Button>
+      </div>
+    ) : (
+      <div className="v3-chat-state">
+        <p className="v3-chat-state__title">{emptyText}</p>
         <Button variant="primary" onClick={onNewChat}>Novo chat</Button>
       </div>
     )
-  } else {
+  } else if (grouped) {
     body = (
-      <ul className="v3-chat-list__rows" role="list">
-        {ordered.map(({ session, info }) => {
-          const key = session.session_key
-          const title = chatTitle(session, fallbackTitles[key])
-          const active = key === activeKey
+      <>
+      <ul className="v3-chat-list__groups" role="list">
+        {groups.map((group, index) => {
+          const rows = orderChats(group.chats, overrides)
+          // The open chat's group never folds under it; the fold of the others is the screen's state.
+          // Its header does nothing (no fold is written): a stored fold would have no effect now and would surprise
+          // the user later, when another chat is opened.
+          const hasOpen = rows.some(({ session }) => session.session_key === activeKey)
+          const folded = collapsed.includes(group.id) && !hasOpen
+          const startsWorkspace = group.workspaceLabel && group.workspaceLabel !== groups[index - 1]?.workspaceLabel
           return (
-            <li key={key} className={`v3-chat-row${active ? ' v3-chat-row--active' : ''}`}>
-              {renamingKey === key ? (
-                <RenameField
-                  initial={session.display_name || ''}
-                  label={`Novo nome do chat ${title}`}
-                  error={actions.renameError === key}
-                  busy={actions.busyKey === key}
-                  onSave={(name) => actions.renameChat(key, name)}
-                  onCancel={() => {
-                    actions.clearRenameError()
-                    setRenamingKey(null)
-                  }}
-                />
-              ) : (
-                <a
-                  className="v3-chat-row__link"
-                  href={chatPath(key)}
-                  aria-current={active ? 'true' : undefined}
-                  onClick={(event) => open(event, key)}
-                >
-                  <span className="v3-chat-row__title">{title}</span>
-                  <span className="v3-chat-row__meta">
-                    <Chip tone="state" accent={info.accent} className={info.className}>{info.label}</Chip>
-                    <span className="v3-chat-row__detail v3-type-caption">{info.detail}</span>
-                  </span>
-                  {session.origin === 'imported_from_pty' ? (
-                    <span className="v3-chat-row__seal"><Chip>importado do terminal</Chip></span>
-                  ) : null}
-                </a>
-              )}
-              <ActionMenu
-                label={`Ações do chat ${title}`}
-                items={[
-                  { id: 'open', label: 'Abrir', onSelect: () => onOpen(key) },
-                  { id: 'rename', label: 'Renomear', onSelect: () => setRenamingKey(key) },
-                  ...engineItems(session, { onOpenTerminal, onOpenChat }),
-                  { id: 'end', label: 'Encerrar', tone: 'danger', separatorBefore: true, onSelect: () => onEnd(session) },
-                ]}
-              />
+            <li key={group.id} className="v3-chat-list__group">
+              {startsWorkspace ? <p className="v3-chat-list__workspace v3-type-caption">{group.workspaceLabel}</p> : null}
+              <button
+                type="button"
+                className="v3-chat-list__group-toggle v3-type-body-sm"
+                aria-expanded={!folded}
+                aria-disabled={hasOpen ? 'true' : undefined}
+                onClick={hasOpen ? undefined : () => onToggleGroup(group.id)}
+              >
+                <span className="v3-chat-list__caret" aria-hidden="true">{folded ? '▸' : '▾'}</span>
+                <span className="v3-chat-list__group-title">{group.title}</span>
+                <span className="v3-chat-list__group-count v3-type-mono-sm">{rows.length}</span>
+              </button>
+              {folded ? null : <ul className="v3-chat-list__rows" role="list">{rows.map(renderRow)}</ul>}
             </li>
           )
         })}
       </ul>
+      {filtering && othersEmpty ? (
+        <div className="v3-chat-state">
+          <p className="v3-chat-state__title">Nenhum outro chat para esses filtros.</p>
+          <Button size="sm" onClick={onClearFilters}>Limpar filtros</Button>
+        </div>
+      ) : null}
+      </>
     )
+  } else {
+    body = <ul className="v3-chat-list__rows" role="list">{ordered.map(renderRow)}</ul>
   }
 
   return (
-    <nav className="v3-chat-list" aria-label="Chats do projeto">
+    <nav className="v3-chat-list" aria-label={listLabel}>
       {onLeave ? (
         <Button variant="text" className="v3-chat-list__leave" onClick={onLeave}>{leaveLabel}</Button>
       ) : null}
@@ -157,6 +220,7 @@ export default function ChatList({
           Novo chat
         </Button>
       </div>
+      {toolbar}
       {partial ? <Panel notice="fin">Estado ao vivo indisponível.</Panel> : null}
       {actions.endError ? <p className="v3-msg v3-msg--err" role="alert">Não foi possível encerrar. Tente de novo.</p> : null}
       {body}
