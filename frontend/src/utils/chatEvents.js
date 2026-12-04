@@ -699,8 +699,9 @@ function onTurnEnded(state, event) {
   const ended = {
     ...state,
     messages,
-    // A turn that ends without error proves the limit is over (the reset time is the other way out, on screen).
-    usageLimit: event.is_error ? state.usageLimit : null,
+    // A turn that ends without error proves the limit is over (the reset time is the other way out, on screen). Not a
+    // local command (/usage, /context): it ends without error with num_turns 0, the model was never asked.
+    usageLimit: event.is_error || event.num_turns === 0 ? state.usageLimit : null,
     // The next message of the queue starts at once: the chat never turns "idle" between two turns.
     turn: { running: state.queue.length > 0, startedAt: state.queue.length > 0 ? nowMs(event) : null, tool: null, interrupting: false },
     lastTurn: {

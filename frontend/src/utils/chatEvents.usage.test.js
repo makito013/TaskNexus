@@ -39,6 +39,16 @@ describe('usage limit (chat)', () => {
     expect(state.usageLimit).toBeNull()
   })
 
+  it('keeps the limit through a local command (/usage, /context: a turn with no model call)', () => {
+    const limited = fold(limitHit())
+    const state = fold([
+      ev('message.user', { client_msg_id: 'c3', text: '/usage', origin: 'ui' }),
+      ev('turn.ended', { subtype: 'success', is_error: false, terminal_reason: null, num_turns: 0 }),
+    ], limited)
+
+    expect(state.usageLimit).not.toBeNull()
+  })
+
   it('still shows the generic error for a failure with no limit behind it', () => {
     const state = fold([ev('turn.ended', { subtype: 'success', is_error: true, terminal_reason: 'api_error' })])
 

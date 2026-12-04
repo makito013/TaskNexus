@@ -15,7 +15,9 @@ function resetText(limit, receivedAt) {
   if (!limit.resets) return null
   const at = resolveResetTime(limit.resets, limit.timeZone, receivedAt)
   if (at === null) return `Reinicia ${limit.resets}${limit.timeZone ? ` (${limit.timeZone})` : ''}`
-  return `Reinicia ${formatResetAt(at, Date.now())}`
+  // The report is a snapshot: an old one may point to a reset that already happened.
+  const now = Date.now()
+  return `${at <= now ? 'Reiniciou' : 'Reinicia'} ${formatResetAt(at, now)}`
 }
 
 function UsageBar({ percent, label }) {
@@ -34,11 +36,13 @@ function UsageBar({ percent, label }) {
   )
 }
 
-function UsageDialog({ item, onClose, returnFocusTo }) {
+// Always mounted, `open` toggled (like ConversationsDialog): a Dialog mounted already open is closed and reopened by
+// the double effect of StrictMode, and the late native `close` event then closes it for good.
+function UsageDialog({ item, open, onClose, returnFocusTo }) {
   const { report } = item
   return (
     <Dialog
-      open
+      open={open}
       title="Uso do plano"
       titleId={TITLE_ID}
       onClose={onClose}
@@ -130,7 +134,7 @@ export default function UsageRow({ item }) {
       <button ref={buttonRef} type="button" className="v3-chat-link-button v3-type-caption" onClick={() => setOpen(true)}>
         Ver detalhes
       </button>
-      {open ? <UsageDialog item={item} onClose={() => setOpen(false)} returnFocusTo={buttonRef} /> : null}
+      <UsageDialog item={item} open={open} onClose={() => setOpen(false)} returnFocusTo={buttonRef} />
     </div>
   )
 }

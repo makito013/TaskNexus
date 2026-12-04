@@ -45,13 +45,29 @@ describe('UsageRow', () => {
     expect(session.getAttribute('aria-valuenow')).toBe('100')
     expect(session.className).toContain('v3-usage-bar--danger')
     expect(within(dialog).getByRole('progressbar', { name: 'Semana (todos os modelos)' }).getAttribute('aria-valuenow')).toBe('38')
-    expect(dialog.textContent).toContain('Reinicia')
+    expect(dialog.textContent).toMatch(/Reinici(a|ou) /)
     expect(within(dialog).getByRole('heading', { name: /Últimas 24h/ })).toBeTruthy()
     expect(dialog.textContent).toContain('Start fresh when you switch tasks')
     expect(dialog.textContent).toContain('opus: 100% · haiku: 0% · cache hit: 95%')
 
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Fechar' }).at(-1))
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('says "Reinicia" for a reset still ahead and "Reiniciou" for one that already happened', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // 2026-12-04 12:00 UTC: the session reset (02:10 in São Paulo = 05:10 UTC) passed, the week's (Dec 7) did not.
+      vi.setSystemTime(Date.UTC(2026, 11, 4, 12, 0))
+      render(<UsageRow item={item()} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Ver detalhes' }))
+
+      const limits = within(screen.getByRole('dialog', { name: 'Uso do plano' })).getAllByRole('listitem')
+      expect(limits[0].textContent).toContain('Reiniciou')
+      expect(limits[1].textContent).toContain('Reinicia ')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('opens by itself for an answer that arrives after /usage was sent here, once', () => {
