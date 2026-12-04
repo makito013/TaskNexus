@@ -21,6 +21,35 @@ describe('ProjectsViewContext', () => {
     expect(result.current.getChatsFilters('RD_Station')).toEqual({ q: '', state: 'all', live: 'all' })
   })
 
+  it('keeps the state of the chats column per workspace, in memory, and merges a patch into it', () => {
+    const { result } = renderHook(() => useProjectsView(), { wrapper: ProjectsViewProvider })
+    expect(result.current.getColumnState('Pessoal')).toEqual({ query: '', state: 'all', collapsed: [], scrollTop: 0 })
+    act(() => result.current.setColumnState('Pessoal', { query: 'pix' }))
+    act(() => result.current.setColumnState('Pessoal', { collapsed: ['a'], scrollTop: 123 }))
+    expect(result.current.getColumnState('Pessoal')).toEqual({ query: 'pix', state: 'all', collapsed: ['a'], scrollTop: 123 })
+    // another workspace does not inherit it
+    expect(result.current.getColumnState('RD_Station')).toEqual({ query: '', state: 'all', collapsed: [], scrollTop: 0 })
+  })
+
+  it('keeps the column state across the unmount of the screen', () => {
+    let latest
+    function Screen() { latest = useProjectsView(); return <p>screen</p> }
+    function Host() {
+      const [show, setShow] = useState(true)
+      return (
+        <ProjectsViewProvider>
+          <button onClick={() => setShow((value) => !value)}>toggle</button>
+          {show && <Screen />}
+        </ProjectsViewProvider>
+      )
+    }
+    const { getByText } = render(<Host />)
+    act(() => latest.setColumnState('Pessoal', { scrollTop: 77 }))
+    act(() => getByText('toggle').click())
+    act(() => getByText('toggle').click())
+    expect(latest.getColumnState('Pessoal').scrollTop).toBe(77)
+  })
+
   it('keeps the Chats filters across the unmount of the screen', () => {
     let latest
     function Screen() { latest = useProjectsView(); return <p>screen</p> }

@@ -505,16 +505,10 @@
 }
 
 /* ---- board summary ---- */
-.v3-board-summary__head {
+.v3-board-summary {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--v3-space-2);
-  margin-bottom: 10px;
-}
-.v3-board-summary__title {
-  margin: 0;
-  font-weight: 600;
+  flex-direction: column;
+  gap: 10px;
 }
 .v3-board-summary__scope {
   color: var(--v3-ink-muted);
@@ -549,13 +543,6 @@
 .v3-board-summary__value {
   width: 24px;
   text-align: right;
-}
-.v3-board-summary__foot {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  margin-top: 10px;
 }
 .v3-board-summary__note {
   color: var(--v3-ink-muted);
@@ -614,3 +601,111 @@
 }
 .v3-skeleton__bar--wide { width: 90%; }
 .v3-skeleton__bar--short { width: 40%; }
+
+/* ---- persistent chats column of a workspace (mounted from 1280px up only) ----
+   Two columns: the chats column (the width of the shell sidebar) and the tab panel. At 1280px the shell leaves
+   1280 - 84 (rail) - 64 (padding) = 1132px; minus the column and the gap, 840px stay for the tab panel. The
+   column is sticky (allowed) and scrolls inside itself; it declares nothing that creates a containing block. */
+.v3-projects__body--column {
+  display: grid;
+  grid-template-columns: var(--v3-sidebar) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--v3-space-5);
+}
+.v3-wscol {
+  position: sticky;
+  top: var(--v3-space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-3);
+  max-height: calc(100dvh - var(--v3-space-6));
+  min-width: 0;
+  padding: var(--v3-space-3);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-xl);
+  background-color: var(--v3-surface);
+}
+.v3-wscol__back {
+  color: var(--v3-ink-muted);
+  text-decoration: none;
+}
+.v3-wscol__back:hover {
+  color: var(--v3-ink);
+  text-decoration: underline;
+}
+.v3-wscol__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--v3-space-2);
+}
+.v3-wscol__name {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.v3-wscol__tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-2);
+}
+.v3-wscol__search {
+  width: 100%;
+  min-width: 0;
+}
+.v3-wscol__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.v3-wscol__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--v3-space-2);
+  margin: 0;
+  color: var(--v3-ink-muted);
+}
+.v3-wscol__group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--v3-space-2);
+  padding: var(--v3-space-1) 0;
+}
+.v3-wscol__toggle {
+  min-width: 0;
+  font-weight: 600;
+}
+/* A row of the column folds into two lines: the title, then the agent with the time; the state chip wraps below. */
+.v3-ws-chat--compact {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--v3-space-1) var(--v3-space-2);
+  padding: var(--v3-space-2);
+  border-radius: var(--v3-radius-md);
+}
+.v3-ws-chat--compact .v3-ws-chat__title {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.v3-ws-chat--compact .v3-ws-chat__agent {
+  grid-column: 1;
+  grid-row: 2;
+}
+.v3-ws-chat--compact .v3-ws-chat__when {
+  grid-column: 2;
+  grid-row: 2;
+}
+.v3-ws-chat--compact .v3-ws-chat__state {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  min-width: 0;
+}
+.v3-ws-chat--compact .v3-ws-chat__state > * {
+  max-width: 100%;
+  white-space: normal;
+}
+.v3-ws-chat[aria-current="true"] {
+  background-color: var(--v3-surface-2);
+  box-shadow: inset 3px 0 0 var(--v3-action);
+}
