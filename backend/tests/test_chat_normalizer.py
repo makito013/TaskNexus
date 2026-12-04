@@ -79,6 +79,14 @@ def test_synthetic_model_becomes_a_system_notice():
         "system.notice", "synthetic", "Set model to sonnet")
 
 
+def test_synthetic_command_output_keeps_its_lines_and_drops_ansi_escapes():
+    text = "\x1b[1m## Context Usage\x1b[22m\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+
+    event, = Normalizer().feed(assistant_text(text, model="<synthetic>"))
+
+    assert event.payload == {"kind": "synthetic", "text": "## Context Usage\n\n| a | b |\n|---|---|\n| 1 | 2 |"}
+
+
 def test_tool_result_is_truncated_to_64_kb_and_flagged():
     big = "€" * 30_000  # 90 KB in UTF-8
     event, = Normalizer().feed(EngineMessage(kind="user_tool_result", results=[
@@ -105,6 +113,14 @@ def test_local_command_output_becomes_a_notice_and_the_interrupt_marker_is_dropp
     assert (notice.kind, notice.payload) == ("system.notice", {"kind": "local_command", "text": "Compacted"})
     assert n.feed(EngineMessage(kind="user_text", text="[Request interrupted by user]")) == []
     assert n.feed(EngineMessage(kind="user_text", text="plain echo of the prompt")) == []
+
+
+def test_local_command_output_keeps_its_lines_and_drops_ansi_escapes():
+    text = "<local-command-stdout>\x1b[1m## Context Usage\x1b[22m\n\n| a | b |\n|---|---|\n| \x1b[38;5;246m1\x1b[39m | 2 |\n</local-command-stdout>"
+
+    notice, = Normalizer().feed(EngineMessage(kind="user_text", text=text))
+
+    assert notice.payload == {"kind": "local_command", "text": "## Context Usage\n\n| a | b |\n|---|---|\n| 1 | 2 |"}
 
 
 def test_result_becomes_turn_ended_with_cost_and_reason():
