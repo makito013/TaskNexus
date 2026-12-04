@@ -1,0 +1,270 @@
+// Phase 5: the list beside the open chat is the chats of the workspace grouped by project (or every chat, when the
+// chat was opened from "Todos os chats"), with the search and chips of the other chat lists. The shell hands the
+// origin to the screen as a prop; here it is a prop of the test.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
+import { api } from '../../../../services/api.js'
+import { chatApi } from '../../../../services/chatApi.js'
+import { workspacesApi } from '../../../../services/workspacesApi.js'
+import { IslandProvider } from '../../IslandContext.jsx'
+import { ProjectsViewProvider, useProjectsView } from '../../ProjectsViewContext.jsx'
+import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
+import ChatScreen from './ChatScreen.jsx'
+import ChatSessionHost from './ChatSessionHost.jsx'
+import { FakeWebSocket, frames, lastSocket, resetSockets } from './chatTestKit.js'
+
+installDialogElementStub()
+
+const PROJECT = 'Pessoal/tn-sandbox'
+const KEY = `${PROJECT}::claude::k3x9q2`
+const f = frames(KEY)
+const chat = (project, suffix, name, extra = {}) => ({
+  session_key: `${project}::claude::${suffix}`, project_ref: project, agent_id: 'claude', display_name: name, engine: 'chat',
+  origin: 'v3', status: 'idle', live_status: 'idle', pending_permissions: 0, needs_attention: false, model: 'haiku',
+  permission_mode: 'default', last_error: null, updated_at: Date.now() / 1000, ...extra,
+})
+const OPEN = chat(PROJECT, 'k3x9q2', 'Revisar o deploy')
+const SAME_PROJECT = chat(PROJECT, 'zz9999', 'Outro chat')
+const OTHER_PROJECT = chat('Pessoal/lab', 'lab001', 'Chat do lab', { live_status: 'running' })
+const OTHER_WORKSPACE = chat('Estudos/xis', 'est001', 'Chat de estudo')
+const CHATS = [OPEN, SAME_PROJECT, OTHER_PROJECT, OTHER_WORKSPACE]
+
+const project = (id, key, name) => ({ id, key, name, origin: 'seed', archived: false, primary_locked: false, folders: [] })
+const REGISTRY = {
+  seeded: null,
+  workspaces: [
+    { id: 1, key: 'Pessoal', name: 'Meu workspace', origin: 'seed', archived: false, projects: [project(1, PROJECT, 'tn-sandbox'), project(2, 'Pessoal/lab', 'lab')] },
+    { id: 2, key: 'Estudos', name: 'Estudos', origin: 'user', archived: false, projects: [project(3, 'Estudos/xis', 'xis')] },
+  ],
+}
+
+function installMatchMedia(width) {
+  window.matchMedia = vi.fn((query) => {
+    const max = /max-width:\s*(\d+)px/.exec(query)
+    return {
+      media: query,
+      matches: Boolean(max) && width <= Number(max[1]),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }
+  })
+}
+
+let originalMatchMedia
+beforeEach(() => {
+  originalMatchMedia = window.matchMedia
+  resetSockets()
+  vi.stubGlobal('WebSocket', FakeWebSocket)
+  vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
+  vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
+  vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(REGISTRY)
+  vi.spyOn(chatApi, 'openSession').mockResolvedValue({ status: 'idle' })
+})
+afterEach(() => {
+  cleanup()
+  if (originalMatchMedia) window.matchMedia = originalMatchMedia
+  else delete window.matchMedia
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+// Reads the column state of a workspace out of the view context, to prove where the fold is kept.
+function ColumnProbe({ scope }) {
+  const { getColumnState } = useProjectsView()
+  return <output data-testid="column-state">{JSON.stringify(getColumnState(scope))}</output>
+}
+
+function tree({ activeKey, chats, spies, origin }) {
+  const value = { ...INERT_SESSIONS, chats, graceKeys: [], loaded: true, liveAvailable: true, ...spies }
+  return (
+    <IslandProvider value={() => {}}>
+      <ProjectsViewProvider>
+        <ProjectsSessionsContext.Provider value={value}>
+          <ChatSessionHost activeKey={activeKey}>
+            <ChatScreen sessionKey={activeKey} origin={origin} />
+          </ChatSessionHost>
+          <ColumnProbe scope="Pessoal" />
+        </ProjectsSessionsContext.Provider>
+      </ProjectsViewProvider>
+    </IslandProvider>
+  )
+}
+
+async function renderScreen({ key = KEY, chats = CHATS, origin = null } = {}) {
+  installMatchMedia(1440)
+  const spies = { goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() }
+  const view = render(tree({ activeKey: key, chats, spies, origin }))
+  await act(async () => {})
+  act(() => lastSocket().open())
+  act(() => lastSocket().receive(f('replay.complete', null, { last_seq: 0 })))
+  return { ...view, ...spies, rerenderWith: (nextKey, nextOrigin = origin) => view.rerender(tree({ activeKey: nextKey, chats, spies, origin: nextOrigin })) }
+}
+
+const list = () => document.querySelector('.v3-chat-list')
+const linksOf = () => within(list()).queryAllByRole('link').map((link) => link.textContent)
+const has = (name) => linksOf().some((text) => text.includes(name))
+const toggle = (name) => within(list()).getByRole('button', { name: new RegExp(`^${name}`) })
+
+describe('scope: a chat opened from a workspace, or by a link (CA20)', () => {
+  it('lists the chats of the workspace of the chat, grouped by project, and none of another workspace', async () => {
+    await renderScreen()
+    expect(list().getAttribute('aria-label')).toBe('Chats do workspace')
+    expect(toggle('tn-sandbox')).toBeTruthy()
+    expect(toggle('lab')).toBeTruthy()
+    expect(has('Outro chat')).toBe(true)
+    expect(has('Chat do lab')).toBe(true)
+    expect(has('Chat de estudo')).toBe(false)
+  })
+
+  it('opens another chat of the workspace in ONE click, without going through the workspace screen', async () => {
+    const { openChat, goTo } = await renderScreen()
+    fireEvent.click(within(list()).getByRole('link', { name: /Chat do lab/ }))
+    expect(openChat).toHaveBeenCalledWith(OTHER_PROJECT.session_key)
+    expect(goTo).not.toHaveBeenCalled()
+  })
+
+  it('marks the open chat and keeps its project open', async () => {
+    await renderScreen()
+    expect(within(list()).getByRole('link', { name: /Revisar o deploy/ }).getAttribute('aria-current')).toBe('true')
+    expect(toggle('tn-sandbox').getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('a key the list does not know shows the chats of its workspace, never every chat', async () => {
+    await renderScreen({ key: `${PROJECT}::claude::fresh1`, chats: CHATS })
+    expect(has('Chat de estudo')).toBe(false)
+    expect(has('Outro chat')).toBe(true)
+  })
+
+  it('a chat whose project no workspace owns lists only the chats of the same project', async () => {
+    const lost = chat('Solta/p', 'lost01', 'Perdido')
+    await renderScreen({ key: lost.session_key, chats: [lost, ...CHATS] })
+    expect(linksOf()).toHaveLength(1)
+    expect(has('Perdido')).toBe(true)
+  })
+})
+
+describe('scope: a chat opened from "Todos os chats"', () => {
+  it('lists every chat, each project under the name of its workspace', async () => {
+    await renderScreen({ origin: 'all' })
+    expect(list().getAttribute('aria-label')).toBe('Todos os chats')
+    expect(has('Chat de estudo')).toBe(true)
+    expect(within(list()).getByText('Estudos')).toBeTruthy()
+    expect(within(list()).getByText('Meu workspace')).toBeTruthy()
+  })
+
+  it('keeps the scope when another chat is opened from the list', async () => {
+    const view = await renderScreen({ origin: 'all' })
+    view.rerenderWith(OTHER_WORKSPACE.session_key)
+    await act(async () => {})
+    expect(list().getAttribute('aria-label')).toBe('Todos os chats')
+    expect(has('Revisar o deploy')).toBe(true)
+  })
+})
+
+describe('registry that is not ready (CA22)', () => {
+  it('while loading, lists the project of the chat as one group, and the others join it without that group moving', async () => {
+    let release
+    workspacesApi.fetchWorkspaces.mockReturnValue(new Promise((resolve) => { release = resolve }))
+    await renderScreen()
+    expect(linksOf().filter((text) => !text.includes('Revisar'))).toHaveLength(1)
+    const before = toggle('tn-sandbox')
+    expect(has('Chat do lab')).toBe(false)
+    expect(within(list()).queryByRole('search')).toBeNull()
+
+    await act(async () => release(REGISTRY))
+    expect(has('Chat do lab')).toBe(true)
+    expect(toggle('tn-sandbox')).toBe(before)
+  })
+
+  it('when it failed, lists the chats of the same project in the flat list of before', async () => {
+    workspacesApi.fetchWorkspaces.mockRejectedValue(new Error('down'))
+    await renderScreen()
+    expect(list().getAttribute('aria-label')).toBe('Chats do projeto')
+    expect(has('Outro chat')).toBe(true)
+    expect(has('Chat do lab')).toBe(false)
+    expect(within(list()).queryByRole('button', { name: /^tn-sandbox/ })).toBeNull()
+  })
+})
+
+describe('search and chips (the filter bar of the other lists)', () => {
+  it('filters the list by what is typed and by the state chip, with the counts of the scope', async () => {
+    await renderScreen()
+    const bar = within(list()).getByRole('search')
+    fireEvent.change(within(bar).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'lab' } })
+    // The open chat stays listed under any filter (CA21), so the search leaves it plus the match.
+    expect(linksOf()).toHaveLength(2)
+    expect(has('Chat do lab')).toBe(true)
+    expect(has('Outro chat')).toBe(false)
+    fireEvent.change(within(bar).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: '' } })
+
+    const running = within(bar).getByRole('button', { name: /^Rodando/ })
+    expect(running.textContent).toContain('1')
+    fireEvent.click(running)
+    expect(running.getAttribute('aria-pressed')).toBe('true')
+    expect(linksOf().filter((text) => text.includes('Chat do lab'))).toHaveLength(1)
+    expect(has('Outro chat')).toBe(false)
+  })
+
+  it('"Ativas" and "Salvas" split the live chats from the saved ones', async () => {
+    await renderScreen({ chats: [OPEN, { ...SAME_PROJECT, live_status: null }] })
+    const bar = within(list()).getByRole('search')
+    fireEvent.click(within(bar).getByRole('button', { name: 'Salvas' }))
+    expect(has('Outro chat')).toBe(true)
+    // The open chat is a live one here, yet it stays under "Salvas": the list always shows where you are.
+    expect(within(list()).getByRole('link', { name: /Revisar o deploy/ }).getAttribute('aria-current')).toBe('true')
+    fireEvent.click(within(bar).getByRole('button', { name: 'Ativas' }))
+    expect(has('Outro chat')).toBe(false)
+    expect(has('Revisar o deploy')).toBe(true)
+  })
+
+  it('says so, with "Limpar filtros", when nothing matches', async () => {
+    await renderScreen()
+    fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'zzzz' } })
+    // Nothing else matches, but the open chat stays listed: the line says "no OTHER chat".
+    expect(within(list()).getByText('Nenhum outro chat para esses filtros.')).toBeTruthy()
+    expect(linksOf()).toHaveLength(1)
+    fireEvent.click(within(list()).getByRole('button', { name: 'Limpar filtros' }))
+    expect(linksOf().length).toBeGreaterThan(1)
+  })
+})
+
+describe('the fold is the one of the workspace column (CA21)', () => {
+  it('folding a project writes to columnState[workspace key].collapsed, and the filter survives a new chat', async () => {
+    const view = await renderScreen()
+    fireEvent.click(toggle('lab'))
+    expect(JSON.parse(screen.getByTestId('column-state').textContent).collapsed).toEqual(['Pessoal/lab'])
+    expect(has('Chat do lab')).toBe(false)
+
+    fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'outro' } })
+    view.rerenderWith(SAME_PROJECT.session_key)
+    await act(async () => {})
+    expect(within(list()).getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('outro')
+    expect(JSON.parse(screen.getByTestId('column-state').textContent)).toMatchObject({ query: 'outro', collapsed: ['Pessoal/lab'] })
+  })
+
+  it('a fold the column of the workspace made is already folded here', async () => {
+    installMatchMedia(1440)
+    function Seed() {
+      const { setColumnState } = useProjectsView()
+      return <button type="button" onClick={() => setColumnState('Pessoal', { collapsed: ['Pessoal/lab'] })}>seed</button>
+    }
+    const spies = { goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() }
+    const value = { ...INERT_SESSIONS, chats: CHATS, graceKeys: [], loaded: true, liveAvailable: true, ...spies }
+    render(
+      <IslandProvider value={() => {}}>
+        <ProjectsViewProvider>
+          <Seed />
+          <ProjectsSessionsContext.Provider value={value}>
+            <ChatSessionHost activeKey={KEY}><ChatScreen sessionKey={KEY} /></ChatSessionHost>
+          </ProjectsSessionsContext.Provider>
+        </ProjectsViewProvider>
+      </IslandProvider>,
+    )
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'seed' }))
+    expect(toggle('lab').getAttribute('aria-expanded')).toBe('false')
+  })
+})

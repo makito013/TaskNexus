@@ -72,6 +72,7 @@ export const CHAT_CHAIN_SOURCES = [
   './modules/chat/highlightCode.js',
   './modules/chat/chatLabels.js',
   './modules/chat/chatPlace.js',
+  './modules/chat/groupChatsByProject.js',
   './modules/chat/slashCommands.js',
   './modules/chat/useChatCommands.js',
   './modules/chat/useChatListActions.js',
