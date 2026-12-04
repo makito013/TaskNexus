@@ -1,7 +1,6 @@
 /*
  * Projetos e agentes. Layout: header (h1 + tabs), filters, then the tabpanel
- * with the main column (flex 999 1 640px) and the summary aside (1 1 320px,
- * max 380px) that wraps under the main column on a narrow window.
+ * with the main column (flex 999 1 640px).
  * Only --v3-* tokens. No transform/filter/will-change/contain anywhere (the
  * position: fixed invariant: this screen is an ancestor of the future terminal
  * panel); the <details> chevron swaps a glyph instead of rotating one, the
@@ -133,10 +132,16 @@
   flex-direction: column;
   gap: var(--v3-space-6);
 }
-.v3-projects__aside {
-  flex: 1 1 320px;
-  max-width: 380px;
-  min-width: 0;
+
+/* Body of "Gerenciar projetos": the workspaces one under the other. It is a programmatic focus target (the
+   control that opened a child dialog may be gone), not a tab stop, so it draws no ring of its own. */
+.v3-manage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-6);
+}
+.v3-manage:focus {
+  outline: none;
 }
 
 .v3-projects__cards {
@@ -497,67 +502,6 @@
 .v3-silent__path {
   color: var(--v3-ink-muted);
   overflow-wrap: anywhere;
-}
-
-/* ---- sessions tab ---- */
-.v3-sessions {
-  overflow: hidden;
-  border: 1px solid var(--v3-line);
-  border-radius: var(--v3-radius-xl);
-  background-color: var(--v3-surface);
-}
-.v3-sessions__title {
-  display: flex;
-  align-items: center;
-  gap: var(--v3-space-2);
-  margin: 0;
-  padding: var(--v3-space-3) var(--v3-space-5);
-  border-bottom: 1px solid var(--v3-line);
-  font-weight: 600;
-}
-.v3-sessions__row {
-  display: grid;
-  grid-template-columns: minmax(220px, 1.6fr) minmax(190px, 1.2fr) 150px 210px 120px;
-  align-items: center;
-  gap: var(--v3-space-3);
-  min-height: 56px;
-  padding: var(--v3-space-2) var(--v3-space-5);
-  border-top: 1px solid var(--v3-line);
-}
-.v3-sessions__row--head {
-  min-height: 36px;
-  border-top: 0;
-  background-color: var(--v3-surface-2);
-  color: var(--v3-ink-muted);
-}
-.v3-sessions__cell-title b {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-/* The title of a session is a link, drawn as text: the ink colour of the theme, the Kan accent and an
-   underline on hover. The focus ring is the global one (theme/base.css); never the browser's link blue. */
-.v3-sessions__link {
-  color: var(--v3-ink);
-  font-weight: 600;
-  text-decoration: none;
-  border-radius: var(--v3-radius-sm);
-}
-.v3-sessions__link:hover {
-  color: var(--v3-kan-ink);
-  text-decoration: underline;
-}
-.v3-sessions__agent {
-  display: flex;
-  align-items: center;
-  gap: var(--v3-space-2);
-}
-.v3-sessions__origin {
-  color: var(--v3-ink-muted);
-}
-.v3-sessions__empty {
-  margin: 0;
-  padding: var(--v3-space-5);
-  color: var(--v3-ink-muted);
 }
 
 /* ---- board summary ---- */

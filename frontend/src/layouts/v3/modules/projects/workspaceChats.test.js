@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { filterSessions, listSessions } from './agentBoard.js'
 import { NO_WORKSPACE_VALUE, buildRegistryIndex } from './registryIndex.js'
-import { buildWorkspaceChats } from './workspaceChats.js'
+import { applyChatFilters, buildWorkspaceChats } from './workspaceChats.js'
 
 const folder = (path) => [{ id: 1, path, is_primary: true, position: 0, exists: true }]
 const project = (id, key, name, archived = false) => ({ id, key, name, origin: 'seed', archived, primary_locked: false, folders: folder(`D:\\x\\${name}`) })
@@ -132,5 +132,61 @@ describe('buildWorkspaceChats', () => {
   it('ignores a time that is not a finite number', () => {
     const { groups } = build({ updatedAtByKey: { 'Pessoal/a::claude': 'soon', 'Pessoal/b::claude': NaN } })
     expect(groups.flatMap((group) => group.rows).every((row) => row.updatedAt === null)).toBe(true)
+  })
+
+  it('puts "Sem projeto" after every project group, even when it holds the freshest or the waiting chat', () => {
+    const rootFirst = build({ updatedAtByKey: { Pessoal: 999 } })
+    const ids = rootFirst.groups.map((group) => group.id)
+    expect(ids[ids.length - 1]).toBe('root:Pessoal')
+
+    const waiting = { ...persisted, Pessoal: { display_name: 'Root', needs_attention: true } }
+    const waitingRoot = build({ overridePersisted: waiting }).groups.map((group) => group.id)
+    expect(waitingRoot[waitingRoot.length - 1]).toBe('root:Pessoal')
+  })
+})
+
+describe('applyChatFilters', () => {
+  const sessionRows = () => {
+    const all = listSessions({ registry, agents, active, persisted })
+    const rows = filterSessions(all, { workspaceKey: 'Pessoal', showArchived: false })
+    // alfa: running + live, beta (claude): needs you + saved, beta (codex): stopped + saved, the rest free
+    const patch = {
+      'Pessoal/a::claude': { state: 'running', live: true },
+      'Pessoal/b::claude': { state: 'needs_you', live: false },
+      'Pessoal/b::codex': { state: 'stopped', live: false },
+    }
+    return rows.map((row) => ({ ...row, ...patch[row.key] }))
+  }
+  const keysOf = (rows) => rows.map((row) => row.key).sort()
+
+  it('keeps every row, and counts them by state, when no filter is set', () => {
+    const { shown, counts } = applyChatFilters(sessionRows(), 'Pessoal', { q: '', state: 'all', live: 'all' })
+    expect(shown).toHaveLength(5)
+    expect(counts).toEqual({ all: 5, needs_you: 1, running: 1, stopped: 1 })
+  })
+
+  it('filters by state, but the counts ignore the state chip being pressed', () => {
+    const { shown, counts } = applyChatFilters(sessionRows(), 'Pessoal', { q: '', state: 'needs_you', live: 'all' })
+    expect(keysOf(shown)).toEqual(['Pessoal/b::claude'])
+    expect(counts).toEqual({ all: 5, needs_you: 1, running: 1, stopped: 1 })
+  })
+
+  it('separates the live chats from the saved ones', () => {
+    const rows = sessionRows()
+    expect(keysOf(applyChatFilters(rows, 'Pessoal', { q: '', state: 'all', live: 'active' }).shown)).toEqual(['Pessoal/a::claude'])
+    expect(applyChatFilters(rows, 'Pessoal', { q: '', state: 'all', live: 'saved' }).shown).toHaveLength(4)
+  })
+
+  it('searches the title, the agent and the group, ignoring case and accents', () => {
+    const rows = sessionRows()
+    expect(keysOf(applyChatFilters(rows, 'Pessoal', { q: 'ALFA', state: 'all', live: 'all' }).shown)).toEqual(['Pessoal/a::claude'])
+    expect(keysOf(applyChatFilters(rows, 'Pessoal', { q: 'codex', state: 'all', live: 'all' }).shown)).toEqual(['Pessoal/b::codex'])
+    expect(keysOf(applyChatFilters(rows, 'Pessoal', { q: 'nao cadastrada', state: 'all', live: 'all' }).shown)).toEqual(['Pessoal/lab::claude'])
+    expect(applyChatFilters(rows, 'Pessoal', { q: 'zzz', state: 'all', live: 'all' }).shown).toEqual([])
+  })
+
+  it('counts over the search and the live filter', () => {
+    const { counts } = applyChatFilters(sessionRows(), 'Pessoal', { q: '', state: 'all', live: 'saved' })
+    expect(counts).toEqual({ all: 4, needs_you: 1, running: 0, stopped: 1 })
   })
 })

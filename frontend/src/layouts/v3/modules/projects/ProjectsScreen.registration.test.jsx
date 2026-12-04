@@ -1,6 +1,8 @@
 // The registration side of the "Projetos e agentes" screen: the buttons, the dialogs
 // they open, the focus they give back, the quick archive and the empty states that
-// tell "no projects" from "only archived ones". The read side is covered by
+// tell "no projects" from "only archived ones". The per-project, per-workspace and
+// per-bucket actions live in "Gerenciar projetos" (ManageProjectsDialog), so those tests open it first
+// (`openManage`); the dialogs they open stack on top of it. The read side is covered by
 // ProjectsScreen.test.jsx and ProjectsScreen.qa.test.jsx.
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react'
@@ -79,11 +81,19 @@ async function renderLoaded(options = {}) {
 const dialogs = () => [...document.querySelectorAll('dialog[open]')]
 const headerButton = (name) => within(screen.getByRole('heading', { level: 1 }).closest('header')).getByRole('button', { name })
 const esc = () => fireEvent.keyDown(document.activeElement, { key: 'Escape' })
+// Opens "Gerenciar projetos" and answers its trigger and its dialog.
+const openManage = () => {
+  const trigger = headerButton('Gerenciar projetos')
+  trigger.focus()
+  fireEvent.click(trigger)
+  return { trigger, manage: screen.getByRole('dialog', { name: 'Gerenciar projetos' }) }
+}
 
 describe('header buttons and the workspace dialog', () => {
-  it('shows "Novo workspace" (secondary) and "Adicionar projeto" (primary) once the registry is loaded', async () => {
+  it('shows "Novo workspace" (secondary), "Gerenciar projetos" (secondary) and "Adicionar projeto" (primary) once the registry is loaded', async () => {
     await renderLoaded()
     expect(headerButton('Novo workspace').className).toContain('v3-button--secondary')
+    expect(headerButton('Gerenciar projetos').className).toContain('v3-button--secondary')
     expect(headerButton('Adicionar projeto').className).toContain('v3-button--primary')
     expect(document.querySelector('.v3-button--module-kan')).toBeNull()
   })
@@ -99,6 +109,7 @@ describe('header buttons and the workspace dialog', () => {
     await screen.findByText('Não foi possível carregar o cadastro de projetos')
     expect(screen.queryByRole('button', { name: 'Novo workspace' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Adicionar projeto' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Gerenciar projetos' })).toBeNull()
   })
 
   it('"Novo workspace" opens the dialog and Escape gives the focus back to the button', async () => {
@@ -126,11 +137,13 @@ describe('header buttons and the workspace dialog', () => {
     fireEvent.click(trigger)
     fireEvent.change(screen.getByLabelText('Nome do workspace'), { target: { value: 'QA B' } })
     fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
-    await screen.findByRole('region', { name: 'Workspace QA B' })
-    expect(workspacesApi.createWorkspace).toHaveBeenCalledWith({ name: 'QA B', adoptLegacyKey: null })
-    expect(fetchWorkspaces.mock.calls.length).toBeGreaterThan(before)
+    await waitFor(() => expect(workspacesApi.createWorkspace).toHaveBeenCalledWith({ name: 'QA B', adoptLegacyKey: null }))
     await waitFor(() => expect(dialogs()).toHaveLength(0))
+    expect(fetchWorkspaces.mock.calls.length).toBeGreaterThan(before)
     expect(document.activeElement).toBe(trigger)
+    // the new workspace is in the registry the management dialog lists
+    openManage()
+    await screen.findByRole('region', { name: 'Workspace QA B' })
   })
 
   it('"Adicionar projeto" opens the project dialog; Escape gives the focus back', async () => {
@@ -178,6 +191,7 @@ describe('workspace filter and the header "Adicionar projeto"', () => {
 describe('per-project actions', () => {
   it('"Editar" opens the dialog for that project, also from the "Sem sessões" list', async () => {
     await renderLoaded()
+    openManage()
     const sandbox = screen.getByRole('region', { name: 'tn-sandbox' })
     const trigger = within(sandbox).getByRole('button', { name: 'Editar' })
     expect(trigger.getAttribute('aria-describedby')).toBe(within(sandbox).getByRole('heading', { name: 'tn-sandbox' }).id)
@@ -186,7 +200,8 @@ describe('per-project actions', () => {
     expect(screen.getByLabelText('Nome do projeto').value).toBe('tn-sandbox')
     expect(document.getElementById('lock-note')).not.toBeNull()
     esc()
-    await waitFor(() => expect(dialogs()).toHaveLength(0))
+    // Escape closes only the dialog on top: "Gerenciar projetos" stays open and takes the focus back
+    await waitFor(() => expect(dialogs()).toHaveLength(1))
     expect(document.activeElement).toBe(trigger)
 
     const silent = screen.getByText('Sem sessões (1)').closest('details')
@@ -195,8 +210,9 @@ describe('per-project actions', () => {
     expect(screen.getByLabelText('Nome do projeto').value).toBe('silent-a')
   })
 
-  it('"Arquivar" archives right away with only { archived: true }, refetches and moves the focus to the h1 when the row is gone', async () => {
+  it('"Arquivar" archives right away with only { archived: true }, refetches and moves the focus to the dialog when the row is gone', async () => {
     const { fetchWorkspaces } = await renderLoaded()
+    const { manage } = openManage()
     const update = vi.spyOn(workspacesApi, 'updateProject').mockImplementation(async () => {
       fetchWorkspaces.mockResolvedValue({
         ...REGISTRY,
@@ -212,18 +228,20 @@ describe('per-project actions', () => {
       return { project: { id: 1 }, warnings: [] }
     })
     const before = fetchWorkspaces.mock.calls.length
-    const button = screen.getByRole('button', { name: 'Arquivar tn-sandbox' })
+    const button = within(manage).getByRole('button', { name: 'Arquivar tn-sandbox' })
     button.focus()
     fireEvent.click(button)
     await waitFor(() => expect(update).toHaveBeenCalledWith(1, { archived: true }))
     await waitFor(() => expect(screen.queryByRole('region', { name: 'tn-sandbox' })).toBeNull())
     expect(fetchWorkspaces.mock.calls.length).toBeGreaterThan(before)
-    expect(dialogs()).toHaveLength(0)
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })))
+    // no child dialog: only "Gerenciar projetos" is open, and the focus did not fall to the inert page behind it
+    expect(dialogs()).toEqual([manage])
+    await waitFor(() => expect(document.activeElement).toBe(manage.querySelector('.v3-manage')))
   })
 
   it('a failing quick archive says so, changes nothing and keeps the button', async () => {
     await renderLoaded()
+    openManage()
     vi.spyOn(workspacesApi, 'updateProject').mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }))
     fireEvent.click(screen.getByRole('button', { name: 'Arquivar tn-sandbox' }))
     const alert = await screen.findByRole('alert')
@@ -234,6 +252,7 @@ describe('per-project actions', () => {
 
   it('the archive button is busy and inert while the request runs', async () => {
     await renderLoaded()
+    openManage()
     let finish
     const update = vi.spyOn(workspacesApi, 'updateProject').mockImplementation(() => new Promise((resolve) => { finish = resolve }))
     const button = screen.getByRole('button', { name: 'Arquivar tn-sandbox' })
@@ -249,6 +268,7 @@ describe('per-project actions', () => {
   it('an archived project (shown with "Mostrar arquivados") has "Desarquivar", which sends { archived: false }', async () => {
     await renderLoaded()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
+    openManage()
     const update = vi.spyOn(workspacesApi, 'updateProject').mockResolvedValue({ project: { id: 4 }, warnings: [] })
     const silent = screen.getByText(/Sem sessões \(\d+\)/).closest('details')
     silent.open = true
@@ -263,6 +283,7 @@ describe('B5: the labels of the archive buttons follow one pattern', () => {
   it('"Desarquivar" in the "Sem sessões" list names the project like "Arquivar" does', async () => {
     await renderLoaded()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
+    openManage()
     const silent = screen.getByText(/Sem sessões \(\d+\)/).closest('details')
     silent.open = true
     const row = within(silent).getByText('old').closest('li')
@@ -274,6 +295,7 @@ describe('B5: the labels of the archive buttons follow one pattern', () => {
 describe('unregistered folders and clients without a workspace', () => {
   it('"Cadastrar como projeto" opens the dialog pre-filled from the V2 map and keeps the history', async () => {
     await renderLoaded()
+    openManage()
     const group = screen.getByRole('group', { name: 'Pasta ainda não cadastrada: Pessoal/lab-voz' })
     const trigger = within(group).getByRole('button', { name: 'Cadastrar como projeto' })
     trigger.focus()
@@ -282,7 +304,7 @@ describe('unregistered folders and clients without a workspace', () => {
     await screen.findByText('D:\\projetos\\Pessoal\\lab-voz', { selector: '.v3-folder__path' })
     expect(screen.getByText('mantém o histórico da V2')).toBeTruthy()
     esc()
-    await waitFor(() => expect(dialogs()).toHaveLength(0))
+    await waitFor(() => expect(dialogs()).toHaveLength(1))
     expect(document.activeElement).toBe(trigger)
   })
 
@@ -293,17 +315,19 @@ describe('unregistered folders and clients without a workspace', () => {
     }
     await renderLoaded({ registry })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
+    openManage()
     const group = screen.getByRole('group', { name: 'Pasta ainda não cadastrada: Pessoal/lab-voz' })
     const button = within(group).getByRole('button', { name: 'Cadastrar como projeto' })
     expect(button.getAttribute('aria-disabled')).toBe('true')
     expect(document.getElementById(button.getAttribute('aria-describedby')).textContent)
       .toBe('Este workspace está arquivado. Desarquive-o antes de adicionar projetos.')
     fireEvent.click(button)
-    expect(dialogs()).toHaveLength(0)
+    expect(dialogs()).toHaveLength(1)
   })
 
   it('"Criar workspace a partir de NewCo" opens the dialog filled with the client name and adopts its key', async () => {
     await renderLoaded()
+    openManage()
     const group = screen.getByRole('group', { name: 'NewCo sem workspace' })
     const trigger = within(group).getByRole('button', { name: 'Criar workspace a partir de NewCo' })
     fireEvent.click(trigger)
@@ -317,10 +341,11 @@ describe('unregistered folders and clients without a workspace', () => {
 describe('empty states', () => {
   it('the empty workspace gets the "Adicionar projeto" CTA with that workspace preselected', async () => {
     await renderLoaded()
+    openManage()
     const studies = screen.getByRole('region', { name: 'Workspace Estudos' })
     expect(within(studies).getByText('Estudos ainda não tem projetos')).toBeTruthy()
     fireEvent.click(within(studies).getByRole('button', { name: 'Adicionar projeto' }))
-    expect(within(document.querySelector('dialog')).getByLabelText('Workspace').value).toBe('3')
+    expect(within(dialogs().at(-1)).getByLabelText('Workspace').value).toBe('3')
   })
 
   it('a workspace whose projects are ALL archived does not say it has no projects', async () => {
@@ -332,11 +357,15 @@ describe('empty states', () => {
       ],
     }
     const { lastReport } = await renderLoaded({ registry })
+    const { manage } = openManage()
     const studies = screen.getByRole('region', { name: 'Workspace Estudos' })
     expect(within(studies).queryByText('Estudos ainda não tem projetos')).toBeNull()
     expect(within(studies).getByText('Estudos só tem projetos arquivados')).toBeTruthy()
     expect(within(studies).getByText('Marque "Mostrar arquivados" para vê-los ou adicione um projeto novo.')).toBeTruthy()
     expect(within(studies).getByRole('button', { name: 'Adicionar projeto' })).toBeTruthy()
+    esc()
+    await waitFor(() => expect(dialogs()).toHaveLength(0))
+    expect(manage.isConnected).toBe(false)
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: '.w3' } })
     await waitFor(() => expect(lastReport().message).toBe(
@@ -344,8 +373,9 @@ describe('empty states', () => {
     ))
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
-    expect(screen.queryByText('Estudos só tem projetos arquivados')).toBeNull()
-    expect(screen.getByText('velho')).toBeTruthy()
+    const reopened = openManage().manage
+    expect(within(reopened).queryByText('Estudos só tem projetos arquivados')).toBeNull()
+    expect(within(reopened).getByText('velho')).toBeTruthy()
   })
 
   it('a truly empty workspace keeps the plan copy in the island', async () => {
@@ -360,6 +390,7 @@ describe('empty states', () => {
     const registry = { ...REGISTRY, workspaces: [REGISTRY.workspaces[0], workspace(3, '.w3', 'Estudos', [], { archived: true })] }
     await renderLoaded({ registry })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
+    openManage()
     const studies = screen.getByRole('region', { name: 'Workspace Estudos' })
     expect(within(studies).getByText('Estudos ainda não tem projetos')).toBeTruthy()
     expect(within(studies).queryByRole('button', { name: 'Adicionar projeto' })).toBeNull()
@@ -371,19 +402,21 @@ describe('empty states', () => {
       workspaces: [workspace(1, 'Pessoal', 'Pessoal', [], { archived: true }), workspace(3, '.w3', 'Estudos', [], { archived: true })],
     }
     await renderLoaded({ registry, persisted: {} })
+    openManage()
     expect(screen.queryByText('Nenhum workspace cadastrado')).toBeNull()
     expect(screen.getByText('Todos os workspaces estão arquivados')).toBeTruthy()
-    expect(screen.getByText('Marque "Mostrar arquivados" para vê-los ou crie um workspace novo.')).toBeTruthy()
+    expect(screen.getByText('Marque "Mostrar arquivados" aqui no diálogo para vê-los ou crie um workspace novo.')).toBeTruthy()
     const cta = within(screen.getByText('Todos os workspaces estão arquivados').closest('.v3-state-box')).getByRole('button', { name: 'Novo workspace' })
     fireEvent.click(cta)
     expect(screen.getByRole('heading', { name: 'Novo workspace', level: 2 })).toBeTruthy()
     esc()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Gerenciar projetos' })).getByRole('checkbox', { name: 'Mostrar arquivados' }))
     expect(screen.getByRole('region', { name: 'Workspace Pessoal' })).toBeTruthy()
   })
 
   it('with no workspace at all it keeps "Nenhum workspace cadastrado" and offers "Novo workspace"', async () => {
     await renderLoaded({ registry: { seeded: null, workspaces: [] }, persisted: {} })
+    openManage()
     expect(screen.getByText('Nenhum workspace cadastrado')).toBeTruthy()
     expect(screen.getByText('Quando houver workspaces e projetos cadastrados, eles aparecem aqui.')).toBeTruthy()
     const box = screen.getByText('Nenhum workspace cadastrado').closest('.v3-state-box')
@@ -397,6 +430,7 @@ describe('archiving a workspace from its header', () => {
 
   it('an active workspace has "Arquivar"; it asks inline first and sends only { archived: true }, then refetches', async () => {
     const { fetchWorkspaces } = await renderLoaded()
+    const { manage } = openManage()
     const update = vi.spyOn(workspacesApi, 'updateWorkspace').mockImplementation(async () => {
       fetchWorkspaces.mockResolvedValue({ ...REGISTRY, workspaces: [REGISTRY.workspaces[0], { ...REGISTRY.workspaces[1], archived: true }] })
       return { workspace: { id: 3 } }
@@ -413,13 +447,15 @@ describe('archiving a workspace from its header', () => {
     expect(update).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Workspace Estudos' })).toBeNull())
     expect(fetchWorkspaces.mock.calls.length).toBeGreaterThan(before)
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })))
+    // the header it was archived from is gone: the focus stays inside "Gerenciar projetos", not on the inert h1
+    await waitFor(() => expect(document.activeElement).toBe(manage.querySelector('.v3-manage')))
   })
 
   it('an archived workspace (shown) has "Desarquivar", which sends { archived: false } and refetches', async () => {
     const registry = { ...REGISTRY, workspaces: [REGISTRY.workspaces[0], workspace(3, '.w3', 'Estudos', [], { archived: true })] }
     const { fetchWorkspaces } = await renderLoaded({ registry })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
+    openManage()
     expect(within(head('Estudos')).queryByRole('button', { name: /^Arquivar/ })).toBeNull()
     const update = vi.spyOn(workspacesApi, 'updateWorkspace').mockResolvedValue({ workspace: { id: 3 } })
     const before = fetchWorkspaces.mock.calls.length
@@ -430,6 +466,7 @@ describe('archiving a workspace from its header', () => {
 
   it('a failing archive shows the banner, changes nothing and keeps the button', async () => {
     await renderLoaded()
+    openManage()
     vi.spyOn(workspacesApi, 'updateWorkspace').mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }))
     fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' }))
     fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Sim, arquivar' }))
@@ -441,6 +478,7 @@ describe('archiving a workspace from its header', () => {
 
   it('moves the focus to "Sim, arquivar" when the confirmation opens and back to "Arquivar" on "Voltar"', async () => {
     await renderLoaded()
+    openManage()
     const ask = within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' })
     ask.focus()
     fireEvent.click(ask)
@@ -452,6 +490,7 @@ describe('archiving a workspace from its header', () => {
 
   it('never uses a kan module button', async () => {
     await renderLoaded()
+    openManage()
     fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' }))
     expect(document.querySelector('.v3-button--module-kan')).toBeNull()
     expect(within(head('Estudos')).getByRole('button', { name: 'Voltar' }).className).toContain('v3-button--secondary')
@@ -466,5 +505,11 @@ describe('registration never leaks into the read-only parts', () => {
     expect(document.querySelector('dialog')).not.toBeNull()
     esc()
     await waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+    // the management dialog is mounted only while open, too, and gives the focus back to its button
+    const { trigger } = openManage()
+    expect(document.querySelector('dialog')).not.toBeNull()
+    esc()
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+    expect(document.activeElement).toBe(trigger)
   })
 })

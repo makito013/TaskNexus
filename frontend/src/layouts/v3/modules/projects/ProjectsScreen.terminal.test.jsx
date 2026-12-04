@@ -2,9 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, within, cleanup } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { IslandProvider } from '../../IslandContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import ProjectsScreen from './ProjectsScreen.jsx'
+
+installDialogElementStub()
 
 // C6: every agent that has a session opens it on the chat route; the route picks the view (the conversation for a
 // Claude chat, the terminal view for the rest).
@@ -41,7 +44,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function renderScreen() {
+// `manage`: open "Gerenciar projetos", where the agent cards live now (the Agentes tab is gone).
+async function renderScreen({ manage = false } = {}) {
   const openChat = vi.fn()
   render(
     <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, openChat }}>
@@ -50,13 +54,17 @@ async function renderScreen() {
       </IslandProvider>
     </ProjectsSessionsContext.Provider>,
   )
-  await screen.findByRole('region', { name: 'Workspace Pessoal' })
+  const trigger = await screen.findByRole('button', { name: 'Gerenciar projetos' })
+  if (manage) {
+    fireEvent.click(trigger)
+    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+  }
   return { openChat }
 }
 
 describe('Projetos open the terminal view too (C6)', () => {
   it('"Abrir sessão" of the Codex card is enabled and opens its session; it has no "ainda não disponível" note', async () => {
-    const { openChat } = await renderScreen()
+    const { openChat } = await renderScreen({ manage: true })
     const card = screen.getByRole('article', { name: /^Codex em/ })
     const button = within(card).getByRole('button', { name: 'Abrir sessão' })
     expect(button.getAttribute('aria-disabled')).toBeNull()
@@ -73,10 +81,9 @@ describe('Projetos open the terminal view too (C6)', () => {
     expect(openChat).toHaveBeenCalledWith(CODEX_KEY)
   })
 
-  it('in the Sessões tab the title of a terminal session is a link to the chat route, like a Claude one', async () => {
+  it('in the Chats tab the row of a terminal session is a link to the chat route, like a Claude one', async () => {
     const { openChat } = await renderScreen()
-    fireEvent.click(screen.getByRole('tab', { name: 'Sessões' }))
-    const link = screen.getByRole('link', { name: 'bash' })
+    const link = screen.getByRole('link', { name: /bash/ })
     expect(link.getAttribute('href')).toBe(`/projects/chat/${encodeURIComponent(SHELL_KEY)}`)
     expect(fireEvent.click(link)).toBe(false) // preventDefault: no reload of the page
     expect(openChat).toHaveBeenCalledWith(SHELL_KEY)
@@ -84,8 +91,7 @@ describe('Projetos open the terminal view too (C6)', () => {
 
   it('a modified click on that link is left to the browser (new tab)', async () => {
     const { openChat } = await renderScreen()
-    fireEvent.click(screen.getByRole('tab', { name: 'Sessões' }))
-    fireEvent.click(screen.getByRole('link', { name: 'bash' }), { ctrlKey: true })
+    fireEvent.click(screen.getByRole('link', { name: /bash/ }), { ctrlKey: true })
     expect(openChat).not.toHaveBeenCalled()
   })
 })

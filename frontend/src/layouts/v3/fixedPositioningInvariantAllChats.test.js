@@ -14,6 +14,8 @@ const ALL_CHATS_CHAIN_SOURCES = [
   './modules/projects/AllChatsNav.jsx',
   './modules/projects/ChatDirectory.jsx',
   './modules/projects/ChatRowItem.jsx',
+  './modules/projects/ChatFilterBar.jsx',
+  './modules/projects/ChatsTab.jsx',
   './modules/projects/NewChatPlus.jsx',
   './modules/projects/workspaceChats.js',
   './modules/projects/useNewChatLauncher.js',

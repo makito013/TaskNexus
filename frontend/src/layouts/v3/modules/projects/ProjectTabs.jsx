@@ -5,8 +5,6 @@ export const tabId = (id) => `projects-tab-${id}`
 
 const TABS = [
   { id: 'chats', label: 'Chats' },
-  { id: 'agents', label: 'Agentes' },
-  { id: 'sessions', label: 'Sessões' },
   { id: 'board', label: 'Board' },
   { id: 'artifacts', label: 'Artefatos' },
 ]
@@ -24,7 +22,7 @@ function revealTab(strip, tabNode) {
   else if (box.right > right) strip.scrollLeft += box.right - right
 }
 
-// WAI-ARIA tabs, all five enabled. Arrows, Home and End walk them and the
+// WAI-ARIA tabs, all three enabled. Arrows, Home and End walk them and the
 // selection follows the focus; Enter and Space select the focused one (a native
 // button already does on a real keyboard, the handler makes it explicit).
 export default function ProjectTabs({ tab, onSelect }) {

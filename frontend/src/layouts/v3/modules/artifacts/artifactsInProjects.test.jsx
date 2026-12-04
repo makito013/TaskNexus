@@ -67,7 +67,7 @@ afterEach(() => {
 
 async function renderLoaded() {
   render(<Host />)
-  await screen.findByRole('region', { name: 'Workspace Pessoal' })
+  await screen.findByRole('button', { name: 'Gerenciar projetos' })
 }
 
 describe('the Artefatos tab of the Projetos screen', () => {

@@ -1,9 +1,7 @@
-// Two things, both read from the sources (jsdom applies no CSS):
-//  1. the title of a session in the Sessões tab (`.v3-sessions__link`) is drawn with DS tokens, not with
-//     the browser's link blue (unreadable on the dark theme): ink colour, accent + underline on hover;
-//  2. no `<a>` of the V3 can fall back to the browser's link colour: every `<a>` in a non-test .jsx of the V3
-//     carries a class, and one of its classes has a rule with `color` in a V3 stylesheet. An `<a>` with no
-//     class is refused too: that is exactly the defect of the card.
+// What this guards, read from the sources (jsdom applies no CSS): no `<a>` of the V3 can fall back to the
+// browser's link colour: every `<a>` in a non-test .jsx of the V3 carries a class, and one of its classes has a
+// rule with `color` in a V3 stylesheet. An `<a>` with no class is refused too: that is exactly the defect of the
+// card. (The file keeps its name from when it also guarded the title link of the Sessões tab, which is gone.)
 // Links inside rendered markdown (dangerouslySetInnerHTML) are not JSX: their colour is theme/prose.css.
 import { describe, it, expect } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -96,48 +94,12 @@ export function scanAnchors(file, source, rules) {
 
 const SHEETS = walk(V3_ROOT, /\.css$/)
 const ALL_RULES = SHEETS.flatMap((file) => cssRules(readFileSync(file, 'utf8')))
-const SCREEN_RULES = cssRules(readFileSync(path.join(V3_ROOT, 'modules/projects/ProjectsScreen.css'), 'utf8'))
 const JSX_SOURCES = walk(V3_ROOT, /\.jsx$/).filter((file) => !/\.test\.jsx$/.test(file))
-
-describe('the title of a session (.v3-sessions__link)', () => {
-  const rule = (selector) => SCREEN_RULES.find((entry) => entry.selector === selector)
-
-  it('has a base rule with the ink colour, weight 600, no underline and a token radius', () => {
-    const base = rule('.v3-sessions__link')
-    expect(base, 'the rule exists').toBeTruthy()
-    expect(base.body).toMatch(/color:\s*var\(--v3-ink\)/)
-    expect(base.body).toMatch(/font-weight:\s*600/)
-    expect(base.body).toMatch(/text-decoration:\s*none/)
-    expect(base.body).toMatch(/border-radius:\s*var\(--v3-radius-sm\)/)
-  })
-
-  it('turns to the Kan accent and underlines on hover', () => {
-    const hover = rule('.v3-sessions__link:hover')
-    expect(hover, 'the hover rule exists').toBeTruthy()
-    expect(hover.body).toMatch(/color:\s*var\(--v3-kan-ink\)/)
-    expect(hover.body).toMatch(/text-decoration:\s*underline/)
-  })
-
-  it('leaves the focus ring to the global one (no outline override on the link)', () => {
-    const own = SCREEN_RULES.filter((entry) => entry.selector.includes('.v3-sessions__link'))
-    for (const entry of own) expect(entry.body, entry.selector).not.toMatch(/outline/)
-  })
-
-  it('does not fix a colour on the <b> inside it (the bold text inherits the link colour)', () => {
-    const bold = SCREEN_RULES.filter((entry) => entry.selector.includes('.v3-sessions__cell-title b'))
-    for (const entry of bold) expect(entry.body).not.toMatch(/(?:^|[;\s])color\s*:/)
-  })
-
-  it('still renders an href (open in a new tab keeps working)', () => {
-    const source = readFileSync(path.join(V3_ROOT, 'modules/projects/SessionList.jsx'), 'utf8')
-    expect(source).toMatch(/<a href=\{chatPath\(row\.key\)\} className="v3-sessions__link"/)
-  })
-})
 
 describe('every <a> of the V3 has a colour', () => {
   it('walks the real sources and stylesheets (positive control)', () => {
     expect(SHEETS.length).toBeGreaterThan(10)
-    expect(JSX_SOURCES.map(relative)).toEqual(expect.arrayContaining(['modules/projects/SessionList.jsx', 'modules/chat/ChatList.jsx']))
+    expect(JSX_SOURCES.map(relative)).toEqual(expect.arrayContaining(['modules/projects/ChatRowItem.jsx', 'modules/chat/ChatList.jsx']))
     expect(JSX_SOURCES.flatMap((file) => anchorTags(readFileSync(file, 'utf8'))).length).toBeGreaterThan(8)
   })
 

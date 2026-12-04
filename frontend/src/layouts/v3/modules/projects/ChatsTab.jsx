@@ -1,12 +1,14 @@
 import { useMemo } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
+import ChatFilterBar from './ChatFilterBar.jsx'
 import ChatRowItem from './ChatRowItem.jsx'
 import { PlusButton, PlusIcon } from './NewChatPlus.jsx'
 import { NO_WORKSPACE_VALUE } from './registryIndex.js'
-import { buildWorkspaceChats } from './workspaceChats.js'
+import { applyChatFilters, buildWorkspaceChats } from './workspaceChats.js'
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
+const NO_FILTERS = { q: '', state: 'all', live: 'all' }
 
 // The Chats tab of level 2: every session of the workspace (Claude chats and terminal agents) grouped by
 // project. A row is a real link to the conversation (or the terminal view): a plain click opens it in the
@@ -15,18 +17,45 @@ const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 // `newChat` is only given on a routed workspace that is not archived, and holds what starts a chat:
 // { onNewChat(projectRef | null, trigger) | undefined, onAddProject(trigger) | undefined }. Without it the tab
 // only reads and offers no button. `onNewChat` is undefined when the workspace has no project to start one in.
-export default function ChatsTab({ rows, registry, workspaceKey, updatedAtByKey, showArchived, showIdle = true, newChat = null }) {
+// `filters` ({ q, state, live }) and `onFiltersChange(patch)` give the tab its own search and chips (state is
+// the screen's, kept per workspace in the view context); without `onFiltersChange` there is no bar.
+export default function ChatsTab({
+  rows,
+  registry,
+  workspaceKey,
+  updatedAtByKey,
+  showArchived,
+  showIdle = true,
+  newChat = null,
+  filters = NO_FILTERS,
+  onFiltersChange = null,
+}) {
   const { openChat } = useProjectsSessions()
+  const { shown, counts } = useMemo(() => applyChatFilters(rows, workspaceKey, filters), [rows, workspaceKey, filters])
   const { groups, idleProjects, total } = useMemo(
-    () => buildWorkspaceChats({ rows, registry, workspaceKey, updatedAtByKey, showArchived }),
-    [rows, registry, workspaceKey, updatedAtByKey, showArchived],
+    () => buildWorkspaceChats({ rows: shown, registry, workspaceKey, updatedAtByKey, showArchived }),
+    [shown, registry, workspaceKey, updatedAtByKey, showArchived],
   )
   const workspaceName = registry.workspaceByKey.get(workspaceKey)?.name ?? workspaceKey
   const onNewChat = newChat?.onNewChat
+  const filtering = filters.q.trim() !== '' || filters.state !== 'all' || filters.live !== 'all'
+  const filteredOut = filtering && rows.length > 0 && total === 0
 
   return (
     <div className="v3-ws-chats">
-      {total === 0 && <ChatsEmpty workspaceKey={workspaceKey} workspaceName={workspaceName} newChat={newChat} />}
+      {onFiltersChange && (rows.length > 0 || filtering) && (
+        <ChatFilterBar
+          text={filters.q}
+          onTextChange={(q) => onFiltersChange({ q })}
+          state={filters.state}
+          onStateChange={(state) => onFiltersChange({ state })}
+          live={filters.live}
+          onLiveChange={(live) => onFiltersChange({ live })}
+          counts={counts}
+        />
+      )}
+      {total === 0 && !filteredOut && <ChatsEmpty workspaceKey={workspaceKey} workspaceName={workspaceName} newChat={newChat} />}
+      {filteredOut && <FiltersEmpty onClear={() => onFiltersChange(NO_FILTERS)} />}
       {groups.map((group) => {
         const headingId = `ws-chats-${group.id}`
         return (
@@ -46,7 +75,7 @@ export default function ChatsTab({ rows, registry, workspaceKey, updatedAtByKey,
           </section>
         )
       })}
-      {showIdle && idleProjects.length > 0 && (
+      {showIdle && !filtering && idleProjects.length > 0 && (
         <p className="v3-ws-idle v3-type-body-sm">
           <b>Projetos sem chat:</b>{' '}
           {onNewChat ? idleProjects.map((project) => (
@@ -67,6 +96,16 @@ export default function ChatsTab({ rows, registry, workspaceKey, updatedAtByKey,
           )) : idleProjects.map((project) => project.name).join(', ')}
         </p>
       )}
+    </div>
+  )
+}
+
+function FiltersEmpty({ onClear }) {
+  return (
+    <div className="v3-state-box">
+      <h2 className="v3-type-title-md v3-state-box__title">Nenhum chat para esses filtros</h2>
+      <p className="v3-type-body v3-state-box__text">Tire a busca ou os filtros para ver os chats deste workspace.</p>
+      <Button variant="secondary" onClick={onClear}>Limpar filtros</Button>
     </div>
   )
 }

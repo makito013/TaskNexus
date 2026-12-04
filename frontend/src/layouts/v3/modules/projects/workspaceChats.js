@@ -92,6 +92,35 @@ export function compareByActivity(a, b) {
   return bestRank(a) - bestRank(b) || byNewest(newest(a), newest(b)) || COLLATOR.compare(a.title, b.title)
 }
 
+// Case- and accent-insensitive text ("acao" finds "Ação").
+const COMBINING_MARKS = new RegExp('[\\u0300-\\u036f]', 'g')
+export const fold = (text) => String(text ?? '').normalize('NFD').replace(COMBINING_MARKS, '').toLowerCase()
+
+// Groups of a list: "Sem projeto" goes after the project groups; the others follow the activity order.
+export const compareGroups = (a, b) => (a.kind === 'root') - (b.kind === 'root') || compareByActivity(a, b)
+
+// The search / state / Ativas-Salvas filters of the Chats tab, over session rows (the rows of ONE workspace, or of
+// every scope when `workspaceKey` is '').
+// filters: { q, state, live } as chatDirectoryQuery spells them ('' / 'all' = no filter)
+// -> { shown: rows that pass every filter, counts: { all, needs_you, running, stopped } }
+// The counts are taken over the search and live filters but NOT the state one, so the chip being pressed does not
+// zero the others.
+export function applyChatFilters(rows, workspaceKey, { q = '', state = 'all', live = 'all' } = {}) {
+  const needle = fold(q.trim())
+  const matching = rows.filter((row) => {
+    if (live === 'active' && !row.live) return false
+    if (live === 'saved' && row.live) return false
+    if (!needle) return true
+    const groupTitle = workspaceKey === '' ? row.location : groupOfRow(row, workspaceKey).title
+    return fold(`${row.label} ${row.agentName} ${groupTitle}`).includes(needle)
+  })
+  const countOf = (value) => matching.filter((row) => row.state === value).length
+  return {
+    shown: state === 'all' ? matching : matching.filter((row) => row.state === state),
+    counts: { all: matching.length, needs_you: countOf('needs_you'), running: countOf('running'), stopped: countOf('stopped') },
+  }
+}
+
 // rows:     the session rows already filtered by filterSessions (so "Só quem espera você" and
 //           "Mostrar arquivados" apply here as in the Sessões tab)
 // registry: the registry index (only for the projects that have no chat yet)
@@ -113,10 +142,7 @@ export function buildWorkspaceChats({ rows, registry, workspaceKey, updatedAtByK
 
   const groups = [...byId.values()]
   for (const group of groups) group.rows.sort(compareChatRows)
-  groups.sort((a, b) => compareByActivity(
-    { rows: a.rows, title: a.title },
-    { rows: b.rows, title: b.title },
-  ))
+  groups.sort(compareGroups)
 
   // A project of the workspace with no session at all (the tab offers "Projetos sem chat" for it).
   let idleProjects = []

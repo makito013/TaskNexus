@@ -4,7 +4,8 @@ import Panel from '../../components/Panel/Panel.jsx'
 // "Board · resumo": read-only count of top-level cards per column, in the scope
 // of the workspace filter. `summary` is null when the board has no columns; the
 // screen passes `unavailable` when the cards could not be read. "Abrir board"
-// asks the screen to go to the Board tab (onOpenBoard).
+// asks the screen to go to the Board tab (onOpenBoard); on the Board tab itself
+// the screen gives no handler and the button is not drawn.
 export default function BoardSummary({ summary, scopeLabel, unavailable = false, onOpenBoard }) {
   const max = summary ? Math.max(1, ...summary.columns.map((column) => column.count), summary.other) : 1
   return (
@@ -25,9 +26,11 @@ export default function BoardSummary({ summary, scopeLabel, unavailable = false,
         </div>
       )}
 
-      <div className="v3-board-summary__foot">
-        <Button size="sm" variant="secondary" onClick={onOpenBoard}>Abrir board</Button>
-      </div>
+      {onOpenBoard && (
+        <div className="v3-board-summary__foot">
+          <Button size="sm" variant="secondary" onClick={onOpenBoard}>Abrir board</Button>
+        </div>
+      )}
     </Panel>
   )
 }

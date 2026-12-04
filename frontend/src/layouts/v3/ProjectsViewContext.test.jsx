@@ -4,11 +4,40 @@ import { useState } from 'react'
 import { ProjectsViewProvider, useProjectsView } from './ProjectsViewContext.jsx'
 
 describe('ProjectsViewContext', () => {
-  it('starts on the Agentes tab with no workspace, archived hidden and nothing known', () => {
+  it('starts on the Chats tab with no workspace, archived hidden and nothing known', () => {
     const { result } = renderHook(() => useProjectsView(), { wrapper: ProjectsViewProvider })
     expect(result.current).toMatchObject({
-      tab: 'agents', workspaceKey: '', showArchived: false, unassignedKnown: null,
+      tab: 'chats', workspaceKey: '', showArchived: false, unassignedKnown: null,
     })
+  })
+
+  it('keeps the Chats filters per workspace, in memory, and merges a patch into them', () => {
+    const { result } = renderHook(() => useProjectsView(), { wrapper: ProjectsViewProvider })
+    expect(result.current.getChatsFilters('Pessoal')).toEqual({ q: '', state: 'all', live: 'all' })
+    act(() => result.current.setChatsFilters('Pessoal', { q: 'pix' }))
+    act(() => result.current.setChatsFilters('Pessoal', { state: 'needs_you' }))
+    expect(result.current.getChatsFilters('Pessoal')).toEqual({ q: 'pix', state: 'needs_you', live: 'all' })
+    // another workspace does not inherit them
+    expect(result.current.getChatsFilters('RD_Station')).toEqual({ q: '', state: 'all', live: 'all' })
+  })
+
+  it('keeps the Chats filters across the unmount of the screen', () => {
+    let latest
+    function Screen() { latest = useProjectsView(); return <p>screen</p> }
+    function Host() {
+      const [show, setShow] = useState(true)
+      return (
+        <ProjectsViewProvider>
+          <button onClick={() => setShow((value) => !value)}>toggle</button>
+          {show && <Screen />}
+        </ProjectsViewProvider>
+      )
+    }
+    const { getByText } = render(<Host />)
+    act(() => latest.setChatsFilters('Pessoal', { live: 'saved' }))
+    act(() => getByText('toggle').click())
+    act(() => getByText('toggle').click())
+    expect(latest.getChatsFilters('Pessoal').live).toBe('saved')
   })
 
   it('works without a provider, with state local to the caller', () => {
@@ -22,7 +51,7 @@ describe('ProjectsViewContext', () => {
     const first = renderHook(() => useProjectsView())
     const second = renderHook(() => useProjectsView())
     act(() => first.result.current.setTab('board'))
-    expect(second.result.current.tab).toBe('agents')
+    expect(second.result.current.tab).toBe('chats')
   })
 
   it('shares one state between the consumers of a provider', () => {

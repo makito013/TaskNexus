@@ -109,11 +109,12 @@ describe('from a chat opened on the Chats tab of a workspace, back to that works
     startAt('/projects/w/Pessoal')
     render(<AppV3 initialTheme="light" />)
     await h1('Pessoal')
-    fireEvent.click(screen.getByRole('tab', { name: 'Sessões' }))
-    fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
+    // The chat links live on the Chats tab, so the trip to the chat goes through the address (browser history).
+    popTo(CHAT_PATH)
     fireEvent.click(await within(await pathOfChatHeader()).findByRole('link', { name: 'Pessoal' }))
     await h1('Pessoal')
-    expect(screen.getByRole('tab', { name: 'Sessões' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')
   })
 
   it('a chat opened by a link from nowhere (the address) still leads to the workspace that owns its project', async () => {
