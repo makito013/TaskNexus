@@ -17,6 +17,8 @@ import Composer from './Composer.jsx'
 import ConnectorsDialog from './ConnectorsDialog.jsx'
 import EndChatDialog from './EndChatDialog.jsx'
 import MessageList from './MessageList.jsx'
+import UsageLimitNotice from './UsageLimitNotice.jsx'
+import { UsageAutoOpenContext } from './UsageReport.jsx'
 import NewChatDialog from './NewChatDialog.jsx'
 import PendingStrip from './PendingStrip.jsx'
 import PermissionCard from './PermissionCard.jsx'
@@ -460,8 +462,14 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatResume])
 
+  // /usage typed here opens its answer in a dialog by itself (UsageReport.jsx); the seq marks "after this send".
+  const [usageAfterSeq, setUsageAfterSeq] = useState(null)
+  const usageAutoOpen = useMemo(() => ({ afterSeq: usageAfterSeq, consume: () => setUsageAfterSeq(null) }), [usageAfterSeq])
   const send = useCallback(() => {
-    if (session.send(session.draft)) session.setDraft('')
+    const text = session.draft
+    if (!session.send(text)) return
+    session.setDraft('')
+    if (/^\/usage$/i.test(text.trim())) setUsageAfterSeq(session.state.lastSeq)
   }, [session])
 
   const focusComposer = useCallback(() => composerRef.current?.focus(), [])
@@ -767,6 +775,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               <EmptyThread agentName={agentName} />
             ) : (
               <FileLinkScope sessionKey={sessionKey}>
+                <UsageAutoOpenContext.Provider value={usageAutoOpen}>
                 {detailEntry ? (
                   <SubagentDetail ref={agentsHeadingRef} entry={detailEntry} toolsById={state.toolsById} onBack={closeSubagentDetail} />
                 ) : null}
@@ -797,6 +806,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
                     />
                   )}
                 />
+                </UsageAutoOpenContext.Provider>
               </FileLinkScope>
             )}
             </SubagentLinkContext.Provider>
@@ -813,6 +823,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
                 }}
               />
             ) : null}
+            <UsageLimitNotice limit={state.usageLimit} />
             <SubagentsWorking count={subagentsWorking} expanded={agentsLevel !== 'closed'} onOpen={toggleSubagents} />
             <PendingStrip count={state.pendingCount} firstKind={pending[0]?.kind} onView={viewPending} />
             <Composer

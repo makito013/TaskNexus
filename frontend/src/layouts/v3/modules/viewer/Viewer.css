@@ -403,7 +403,7 @@
   height: var(--v3-control);
   margin: calc(-1 * var(--v3-control)) var(--v3-space-4) 0 0;
 }
-.v3-chat-panel:has(> .v3-viewer-floating) > :is(.v3-chat-model, .v3-chat-pending, .v3-chat-composer) {
+.v3-chat-panel:has(> .v3-viewer-floating) > :is(.v3-chat-model, .v3-chat-limit, .v3-chat-working, .v3-chat-pending, .v3-chat-composer) {
   order: 1;
 }
 .v3-chat-panel:has(> .v3-viewer-floating) .v3-chat-thread {
