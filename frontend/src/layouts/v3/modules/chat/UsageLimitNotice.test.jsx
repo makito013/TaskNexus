@@ -28,6 +28,14 @@ describe('UsageLimitNotice', () => {
     expect(notice.textContent).toContain('Volta amanhã às 02:10 · em 4h 10min')
   })
 
+  it('keeps the countdown out of what a screen reader announces', () => {
+    render(<UsageLimitNotice limit={limit()} />)
+
+    const countdown = screen.getByText('· em 4h 10min', { exact: false })
+    expect(countdown.getAttribute('aria-hidden')).toBe('true')
+    expect(countdown.textContent).toBe(' · em 4h 10min')
+  })
+
   it('counts down and leaves by itself at the reset instant', () => {
     render(<UsageLimitNotice limit={limit({ resetsAt: NOW + 90 * 60000 })} />)
     expect(screen.getByRole('status').textContent).toContain('em 1h 30min')

@@ -25,8 +25,12 @@ export default function UsageLimitNotice({ limit, now: clock = Date.now }) {
 
   if (!limit || over) return null
   let when
-  if (resetsAt !== null) when = `Volta ${formatResetAt(resetsAt, now)} · ${formatRemaining(resetsAt - now)}`
-  else if (limit.resets) when = `Volta: ${limit.resets}${limit.timeZone ? ` (${limit.timeZone})` : ''}`
+  // The countdown changes every minute: kept out of the live region so a screen reader announces the line once.
+  let countdown = null
+  if (resetsAt !== null) {
+    when = `Volta ${formatResetAt(resetsAt, now)}`
+    countdown = ` · ${formatRemaining(resetsAt - now)}`
+  } else if (limit.resets) when = `Volta: ${limit.resets}${limit.timeZone ? ` (${limit.timeZone})` : ''}`
   else when = 'Tente de novo mais tarde.'
 
   return (
@@ -39,7 +43,10 @@ export default function UsageLimitNotice({ limit, now: clock = Date.now }) {
       </span>
       <p className="v3-chat-limit__text">
         <b className="v3-chat-limit__title">{limitWindowTitle(limit.window)}</b>
-        <span className="v3-chat-limit__when">{when}</span>
+        <span className="v3-chat-limit__when">
+          {when}
+          {countdown ? <span aria-hidden="true">{countdown}</span> : null}
+        </span>
       </p>
     </div>
   )

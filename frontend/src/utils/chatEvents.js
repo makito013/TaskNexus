@@ -566,9 +566,11 @@ function onSyntheticNotice(state, event) {
   const limit = parseUsageLimitNotice(event.text)
   if (limit) {
     const previous = state.usageLimit
-    const resetsAt = previous?.exact ? previous.resetsAt : resolveResetTime(limit.resets, limit.timeZone, nowMs(event))
+    // The exact instant of a live rate_limit frame wins, unless it belongs to a limit that already reset.
+    const exact = Boolean(previous?.exact) && previous.resetsAt > nowMs(event)
+    const resetsAt = exact ? previous.resetsAt : resolveResetTime(limit.resets, limit.timeZone, nowMs(event))
     return withMessages(
-      { ...state, usageLimit: { ...limit, resetsAt, exact: Boolean(previous?.exact) } },
+      { ...state, usageLimit: { ...limit, resetsAt, exact } },
       [...state.messages, { id: `d:${event.seq}`, kind: 'divider', variant: 'usage_limit' }],
     )
   }
@@ -688,7 +690,10 @@ function onTurnEnded(state, event) {
   const saidAlready = last && last.kind === 'divider' && last.variant === 'queue_discarded' && last.reason === 'interrupted'
   if (interrupted && !saidAlready) messages = [...messages, { id: `d:${event.seq}`, kind: 'divider', variant: 'interrupted' }]
   // A turn that failed because a usage limit was hit: the notice over the composer says it (and when it resets).
-  if (failed && !state.usageLimit) {
+  // A limit whose reset already passed explains nothing any more: that failure gets the generic error.
+  const limit = state.usageLimit
+  const limitActive = Boolean(limit) && (limit.resetsAt === null || limit.resetsAt > nowMs(event))
+  if (failed && !limitActive) {
     messages = [...messages, {
       id: `e:${event.seq}`,
       kind: 'error',
@@ -701,7 +706,7 @@ function onTurnEnded(state, event) {
     messages,
     // A turn that ends without error proves the limit is over (the reset time is the other way out, on screen). Not a
     // local command (/usage, /context): it ends without error with num_turns 0, the model was never asked.
-    usageLimit: event.is_error || event.num_turns === 0 ? state.usageLimit : null,
+    usageLimit: limitActive && (event.is_error || event.num_turns === 0) ? limit : null,
     // The next message of the queue starts at once: the chat never turns "idle" between two turns.
     turn: { running: state.queue.length > 0, startedAt: state.queue.length > 0 ? nowMs(event) : null, tool: null, interrupting: false },
     lastTurn: {

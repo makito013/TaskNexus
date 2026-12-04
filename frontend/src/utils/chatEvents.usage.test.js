@@ -49,6 +49,25 @@ describe('usage limit (chat)', () => {
     expect(state.usageLimit).not.toBeNull()
   })
 
+  it('shows the generic error again for a failure after the limit already reset, and drops the stale limit', () => {
+    const limited = fold(limitHit()) // resets at 05:10 UTC
+    const nextDay = Date.UTC(2026, 11, 5, 12, 0) / 1000
+    const state = fold([
+      { type: 'turn.ended', session_key: KEY, seq: ++nextSeq, ts: nextDay, subtype: 'success', is_error: true, terminal_reason: 'api_error' },
+    ], limited)
+
+    expect(state.messages.at(-1)).toMatchObject({ kind: 'error' })
+    expect(state.usageLimit).toBeNull()
+  })
+
+  it('does not carry an exact reset instant that already passed into a new limit', () => {
+    const past = Date.UTC(2026, 11, 3, 0, 0) / 1000
+    let state = fold([live('rate_limit', { detail: { rate_limit_info: { status: 'rejected', resets_at: past } } })])
+    state = fold(limitHit(), state)
+
+    expect(state.usageLimit).toMatchObject({ resetsAt: Date.UTC(2026, 11, 4, 5, 10), exact: false })
+  })
+
   it('still shows the generic error for a failure with no limit behind it', () => {
     const state = fold([ev('turn.ended', { subtype: 'success', is_error: true, terminal_reason: 'api_error' })])
 
