@@ -265,7 +265,9 @@ class Normalizer:
             return self._subagent_assistant(message)
         blocks = [b for b in message.blocks if b.get("type") in _KEPT_BLOCKS]
         if message.model == _SYNTHETIC_MODEL:
-            text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+            # The output of /context (and other commands) comes this way: markdown, shown in the thread.
+            text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+            text = _ANSI_ESCAPE_RE.sub("", text).strip()
             return [ChatEvent("system.notice", {"kind": "synthetic", "text": text})] if text else []
         if not blocks:
             return []

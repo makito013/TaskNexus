@@ -20,8 +20,9 @@ const CONTEXT_OUTPUT = [
 const notice = (text, noticeKind = 'local_command') => ({ id: 'n:1', kind: 'notice', noticeKind, text })
 
 describe('SystemRow: output of a local command', () => {
-  it('renders a multi-line command output as markdown, with headings and a table', () => {
-    render(<SystemRow item={notice(CONTEXT_OUTPUT)} />)
+  // /context reaches the thread as a <synthetic> assistant message (checked against a real chat).
+  it.each(['synthetic', 'local_command'])('renders a multi-line %s output as markdown, with headings and a table', (kind) => {
+    render(<SystemRow item={notice(CONTEXT_OUTPUT, kind)} />)
 
     const block = screen.getByRole('group', { name: 'Saída do comando' })
     expect(within(block).getByRole('heading', { name: 'Context Usage' })).toBeTruthy()
@@ -55,8 +56,14 @@ describe('SystemRow: output of a local command', () => {
     expect(block.textContent).toContain('<img src=x')
   })
 
+  it('keeps a one-line synthetic notice as a divider', () => {
+    render(<SystemRow item={notice('No response requested.', 'synthetic')} />)
+
+    expect(screen.getByRole('separator', { name: 'No response requested.' })).toBeTruthy()
+  })
+
   it('keeps a multi-line notice of another kind as a divider', () => {
-    render(<SystemRow item={notice('a\nb', 'synthetic')} />)
+    render(<SystemRow item={notice('a\nb', 'info')} />)
 
     expect(screen.getByRole('separator')).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Saída do comando' })).toBeNull()

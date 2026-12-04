@@ -79,6 +79,14 @@ def test_synthetic_model_becomes_a_system_notice():
         "system.notice", "synthetic", "Set model to sonnet")
 
 
+def test_synthetic_command_output_keeps_its_lines_and_drops_ansi_escapes():
+    text = "\x1b[1m## Context Usage\x1b[22m\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+
+    event, = Normalizer().feed(assistant_text(text, model="<synthetic>"))
+
+    assert event.payload == {"kind": "synthetic", "text": "## Context Usage\n\n| a | b |\n|---|---|\n| 1 | 2 |"}
+
+
 def test_tool_result_is_truncated_to_64_kb_and_flagged():
     big = "€" * 30_000  # 90 KB in UTF-8
     event, = Normalizer().feed(EngineMessage(kind="user_tool_result", results=[

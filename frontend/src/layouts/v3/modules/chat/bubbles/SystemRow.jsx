@@ -4,11 +4,14 @@ import MarkdownBody from '../MarkdownBody.jsx'
 const COMMAND_OUTPUT_LABEL = 'Saída do comando'
 
 // Non-message rows of the thread: dividers, system notices and the bubble of a turn that failed.
-// Everything is plain text except the multi-line output of a local command (/context, /cost, ...): it is
-// markdown with headings and tables, so it gets its own collapsible block instead of a one-line divider.
+// Everything is plain text except the multi-line output of a command (/context, /cost, ...): it is markdown
+// with headings and tables, so it gets its own collapsible block instead of a one-line divider. The SDK sends
+// that output either as a `<synthetic>` assistant message (/context does) or as `<local-command-stdout>`.
 // A `thinking` block never reaches the thread, so nothing here shows it.
+const COMMAND_OUTPUT_KINDS = new Set(['synthetic', 'local_command'])
+
 function isCommandOutputBlock(item) {
-  return item.kind === 'notice' && item.noticeKind === 'local_command' && /\n/.test(item.text ?? '')
+  return item.kind === 'notice' && COMMAND_OUTPUT_KINDS.has(item.noticeKind) && /\n/.test(item.text ?? '')
 }
 
 function CommandOutput({ text }) {
