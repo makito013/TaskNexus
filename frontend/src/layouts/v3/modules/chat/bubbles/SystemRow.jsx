@@ -1,5 +1,6 @@
 import { queueDiscardedText } from '../chatLabels.js'
 import MarkdownBody from '../MarkdownBody.jsx'
+import UsageRow from '../UsageReport.jsx'
 
 const COMMAND_OUTPUT_LABEL = 'Saída do comando'
 
@@ -39,6 +40,8 @@ function dividerText(item) {
       return 'Histórico importado do terminal'
     case 'queue_discarded':
       return queueDiscardedText(item)
+    case 'usage_limit':
+      return 'Limite de uso atingido.'
     default:
       return ''
   }
@@ -58,6 +61,7 @@ export default function SystemRow({ item }) {
       </div>
     )
   }
+  if (item.kind === 'usage') return <UsageRow item={item} />
   if (isCommandOutputBlock(item)) return <CommandOutput text={item.text} />
   const text = item.kind === 'notice' ? item.text : dividerText(item)
   if (!text) return null

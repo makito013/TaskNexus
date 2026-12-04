@@ -868,6 +868,170 @@
   text-decoration: underline;
 }
 
+/* The line over the composer while a usage limit is hit (UsageLimitNotice): which limit and when it resets. */
+.v3-chat-limit {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  min-height: var(--v3-control);
+  padding: var(--v3-space-2) var(--v3-space-4);
+  border-top: 1px solid var(--v3-line);
+  background-color: var(--v3-fin-tint);
+  color: var(--v3-fin-ink);
+}
+.v3-chat-limit__icon {
+  display: inline-flex;
+  flex: none;
+}
+.v3-chat-limit__text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--v3-space-2);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--v3-type-body-sm-size);
+  line-height: var(--v3-type-body-sm-line);
+}
+.v3-chat-limit__title {
+  font-weight: 600;
+}
+
+/* The row of a /usage answer in the thread and its dialog (UsageReport). */
+.v3-chat-usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--v3-space-1) var(--v3-space-2);
+  color: var(--v3-ink-muted);
+}
+.v3-usage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-4);
+}
+.v3-usage__plan,
+.v3-usage__note,
+.v3-usage__breakdown {
+  margin: 0;
+  color: var(--v3-ink-muted);
+}
+.v3-usage__limits,
+.v3-usage__tips {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.v3-usage__limit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-1);
+}
+.v3-usage__limit-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--v3-space-3);
+  font-weight: 600;
+}
+.v3-usage__limit-percent {
+  font-variant-numeric: tabular-nums;
+}
+.v3-usage__reset {
+  color: var(--v3-ink-muted);
+}
+.v3-usage-bar {
+  height: var(--v3-space-2);
+  overflow: hidden;
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-surface-2);
+}
+.v3-usage-bar__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--v3-kan);
+}
+.v3-usage-bar--fin .v3-usage-bar__fill {
+  background-color: var(--v3-fin);
+}
+.v3-usage-bar--danger .v3-usage-bar__fill {
+  background-color: var(--v3-danger-ink);
+}
+.v3-usage__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-3);
+  padding-top: var(--v3-space-4);
+  border-top: 1px solid var(--v3-line);
+}
+.v3-usage__section-title,
+.v3-usage__period-title {
+  margin: 0;
+  font-size: var(--v3-type-body-size);
+  line-height: 1.3;
+}
+.v3-usage__period {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-2);
+}
+.v3-usage__period-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--v3-space-2);
+  font-size: var(--v3-type-body-sm-size);
+}
+.v3-usage__period-stats {
+  color: var(--v3-ink-muted);
+  font-weight: 400;
+}
+.v3-usage__tips {
+  gap: var(--v3-space-2);
+}
+.v3-usage__tip {
+  display: flex;
+  gap: var(--v3-space-3);
+  font-size: var(--v3-type-body-sm-size);
+  line-height: var(--v3-type-body-sm-line);
+}
+.v3-usage__tip-percent {
+  flex: none;
+  min-width: 3ch;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.v3-usage__tip-text {
+  display: flex;
+  flex-direction: column;
+}
+.v3-usage__tip-hint {
+  color: var(--v3-ink-muted);
+}
+.v3-usage__tops {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-1);
+  margin: 0;
+}
+.v3-usage__top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--v3-space-2);
+}
+.v3-usage__top dt {
+  color: var(--v3-ink-muted);
+}
+.v3-usage__top dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .v3-chat-composer {
   position: relative;
   padding: var(--v3-space-3) var(--v3-space-4) var(--v3-space-4);

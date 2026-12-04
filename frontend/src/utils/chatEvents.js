@@ -1,3 +1,5 @@
+import { parseUsageLimitNotice, parseUsageReport, resolveResetTime } from './usageText.js'
+
 // Pure reducer of the chat: folds the frames of /ws/chat/{key} (contract 4) into the state the
 // screen renders. No React, no I/O. `reduceChat(state, event)` never mutates `state` and is
 // idempotent per `seq`: an event with an integer `seq <= state.lastSeq` returns the same state.
@@ -41,6 +43,8 @@
 //   sessionState last `session.state` frame (ephemeral)
 //   replayComplete, resyncing (the socket dropped and the next connection's replay has not ended),
 //   commandsVersion (bumped by `commands.changed`), lastTurn, rejected, rateLimit
+//   usageLimit   null | { window, resets, timeZone, resetsAt (ms | null), exact } while a usage limit is hit; cleared by a
+//                turn that ends without error or a rate_limit frame back to "allowed" (the screen hides it at resetsAt)
 //
 // Model vocabulary: a model change is announced twice, first the alias the user chose
 // (`haiku`) and then the name the CLI resolved (`claude-haiku-...`) in the next `init`. Both
@@ -91,6 +95,7 @@ export function createChatState() {
     lastTurn: null,
     rejected: null,
     rateLimit: null,
+    usageLimit: null,
     localDecisions: {},
   }
 }
@@ -554,7 +559,54 @@ function onToolResult(state, event) {
   return patchSubagent(next, parent, event, withItem(event.tool_use_id))
 }
 
+// The CLI says a usage limit was hit with a `<synthetic>` notice ("You've hit your 5-hour limit · resets 2:10am
+// (America/Sao_Paulo)") right before the turn ends with api_error; /usage answers with another one. Both are read
+// here: the limit goes to `usageLimit` (the screen shows it over the composer) and the report to a `usage` item.
+function onSyntheticNotice(state, event) {
+  const limit = parseUsageLimitNotice(event.text)
+  if (limit) {
+    const previous = state.usageLimit
+    const resetsAt = previous?.exact ? previous.resetsAt : resolveResetTime(limit.resets, limit.timeZone, nowMs(event))
+    return withMessages(
+      { ...state, usageLimit: { ...limit, resetsAt, exact: Boolean(previous?.exact) } },
+      [...state.messages, { id: `d:${event.seq}`, kind: 'divider', variant: 'usage_limit' }],
+    )
+  }
+  const report = parseUsageReport(event.text)
+  if (report) {
+    return withMessages(state, [
+      ...state.messages,
+      { id: `n:${event.seq}`, kind: 'usage', seq: event.seq, ts: nowMs(event), report, text: event.text },
+    ])
+  }
+  return null
+}
+
+// A live `rate_limit` frame carries the exact reset instant (unix seconds) of a rejected window; "allowed" again
+// means the limit is over.
+function onRateLimit(state, event) {
+  const info = event.detail?.rate_limit_info ?? null
+  const next = { ...state, rateLimit: event.detail ?? null }
+  if (info?.status === 'allowed') return { ...next, usageLimit: null }
+  if (info?.status !== 'rejected' || typeof info.resets_at !== 'number') return next
+  const previous = state.usageLimit
+  return {
+    ...next,
+    usageLimit: {
+      window: previous?.window ?? info.rate_limit_type ?? null,
+      resets: previous?.resets ?? null,
+      timeZone: previous?.timeZone ?? null,
+      resetsAt: info.resets_at * 1000,
+      exact: true,
+    },
+  }
+}
+
 function onSystemNotice(state, event) {
+  if (event.kind === 'synthetic') {
+    const read = onSyntheticNotice(state, event)
+    if (read) return read
+  }
   return withMessages(state, [
     ...state.messages,
     { id: `n:${event.seq}`, kind: 'notice', noticeKind: event.kind ?? null, text: event.text ?? '' },
@@ -635,7 +687,8 @@ function onTurnEnded(state, event) {
   const last = messages[messages.length - 1]
   const saidAlready = last && last.kind === 'divider' && last.variant === 'queue_discarded' && last.reason === 'interrupted'
   if (interrupted && !saidAlready) messages = [...messages, { id: `d:${event.seq}`, kind: 'divider', variant: 'interrupted' }]
-  if (failed) {
+  // A turn that failed because a usage limit was hit: the notice over the composer says it (and when it resets).
+  if (failed && !state.usageLimit) {
     messages = [...messages, {
       id: `e:${event.seq}`,
       kind: 'error',
@@ -646,6 +699,8 @@ function onTurnEnded(state, event) {
   const ended = {
     ...state,
     messages,
+    // A turn that ends without error proves the limit is over (the reset time is the other way out, on screen).
+    usageLimit: event.is_error ? state.usageLimit : null,
     // The next message of the queue starts at once: the chat never turns "idle" between two turns.
     turn: { running: state.queue.length > 0, startedAt: state.queue.length > 0 ? nowMs(event) : null, tool: null, interrupting: false },
     lastTurn: {
@@ -846,7 +901,7 @@ const HANDLERS = {
   'history.imported': onHistoryImported,
   'history.import_failed': (state, event) => ({ ...state, banner: { kind: 'history_import_failed', reason: event.reason ?? null } }),
   'replay.complete': onReplayComplete,
-  rate_limit: (state, event) => ({ ...state, rateLimit: event.detail ?? null }),
+  rate_limit: onRateLimit,
   'command.rejected': onCommandRejected,
   'local.send': onLocalSend,
   'local.decision': (state, event) => ({
