@@ -6,7 +6,8 @@ import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 // the same rule as ChatScreen. A creation that answers after "Cancelar" still registers the chat and refreshes
 // the lists, but does not navigate and does not touch the dialog that may be open by then. Unmounting the
 // screen (another workspace, level 1, another module) counts as cancelled too.
-// -> { open: { token, initialProjectRef, trigger } | null, openDialog(initialProjectRef, trigger), close, onCreated(key, token) }
+// -> { open: { token, initialProjectRef, initialWorkspaceKey, trigger } | null,
+//      openDialog(initialProjectRef, trigger, initialWorkspaceKey?), close, onCreated(key, token) }
 export function useNewChatLauncher() {
   const { registerCreated, refresh, openChat } = useProjectsSessions()
   const [open, setOpen] = useState(null)
@@ -16,10 +17,16 @@ export function useNewChatLauncher() {
   // unmounting cancels the opening in flight (the token is only set in openDialog, after mount: StrictMode-safe)
   useEffect(() => () => { activeRef.current = null }, [])
 
-  const openDialog = useCallback((initialProjectRef, trigger) => {
+  // initialWorkspaceKey is only for the screens where the workspace is chosen in the dialog ("Todos os chats").
+  const openDialog = useCallback((initialProjectRef, trigger, initialWorkspaceKey = null) => {
     seqRef.current += 1
     activeRef.current = seqRef.current
-    setOpen({ token: seqRef.current, initialProjectRef: initialProjectRef ?? null, trigger: trigger ?? null })
+    setOpen({
+      token: seqRef.current,
+      initialProjectRef: initialProjectRef ?? null,
+      initialWorkspaceKey: initialWorkspaceKey ?? null,
+      trigger: trigger ?? null,
+    })
   }, [])
 
   const close = useCallback(() => {

@@ -166,8 +166,8 @@ describe('AllChatsScreen: list', () => {
     expect(sections.map((section) => within(section).getByRole('heading', { level: 2 }).textContent.trim())).toEqual([
       expect.stringContaining('Pessoal'), expect.stringContaining('Estudos'), expect.stringContaining('Sem workspace'),
     ])
-    expect(screen.getByRole('heading', { level: 3, name: /Sem projeto/ })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
+    const root = screen.getByRole('heading', { level: 3, name: /Sem projeto/ }).closest('section')
+    expect(within(root).queryByRole('button', { name: /Novo chat/ })).toBeNull()
   })
 
   it('opens a chat with a plain click on its row (CA03)', async () => {
@@ -218,7 +218,7 @@ describe('AllChatsScreen: poll (CA06)', () => {
   it('two ticks keep the collapsed group and the focused, typed search box', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     await renderScreen()
-    const toggle = screen.getByRole('button', { name: /alfa/ })
+    const toggle = screen.getByRole('button', { name: /^alfa/ })
     fireEvent.click(toggle)
     expect(screen.queryByRole('link', { name: /Pix pago/ })).toBeNull()
     const input = screen.getByRole('searchbox', { name: 'Buscar chat' })
@@ -229,7 +229,7 @@ describe('AllChatsScreen: poll (CA06)', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS) })
     }
     expect(api.fetchPersistedSessions.mock.calls.length).toBeGreaterThanOrEqual(3)
-    expect(screen.getByRole('button', { name: /alfa/ }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button', { name: /^alfa/ }).getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Buscar chat' }))
     expect(screen.getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('c')
   })

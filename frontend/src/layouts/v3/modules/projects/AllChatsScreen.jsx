@@ -3,12 +3,16 @@ import { useIslandReport } from '../../IslandContext.jsx'
 import { useProjectsView } from '../../ProjectsViewContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { filterSessions, projectsIslandMessage } from './agentBoard.js'
+import Button from '../../components/Button/Button.jsx'
+import NewChatDialog from '../chat/NewChatDialog.jsx'
 import AllChatsNav from './AllChatsNav.jsx'
 import ChatDirectory from './ChatDirectory.jsx'
 import { allChatsPath, parseChatDirectoryQuery } from './chatDirectoryQuery.js'
 import { buildChatDirectory } from './chatDirectory.js'
 import { LoadingState, PartialNotices, TotalFailure } from './ProjectsStates.jsx'
+import { useNewChatLauncher } from './useNewChatLauncher.js'
 import { useProjectsOverview } from './useProjectsOverview.js'
+import { newChatWorkspaces } from './workspaceChats.js'
 import './Workspaces.css'
 
 const STATE_CHIPS = [
@@ -73,6 +77,27 @@ export default function AllChatsScreen({ search, navigate, replace }) {
     [ready, sessions, showArchived, updatedAtByKey, filters],
   )
 
+  // Where a new chat can start: every active project of every active workspace, ordered as the list shows them.
+  // Read over the rows of every workspace with no filter, so the choices do not move with the search and chips.
+  const newChatChoices = useMemo(
+    () => (ready
+      ? newChatWorkspaces(registry, buildChatDirectory({ rows: filterSessions(sessions, { showArchived }), updatedAtByKey }))
+      : []),
+    [ready, registry, sessions, showArchived, updatedAtByKey],
+  )
+  const canNewChat = newChatChoices.length > 0
+  const newChatLauncher = useNewChatLauncher()
+  const openNewChat = newChatLauncher.openDialog
+  const closeNewChat = newChatLauncher.close
+  // Nothing left to start a chat in (the last project was archived): close the launcher itself, not only the
+  // dialog, so a later poll that brings a project back does not pop the old dialog up again.
+  useEffect(() => {
+    if (!canNewChat) closeNewChat()
+  }, [canNewChat, closeNewChat])
+  // Focus goes back to the button that opened the dialog; when it is gone (the list moved) it goes to the h1.
+  const headingRef = useRef(null)
+  const returnFocusTo = (trigger) => () => (trigger && trigger.isConnected ? trigger : headingRef.current)
+
   const onSearchChange = (event) => {
     setText(event.target.value)
     replace(allChatsPath({ ...filters, q: event.target.value }))
@@ -114,13 +139,16 @@ export default function AllChatsScreen({ search, navigate, replace }) {
       <header className="v3-ws-home__header">
         <div className="v3-ws-home__heading">
           <AllChatsNav current="all" goTo={goTo} />
-          <h1 tabIndex={-1} className="v3-type-title-lg v3-screen__title">Todos os chats</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="v3-type-title-lg v3-screen__title">Todos os chats</h1>
           {directory && (
             <p className="v3-ws-home__meta v3-type-body-sm">
               {plural(directory.overall, 'chat', 'chats')} · {directory.overallWaiting} esperando você
             </p>
           )}
         </div>
+        {canNewChat && (
+          <Button variant="primary" onClick={(event) => openNewChat(null, event.currentTarget, null)}>+ Novo chat</Button>
+        )}
       </header>
 
       {loading && <LoadingState />}
@@ -173,8 +201,20 @@ export default function AllChatsScreen({ search, navigate, replace }) {
             onToggleCollapsed={toggleCollapsed}
             openChat={openChat}
             onClearFilters={clearFilters}
+            onNewChat={canNewChat ? ({ workspaceKey, projectRef }, trigger) => openNewChat(projectRef, trigger, workspaceKey) : null}
           />
         </>
+      )}
+      {newChatLauncher.open && canNewChat && (
+        <NewChatDialog
+          key={newChatLauncher.open.token}
+          workspaces={newChatChoices}
+          initialWorkspaceKey={newChatLauncher.open.initialWorkspaceKey}
+          initialProjectRef={newChatLauncher.open.initialProjectRef}
+          onClose={newChatLauncher.close}
+          onCreated={(key) => newChatLauncher.onCreated(key, newChatLauncher.open.token)}
+          returnFocusTo={returnFocusTo(newChatLauncher.open.trigger)}
+        />
       )}
     </div>
   )
