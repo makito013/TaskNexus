@@ -107,6 +107,14 @@ def test_local_command_output_becomes_a_notice_and_the_interrupt_marker_is_dropp
     assert n.feed(EngineMessage(kind="user_text", text="plain echo of the prompt")) == []
 
 
+def test_local_command_output_keeps_its_lines_and_drops_ansi_escapes():
+    text = "<local-command-stdout>\x1b[1m## Context Usage\x1b[22m\n\n| a | b |\n|---|---|\n| \x1b[38;5;246m1\x1b[39m | 2 |\n</local-command-stdout>"
+
+    notice, = Normalizer().feed(EngineMessage(kind="user_text", text=text))
+
+    assert notice.payload == {"kind": "local_command", "text": "## Context Usage\n\n| a | b |\n|---|---|\n| 1 | 2 |"}
+
+
 def test_result_becomes_turn_ended_with_cost_and_reason():
     event, = Normalizer().feed(result_message(cost_usd=0.5, terminal_reason="aborted_streaming",
                                                permission_denials=[{"tool": "Write"}]))

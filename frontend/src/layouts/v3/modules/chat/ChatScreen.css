@@ -600,6 +600,36 @@
   border-top: 1px solid var(--v3-line);
 }
 
+/* The multi-line output of a local command (/context, /cost, ...): markdown in a collapsible block that spans
+   the thread, so its tables stay readable. Long output scrolls inside the block instead of pushing the thread. */
+.v3-chat-command-output {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface);
+}
+.v3-chat-command-output__summary {
+  min-height: var(--v3-control-sm);
+  padding: var(--v3-space-2) var(--v3-space-4);
+  color: var(--v3-ink-muted);
+  cursor: pointer;
+}
+.v3-chat-command-output__body {
+  max-height: 60vh;
+  padding: 0 var(--v3-space-4) var(--v3-space-3);
+  overflow: auto;
+}
+:root[data-layout="v3"] .v3-chat-command-output__body table {
+  border-collapse: collapse;
+}
+:root[data-layout="v3"] .v3-chat-command-output__body th,
+:root[data-layout="v3"] .v3-chat-command-output__body td {
+  padding: var(--v3-space-1) var(--v3-space-3);
+  border-bottom: 1px solid var(--v3-line);
+  text-align: left;
+}
+
 .v3-chat-error {
   padding: var(--v3-space-3) var(--v3-space-4);
   border: 1px solid var(--v3-danger-ink);

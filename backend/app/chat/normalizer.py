@@ -19,6 +19,8 @@ _SUMMARY_CHARS = 160
 _LOCAL_COMMAND_RE = re.compile(
     r"<local-command-(?:stdout|stderr)>(.*?)</local-command-(?:stdout|stderr)>", re.DOTALL
 )
+# Terminal colour/cursor escapes some local commands print: the chat shows the output as markdown, not in a terminal.
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _INTERRUPT_NOTICES = frozenset({"[Request interrupted by user]", "[Request interrupted by user for tool use]"})
 _SYNTHETIC_MODEL = "<synthetic>"
 _KEPT_BLOCKS = ("text", "tool_use")
@@ -301,7 +303,8 @@ class Normalizer:
             return []
         local = _LOCAL_COMMAND_RE.findall(text)
         if local:
-            joined = "\n".join(part.strip() for part in local if part.strip())
+            parts = (_ANSI_ESCAPE_RE.sub("", part).strip() for part in local)
+            joined = "\n".join(part for part in parts if part)
             return [ChatEvent("system.notice", {"kind": "local_command", "text": joined})] if joined else []
         # The user's own text is persisted by the runtime before the query; an echo of it
         # coming back from the process is not a second message.

@@ -1,7 +1,28 @@
 import { queueDiscardedText } from '../chatLabels.js'
+import MarkdownBody from '../MarkdownBody.jsx'
+
+const COMMAND_OUTPUT_LABEL = 'Saída do comando'
 
 // Non-message rows of the thread: dividers, system notices and the bubble of a turn that failed.
-// Everything is plain text. A `thinking` block never reaches the thread, so nothing here shows it.
+// Everything is plain text except the multi-line output of a local command (/context, /cost, ...): it is
+// markdown with headings and tables, so it gets its own collapsible block instead of a one-line divider.
+// A `thinking` block never reaches the thread, so nothing here shows it.
+function isCommandOutputBlock(item) {
+  return item.kind === 'notice' && item.noticeKind === 'local_command' && /\n/.test(item.text ?? '')
+}
+
+function CommandOutput({ text }) {
+  return (
+    <details className="v3-chat-command-output" open role="group" aria-label={COMMAND_OUTPUT_LABEL}>
+      <summary className="v3-chat-command-output__summary v3-type-caption">{COMMAND_OUTPUT_LABEL}</summary>
+      {/* Focusable: a long output scrolls inside the block, and the keyboard must be able to scroll it too. */}
+      <div className="v3-chat-command-output__body" tabIndex={0}>
+        <MarkdownBody text={text} rawHtmlAsText />
+      </div>
+    </details>
+  )
+}
+
 function dividerText(item) {
   switch (item.variant) {
     case 'interrupted':
@@ -34,6 +55,7 @@ export default function SystemRow({ item }) {
       </div>
     )
   }
+  if (isCommandOutputBlock(item)) return <CommandOutput text={item.text} />
   const text = item.kind === 'notice' ? item.text : dividerText(item)
   if (!text) return null
   // The discard of the queue is news the user acts on (their words went back to the thread): it is announced.
