@@ -1,4 +1,7 @@
-import { createContext, useContext, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+
+// What the Chats tab filters by when nothing was chosen (the same words as the "Todos os chats" address).
+const DEFAULT_CHATS_FILTERS = Object.freeze({ q: '', state: 'all', live: 'all' })
 
 // The view state of the Projetos screen that has to outlive the screen: the open
 // tab, the workspace filter and "Mostrar arquivados". Going to a chat ("Ver",
@@ -10,15 +13,26 @@ import { createContext, useContext, useMemo, useState } from 'react'
 // "Sem workspace" selected across the trip to the chat.
 // boardProject: the project refined on the Board tab, marked with the workspace it was chosen in
 // (it only counts while that workspace is still the filter).
+// chatsFilters: the search / state / Ativas-Salvas of the Chats tab, one entry per workspace key
+// ('' = the unrouted screen): getChatsFilters(key) always answers a full { q, state, live },
+// setChatsFilters(key, patch) merges the patch into it.
 function useViewState() {
-  const [tab, setTab] = useState('agents')
+  const [tab, setTab] = useState('chats')
   const [workspaceKey, setWorkspaceKey] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [unassignedKnown, setUnassignedKnown] = useState(null)
   const [boardProject, setBoardProject] = useState({ workspaceKey: '', projectKey: '' })
+  const [chatsFilters, setChatsFiltersState] = useState({})
+  const setChatsFilters = useCallback((key, patch) => {
+    setChatsFiltersState((current) => ({ ...current, [key]: { ...DEFAULT_CHATS_FILTERS, ...current[key], ...patch } }))
+  }, [])
+  const getChatsFilters = useCallback((key) => chatsFilters[key] ?? DEFAULT_CHATS_FILTERS, [chatsFilters])
   return useMemo(
-    () => ({ tab, setTab, workspaceKey, setWorkspaceKey, showArchived, setShowArchived, unassignedKnown, setUnassignedKnown, boardProject, setBoardProject }),
-    [tab, workspaceKey, showArchived, unassignedKnown, boardProject],
+    () => ({
+      tab, setTab, workspaceKey, setWorkspaceKey, showArchived, setShowArchived, unassignedKnown, setUnassignedKnown,
+      boardProject, setBoardProject, getChatsFilters, setChatsFilters,
+    }),
+    [tab, workspaceKey, showArchived, unassignedKnown, boardProject, getChatsFilters, setChatsFilters],
   )
 }
 

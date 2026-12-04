@@ -3,13 +3,9 @@
 // agent), as in the Chats tab of a workspace. Pure: no React, no clock, no I/O.
 import { CLIENT_DOT, UNASSIGNED_NAME } from './workspaceSummaries.js'
 import { NO_WORKSPACE_VALUE } from './registryIndex.js'
-import { compareByActivity, compareChatRows, groupOfRow, toChatRow } from './workspaceChats.js'
+import { compareByActivity, compareChatRows, compareGroups, fold, groupOfRow, toChatRow } from './workspaceChats.js'
 
 const FAINT_DOT = '--v3-ink-faint'
-
-// Case- and accent-insensitive text ("acao" finds "Ação").
-const COMBINING_MARKS = new RegExp('[\\u0300-\\u036f]', 'g')
-const fold = (text) => String(text ?? '').normalize('NFD').replace(COMBINING_MARKS, '').toLowerCase()
 
 // Where a row lives: its workspace, or the "Sem workspace" bucket for what no workspace owns.
 function workspaceOfRow(row) {
@@ -27,9 +23,6 @@ function workspaceOfRow(row) {
 }
 
 const countState = (placed, state) => placed.filter((entry) => entry.row.state === state).length
-
-// "Sem projeto" goes after the project groups; the others follow the activity order.
-const compareGroups = (a, b) => (a.kind === 'root') - (b.kind === 'root') || compareByActivity(a, b)
 
 // rows: listSessions output already passed through filterSessions({ showArchived }) (archived ones stay hidden
 //   unless they need you, as in the workspace screen).

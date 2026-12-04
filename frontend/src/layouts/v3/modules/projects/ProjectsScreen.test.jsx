@@ -3,8 +3,11 @@
 // filters, retrying - must be a GET to one of the six read endpoints.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, within, cleanup } from '@testing-library/react'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import ProjectsScreen from './ProjectsScreen.jsx'
 import { POLL_INTERVAL_MS } from './useProjectsOverview.js'
+
+installDialogElementStub()
 
 const ALLOWED_URLS = new Set([
   '/api/workspaces?include_archived=1',
@@ -75,18 +78,21 @@ describe('ProjectsScreen over the network', () => {
 
   it('only ever sends GET requests to the six read endpoints, through mount, ticks, tabs, filters and retries', async () => {
     render(<ProjectsScreen />)
-    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+    await screen.findByRole('tab', { name: 'Chats' })
+    await screen.findByRole('button', { name: 'Gerenciar projetos' })
     await tick()
     await tick()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Sessões' }))
-    fireEvent.click(screen.getByRole('tab', { name: 'Agentes' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
     fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'Pessoal' } })
-    for (const name of ['Abrir sessão', 'Abrir board']) {
-      for (const button of screen.getAllByRole('button', { name })) fireEvent.click(button)
-    }
+    // the chips and the search of the Chats tab are reads of what is already there
+    fireEvent.click(screen.getByRole('button', { name: 'Ativas' }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'aprovar' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Gerenciar projetos' }))
+    for (const button of screen.getAllByRole('button', { name: 'Abrir sessão' })) fireEvent.click(button)
     await tick()
 
     // Positive control: the poll really ran, so the assertions below mean something.
@@ -125,7 +131,7 @@ describe('ProjectsScreen over the network', () => {
 
     failing = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Tentar de novo' }))
-    expect(await screen.findByRole('region', { name: 'Workspace Pessoal' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Gerenciar projetos' })).toBeTruthy()
     expect(screen.queryByText('Não foi possível carregar o cadastro de projetos')).toBeNull()
   })
 
@@ -153,6 +159,7 @@ describe('ProjectsScreen over the network', () => {
 
   it('shows the empty-workspace state for a workspace with no projects', async () => {
     render(<ProjectsScreen />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Gerenciar projetos' }))
     await screen.findByRole('region', { name: 'Workspace Pessoal' })
     const studies = screen.getByRole('region', { name: 'Workspace Estudos' })
     expect(within(studies).getByText('Estudos ainda não tem projetos')).toBeTruthy()

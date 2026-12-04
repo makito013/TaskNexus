@@ -2,10 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, within, cleanup } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { IslandProvider } from '../../IslandContext.jsx'
 import { buildProjectsLive } from '../../sessions/ProjectsSessionsProvider.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import ProjectsScreen from './ProjectsScreen.jsx'
+
+installDialogElementStub()
 
 const folder = { id: 1, path: 'D:\\projetos\\Pessoal\\tn-sandbox', is_primary: true, position: 0, exists: true }
 const REGISTRY = {
@@ -44,7 +47,9 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function renderScreen({ chats = [chat()], openChat = vi.fn(), provider = true } = {}) {
+// `manage`: open "Gerenciar projetos", where the agent cards of each workspace live now (the Agentes tab is
+// gone). The Chats tab, with its "Esperando você" strip and the chat links, is what the screen opens on.
+async function renderScreen({ chats = [chat()], openChat = vi.fn(), provider = true, manage = true } = {}) {
   const value = { ...INERT_SESSIONS, chats, projectsLive: buildProjectsLive(chats, {}), openChat }
   const tree = (
     <IslandProvider value={() => {}}>
@@ -52,7 +57,11 @@ async function renderScreen({ chats = [chat()], openChat = vi.fn(), provider = t
     </IslandProvider>
   )
   render(provider ? <ProjectsSessionsContext.Provider value={value}>{tree}</ProjectsSessionsContext.Provider> : tree)
-  await screen.findByRole('region', { name: 'Workspace Pessoal' })
+  const trigger = await screen.findByRole('button', { name: 'Gerenciar projetos' })
+  if (manage) {
+    fireEvent.click(trigger)
+    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+  }
   return { openChat }
 }
 
@@ -133,21 +142,19 @@ describe('Projetos with chats', () => {
     expect(screen.getByRole('article', { name: /^Claude em .*rodando/ })).toBeTruthy()
   })
 
-  it('the Sessões tab lists the chat and its title is a link that opens it without reloading', async () => {
-    const { openChat } = await renderScreen()
-    fireEvent.click(screen.getByRole('tab', { name: 'Sessões' }))
-    const link = screen.getByRole('link', { name: 'Revisar o deploy' })
+  it('the Chats tab lists the chat and its row is a link that opens it without reloading', async () => {
+    const { openChat } = await renderScreen({ manage: false })
+    const link = screen.getByRole('link', { name: /Revisar o deploy/ })
     expect(link.getAttribute('href')).toBe(`/projects/chat/${encodeURIComponent(CHAT_KEY)}`)
     expect(fireEvent.click(link)).toBe(false) // preventDefault: no navigation of the page
     expect(openChat).toHaveBeenCalledWith(CHAT_KEY)
-    // the title of a terminal session (not Claude) is a link to the chat route too (the terminal view)
-    expect(screen.getByRole('link', { name: 'bash' }).getAttribute('href')).toBe(`/projects/chat/${encodeURIComponent(PTY_KEY)}`)
+    // the row of a terminal session (not Claude) is a link to the chat route too (the terminal view)
+    expect(screen.getByRole('link', { name: /bash/ }).getAttribute('href')).toBe(`/projects/chat/${encodeURIComponent(PTY_KEY)}`)
   })
 
   it('a modified click on the link is left to the browser (new tab)', async () => {
-    const { openChat } = await renderScreen()
-    fireEvent.click(screen.getByRole('tab', { name: 'Sessões' }))
-    fireEvent.click(screen.getByRole('link', { name: 'Revisar o deploy' }), { ctrlKey: true })
+    const { openChat } = await renderScreen({ manage: false })
+    fireEvent.click(screen.getByRole('link', { name: /Revisar o deploy/ }), { ctrlKey: true })
     expect(openChat).not.toHaveBeenCalled()
   })
 

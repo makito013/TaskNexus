@@ -2,7 +2,6 @@ import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import LazyBoundary from '../../components/LazyBoundary/LazyBoundary.jsx'
 import NarrowNotice, { useNarrowWindow } from '../../components/NarrowNotice/NarrowNotice.jsx'
-import Panel from '../../components/Panel/Panel.jsx'
 import NewChatDialog from '../chat/NewChatDialog.jsx'
 import { useIslandReport } from '../../IslandContext.jsx'
 import { PROJECTS_HOME_PATH, workspacePath } from '../../modules.js'
@@ -13,23 +12,21 @@ import {
   filterSessions,
   hasUnassignedPlaces,
   projectsIslandMessage,
-  stateRank,
 } from './agentBoard.js'
 import BoardSummary from './BoardSummary.jsx'
+import ChatFilterBar from './ChatFilterBar.jsx'
 import ChatsTab from './ChatsTab.jsx'
+import ManageProjectsDialog from './ManageProjectsDialog.jsx'
 import ProjectDialog from './ProjectDialog.jsx'
 import ProjectTabs, { TABPANEL_ID, tabId } from './ProjectTabs.jsx'
 import { LoadingState, PartialNotices, TotalFailure } from './ProjectsStates.jsx'
 import { describeRequestError } from './folderRules.js'
 import { NO_WORKSPACE_VALUE, workspaceOptions } from './registryIndex.js'
-import SessionList from './SessionList.jsx'
-import UnassignedBucket from './UnassignedBucket.jsx'
 import { useProjectsOverview } from './useProjectsOverview.js'
 import { useRegistryMutations } from './useRegistryMutations.js'
 import WaitingStrip from './WaitingStrip.jsx'
 import WorkspaceDialog from './WorkspaceDialog.jsx'
 import WorkspaceFilter from './WorkspaceFilter.jsx'
-import WorkspaceGroupView, { WorkspaceHead } from './WorkspaceGroupView.jsx'
 import WorkspaceHeader from './WorkspaceHeader.jsx'
 import { internalLinkHandler } from './internalLink.js'
 import { useNewChatLauncher } from './useNewChatLauncher.js'
@@ -43,9 +40,9 @@ import './ProjectsScreen.css'
 const BoardTab = lazy(() => import('../board/BoardTab.jsx'))
 const ArtifactsTab = lazy(() => import('../artifacts/ArtifactsTab.jsx'))
 
-// Projetos e agentes (Kan): the workspace registry with the agents that have a
-// session in each project, and the dialogs that register workspaces and projects
-// (the only writes, all through useRegistryMutations). The Board and Artefatos
+// Projetos e agentes (Kan): the chats of the workspace (Chats tab), its Board and its Artefatos, and the
+// dialogs that register workspaces and projects (the only writes, all through useRegistryMutations): they are
+// reached through "Gerenciar projetos" (ManageProjectsDialog), not through a tab. The Board and Artefatos
 // tabs live in modules/board and modules/artifacts and are loaded on demand. The shell (AppV3) moves focus to the h1 when the module changes;
 // this is the only h1, and it renders in every state.
 //
@@ -58,6 +55,8 @@ const ArtifactsTab = lazy(() => import('../artifacts/ArtifactsTab.jsx'))
 const ENTRY_TAB = 'chats'
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
+const NO_CHAT_FILTERS = { q: '', state: 'all', live: 'all' }
+const NO_CHAT_COUNTS = { all: 0, needs_you: 0, running: 0, stopped: 0 }
 
 export default function ProjectsScreen({ workspaceKey: routeKey }) {
   const routed = routeKey !== undefined
@@ -72,6 +71,8 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     setShowArchived,
     unassignedKnown,
     setUnassignedKnown,
+    getChatsFilters,
+    setChatsFilters,
   } = useProjectsView()
   // Entering a workspace other than the last visited opens on the entry tab, derived here so that the old
   // tab (the Board, say) never mounts for a frame; the effect below writes the same to the context.
@@ -83,16 +84,14 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   const [artifactsUnassigned, setArtifactsUnassigned] = useState(null)
   const [onlyWaiting, setOnlyWaiting] = useState(false)
   const [waitingFocusRequest, setWaitingFocusRequest] = useState(0)
-  // "Abrir board": the Board heading takes the focus once its chunk is there.
-  // The last request served lives here, above the lazy tab, so that mounting the
-  // tab again later does not steal the focus a second time.
-  const [boardFocusRequest, setBoardFocusRequest] = useState(0)
-  const servedBoardFocusRef = useRef(0)
   const narrowWindow = useNarrowWindow()
   // The open registration dialog: { type: 'workspace', adoptKey?, name?, trigger } |
   // { type: 'project', mode: 'create' | 'edit' | 'register', ..., trigger }. It is
-  // mounted only while open, so its form starts clean every time.
+  // mounted only while open, so its form starts clean every time. It opens on top of
+  // "Gerenciar projetos" (`manage`: { trigger } while that one is open), which stays where it was.
   const [dialog, setDialog] = useState(null)
+  const [manage, setManage] = useState(null)
+  const manageBodyRef = useRef(null)
   const [busyProjectId, setBusyProjectId] = useState(null)
   const [busyWorkspaceId, setBusyWorkspaceId] = useState(null)
   const [actionError, setActionError] = useState(null)
@@ -162,10 +161,16 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   )
   const filteredBoard = useMemo(() => (board ? filterBoard(board, view) : null), [board, view])
   const visibleSessions = useMemo(() => filterSessions(sessions, view), [sessions, view])
+  // What "Gerenciar projetos" lists: the same scope, but never narrowed to "only who waits" (it manages, it does
+  // not triage).
+  const manageBoard = useMemo(
+    () => (board ? filterBoard(board, { workspaceKey, onlyWaiting: false, showArchived }) : null),
+    [board, workspaceKey, showArchived],
+  )
 
   // "Ver quem espera": the strip follows the workspace filter while the island
   // counts everything. Without a route the action clears the workspace filter, goes to the
-  // Agentes tab and only then moves focus to the strip. In a workspace it stays here when someone waits
+  // Chats tab and only then moves focus to the strip. In a workspace it stays here when someone waits
   // here, and otherwise goes up to the Workspaces, where the badges say who does.
   const waitingHere = filteredBoard ? filteredBoard.waiting.length : 0
   const showWaiting = useCallback(() => {
@@ -173,19 +178,10 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
       goTo(PROJECTS_HOME_PATH)
       return
     }
-    setTab('agents')
+    setTab('chats')
     if (!routed) setWorkspaceKey('')
     setWaitingFocusRequest((count) => count + 1)
   }, [routed, waitingHere, goTo, setTab, setWorkspaceKey])
-  const openBoard = useCallback(() => {
-    setTab('board')
-    // In a narrow window the tab only says "Abra no computador": there is no
-    // heading to focus, and a pending request must not fire when it widens.
-    if (!narrowWindow) setBoardFocusRequest((count) => count + 1)
-  }, [setTab, narrowWindow])
-  const markBoardFocusServed = useCallback((request) => {
-    servedBoardFocusRef.current = request
-  }, [])
   useEffect(() => {
     if (waitingFocusRequest > 0) document.getElementById('waiting')?.focus()
   }, [waitingFocusRequest])
@@ -221,7 +217,12 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   }, [island.text, island.state, totalFailure, loading, waitingCount, refetch, showWaiting])
   useIslandReport('projects', islandContent)
 
+  // The search and chips of the Chats tab (per workspace, in the view context). While "Só quem espera você" empties
+  // the list they keep applying, so the bar stays for as long as one of them is on.
+  const chatsFilters = getChatsFilters(workspaceKey)
+  const chatsFiltering = chatsFilters.q.trim() !== '' || chatsFilters.state !== 'all' || chatsFilters.live !== 'all'
   const clearFilters = () => {
+    setChatsFilters(workspaceKey, NO_CHAT_FILTERS)
     if (!routed) setWorkspaceKey('')
     setOnlyWaiting(false)
   }
@@ -232,9 +233,16 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
 
   // ---- registration ----------------------------------------------------------
   // Focus goes back to the button that opened a dialog; when that button is gone
-  // (its row moved or was archived) it goes to the h1.
-  const returnFocusTo = (trigger) => () => (trigger && trigger.isConnected ? trigger : h1Ref.current)
+  // (its row moved or was archived) it goes to the h1, or to the body of "Gerenciar projetos" while that one is
+  // open (the page behind a modal dialog is inert and cannot take the focus).
+  const fallbackFocus = () => (manageBodyRef.current?.isConnected ? manageBodyRef.current : h1Ref.current)
+  const returnFocusTo = (trigger) => () => (trigger && trigger.isConnected ? trigger : fallbackFocus())
   const closeDialog = useCallback(() => setDialog(null), [])
+  // The quick-archive error belongs to the dialog that raised it: it does not wait for the next opening.
+  const closeManage = useCallback(() => {
+    setManage(null)
+    setActionError(null)
+  }, [])
 
   const actions = useMemo(() => {
     const openProject = (spec, trigger) => setDialog({ type: 'project', ...spec, trigger })
@@ -280,14 +288,13 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   useEffect(() => {
     if (!restoreFocus) return
     const { trigger } = restoreFocus
-    const target = trigger && trigger.isConnected ? trigger : h1Ref.current
+    const target = trigger && trigger.isConnected ? trigger : fallbackFocus()
     target?.focus()
     setRestoreFocus(null)
   }, [restoreFocus])
 
   const showFilters = ready
   const workspaceTab = tab === 'board' || tab === 'artifacts'
-  const showAside = ready && tab === 'agents' && Boolean(filteredBoard && (filteredBoard.hasContent || filteredBoard.waiting.length > 0))
 
   // ---- header of a routed workspace ----------------------------------------------
   // A key of the route that the registry does not know: its own state, no tabs and no filters.
@@ -322,12 +329,16 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   const changeWorkspace = routed
     ? (value) => goTo(value === '' ? PROJECTS_HOME_PATH : workspacePath(value))
     : setWorkspaceKey
+  const manageButton = (
+    <Button variant="secondary" onClick={(event) => setManage({ trigger: event.currentTarget })}>Gerenciar projetos</Button>
+  )
 
   return (
     <div className="v3-screen v3-projects">
       {routed ? (
         <header className="v3-projects__header v3-projects__header--routed">
           <WorkspaceHeader title={routedTitle} meta={routedMeta} dot={routedDot} h1Ref={h1Ref}>
+            {ready && !routeMissing ? manageButton : null}
             {canAddProject
               ? (
                 <Button variant="secondary" onClick={(event) => actions.onAddProject(routeWorkspace, event.currentTarget)}>
@@ -347,6 +358,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
           <ProjectTabs tab={tab} onSelect={setTab} />
           {ready && (
             <div className="v3-projects__actions">
+              {manageButton}
               <Button variant="secondary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo workspace</Button>
               <Button
                 variant="primary"
@@ -392,42 +404,49 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
             {ready && (
               <>
                 {!workspaceTab && <PartialNotices errors={errors} liveAvailable={liveAvailable} />}
-                {actionError && (
-                  <Panel notice="fin" role="alert">
-                    <b>Não foi possível {actionError.archived ? 'arquivar' : 'desarquivar'} {actionError.name}.</b> {actionError.message}
-                  </Panel>
-                )}
                 {tab === 'chats' && (
-                  onlyWaiting && visibleSessions.length === 0
-                    ? <FilterEmpty onClear={clearFilters} />
-                    : (
-                      <ChatsTab
-                        rows={visibleSessions}
-                        registry={registry}
-                        workspaceKey={workspaceKey}
-                        updatedAtByKey={updatedAtByKey}
-                        showArchived={showArchived}
-                        showIdle={!onlyWaiting}
-                        newChat={routed && routeWorkspace && !routeWorkspace.archived
-                          ? {
-                            onNewChat: canNewChat ? openNewChat : undefined,
-                            onAddProject: canAddProject ? (trigger) => actions.onAddProject(routeWorkspace, trigger) : undefined,
-                          }
-                          : null}
-                      />
-                    )
+                  <>
+                    {filteredBoard.waiting.length > 0 && <WaitingStrip cards={filteredBoard.waiting} />}
+                    {onlyWaiting && visibleSessions.length === 0
+                      ? (
+                        <>
+                          {chatsFiltering && (
+                            <ChatFilterBar
+                              text={chatsFilters.q}
+                              onTextChange={(q) => setChatsFilters(workspaceKey, { q })}
+                              state={chatsFilters.state}
+                              onStateChange={(state) => setChatsFilters(workspaceKey, { state })}
+                              live={chatsFilters.live}
+                              onLiveChange={(live) => setChatsFilters(workspaceKey, { live })}
+                              counts={NO_CHAT_COUNTS}
+                            />
+                          )}
+                          <FilterEmpty onClear={clearFilters} />
+                        </>
+                      )
+                      : (
+                        <ChatsTab
+                          rows={visibleSessions}
+                          registry={registry}
+                          workspaceKey={workspaceKey}
+                          updatedAtByKey={updatedAtByKey}
+                          showArchived={showArchived}
+                          showIdle={!onlyWaiting}
+                          filters={chatsFilters}
+                          onFiltersChange={(patch) => setChatsFilters(workspaceKey, patch)}
+                          newChat={routed && routeWorkspace && !routeWorkspace.archived
+                            ? {
+                              onNewChat: canNewChat ? openNewChat : undefined,
+                              onAddProject: canAddProject ? (trigger) => actions.onAddProject(routeWorkspace, trigger) : undefined,
+                            }
+                            : null}
+                        />
+                      )}
+                  </>
                 )}
-                {tab === 'agents' && (
-                  <AgentsBody
-                    filtered={filteredBoard}
-                    onlyWaiting={onlyWaiting}
-                    onClearFilters={clearFilters}
-                    registry={registry}
-                    actions={actions}
-                    nothingOutside={routed && workspaceKey === NO_WORKSPACE_VALUE}
-                  />
+                {tab === 'board' && (
+                  <BoardSummary summary={boardSummary} scopeLabel={scopeLabel} unavailable={Boolean(errors.cards)} />
                 )}
-                {tab === 'sessions' && <SessionsBody filtered={filteredBoard} rows={visibleSessions} />}
                 {workspaceTab && narrowWindow && <NarrowNotice />}
                 {workspaceTab && !narrowWindow && (
                   <LazyBoundary key={tab} label={tab === 'board' ? 'Carregando o board…' : 'Carregando os artefatos…'}>
@@ -438,8 +457,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
                           workspaceKey={workspaceKey}
                           showArchived={showArchived}
                           onHasUnassigned={setUnassignedKnown}
-                          focusRequest={boardFocusRequest > servedBoardFocusRef.current ? boardFocusRequest : 0}
-                          onFocusServed={markBoardFocusServed}
                         />
                       )
                       : (
@@ -455,19 +472,23 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
               </>
             )}
           </div>
-          {showAside && (
-            <aside aria-label="Resumo" className="v3-projects__aside">
-              <BoardSummary
-                summary={boardSummary}
-                scopeLabel={scopeLabel}
-                unavailable={Boolean(errors.cards)}
-                onOpenBoard={openBoard}
-              />
-            </aside>
-          )}
         </div>
       )}
 
+      {manage && registry && manageBoard && (
+        <ManageProjectsDialog
+          filtered={manageBoard}
+          registry={registry}
+          actions={actions}
+          actionError={actionError}
+          nothingOutside={routed && workspaceKey === NO_WORKSPACE_VALUE}
+          showArchived={contextShowArchived}
+          onShowArchivedChange={setShowArchived}
+          onClose={closeManage}
+          returnFocusTo={returnFocusTo(manage.trigger)}
+          bodyRef={manageBodyRef}
+        />
+      )}
       {newChatLauncher.open && routeWorkspace && (
         <NewChatDialog
           key={newChatLauncher.open.token}
@@ -516,85 +537,3 @@ function FilterEmpty({ onClear }) {
   )
 }
 
-function AgentsBody({ filtered, onlyWaiting, onClearFilters, registry, actions, nothingOutside = false }) {
-  const { waiting, groups, unassigned, unknown, hasContent } = filtered
-  const allArchived = registry.workspaces.length > 0 && registry.workspaces.every((workspace) => workspace.archived)
-  return (
-    <>
-      {waiting.length > 0 && <WaitingStrip cards={waiting} />}
-      {!hasContent && waiting.length === 0 && (
-        onlyWaiting
-          ? <FilterEmpty onClear={onClearFilters} />
-          : nothingOutside
-            ? (
-              <div className="v3-state-box">
-                <h2 className="v3-type-title-md v3-state-box__title">Nada fora dos workspaces</h2>
-                <p className="v3-type-body v3-state-box__text">
-                  Nenhuma sessão ou cartão está fora de um workspace agora.
-                </p>
-              </div>
-            )
-          : allArchived
-            ? (
-              <div className="v3-state-box">
-                <h2 className="v3-type-title-md v3-state-box__title">Todos os workspaces estão arquivados</h2>
-                <p className="v3-type-body v3-state-box__text">
-                  Marque &quot;Mostrar arquivados&quot; para vê-los ou crie um workspace novo.
-                </p>
-                <Button variant="primary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo workspace</Button>
-              </div>
-            )
-            : (
-              <div className="v3-state-box">
-                <h2 className="v3-type-title-md v3-state-box__title">Nenhum workspace cadastrado</h2>
-                <p className="v3-type-body v3-state-box__text">
-                  Quando houver workspaces e projetos cadastrados, eles aparecem aqui.
-                </p>
-                <Button variant="primary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo workspace</Button>
-              </div>
-            )
-      )}
-      {groups.map((group) => <WorkspaceGroupView key={group.workspace.key} group={group} actions={actions} />)}
-      {unassigned.length > 0 && (
-        <section aria-label="Sem workspace" className="v3-workspace">
-          <WorkspaceHead
-            name="Sem workspace"
-            dot="--v3-ink-faint"
-            meta="clientes que a V2 criou depois da migração"
-          />
-          {unassigned.map((bucket) => (
-            <UnassignedBucket
-              key={bucket.clientKey}
-              title={bucket.clientKey}
-              paths={bucket.keys}
-              cards={bucket.cards}
-              actions={actions}
-            />
-          ))}
-        </section>
-      )}
-      {unknown.length > 0 && (
-        <section aria-label="Projeto não encontrado" className="v3-workspace">
-          <WorkspaceHead name="Projeto não encontrado" dot="--v3-ink-faint" meta="chaves que não estão no cadastro" />
-          {unknown.map((bucket) => (
-            <UnassignedBucket key={bucket.key} title={bucket.key} cards={bucket.cards} variant="unknown" />
-          ))}
-        </section>
-      )}
-    </>
-  )
-}
-
-function SessionsBody({ filtered, rows }) {
-  const byState = (a, b) => stateRank(a.state) - stateRank(b.state)
-  const active = rows.filter((row) => row.live).sort(byState)
-  const saved = rows.filter((row) => !row.live).sort(byState)
-  return (
-    <>
-      <Panel notice="tiq">Abra uma sessão para continuar no chat ou no terminal.</Panel>
-      {filtered.waiting.length > 0 && <WaitingStrip cards={filtered.waiting} />}
-      <SessionList id="projects-sessions-active" title="Ativas" rows={active} />
-      <SessionList id="projects-sessions-saved" title="Salvas (retomáveis)" rows={saved} />
-    </>
-  )
-}

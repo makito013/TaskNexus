@@ -6,6 +6,7 @@ import { filterSessions, projectsIslandMessage } from './agentBoard.js'
 import Button from '../../components/Button/Button.jsx'
 import NewChatDialog from '../chat/NewChatDialog.jsx'
 import AllChatsNav from './AllChatsNav.jsx'
+import ChatFilterBar from './ChatFilterBar.jsx'
 import ChatDirectory from './ChatDirectory.jsx'
 import { allChatsPath, parseChatDirectoryQuery } from './chatDirectoryQuery.js'
 import { buildChatDirectory } from './chatDirectory.js'
@@ -14,18 +15,6 @@ import { useNewChatLauncher } from './useNewChatLauncher.js'
 import { useProjectsOverview } from './useProjectsOverview.js'
 import { newChatWorkspaces } from './workspaceChats.js'
 import './Workspaces.css'
-
-const STATE_CHIPS = [
-  { value: 'all', label: 'Todos' },
-  { value: 'needs_you', label: 'Esperando você' },
-  { value: 'running', label: 'Rodando' },
-  { value: 'stopped', label: 'Parados' },
-]
-const LIVE_CHIPS = [
-  { value: 'all', label: 'Todas' },
-  { value: 'active', label: 'Ativas' },
-  { value: 'saved', label: 'Salvas' },
-]
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 
@@ -98,9 +87,9 @@ export default function AllChatsScreen({ search, navigate, replace }) {
   const headingRef = useRef(null)
   const returnFocusTo = (trigger) => () => (trigger && trigger.isConnected ? trigger : headingRef.current)
 
-  const onSearchChange = (event) => {
-    setText(event.target.value)
-    replace(allChatsPath({ ...filters, q: event.target.value }))
+  const onSearchChange = (value) => {
+    setText(value)
+    replace(allChatsPath({ ...filters, q: value }))
   }
   const setState = (state) => navigate(allChatsPath({ ...filters, state }))
   const setLive = (live) => navigate(allChatsPath({ ...filters, live }))
@@ -156,45 +145,16 @@ export default function AllChatsScreen({ search, navigate, replace }) {
       {ready && (
         <>
           <PartialNotices errors={errors} liveAvailable={liveAvailable} />
-          <div className="v3-allchats__toolbar" role="search">
-            <input
-              type="search"
-              className="v3-input v3-allchats__search"
-              placeholder="Buscar chat, agente ou projeto"
-              aria-label="Buscar chat"
-              autoComplete="off"
-              value={text}
-              onChange={onSearchChange}
-            />
-            <div className="v3-allchats__chips" role="group" aria-label="Estado">
-              {STATE_CHIPS.map((chip) => (
-                <button
-                  key={chip.value}
-                  ref={chip.value === 'needs_you' ? waitingChipRef : undefined}
-                  type="button"
-                  className="v3-allchats__chip v3-type-body-sm"
-                  aria-pressed={filters.state === chip.value}
-                  onClick={() => setState(chip.value)}
-                >
-                  {chip.label}{' '}
-                  <span className="v3-allchats__chip-count v3-type-mono-sm">{chip.value === 'all' ? directory.counts.all : directory.counts[chip.value]}</span>
-                </button>
-              ))}
-            </div>
-            <div className="v3-allchats__chips" role="group" aria-label="Ativas ou salvas">
-              {LIVE_CHIPS.map((chip) => (
-                <button
-                  key={chip.value}
-                  type="button"
-                  className="v3-allchats__chip v3-type-body-sm"
-                  aria-pressed={filters.live === chip.value}
-                  onClick={() => setLive(chip.value)}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <ChatFilterBar
+            text={text}
+            onTextChange={onSearchChange}
+            state={filters.state}
+            onStateChange={setState}
+            live={filters.live}
+            onLiveChange={setLive}
+            counts={directory.counts}
+            waitingChipRef={waitingChipRef}
+          />
           <ChatDirectory
             directory={directory}
             collapsed={collapsed}

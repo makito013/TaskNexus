@@ -70,7 +70,7 @@ function Screen() {
 
 async function renderLoaded() {
   const view = render(<Screen />)
-  await screen.findByRole('region', { name: 'Workspace Pessoal' })
+  await screen.findByRole('button', { name: 'Gerenciar projetos' })
   return view
 }
 
@@ -111,12 +111,12 @@ describe('Board and Artefatos tabs: window width', () => {
     expect(api.fetchBoardColumns).toHaveBeenCalledTimes(1) // the overview's read only: the board never mounted
   })
 
-  it('Agentes and Sessões keep working below 1024 px', async () => {
+  it('Chats keeps working below 1024 px', async () => {
     installMatchMedia(true)
-    mockData()
+    mockData({ persisted: { 'Pessoal/tn-sandbox::claude': { display_name: 'Revisar o deploy', needs_attention: false } } })
     await renderLoaded()
-    fireEvent.click(tab('Sessões'))
-    expect(screen.getByText('Abra uma sessão para continuar no chat ou no terminal.')).toBeTruthy()
+    expect(tab('Chats').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('link', { name: /Revisar o deploy/ })).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Abra no computador' })).toBeNull()
   })
 
@@ -151,23 +151,22 @@ describe('Board and Artefatos tabs: window width', () => {
 })
 
 describe('Board and Artefatos tabs: filters of the header', () => {
-  it('hides "Só quem espera você" on both tabs and keeps it on Agentes and Sessões', async () => {
+  it('hides "Só quem espera você" on Board and Artefatos and keeps it on Chats', async () => {
     mockData()
     await renderLoaded()
-    expect(within(filters()).getByLabelText('Só quem espera você')).toBeTruthy()
-    fireEvent.click(tab('Sessões'))
     expect(within(filters()).getByLabelText('Só quem espera você')).toBeTruthy()
     fireEvent.click(tab('Board'))
     expect(within(filters()).queryByLabelText('Só quem espera você')).toBeNull()
     expect(within(filters()).getByLabelText('Mostrar arquivados')).toBeTruthy()
     fireEvent.click(tab('Artefatos'))
     expect(within(filters()).queryByLabelText('Só quem espera você')).toBeNull()
-    fireEvent.click(tab('Agentes'))
+    fireEvent.click(tab('Chats'))
     expect(within(filters()).getByLabelText('Só quem espera você')).toBeTruthy()
-    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+    fireEvent.click(tab('Board'))
+    await screen.findByRole('region', { name: 'Board' })
   })
 
-  it('the workspace chosen on Agentes scopes the board, and the notices of the sessions stay out of it', async () => {
+  it('the workspace chosen on Chats scopes the board, and the notices of the sessions stay out of it', async () => {
     mockData({ cards: [card(1, 'Pessoal/tn-sandbox'), card(2, 'podesubir/ymci')], active: undefined })
     await renderLoaded()
     fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'podesubir' } })
@@ -178,46 +177,44 @@ describe('Board and Artefatos tabs: filters of the header', () => {
     expect(screen.queryByText('Estado ao vivo indisponível.')).toBeNull()
   })
 
-  it('"Abrir board" keeps the workspace and puts the focus on the "Board" heading', async () => {
+  // The "Abrir board" button and its focus request are gone (the summary now sits on top of the Board tab itself),
+  // so the old focus-on-heading tests became: opening the tab keeps the workspace and never steals the focus.
+  it('opening the Board tab keeps the workspace and leaves the focus on the tab', async () => {
     mockData()
     await renderLoaded()
     fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'Pessoal' } })
-    fireEvent.click(within(screen.getByRole('complementary', { name: 'Resumo' })).getByRole('button', { name: 'Abrir board' }))
+    tab('Board').focus()
+    fireEvent.click(tab('Board'))
     expect(tab('Board').getAttribute('aria-selected')).toBe('true')
-    const heading = await screen.findByRole('heading', { name: 'Board', level: 2 })
     await screen.findByRole('region', { name: 'Board' })
-    expect(document.activeElement).toBe(heading)
+    expect(document.activeElement).toBe(tab('Board'))
     expect(screen.getByRole('combobox', { name: 'Workspace' }).value).toBe('Pessoal')
   })
 
-  it('C2: mounting the board again later does not take the focus of the tab again', async () => {
+  it('mounting the board again later does not take the focus of the tab', async () => {
     mockData()
     await renderLoaded()
-    fireEvent.click(within(screen.getByRole('complementary', { name: 'Resumo' })).getByRole('button', { name: 'Abrir board' }))
+    fireEvent.click(tab('Board'))
     await screen.findByRole('region', { name: 'Board' })
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Board', level: 2 }))
-
-    fireEvent.click(tab('Agentes'))
-    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+    fireEvent.click(tab('Chats'))
     tab('Board').focus()
     fireEvent.click(tab('Board'))
     await screen.findByRole('region', { name: 'Board' })
     expect(document.activeElement).toBe(tab('Board'))
   })
 
-  it('"Abrir board" below 1024 px selects the tab with the notice and leaves the focus alone', async () => {
+  it('the Board tab below 1024 px shows the notice and leaves the focus alone', async () => {
     const media = installMatchMedia(true)
     mockData()
     await renderLoaded()
-    const button = within(screen.getByRole('complementary', { name: 'Resumo' })).getByRole('button', { name: 'Abrir board' })
-    button.focus()
-    fireEvent.click(button)
+    tab('Board').focus()
+    fireEvent.click(tab('Board'))
     expect(tab('Board').getAttribute('aria-selected')).toBe('true')
     expect(screen.getByRole('heading', { name: 'Abra no computador' })).toBeTruthy()
     // widening later must not fire a request nobody is waiting for
     act(() => media.set(false))
     await screen.findByRole('region', { name: 'Board' })
-    expect(document.activeElement).not.toBe(screen.getByRole('heading', { name: 'Board', level: 2 }))
+    expect(document.activeElement).toBe(tab('Board'))
   })
 })
 
@@ -235,7 +232,7 @@ describe('"Sem workspace" that only cards create (C1)', () => {
   it('lists "Sem workspace" once the board reports a stray card, and keeps it across a trip to the chat', async () => {
     mockData({ cards: [card(1, 'Pessoal/tn-sandbox'), card(2, 'NewCo/x')] })
     render(<Host />)
-    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+    await screen.findByRole('button', { name: 'Gerenciar projetos' })
     const options = () => within(screen.getByRole('combobox', { name: 'Workspace' })).getAllByRole('option').map((option) => option.textContent)
     expect(options()).not.toContain('Sem workspace')
 
@@ -261,7 +258,7 @@ describe('"Sem workspace" that only cards create (C1)', () => {
   it('has no such option when every card has a place', async () => {
     mockData({ cards: [card(1, 'Pessoal/tn-sandbox')] })
     render(<Host />)
-    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+    await screen.findByRole('button', { name: 'Gerenciar projetos' })
     fireEvent.click(tab('Board'))
     await screen.findByRole('region', { name: 'Board' })
     await vi.waitFor(() => expect(api.fetchCards).toHaveBeenCalledTimes(2))
@@ -274,7 +271,7 @@ describe('"Sem workspace" that only cards create (C1)', () => {
     try {
       mockData({ cards: [card(2, 'NewCo/x')] })
       render(<Host />)
-      await screen.findByRole('region', { name: 'Workspace Pessoal' })
+      await screen.findByRole('button', { name: 'Gerenciar projetos' })
       fireEvent.click(tab('Board'))
       await screen.findByRole('region', { name: 'Board' })
       const options = () => within(screen.getByRole('combobox', { name: 'Workspace' })).getAllByRole('option').map((option) => option.textContent)
@@ -303,7 +300,7 @@ describe('the project refined on the board (kept across a trip to the chat)', ()
     }
     mockData({ cards: [card(1, 'Pessoal/tn-sandbox'), card(2, 'Pessoal')] })
     render(<Host />)
-    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+    await screen.findByRole('button', { name: 'Gerenciar projetos' })
     fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'Pessoal' } })
     fireEvent.click(tab('Board'))
     await screen.findByRole('region', { name: 'Board' })
