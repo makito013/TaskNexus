@@ -63,6 +63,28 @@ describe('NewChatDialog with a project to pick', () => {
     await waitFor(() => expect(document.activeElement).toBe(agentSelect()))
   })
 
+  it('blocks the start when the chosen project leaves the list while the dialog is open', async () => {
+    const { onCreated, onClose, rerender } = setup({ initialProjectRef: 'Pessoal/beta' })
+    await ready()
+    rerender(<NewChatDialog workspaceName="Pessoal" projects={[PROJECTS[0], PROJECTS[2]]} onClose={onClose} onCreated={onCreated} />)
+    expect(projectSelect().value).toBe('')
+    expect(startButton().getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(startButton())
+    fireEvent.change(agentSelect(), { target: { value: 'codex' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir terminal' }))
+    expect(chatApi.createSession).not.toHaveBeenCalled()
+    expect(onCreated).not.toHaveBeenCalled()
+  })
+
+  it('keeps the chosen project when the list is replaced and it is still there', async () => {
+    const { onCreated, onClose, rerender } = setup({ initialProjectRef: 'Pessoal/beta' })
+    await ready()
+    rerender(<NewChatDialog workspaceName="Pessoal" projects={PROJECTS.map((project) => ({ ...project }))} onClose={onClose} onCreated={onCreated} />)
+    expect(projectSelect().value).toBe('Pessoal/beta')
+    fireEvent.click(startButton())
+    await waitFor(() => expect(chatApi.createSession).toHaveBeenCalledWith({ projectRef: 'Pessoal/beta', agentId: 'claude' }))
+  })
+
   it('falls back to the first project when the pre-selected one is not in the list (archived meanwhile)', async () => {
     setup({ initialProjectRef: 'Pessoal/gone' })
     await ready()

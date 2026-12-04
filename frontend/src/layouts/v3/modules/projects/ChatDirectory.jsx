@@ -1,5 +1,6 @@
 import Button from '../../components/Button/Button.jsx'
 import ChatRowItem from './ChatRowItem.jsx'
+import { PlusButton } from './NewChatPlus.jsx'
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 
@@ -7,7 +8,9 @@ const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 // directory (chatDirectory.js) and the set of collapsed group ids come from the screen, so a poll tick that
 // rebuilds the directory never resets a collapse (the ids are stable: workspace key, group id, session key).
 // `openChat(key)` is the shared chat opener; `onClearFilters` is only used by the "no result" state.
-export default function ChatDirectory({ directory, collapsed, onToggleCollapsed, openChat, onClearFilters }) {
+// `onNewChat({ workspaceKey, projectRef }, trigger)` adds the "+" to the groups of a registered, active project
+// of an active workspace; "Sem projeto", a folder that is not registered and "Sem workspace" never get one.
+export default function ChatDirectory({ directory, collapsed, onToggleCollapsed, openChat, onClearFilters, onNewChat = null }) {
   if (directory.total === 0) {
     return directory.overall === 0
       ? (
@@ -59,7 +62,15 @@ export default function ChatDirectory({ directory, collapsed, onToggleCollapsed,
                         {group.title}
                       </button>
                     </h3>
-                    <span className="v3-ws-chatgroup__count v3-type-mono-sm">{plural(group.rows.length, 'chat', 'chats')}</span>
+                    <div className="v3-ws-chatgroup__side">
+                      <span className="v3-ws-chatgroup__count v3-type-mono-sm">{plural(group.rows.length, 'chat', 'chats')}</span>
+                      {onNewChat && !workspace.archived && group.kind === 'project' && !group.project.archived && (
+                        <PlusButton
+                          name={group.project.name}
+                          onClick={(event) => onNewChat({ workspaceKey: workspace.key, projectRef: group.project.key }, event.currentTarget)}
+                        />
+                      )}
+                    </div>
                   </div>
                   {!isCollapsed && (
                     <ul className="v3-ws-chatlist">

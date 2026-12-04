@@ -144,3 +144,26 @@ export function newChatProjects(workspace, groups) {
     .sort((a, b) => COLLATOR.compare(a.name, b.name))
   return [...withChats, ...others].map((project) => ({ ref: project.key, name: project.name }))
 }
+
+// The workspaces a new chat can start in, for the dialog's two selects: [{ key, name, projects: [{ ref, name }] }].
+// directory: buildChatDirectory over the rows of EVERY workspace with no state / live / query filter, so the order
+// (the workspaces that have chats first, as the list shows them) does not move with the filters. The others
+// follow by name. An archived workspace, "Sem workspace" and a workspace with no usable project are left out:
+// nothing can start a chat there.
+export function newChatWorkspaces(registry, directory) {
+  if (!registry) return []
+  const groupsByWorkspace = new Map(directory.workspaces.map((workspace) => [workspace.key, workspace.groups]))
+  const known = registry.workspaces.filter((workspace) => !workspace.archived)
+  const withChats = directory.workspaces
+    .map((entry) => known.find((workspace) => workspace.key === entry.key))
+    .filter(Boolean)
+  const seen = new Set(withChats.map((workspace) => workspace.key))
+  const others = known.filter((workspace) => !seen.has(workspace.key)).sort((a, b) => COLLATOR.compare(a.name, b.name))
+  return [...withChats, ...others]
+    .map((workspace) => ({
+      key: workspace.key,
+      name: workspace.name,
+      projects: newChatProjects(workspace, groupsByWorkspace.get(workspace.key) ?? []),
+    }))
+    .filter((workspace) => workspace.projects.length > 0)
+}

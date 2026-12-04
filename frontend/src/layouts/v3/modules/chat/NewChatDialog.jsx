@@ -19,23 +19,44 @@ const EMPTY_PROJECTS_ID = 'new-chat-no-projects'
 // borrow one from): `projects` ([{ ref, name }], never archived ones) turns the fixed project into a select,
 // `initialProjectRef` pre-selects one (a ref that is not in the list falls back to the first), and
 // `workspaceName` is shown as the fixed "Workspace" field. Without `projects` nothing of this exists.
+// A third, additive mode lets the person pick the workspace too (the "Todos os chats" screen, where none is open):
+// `workspaces` ([{ key, name, projects: [{ ref, name }] }], never archived ones) turns "Workspace" into a select and
+// makes `projects` / `workspaceName` unused; `initialWorkspaceKey` pre-selects one (a key that is not in the list
+// falls back to the first) and `initialProjectRef` pre-selects a project inside it. Changing the workspace swaps the
+// projects and CLEARS the project choice (the "Escolha um projeto" option) until one is picked.
 //   onCreated(sessionKey)      after POST /api/chat/sessions, or with the new key of a terminal session (the screen
 //                              registers the grace window and navigates)
 //   onClose()                  Esc, "Cancelar", the backdrop
 export default function NewChatDialog({
   projectRef: fixedProjectRef,
   projectName,
-  projects = null,
+  projects: fixedProjects = null,
+  workspaces = null,
+  initialWorkspaceKey = null,
   initialProjectRef = null,
   workspaceName = '',
   onClose,
   onCreated,
   returnFocusTo = null,
 }) {
+  const pickWorkspace = Array.isArray(workspaces)
+  const [chosenWorkspaceKey, setChosenWorkspaceKey] = useState(
+    () => (workspaces?.find((workspace) => workspace.key === initialWorkspaceKey) ?? workspaces?.[0])?.key ?? '',
+  )
+  // The lists come from props and can change while the dialog is open (the screen polls), so the local choices are
+  // re-checked against the current lists on every render: a workspace that left falls back to the first one with no
+  // project chosen, and a project that left is "Escolha um projeto" again. A ref that is gone is never submitted.
+  const workspaceStillListed = pickWorkspace && workspaces.some((workspace) => workspace.key === chosenWorkspaceKey)
+  const workspaceKey = pickWorkspace ? (workspaceStillListed ? chosenWorkspaceKey : workspaces[0]?.key ?? '') : ''
+  const projects = pickWorkspace
+    ? (workspaces.find((workspace) => workspace.key === workspaceKey)?.projects ?? [])
+    : fixedProjects
   const pickable = Array.isArray(projects)
-  const preselected = pickable && projects.some((project) => project.ref === initialProjectRef)
+  const [preselected] = useState(() => pickable && projects.some((project) => project.ref === initialProjectRef))
   const [chosenRef, setChosenRef] = useState(() => (preselected ? initialProjectRef : projects?.[0]?.ref ?? ''))
-  const projectRef = pickable ? chosenRef : fixedProjectRef
+  const refStillListed = pickable && (!pickWorkspace || workspaceStillListed) && projects.some((project) => project.ref === chosenRef)
+  const selectedRef = refStillListed ? chosenRef : ''
+  const projectRef = pickable ? selectedRef : fixedProjectRef
   const agentSelectRef = useRef(null)
 
   // The dialog's own first focus goes to the first select in the document, which is the project one. With a
@@ -68,6 +89,10 @@ export default function NewChatDialog({
 
   const noAgents = agents.status === 'ready' && agents.list.length === 0
   const noProjects = pickable && projects.length === 0
+  const changeWorkspace = (key) => {
+    setChosenWorkspaceKey(key)
+    setChosenRef('')
+  }
   const blocked = agents.status !== 'ready' || noAgents || !agentId || !projectRef
   // A terminal session: any agent that is not Claude.
   const terminal = agents.list.some((agent) => agent.id === agentId && agent.ia !== 'claude')
@@ -122,10 +147,27 @@ export default function NewChatDialog({
       <form className="v3-chat-new" onSubmit={submit}>
         {pickable ? (
           <>
-            <div className="v3-field">
-              <span className="v3-field__label">Workspace</span>
-              <p className="v3-chat-new__project">{workspaceName}</p>
-            </div>
+            {pickWorkspace ? (
+              <div className="v3-field">
+                <label className="v3-field__label" htmlFor="new-chat-workspace">Workspace</label>
+                <select
+                  id="new-chat-workspace"
+                  className="v3-input"
+                  data-autofocus={preselected ? undefined : ''}
+                  value={workspaceKey}
+                  onChange={(event) => changeWorkspace(event.target.value)}
+                >
+                  {workspaces.map((workspace) => (
+                    <option key={workspace.key} value={workspace.key}>{workspace.name}</option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="v3-field">
+                <span className="v3-field__label">Workspace</span>
+                <p className="v3-chat-new__project">{workspaceName}</p>
+              </div>
+            )}
             <div className="v3-field">
               <label className="v3-field__label" htmlFor="new-chat-project">Projeto</label>
               {noProjects ? (
@@ -134,10 +176,15 @@ export default function NewChatDialog({
                 <select
                   id="new-chat-project"
                   className="v3-input"
-                  data-autofocus={preselected ? undefined : ''}
-                  value={chosenRef}
-                  onChange={(event) => setChosenRef(event.target.value)}
+                  data-autofocus={preselected || pickWorkspace ? undefined : ''}
+                  value={selectedRef}
+                  onChange={(event) => {
+                    // Also pins the workspace shown, which may be the fallback of one that left the list.
+                    if (pickWorkspace) setChosenWorkspaceKey(workspaceKey)
+                    setChosenRef(event.target.value)
+                  }}
                 >
+                  {selectedRef === '' && <option value="">Escolha um projeto</option>}
                   {projects.map((project) => (
                     <option key={project.ref} value={project.ref}>{project.name}</option>
                   ))}
