@@ -15,7 +15,8 @@ import { chatColumnScope, groupChatsByProject, singleProjectColumn } from './gro
 import { useChatSessionContext } from './ChatSessionHost.jsx'
 import ModelCard from './cards/ModelCard.jsx'
 import ChatBreadcrumb from './ChatBreadcrumb.jsx'
-import ChatHeader, { BackButton } from './ChatHeader.jsx'
+import { chatBackTarget } from './chatBackTarget.js'
+import ChatHeader, { BackButton, ExitArrow } from './ChatHeader.jsx'
 import ChatList from './ChatList.jsx'
 import Composer from './Composer.jsx'
 import ConnectorsDialog from './ConnectorsDialog.jsx'
@@ -82,16 +83,24 @@ function EmptyThread({ agentName }) {
 // item (the title of the chat is not known here). On a phone it is the "Chats" button (back to the list view,
 // which has its own way out) instead of the path; with no list view to go back to (`onBack` absent) the path
 // stays. "Chats" (opens the drawer) only when the list left the grid: the viewer dock folded it away, or a tablet.
-function ChatExitBar({ place, goTo, onBack, onOpenChats }) {
+function ChatExitBar({ place, goTo, onBack, onOpenChats, exit = null }) {
   return (
     <div className="v3-chat-exit" data-has-back={onBack ? 'true' : undefined}>
       {onBack ? <BackButton onBack={onBack} /> : null}
+      {exit ? <ExitArrow label={exit.label} onExit={exit.onExit} /> : null}
       <ChatBreadcrumb place={place} goTo={goTo} current="Conversa" />
       {onOpenChats ? (
         <Button size="sm" className="v3-chat-conversations-button" onClick={onOpenChats}>Chats</Button>
       ) : null}
     </div>
   )
+}
+
+// The "‹" arrow's props: tablet and desktop only (the phone has the "Chats" button), to the last screen that is not a chat.
+function exitArrowOf({ place, registry, backTo, goTo, phone }) {
+  if (phone) return null
+  const target = chatBackTarget({ from: backTo, place, registry })
+  return { label: target.label, onExit: () => goTo(target.path) }
 }
 
 // The agent list failed and nothing else says which motor shows this key: asking again is the only way out.
@@ -199,7 +208,7 @@ function usePtyLookup(sessionKey, refused, livePty) {
 // (reached by "Voltar"). Both stay mounted and the stylesheet shows one: switching views never touches
 // the socket (it lives in the host) nor the thread's scroll. The view is plain local state: it needs no
 // provider because nothing outside this screen reads it.
-function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOverride, origin }) {
+function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOverride, origin, backTo }) {
   const sessions = useProjectsSessions()
   const { chats, liveByKey, graceKeys, loaded, liveAvailable, refresh, openChat, registerCreated, setFocusedKey, goTo } = sessions
   const { state, connection } = session
@@ -669,10 +678,13 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
 
   // Where "back" leads and the path of the header; the bar of the states that have no header.
   const breadcrumb = <ChatBreadcrumb place={place} goTo={goTo} />
+  // The "‹" arrow (tablet and desktop; the phone has "Chats" instead): the screen the chat was entered from.
+  const exit = exitArrowOf({ place, registry, backTo, goTo, phone })
   const exitBar = (
     <ChatExitBar
       place={place}
       goTo={goTo}
+      exit={exit}
       onBack={phone ? () => setView('list') : undefined}
       onOpenChats={openDrawer}
     />
@@ -754,6 +766,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               onEnd={() => setEndTarget(meta ?? { session_key: sessionKey, display_name: title })}
               onOpenChat={terminalKind === 'claude' ? () => setSwitchDialog({ key: sessionKey, direction: 'chat' }) : undefined}
               onBack={phone ? () => setView('list') : undefined}
+              exit={exit}
               sessionKey={sessionKey}
               onOpenChats={openDrawer}
             />
@@ -818,6 +831,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               onOpenConnectors={() => setConnectors({ origin: 'menu' })}
               onOpenTerminal={failureBanner?.kind === 'spawn_failed' ? undefined : () => setSwitchDialog({ key: sessionKey, direction: 'pty' })}
               onBack={phone ? () => setView('list') : undefined}
+              exit={exit}
               sessionKey={sessionKey}
               onOpenChats={openDrawer}
             />
@@ -1004,7 +1018,9 @@ function useTabletWindow() {
 
 // origin: 'all' when the chat was opened from "Todos os chats" (the shell keeps it while the route stays on a chat),
 // null otherwise. It only widens the list beside the chat; a link, a workspace or no origin all mean "the workspace".
-export default function ChatScreen({ sessionKey, origin = null }) {
+// backTo: path (with its query) of the last screen that is not a chat, where the header's "‹" arrow leads; null when
+// unknown (a link, a reload), and the arrow then leads to the workspace of the chat.
+export default function ChatScreen({ sessionKey, origin = null, backTo = null }) {
   const session = useChatSessionContext()
   const [engineOverrides, setEngineOverride] = useEngineOverrides()
   // ONE read of the workspace registry per visit to the chat route: this component is not remounted when the
@@ -1012,17 +1028,18 @@ export default function ChatScreen({ sessionKey, origin = null }) {
   const registry = useWorkspaceRegistry()
   const { goTo } = useProjectsSessions()
   const tablet = useTabletWindow()
+  const phone = useMediaQuery(PHONE_QUERY)
   // The host adopts the route's key in an effect: for one render the key can still be the previous one.
   if (!session || session.sessionKey !== sessionKey) {
     const place = resolveChatPlace(parseSessionKey(sessionKey).projectKey, registry)
     return (
       <section className="v3-chat" aria-label="Chat" data-session-key={sessionKey} data-list-drawer={tablet ? '' : undefined}>
         <div className="v3-chat-panel">
-          <ChatExitBar place={place} goTo={goTo} />
+          <ChatExitBar place={place} goTo={goTo} exit={exitArrowOf({ place, registry, backTo, goTo, phone })} />
           <ThreadSkeleton />
         </div>
       </section>
     )
   }
-  return <ChatView key={sessionKey} sessionKey={sessionKey} session={session} registry={registry} engineOverrides={engineOverrides} setEngineOverride={setEngineOverride} origin={origin} />
+  return <ChatView key={sessionKey} sessionKey={sessionKey} session={session} registry={registry} engineOverrides={engineOverrides} setEngineOverride={setEngineOverride} origin={origin} backTo={backTo} />
 }

@@ -41,6 +41,7 @@ export const CHAT_CHAIN_SOURCES = [
   './modules/chat/ChatDrawer.css',
   './modules/chat/ChatHeader.jsx',
   './modules/chat/ChatBreadcrumb.jsx',
+  './modules/chat/chatBackTarget.js',
   './modules/chat/MessageList.jsx',
   './modules/chat/bubbles/UserBubble.jsx',
   './modules/chat/bubbles/AgentBubble.jsx',
