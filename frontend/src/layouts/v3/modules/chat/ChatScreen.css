@@ -1728,6 +1728,15 @@
   }
 }
 
+/* The list is a drawer here (ChatDrawer, a <dialog> in the top layer): it is not a grid column, so the conversation
+   takes the whole width and does not change it when the drawer opens or closes (no refit of the terminal).
+   Deliberately OUTSIDE any width range: ChatScreen sets the attribute from its own media queries (max-width 1279px and
+   not 767px), and a range here would disagree with them on a fractional width (767.5px: tablet for the screen, outside
+   `min-width: 768px` for the CSS). It follows the tablet rule above, which it overrides, by order and specificity. */
+.v3-chat[data-list-drawer] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 @media (max-width: 767px) {
   .v3-chat {
     grid-template-columns: minmax(0, 1fr);

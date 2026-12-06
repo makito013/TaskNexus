@@ -63,7 +63,8 @@ function ConversationsIcon() {
 //   onOpenTerminal when given (a chat of a Claude agent): the "Abrir no terminal" button and its menu item
 //   onOpenChat     when given (a Claude conversation that lives in the terminal): the "Abrir no chat" menu item
 //   sessionKey     when given, the "Visualizador" button of the file viewer (it renders nothing without the viewer shell)
-//   onOpenConversations  when given (the list of chats is folded away beside the open viewer): "Conversas" opens it
+//   onOpenChats    when given (the list of chats left the grid: folded away beside the open viewer, or a tablet):
+//                  "Chats" opens it in the side drawer
 //                  (a list icon with the word beside it; the stylesheet keeps only the icon in the compact header)
 //   modeControl    the <PermissionModeControl/> node, built by the screen. It lives in the zone of controls and takes
 //                  the place of the plain mode chip; without it (the terminal view, a screen that does not own the
@@ -98,7 +99,7 @@ export default function ChatHeader({
   onOpenTerminal,
   onOpenChat,
   sessionKey = null,
-  onOpenConversations,
+  onOpenChats,
   modeControl = null,
   subagents = null,
   onOpenSubagents,
@@ -152,10 +153,10 @@ export default function ChatHeader({
               <span className="v3-chat-terminal-button__label">Abrir no terminal</span>
             </Button>
           ) : null}
-          {onOpenConversations ? (
-            <Button size="sm" className="v3-chat-conversations-button" aria-label="Conversas" title="Conversas" onClick={onOpenConversations}>
+          {onOpenChats ? (
+            <Button size="sm" className="v3-chat-conversations-button" aria-label="Chats" title="Chats" onClick={onOpenChats}>
               <ConversationsIcon />
-              <span className="v3-chat-conversations-button__label">Conversas</span>
+              <span className="v3-chat-conversations-button__label">Chats</span>
             </Button>
           ) : null}
           {sessionKey ? <ViewerButton sessionKey={sessionKey} /> : null}

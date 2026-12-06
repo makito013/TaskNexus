@@ -47,15 +47,15 @@ describe('ChatHeader: the permission mode control', () => {
   })
 })
 
-describe('ChatHeader: "Conversas"', () => {
-  it('is an icon plus a word whose accessible name and title stay "Conversas"', () => {
+describe('ChatHeader: "Chats"', () => {
+  it('is an icon plus a word whose accessible name and title stay "Chats"', () => {
     const onOpen = vi.fn()
-    render(<ChatHeader {...BASE} onOpenConversations={onOpen} />)
-    const button = screen.getByRole('button', { name: 'Conversas' })
+    render(<ChatHeader {...BASE} onOpenChats={onOpen} />)
+    const button = screen.getByRole('button', { name: 'Chats' })
 
-    expect(button.getAttribute('title')).toBe('Conversas')
+    expect(button.getAttribute('title')).toBe('Chats')
     expect(button.querySelector('svg')).toBeTruthy()
-    expect(button.querySelector('.v3-chat-conversations-button__label').textContent).toBe('Conversas')
+    expect(button.querySelector('.v3-chat-conversations-button__label').textContent).toBe('Chats')
     button.click()
     expect(onOpen).toHaveBeenCalledTimes(1)
   })

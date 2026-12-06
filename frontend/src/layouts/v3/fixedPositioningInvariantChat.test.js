@@ -37,6 +37,8 @@ export const CHAT_CHAIN_SOURCES = [
   './modules/chat/ChatScreen.jsx',
   './modules/chat/ChatScreen.css',
   './modules/chat/ChatList.jsx',
+  './modules/chat/ChatDrawer.jsx',
+  './modules/chat/ChatDrawer.css',
   './modules/chat/ChatHeader.jsx',
   './modules/chat/ChatBreadcrumb.jsx',
   './modules/chat/MessageList.jsx',

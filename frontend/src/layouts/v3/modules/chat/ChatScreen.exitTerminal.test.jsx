@@ -131,22 +131,22 @@ describe('"Sair do terminal" on a terminal view', () => {
     await renderScreen({ key: CODEX_KEY, chats: [] })
     fireEvent.click(screen.getByRole('button', { name: 'Sair do terminal' }))
     expect(document.activeElement).toBe(document.querySelector('.v3-chat-list__title'))
-    expect(screen.queryByRole('dialog', { name: 'Conversas' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Chats' })).toBeNull()
   })
 
-  it('with the list folded by the dock (1280) it opens the "Conversas" dialog and moves the focus into it', async () => {
+  it('with the list folded by the dock (1280) it opens the "Chats" drawer and moves the focus into it', async () => {
     window.innerWidth = 1280
     await renderScreen({ key: CODEX_KEY, chats: [] })
     fireEvent.click(screen.getByRole('button', { name: /^Visualizador de arquivos/ }))
     await act(async () => {})
     expect(document.querySelector('.v3-chat').hasAttribute('data-list-collapsed')).toBe(true)
     expect(document.querySelector('.v3-chat-list__title')).toBeNull()
-    expect(screen.queryByRole('dialog', { name: 'Conversas' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Chats' })).toBeNull()
     const exit = screen.getByRole('button', { name: 'Sair do terminal' })
     exit.focus()
     fireEvent.click(exit)
     await act(async () => {})
-    const dialog = screen.getByRole('dialog', { name: 'Conversas' })
+    const dialog = screen.getByRole('dialog', { name: 'Chats' })
     expect(dialog.contains(document.activeElement)).toBe(true)
   })
 })

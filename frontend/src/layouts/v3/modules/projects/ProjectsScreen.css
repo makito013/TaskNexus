@@ -677,6 +677,18 @@
   min-width: 0;
   font-weight: 600;
 }
+/* The same column inside the chats drawer of a tablet (ChatDrawer): it is not sticky there, the sheet is its frame, and
+   it takes the height of the sheet so its own list scrolls. */
+.v3-dialog--drawer .v3-wscol {
+  position: static;
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+}
 /* A row of the column folds into two lines: the title, then the agent with the time; the state chip wraps below. */
 .v3-ws-chat--compact {
   grid-template-columns: minmax(0, 1fr) auto;
