@@ -16,6 +16,7 @@ import {
   pushSessionKey,
   routeForPath,
 } from './modules.js'
+import { chatEntryOf } from './modules/chat/chatBackTarget.js'
 import ChatScreen from './modules/chat/ChatScreen.jsx'
 import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
 import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
@@ -138,16 +139,21 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   // another chat from the list keeps the scope. It lives in the shell, not in the address: the chat's URL stays the
   // same, and a reload or a link falls back to "the workspace of the chat". (React lets a component set its own state
   // while rendering when the value is derived from what it just read.)
-  const originNow = isChat ? undefined : isAllChats ? 'all' : null
+  // `chatFrom` is the same idea for the header's "‹" arrow: the last routed screen that is not a chat (path and
+  // query, so "Todos os chats" comes back with its filters; the workspace tab lives in ProjectsViewProvider). Both are
+  // derived from the same route (chatEntryOf), so the list scope and the arrow never disagree.
+  const { origin: originNow, from: fromNow } = chatEntryOf({ route, path, search })
   const [chatOrigin, setChatOrigin] = useState(null)
+  const [chatFrom, setChatFrom] = useState(null)
   if (originNow !== undefined && originNow !== chatOrigin) setChatOrigin(originNow)
+  if (fromNow !== undefined && fromNow !== chatFrom) setChatFrom(fromNow)
 
   let Screen = SCREENS[activeModule.id]
   let screenProps
   let screenKey
   if (isChat) {
     Screen = ChatScreen
-    screenProps = { sessionKey: route.sessionKey, origin: chatOrigin }
+    screenProps = { sessionKey: route.sessionKey, origin: chatOrigin, backTo: chatFrom }
   } else if (isAllChats) {
     // No key: a new filter must not remount the screen (it would lose the typed text and the collapses).
     Screen = AllChatsScreen

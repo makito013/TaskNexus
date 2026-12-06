@@ -1564,6 +1564,25 @@
 .v3-chat-back:hover {
   background-color: var(--v3-surface-2);
 }
+/* The "‹" arrow of tablet and desktop: an icon-only 44px target (the phone renders the "Chats" button above instead). */
+.v3-chat-back-arrow {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--v3-control);
+  height: var(--v3-control);
+  margin-left: calc(-1 * var(--v3-space-2));
+  padding: 0;
+  border: 0;
+  border-radius: var(--v3-radius-lg);
+  background: none;
+  color: var(--v3-ink);
+  cursor: pointer;
+}
+.v3-chat-back-arrow:hover {
+  background-color: var(--v3-surface-2);
+}
 .v3-chat-list__leave {
   align-self: flex-start;
 }

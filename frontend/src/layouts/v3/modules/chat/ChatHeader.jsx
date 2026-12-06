@@ -27,6 +27,17 @@ export function BackButton({ onBack }) {
   )
 }
 
+// The arrow of tablet and desktop: an icon only (the destination is in the accessible name and the tooltip), 44px.
+// Shared by the header and the exit bar. The phone has the "Chats" BackButton instead, never both.
+export function ExitArrow({ label, onExit }) {
+  const text = `Voltar para ${label}`
+  return (
+    <button type="button" className="v3-chat-back-arrow" aria-label={text} title={text} onClick={onExit}>
+      <BackIcon />
+    </button>
+  )
+}
+
 function TerminalIcon() {
   return (
     <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -75,6 +86,8 @@ function ConversationsIcon() {
 //   onBack         phone only (the screen passes it below 768): "Chats", back to the list of chats, 44px tall,
 //                  arrow plus visible text. The stylesheet keeps only the agent and the state chips on a phone
 //                  and shrinks "Interromper" to its icon below 1280 (the button keeps its aria-label either way).
+//   exit           { label, onExit } tablet and desktop (the screen leaves it out on a phone): the "‹" arrow before the
+//                  path, back to the screen the chat was entered from ("Voltar para <label>")
 export default function ChatHeader({
   breadcrumb = null,
   title,
@@ -95,6 +108,7 @@ export default function ChatHeader({
   onOpenModel,
   onOpenConnectors,
   onBack,
+  exit = null,
   terminal = false,
   onOpenTerminal,
   onOpenChat,
@@ -124,6 +138,7 @@ export default function ChatHeader({
     <header className="v3-chat-header">
       <div className="v3-chat-header__top">
         {onBack ? <BackButton onBack={onBack} /> : null}
+        {exit ? <ExitArrow label={exit.label} onExit={exit.onExit} /> : null}
         {breadcrumb}
         {breadcrumb ? <span className="v3-chat-header__trail-sep" aria-hidden="true">/</span> : null}
         {renaming ? (
