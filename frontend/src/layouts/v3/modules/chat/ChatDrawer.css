@@ -1,0 +1,54 @@
+/*
+ * Side sheet of the list of chats (ChatDrawer: a <dialog> opened with showModal(), so it sits in the top layer).
+ * It is anchored to the left edge by margins and a height, never by a transform or a fixed position, and it has no
+ * animation: it overlays the conversation, which keeps its width. The selectors carry two classes so they beat
+ * `.v3-dialog` of the shared Dialog.css whatever the order the stylesheets load in.
+ */
+.v3-dialog.v3-dialog--drawer {
+  width: min(360px, calc(100vw - 2 * var(--v3-space-6)));
+  height: 100%;
+  max-height: none;
+  margin: 0 auto 0 0;
+}
+.v3-dialog--drawer .v3-dialog__panel {
+  height: 100%;
+  max-height: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 0;
+}
+.v3-dialog--drawer .v3-dialog__header {
+  padding: var(--v3-space-4) var(--v3-space-4) var(--v3-space-2);
+}
+.v3-dialog--drawer .v3-dialog__title {
+  font-size: var(--v3-type-title-sm-size);
+  line-height: var(--v3-type-title-sm-line);
+}
+.v3-dialog--drawer .v3-dialog__body {
+  padding: 0 var(--v3-space-4) var(--v3-space-4);
+}
+/* The body only takes the focus so the drawer is entered; it is not a control, so it draws no ring. */
+.v3-chat .v3-dialog--drawer .v3-chat-drawer__body[data-autofocus]:focus,
+.v3-dialog--drawer .v3-chat-drawer__body:focus {
+  outline: none;
+}
+/* The body fills the sheet and scrolls; what it holds (the list of the chat, or the column of a workspace) sits in it. */
+.v3-dialog--drawer .v3-dialog__body > .v3-chat-drawer__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--v3-space-3);
+  min-height: 0;
+  overflow-y: auto;
+}
+.v3-dialog--drawer .v3-chat-drawer__body > .v3-chat-list {
+  flex: 0 0 auto;
+}
+/* The list is the content of the sheet here: the sheet scrolls and draws the frame, not the list. */
+.v3-dialog--drawer .v3-chat-list {
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+}

@@ -2,7 +2,9 @@ import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import LazyBoundary from '../../components/LazyBoundary/LazyBoundary.jsx'
 import NarrowNotice, { useNarrowWindow } from '../../components/NarrowNotice/NarrowNotice.jsx'
+import ChatDrawer from '../chat/ChatDrawer.jsx'
 import NewChatDialog from '../chat/NewChatDialog.jsx'
+import { PHONE_QUERY } from '../chat/viewport.js'
 import { useIslandReport } from '../../IslandContext.jsx'
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { PROJECTS_HOME_PATH, workspacePath } from '../../modules.js'
@@ -62,6 +64,9 @@ const NO_CHAT_FILTERS = { q: '', state: 'all', live: 'all' }
 const NO_CHAT_COUNTS = { all: 0, needs_you: 0, running: 0, stopped: 0 }
 // The persistent chats column only exists on a wide window: below it nothing is mounted (no hidden copy).
 const WIDE_WINDOW_QUERY = '(min-width: 1280px)'
+// On a tablet the same column is a side drawer opened by the "Chats" button of the header (768-1279 px). Below 768 px
+// there is neither the column nor the button. The tablet is what is neither wide nor a phone (not a query of its own),
+// so the three states are complementary on a fractional width too (zoom, Windows scaling): no gap, no overlap.
 
 export default function ProjectsScreen({ workspaceKey: routeKey }) {
   const routed = routeKey !== undefined
@@ -82,6 +87,13 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     setColumnState,
   } = useProjectsView()
   const wideWindow = useMediaQuery(WIDE_WINDOW_QUERY)
+  const phoneWindow = useMediaQuery(PHONE_QUERY)
+  const tabletWindow = !wideWindow && !phoneWindow
+  // The drawer with the chats column (tablet only). Local on purpose: it reopens closed on every visit.
+  const [chatsDrawerOpen, setChatsDrawerOpen] = useState(false)
+  useEffect(() => {
+    if (!tabletWindow) setChatsDrawerOpen(false)
+  }, [tabletWindow])
   // Entering a workspace other than the last visited opens on the entry tab, derived here so that the old
   // tab (the Board, say) never mounts for a frame; the effect below writes the same to the context.
   const entering = routed && contextWorkspaceKey !== routeKey
@@ -322,15 +334,49 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   }, [routed, ready, routeWorkspace, scopeSessions, registry, workspaceKey, updatedAtByKey, showArchived])
   const canNewChat = newChatChoices.length > 0 && !routeMissing
   const openNewChat = (projectRef, trigger) => newChatLauncher.openDialog(projectRef, trigger)
+  // From the drawer the dialog opens over a screen that no longer has the drawer: it closes first, so cancelling does
+  // not uncover an open drawer. The focus returns to the "Chats" button (the "Novo chat" button leaves with the drawer).
+  const openNewChatFromDrawer = (projectRef) => {
+    setChatsDrawerOpen(false)
+    openNewChat(projectRef, document.querySelector('.v3-projects__chats-button'))
+  }
   // The chats column of this workspace (wide window only). It reads the rows this screen already holds: the one
   // overview poll feeds it, it has no hook of its own. Its search and chip live in the view context, per workspace.
-  const showColumn = routed && ready && !routeMissing && wideWindow
+  const chatsColumnAvailable = routed && ready && !routeMissing
+  const showColumn = chatsColumnAvailable && wideWindow
+  // The same column inside the drawer: the button exists on a tablet, the column is mounted only while it is open.
+  const showDrawerButton = chatsColumnAvailable && tabletWindow
+  const showDrawerColumn = showDrawerButton && chatsDrawerOpen
   const columnState = getColumnState(workspaceKey)
   const columnDirectory = useMemo(
-    () => (showColumn
+    () => (showColumn || showDrawerColumn
       ? buildChatDirectory({ rows: scopeSessions, updatedAtByKey, query: columnState.query, state: columnState.state })
       : null),
-    [showColumn, scopeSessions, updatedAtByKey, columnState.query, columnState.state],
+    [showColumn, showDrawerColumn, scopeSessions, updatedAtByKey, columnState.query, columnState.state],
+  )
+  // Choosing a chat (or "Todos os chats") from the drawer closes it, then navigates.
+  const closeChatsDrawer = () => setChatsDrawerOpen(false)
+  const openChatFromDrawer = (key) => {
+    closeChatsDrawer()
+    openChat(key)
+  }
+  const goFromDrawer = (path) => {
+    closeChatsDrawer()
+    goTo(path)
+  }
+  const chatsColumn = (props) => (
+    <WorkspaceChatColumn
+      key={workspaceKey}
+      workspaceKey={workspaceKey}
+      workspaceName={routedTitle}
+      directory={columnDirectory}
+      onNewChat={canNewChat ? openNewChat : undefined}
+      loadError={Boolean(errors.persisted)}
+      onRetry={refetch}
+      state={columnState}
+      onStateChange={(patch) => setColumnState(workspaceKey, patch)}
+      {...props}
+    />
   )
   let routedTitle = 'Workspace'
   if (routeMissing) routedTitle = 'Workspace não encontrado'
@@ -363,6 +409,9 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
       {routed ? (
         <header className="v3-projects__header v3-projects__header--routed">
           <WorkspaceHeader title={routedTitle} meta={routedMeta} dot={routedDot} h1Ref={h1Ref}>
+            {showDrawerButton
+              ? <Button variant="secondary" className="v3-projects__chats-button" onClick={() => setChatsDrawerOpen(true)}>Chats</Button>
+              : null}
             {summaryButton}
             {ready && !routeMissing ? manageButton : null}
             {canAddProject
@@ -425,21 +474,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
 
       {!routeMissing && (
         <div className={showColumn ? 'v3-projects__body v3-projects__body--column' : 'v3-projects__body'}>
-          {showColumn && (
-            <WorkspaceChatColumn
-              key={workspaceKey}
-              workspaceKey={workspaceKey}
-              workspaceName={routedTitle}
-              directory={columnDirectory}
-              openChat={openChat}
-              onBackToAll={goTo}
-              onNewChat={canNewChat ? openNewChat : undefined}
-              loadError={Boolean(errors.persisted)}
-              onRetry={refetch}
-              state={columnState}
-              onStateChange={(patch) => setColumnState(workspaceKey, patch)}
-            />
-          )}
+          {showColumn && chatsColumn({ openChat, onBackToAll: goTo })}
         <div role="tabpanel" id={TABPANEL_ID} aria-labelledby={tabId(tab)} className="v3-projects__layout">
           <div className="v3-projects__main">
             {loading && <LoadingState />}
@@ -516,6 +551,19 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
         </div>
       )}
 
+      {showDrawerButton && (
+        <ChatDrawer
+          open={chatsDrawerOpen}
+          onClose={closeChatsDrawer}
+          returnFocusTo={() => document.querySelector('.v3-projects__chats-button')}
+        >
+          {showDrawerColumn && chatsColumn({
+            openChat: openChatFromDrawer,
+            onBackToAll: goFromDrawer,
+            onNewChat: canNewChat ? openNewChatFromDrawer : undefined,
+          })}
+        </ChatDrawer>
+      )}
       {manage && registry && manageBoard && (
         <ManageProjectsDialog
           filtered={manageBoard}

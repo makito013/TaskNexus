@@ -428,19 +428,19 @@ describe('the viewer docked and the list folded away (CA07)', () => {
     expect(screenElement().hasAttribute('data-list-collapsed')).toBe(true)
   }
 
-  it('the path and "Conversas" are both in the header', async () => {
+  it('the path and "Chats" are both in the header', async () => {
     await renderWithViewer()
     expect(within(header()).getByRole('navigation', { name: 'Caminho' })).toBeTruthy()
-    expect(within(header()).getByRole('button', { name: 'Conversas' })).toBeTruthy()
+    expect(within(header()).getByRole('button', { name: 'Chats' })).toBeTruthy()
   })
 
-  it('a state with no header keeps both in its bar, and "Conversas" opens the list', async () => {
+  it('a state with no header keeps both in its bar, and "Chats" opens the list', async () => {
     await renderWithViewer()
     act(() => lastSocket().drop(4404))
     await screen.findByRole('heading', { level: 1, name: 'Não encontramos esta conversa.' })
     const bar = document.querySelector('.v3-chat-exit')
     expect(within(bar).getByRole('navigation', { name: 'Caminho' })).toBeTruthy()
-    fireEvent.click(within(bar).getByRole('button', { name: 'Conversas' }))
-    expect(await screen.findByRole('dialog', { name: 'Conversas' })).toBeTruthy()
+    fireEvent.click(within(bar).getByRole('button', { name: 'Chats' }))
+    expect(await screen.findByRole('dialog', { name: 'Chats' })).toBeTruthy()
   })
 })

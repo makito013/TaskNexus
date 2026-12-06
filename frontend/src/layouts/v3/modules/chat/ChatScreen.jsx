@@ -15,7 +15,8 @@ import { chatColumnScope, groupChatsByProject, singleProjectColumn } from './gro
 import { useChatSessionContext } from './ChatSessionHost.jsx'
 import ModelCard from './cards/ModelCard.jsx'
 import ChatBreadcrumb from './ChatBreadcrumb.jsx'
-import ChatHeader, { BackButton } from './ChatHeader.jsx'
+import { chatBackTarget } from './chatBackTarget.js'
+import ChatHeader, { BackButton, ExitArrow } from './ChatHeader.jsx'
 import ChatList from './ChatList.jsx'
 import Composer from './Composer.jsx'
 import ConnectorsDialog from './ConnectorsDialog.jsx'
@@ -46,7 +47,7 @@ import FloatingFilesButton from '../viewer/FloatingFilesButton.jsx'
 import ViewerSurface, { useChatViewerLayout } from '../viewer/ViewerSurface.jsx'
 import { useViewerShell } from '../viewer/ViewerShell.jsx'
 import { sessionScope } from '../../../../services/viewerApi.js'
-import { PHONE_QUERY } from './viewport.js'
+import { NARROW_SHELL_QUERY, PHONE_QUERY } from './viewport.js'
 import './ChatScreen.css'
 
 // A mode change is declared refused when the server has not answered within this time: above the 30 s the backend
@@ -81,17 +82,25 @@ function EmptyThread({ agentName }) {
 // conversation, not found, the opening skeleton): the same path as the header, with "Conversa" as the current
 // item (the title of the chat is not known here). On a phone it is the "Chats" button (back to the list view,
 // which has its own way out) instead of the path; with no list view to go back to (`onBack` absent) the path
-// stays. "Conversas" only when the viewer dock folded the list away.
-function ChatExitBar({ place, goTo, onBack, onOpenConversations }) {
+// stays. "Chats" (opens the drawer) only when the list left the grid: the viewer dock folded it away, or a tablet.
+function ChatExitBar({ place, goTo, onBack, onOpenChats, exit = null }) {
   return (
     <div className="v3-chat-exit" data-has-back={onBack ? 'true' : undefined}>
       {onBack ? <BackButton onBack={onBack} /> : null}
+      {exit ? <ExitArrow label={exit.label} onExit={exit.onExit} /> : null}
       <ChatBreadcrumb place={place} goTo={goTo} current="Conversa" />
-      {onOpenConversations ? (
-        <Button size="sm" className="v3-chat-conversations-button" onClick={onOpenConversations}>Conversas</Button>
+      {onOpenChats ? (
+        <Button size="sm" className="v3-chat-conversations-button" onClick={onOpenChats}>Chats</Button>
       ) : null}
     </div>
   )
+}
+
+// The "‹" arrow's props: tablet and desktop only (the phone has the "Chats" button), to the last screen that is not a chat.
+function exitArrowOf({ place, registry, backTo, goTo, phone }) {
+  if (phone) return null
+  const target = chatBackTarget({ from: backTo, place, registry })
+  return { label: target.label, onExit: () => goTo(target.path) }
 }
 
 // The agent list failed and nothing else says which motor shows this key: asking again is the only way out.
@@ -199,7 +208,7 @@ function usePtyLookup(sessionKey, refused, livePty) {
 // (reached by "Voltar"). Both stay mounted and the stylesheet shows one: switching views never touches
 // the socket (it lives in the host) nor the thread's scroll. The view is plain local state: it needs no
 // provider because nothing outside this screen reads it.
-function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOverride, origin }) {
+function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOverride, origin, backTo }) {
   const sessions = useProjectsSessions()
   const { chats, liveByKey, graceKeys, loaded, liveAvailable, refresh, openChat, registerCreated, setFocusedKey, goTo } = sessions
   const { state, connection } = session
@@ -270,7 +279,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   // the other view of this screen.
   const viewerShell = useViewerShell()
   const viewerLayout = useChatViewerLayout(screenRef)
-  const [conversationsOpen, setConversationsOpen] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
   // The sub-agents in three levels (05-design-layout-t3 1.2): the strip 'closed', its 'list', or the 'detail' of one
   // (`id`), which hides the strip and the thread without unmounting them. `back` is where the detail returns ('list'
   // when it was opened from a row, else 'closed'), and `from` the element of the thread (a "Ver subagente" or the
@@ -279,10 +288,16 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const agentsFocusRef = useRef(null)
   const agentsButtonRef = useRef(null)
   const agentsHeadingRef = useRef(null)
+  // The list leaves the grid for a side drawer in two cases, and this is the one place that says so: the viewer dock
+  // folded it away, or the window is a tablet (768-1279, the shell narrower than 1280 and not a phone). Either way
+  // "Chats" opens the same drawer; on a phone the list is the other view of the screen instead.
+  const tablet = useTabletWindow()
   const listFolded = Boolean(viewerLayout?.collapseList)
+  const listAsDrawer = listFolded || tablet
   useEffect(() => {
-    if (!listFolded) setConversationsOpen(false)
-  }, [listFolded])
+    if (!listAsDrawer) setDrawerOpen(false)
+  }, [listAsDrawer])
+  const openDrawer = listAsDrawer ? () => setDrawerOpen(true) : undefined
   const setChatContentVisible = viewerShell?.setChatContentVisible
   useEffect(() => {
     if (!setChatContentVisible) return undefined
@@ -619,7 +634,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   // the other view; elsewhere the list is beside it, or folded away by the viewer dock (then "Conversas" opens).
   const exitTerminal = () => {
     if (phone) setView('list')
-    else if (listFolded) setConversationsOpen(true)
+    else if (listAsDrawer) setDrawerOpen(true)
     else screenRef.current?.querySelector('.v3-chat-list__title')?.focus()
   }
 
@@ -656,19 +671,22 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   }
 
   const onOpenFromList = (key) => {
-    setConversationsOpen(false)
+    setDrawerOpen(false)
     if (phone && key === sessionKey) setView('chat')
     else openChat(key)
   }
 
   // Where "back" leads and the path of the header; the bar of the states that have no header.
   const breadcrumb = <ChatBreadcrumb place={place} goTo={goTo} />
+  // The "‹" arrow (tablet and desktop; the phone has "Chats" instead): the screen the chat was entered from.
+  const exit = exitArrowOf({ place, registry, backTo, goTo, phone })
   const exitBar = (
     <ChatExitBar
       place={place}
       goTo={goTo}
+      exit={exit}
       onBack={phone ? () => setView('list') : undefined}
-      onOpenConversations={listFolded ? () => setConversationsOpen(true) : undefined}
+      onOpenChats={openDrawer}
     />
   )
 
@@ -722,10 +740,11 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       aria-label="Chat"
       data-session-key={sessionKey}
       data-view={view}
+      data-list-drawer={tablet ? '' : undefined}
       style={viewerLayout?.sectionStyle}
       {...viewerLayout?.sectionProps}
     >
-      {listFolded ? null : chatList}
+      {listAsDrawer ? null : chatList}
 
       <div className="v3-chat-panel" onKeyDown={onPanelKeyDown}>
         {visionPending && agentsStatus === 'failed' ? (
@@ -747,8 +766,9 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               onEnd={() => setEndTarget(meta ?? { session_key: sessionKey, display_name: title })}
               onOpenChat={terminalKind === 'claude' ? () => setSwitchDialog({ key: sessionKey, direction: 'chat' }) : undefined}
               onBack={phone ? () => setView('list') : undefined}
+              exit={exit}
               sessionKey={sessionKey}
-              onOpenConversations={listFolded ? () => setConversationsOpen(true) : undefined}
+              onOpenChats={openDrawer}
             />
             <TerminalView
               sessionKey={sessionKey}
@@ -811,8 +831,9 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               onOpenConnectors={() => setConnectors({ origin: 'menu' })}
               onOpenTerminal={failureBanner?.kind === 'spawn_failed' ? undefined : () => setSwitchDialog({ key: sessionKey, direction: 'pty' })}
               onBack={phone ? () => setView('list') : undefined}
+              exit={exit}
               sessionKey={sessionKey}
-              onOpenConversations={listFolded ? () => setConversationsOpen(true) : undefined}
+              onOpenChats={openDrawer}
             />
             <StatusBanner banner={state.banner} connection={connection} canOpenConnectors canOpenTerminal onAction={onBannerAction} />
             {modeFailed ? (
@@ -921,8 +942,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
         returnFocusTo={() => screenRef.current?.querySelector('[data-viewer-button]')}
       />
       <ConversationsDialog
-        open={listFolded && conversationsOpen}
-        onClose={() => setConversationsOpen(false)}
+        open={listAsDrawer && drawerOpen}
+        onClose={() => setDrawerOpen(false)}
         returnFocusTo={() => screenRef.current?.querySelector('.v3-chat-conversations-button')}
       >
         {chatList}
@@ -987,26 +1008,38 @@ function useEngineOverrides() {
   return [overrides, setOverride]
 }
 
+// A tablet: the shell is narrower than 1280 and the window is not a phone. The transition skeleton uses it too, so
+// that it carries the same `data-list-drawer` as the ready screen (no one-frame layout jump).
+function useTabletWindow() {
+  const narrowShell = useMediaQuery(NARROW_SHELL_QUERY)
+  const phone = useMediaQuery(PHONE_QUERY)
+  return narrowShell && !phone
+}
+
 // origin: 'all' when the chat was opened from "Todos os chats" (the shell keeps it while the route stays on a chat),
 // null otherwise. It only widens the list beside the chat; a link, a workspace or no origin all mean "the workspace".
-export default function ChatScreen({ sessionKey, origin = null }) {
+// backTo: path (with its query) of the last screen that is not a chat, where the header's "‹" arrow leads; null when
+// unknown (a link, a reload), and the arrow then leads to the workspace of the chat.
+export default function ChatScreen({ sessionKey, origin = null, backTo = null }) {
   const session = useChatSessionContext()
   const [engineOverrides, setEngineOverride] = useEngineOverrides()
   // ONE read of the workspace registry per visit to the chat route: this component is not remounted when the
   // user changes chat (ChatView is, by key), so the path never falls back to "loading" on a switch of chat.
   const registry = useWorkspaceRegistry()
   const { goTo } = useProjectsSessions()
+  const tablet = useTabletWindow()
+  const phone = useMediaQuery(PHONE_QUERY)
   // The host adopts the route's key in an effect: for one render the key can still be the previous one.
   if (!session || session.sessionKey !== sessionKey) {
     const place = resolveChatPlace(parseSessionKey(sessionKey).projectKey, registry)
     return (
-      <section className="v3-chat" aria-label="Chat" data-session-key={sessionKey}>
+      <section className="v3-chat" aria-label="Chat" data-session-key={sessionKey} data-list-drawer={tablet ? '' : undefined}>
         <div className="v3-chat-panel">
-          <ChatExitBar place={place} goTo={goTo} />
+          <ChatExitBar place={place} goTo={goTo} exit={exitArrowOf({ place, registry, backTo, goTo, phone })} />
           <ThreadSkeleton />
         </div>
       </section>
     )
   }
-  return <ChatView key={sessionKey} sessionKey={sessionKey} session={session} registry={registry} engineOverrides={engineOverrides} setEngineOverride={setEngineOverride} origin={origin} />
+  return <ChatView key={sessionKey} sessionKey={sessionKey} session={session} registry={registry} engineOverrides={engineOverrides} setEngineOverride={setEngineOverride} origin={origin} backTo={backTo} />
 }

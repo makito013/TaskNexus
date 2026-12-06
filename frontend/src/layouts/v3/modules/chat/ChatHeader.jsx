@@ -27,6 +27,17 @@ export function BackButton({ onBack }) {
   )
 }
 
+// The arrow of tablet and desktop: an icon only (the destination is in the accessible name and the tooltip), 44px.
+// Shared by the header and the exit bar. The phone has the "Chats" BackButton instead, never both.
+export function ExitArrow({ label, onExit }) {
+  const text = `Voltar para ${label}`
+  return (
+    <button type="button" className="v3-chat-back-arrow" aria-label={text} title={text} onClick={onExit}>
+      <BackIcon />
+    </button>
+  )
+}
+
 function TerminalIcon() {
   return (
     <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -63,7 +74,8 @@ function ConversationsIcon() {
 //   onOpenTerminal when given (a chat of a Claude agent): the "Abrir no terminal" button and its menu item
 //   onOpenChat     when given (a Claude conversation that lives in the terminal): the "Abrir no chat" menu item
 //   sessionKey     when given, the "Visualizador" button of the file viewer (it renders nothing without the viewer shell)
-//   onOpenConversations  when given (the list of chats is folded away beside the open viewer): "Conversas" opens it
+//   onOpenChats    when given (the list of chats left the grid: folded away beside the open viewer, or a tablet):
+//                  "Chats" opens it in the side drawer
 //                  (a list icon with the word beside it; the stylesheet keeps only the icon in the compact header)
 //   modeControl    the <PermissionModeControl/> node, built by the screen. It lives in the zone of controls and takes
 //                  the place of the plain mode chip; without it (the terminal view, a screen that does not own the
@@ -74,6 +86,8 @@ function ConversationsIcon() {
 //   onBack         phone only (the screen passes it below 768): "Chats", back to the list of chats, 44px tall,
 //                  arrow plus visible text. The stylesheet keeps only the agent and the state chips on a phone
 //                  and shrinks "Interromper" to its icon below 1280 (the button keeps its aria-label either way).
+//   exit           { label, onExit } tablet and desktop (the screen leaves it out on a phone): the "‹" arrow before the
+//                  path, back to the screen the chat was entered from ("Voltar para <label>")
 export default function ChatHeader({
   breadcrumb = null,
   title,
@@ -94,11 +108,12 @@ export default function ChatHeader({
   onOpenModel,
   onOpenConnectors,
   onBack,
+  exit = null,
   terminal = false,
   onOpenTerminal,
   onOpenChat,
   sessionKey = null,
-  onOpenConversations,
+  onOpenChats,
   modeControl = null,
   subagents = null,
   onOpenSubagents,
@@ -123,6 +138,7 @@ export default function ChatHeader({
     <header className="v3-chat-header">
       <div className="v3-chat-header__top">
         {onBack ? <BackButton onBack={onBack} /> : null}
+        {exit ? <ExitArrow label={exit.label} onExit={exit.onExit} /> : null}
         {breadcrumb}
         {breadcrumb ? <span className="v3-chat-header__trail-sep" aria-hidden="true">/</span> : null}
         {renaming ? (
@@ -152,10 +168,10 @@ export default function ChatHeader({
               <span className="v3-chat-terminal-button__label">Abrir no terminal</span>
             </Button>
           ) : null}
-          {onOpenConversations ? (
-            <Button size="sm" className="v3-chat-conversations-button" aria-label="Conversas" title="Conversas" onClick={onOpenConversations}>
+          {onOpenChats ? (
+            <Button size="sm" className="v3-chat-conversations-button" aria-label="Chats" title="Chats" onClick={onOpenChats}>
               <ConversationsIcon />
-              <span className="v3-chat-conversations-button__label">Conversas</span>
+              <span className="v3-chat-conversations-button__label">Chats</span>
             </Button>
           ) : null}
           {sessionKey ? <ViewerButton sessionKey={sessionKey} /> : null}

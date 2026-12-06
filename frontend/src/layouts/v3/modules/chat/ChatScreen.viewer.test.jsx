@@ -105,30 +105,30 @@ describe('the chat screen with the viewer', () => {
     expect(section().hasAttribute('data-viewer-dock')).toBe(false)
   })
 
-  it('at 1280 the list folds into a "Conversas" dialog: one list at a time, and a choice closes the dialog', async () => {
+  it('at 1280 the list folds into the "Chats" drawer: one list at a time, and a choice closes the drawer', async () => {
     const view = await renderScreen({ width: 1280 })
     fireEvent.click(viewerButton())
     expect(section().hasAttribute('data-list-collapsed')).toBe(true)
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(0)
-    const open = within(header()).getByRole('button', { name: 'Conversas' })
+    const open = within(header()).getByRole('button', { name: 'Chats' })
     fireEvent.click(open)
-    const dialog = await screen.findByRole('dialog', { name: 'Conversas' })
+    const dialog = await screen.findByRole('dialog', { name: 'Chats' })
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(1)
     fireEvent.click(within(within(dialog).getByRole('navigation', { name: 'Chats do projeto' })).getByRole('link', { name: /Outro chat/ }))
     expect(view.openChat).toHaveBeenCalledWith(OTHER)
-    expect(screen.queryByRole('dialog', { name: 'Conversas' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Chats' })).toBeNull()
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(0)
     // Closing the viewer brings the list back to the grid and the button away.
     fireEvent.click(viewerButton())
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(1)
-    expect(within(header()).queryByRole('button', { name: 'Conversas' })).toBeNull()
+    expect(within(header()).queryByRole('button', { name: 'Chats' })).toBeNull()
   })
 
-  it('from 1300 the list stays beside the dock and there is no "Conversas" button', async () => {
+  it('from 1300 the list stays beside the dock and there is no "Chats" button', async () => {
     await renderScreen({ width: 1300 })
     fireEvent.click(viewerButton())
     expect(section().hasAttribute('data-list-collapsed')).toBe(false)
-    expect(within(header()).queryByRole('button', { name: 'Conversas' })).toBeNull()
+    expect(within(header()).queryByRole('button', { name: 'Chats' })).toBeNull()
   })
 
   it('below 1280 the viewer is a drawer, and Esc inside it does not interrupt a running turn', async () => {
