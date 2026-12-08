@@ -57,10 +57,10 @@ async function renderScreen({ chats = [chat()], openChat = vi.fn(), provider = t
     </IslandProvider>
   )
   render(provider ? <ProjectsSessionsContext.Provider value={value}>{tree}</ProjectsSessionsContext.Provider> : tree)
-  const trigger = await screen.findByRole('button', { name: 'Gerenciar projetos' })
+  const trigger = await screen.findByRole('button', { name: 'Gerenciar pastas' })
   if (manage) {
     fireEvent.click(trigger)
-    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+    await screen.findByRole('region', { name: 'Projeto Pessoal' })
   }
   return { openChat }
 }

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
-import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
+import Pet from '../../components/Pet/Pet.jsx'
 import ArtifactCard, { ArtifactCardSkeleton } from './ArtifactCard.jsx'
 
 const SKELETONS = 6
-const BUCKET_LABEL = { unassigned: 'Sem workspace', unknown: 'Projeto não encontrado', unregistered: 'Não cadastrada' }
+const BUCKET_LABEL = { unassigned: 'Sem projeto', unknown: 'Pasta não encontrada', unregistered: 'Pasta não cadastrada' }
 
 function Grid({ items, activeId, onOpen, onMenu }) {
   return (
@@ -85,10 +85,12 @@ export default function ArtifactGallery({
   } else if (items.length === 0) {
     body = (
       <div className="v3-state-box v3-artifacts-empty" data-testid="artifacts-empty">
-        <DialogIcon name="folder" size={28} />
-        <h3 className="v3-type-title-md v3-state-box__title">Nenhum artefato ainda</h3>
-        <p className="v3-type-body v3-state-box__text">Os arquivos que o agente publicar aparecem aqui.</p>
-        {canImport ? <Button variant="primary" onClick={onImport}>Importar do projeto</Button> : null}
+        <span role="img" aria-label="Arti, o robô dos Artefatos">
+          <Pet pet="arti" state="idle" size={64} decorative />
+        </span>
+        <h3 className="v3-type-title-md v3-state-box__title">Nada guardado ainda</h3>
+        <p className="v3-type-body v3-state-box__text">Os arquivos que seus agentes gerarem aparecem aqui.</p>
+        {canImport ? <Button variant="primary" onClick={onImport}>Importar da pasta</Button> : null}
       </div>
     )
   } else if (groups) {
@@ -123,10 +125,10 @@ export default function ArtifactGallery({
             aria-disabled={canImport ? undefined : 'true'}
             onClick={() => { if (canImport) onImport() }}
           >
-            ＋ Importar do projeto…
+            ＋ Importar da pasta…
           </Button>
           <span className="v3-type-caption v3-artifacts-footer__hint">
-            Importe arquivos .md, .html e .pdf que o agente criou no projeto.
+            Importe arquivos .md, .html e .pdf que o agente criou na pasta.
           </span>
         </div>
       ) : null}

@@ -3,7 +3,7 @@ import Panel from '../../components/Panel/Panel.jsx'
 
 const SKELETON_CARDS = 6
 
-// States shared by the two levels of Projetos (the Workspaces home and the workspace screen).
+// States shared by the scopes of Projetos.
 export function LoadingState() {
   return (
     <div role="status" aria-busy="true">
@@ -30,7 +30,7 @@ export function TotalFailure({ error, onRetry }) {
     <div className="v3-state-box v3-state-box--error" role="alert">
       <h2 className="v3-type-title-md v3-state-box__title">Não foi possível carregar o cadastro de projetos</h2>
       <p className="v3-type-body v3-state-box__text">
-        Sem o cadastro não dá para agrupar os agentes por workspace e projeto. Nada foi alterado.
+        Sem o cadastro não dá para agrupar os agentes por projeto e pasta. Nada foi alterado.
       </p>
       <span className="v3-projects__code v3-type-mono-sm">GET /api/workspaces → {error?.status ?? 'sem resposta'}</span>
       <Button variant="secondary" onClick={onRetry}>Tentar de novo</Button>

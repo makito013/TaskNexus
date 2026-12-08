@@ -70,15 +70,32 @@ describe('AppV3', () => {
   })
 
   it('coming-soon modules render ComingSoon with their pet', () => {
-    startAt('/browser')
+    startAt('/home')
     render(<AppV3 initialTheme="light" />)
-    expect(screen.getByRole('heading', { level: 1, name: 'Navegador' })).toBeTruthy()
-    expect(screen.getByRole('main').querySelector('.v3-pet--navi.v3-pet--sleeping')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'Início' })).toBeTruthy()
+    expect(screen.getByRole('main').querySelector('.v3-pet--bit.v3-pet--sleeping')).toBeTruthy()
     expect(screen.getAllByText('Em breve').length).toBeGreaterThan(0)
   })
 
-  it('does not focus the heading on the initial load', () => {
+  it('replaces the old /browser address with /board, without a new history entry', () => {
     startAt('/browser')
+    const push = vi.spyOn(window.history, 'pushState')
+    render(<AppV3 initialTheme="light" />)
+    expect(window.location.pathname).toBe('/board')
+    expect(screen.getByRole('heading', { level: 1, name: 'Board' })).toBeTruthy()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('pressing "Board" on /board adds no history entry', () => {
+    startAt('/board')
+    render(<AppV3 initialTheme="light" />)
+    const push = vi.spyOn(window.history, 'pushState')
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('does not focus the heading on the initial load', () => {
+    startAt('/board')
     render(<AppV3 initialTheme="light" />)
     expect(document.activeElement).toBe(document.body)
     cleanup()
@@ -90,15 +107,15 @@ describe('AppV3', () => {
   it('moves focus to the new heading when the module changes, including back navigation', () => {
     startAt('/tasks')
     render(<AppV3 initialTheme="light" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Navegador, em breve' }))
-    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Navegador' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Board' }))
     fireEvent.click(screen.getByRole('button', { name: 'Tarefas' }))
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Tarefas' }))
     act(() => {
-      startAt('/browser')
+      startAt('/board')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
-    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Navegador' }))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Board' }))
   })
 
   it('opens a module from a colleague button on the island', () => {
@@ -106,7 +123,7 @@ describe('AppV3', () => {
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(screen.getByRole('button', { name: 'Abrir Projetos com Kan' }))
     expect(window.location.pathname).toBe('/projects')
-    expect(screen.getByRole('heading', { level: 1, name: 'Workspaces' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'Projetos e agentes' })).toBeTruthy()
   })
 
   it('does not push a duplicate history entry when the active module is selected again', () => {
@@ -156,9 +173,9 @@ describe('AppV3', () => {
     const before = island()
     fireEvent.click(screen.getByRole('button', { name: 'Finanças, em breve' }))
     expect(island()).toBe(before)
-    fireEvent.click(screen.getByRole('button', { name: 'Navegador, em breve' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
     expect(island()).toBe(before)
-    expect(within(before).getByRole('status').textContent).toBe('Ainda estou me preparando.')
+    expect(within(before).getByRole('status').textContent).toBe('Pronto pra cuidar do seu board.')
   })
 
   it('drives the island from the tasks data and falls back to the static phrase elsewhere', async () => {
@@ -186,7 +203,7 @@ describe('AppV3', () => {
   })
 
   it('renders exactly one h1 on every screen', async () => {
-    for (const route of ['/tasks', '/home', '/finance', '/projects', '/browser']) {
+    for (const route of ['/tasks', '/home', '/finance', '/projects', '/board']) {
       startAt(route)
       const { container, unmount } = render(<AppV3 initialTheme="light" />)
       await waitFor(() => expect(container.querySelectorAll('h1')).toHaveLength(1))

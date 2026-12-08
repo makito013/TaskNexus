@@ -32,7 +32,7 @@ export default function ManageProjectsDialog({
   bodyRef = null,
 }) {
   return (
-    <Dialog open title="Gerenciar projetos" titleId={TITLE_ID} onClose={onClose} returnFocusTo={returnFocusTo}>
+    <Dialog open title="Gerenciar pastas" titleId={TITLE_ID} onClose={onClose} returnFocusTo={returnFocusTo}>
       <div ref={bodyRef} tabIndex={-1} className="v3-manage">
         <label className="v3-projects__check v3-type-body-sm">
           <input type="checkbox" checked={showArchived} onChange={(event) => onShowArchivedChange(event.target.checked)} />
@@ -58,37 +58,37 @@ function ManageBody({ filtered, registry, actions, nothingOutside }) {
         nothingOutside
           ? (
             <div className="v3-state-box">
-              <h3 className="v3-type-title-md v3-state-box__title">Nada fora dos workspaces</h3>
+              <h3 className="v3-type-title-md v3-state-box__title">Nada fora dos projetos</h3>
               <p className="v3-type-body v3-state-box__text">
-                Nenhuma sessão ou cartão está fora de um workspace agora.
+                Nenhuma sessão ou cartão está fora de um projeto agora.
               </p>
             </div>
           )
           : allArchived
             ? (
               <div className="v3-state-box">
-                <h3 className="v3-type-title-md v3-state-box__title">Todos os workspaces estão arquivados</h3>
+                <h3 className="v3-type-title-md v3-state-box__title">Todos os projetos estão arquivados</h3>
                 <p className="v3-type-body v3-state-box__text">
-                  Marque &quot;Mostrar arquivados&quot; aqui no diálogo para vê-los ou crie um workspace novo.
+                  Marque &quot;Mostrar arquivados&quot; aqui no diálogo para vê-los ou crie um projeto novo.
                 </p>
-                <Button variant="primary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo workspace</Button>
+                <Button variant="primary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo projeto</Button>
               </div>
             )
             : (
               <div className="v3-state-box">
-                <h3 className="v3-type-title-md v3-state-box__title">Nenhum workspace cadastrado</h3>
+                <h3 className="v3-type-title-md v3-state-box__title">Nenhum projeto cadastrado</h3>
                 <p className="v3-type-body v3-state-box__text">
-                  Quando houver workspaces e projetos cadastrados, eles aparecem aqui.
+                  Quando houver projetos e pastas cadastrados, eles aparecem aqui.
                 </p>
-                <Button variant="primary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo workspace</Button>
+                <Button variant="primary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo projeto</Button>
               </div>
             )
       )}
       {groups.map((group) => <WorkspaceGroupView key={group.workspace.key} group={group} actions={actions} />)}
       {unassigned.length > 0 && (
-        <section aria-label="Sem workspace" className="v3-workspace">
+        <section aria-label="Sem projeto" className="v3-workspace">
           <WorkspaceHead
-            name="Sem workspace"
+            name="Sem projeto"
             dot="--v3-ink-faint"
             meta="clientes que a V2 criou depois da migração"
           />
@@ -104,8 +104,8 @@ function ManageBody({ filtered, registry, actions, nothingOutside }) {
         </section>
       )}
       {unknown.length > 0 && (
-        <section aria-label="Projeto não encontrado" className="v3-workspace">
-          <WorkspaceHead name="Projeto não encontrado" dot="--v3-ink-faint" meta="chaves que não estão no cadastro" />
+        <section aria-label="Pasta não encontrada" className="v3-workspace">
+          <WorkspaceHead name="Pasta não encontrada" dot="--v3-ink-faint" meta="chaves que não estão no cadastro" />
           {unknown.map((bucket) => (
             <UnassignedBucket key={bucket.key} title={bucket.key} cards={bucket.cards} variant="unknown" />
           ))}

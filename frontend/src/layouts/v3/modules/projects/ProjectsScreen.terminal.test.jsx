@@ -54,10 +54,10 @@ async function renderScreen({ manage = false } = {}) {
       </IslandProvider>
     </ProjectsSessionsContext.Provider>,
   )
-  const trigger = await screen.findByRole('button', { name: 'Gerenciar projetos' })
+  const trigger = await screen.findByRole('button', { name: 'Gerenciar pastas' })
   if (manage) {
     fireEvent.click(trigger)
-    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+    await screen.findByRole('region', { name: 'Projeto Pessoal' })
   }
   return { openChat }
 }

@@ -13,7 +13,7 @@ describe('listDestinations', () => {
         workspaceKey: 'Pessoal',
         label: 'Pessoal',
         projects: [
-          { key: 'Pessoal', label: 'Do workspace' },
+          { key: 'Pessoal', label: 'Sem pasta' },
           { key: 'Pessoal/tn-sandbox', label: 'tn-sandbox' },
           { key: 'Pessoal/silent-a', label: 'silent-a' },
         ],
@@ -22,11 +22,11 @@ describe('listDestinations', () => {
         workspaceKey: 'podesubir',
         label: 'podesubir',
         projects: [
-          { key: 'podesubir', label: 'Do workspace' },
+          { key: 'podesubir', label: 'Sem pasta' },
           { key: 'podesubir/ymci', label: 'ymci' },
         ],
       },
-      { workspaceKey: '.w3', label: 'Estudos', projects: [{ key: '.w3', label: 'Do workspace' }] },
+      { workspaceKey: '.w3', label: 'Estudos', projects: [{ key: '.w3', label: 'Sem pasta' }] },
     ])
   })
 
@@ -54,14 +54,14 @@ describe('listDestinations', () => {
     const groups = listDestinations(index, 'NewCo/x')
     expect(groups.at(-1)).toEqual({
       workspaceKey: null,
-      label: 'Sem workspace',
+      label: 'Sem projeto',
       projects: [{ key: 'NewCo/x', label: 'NewCo/x (atual)', current: true }],
     })
   })
 
   it('adds a key that does not exist as a "not found" group', () => {
     const groups = listDestinations(index, '.w9/.p9')
-    expect(groups.at(-1).label).toBe('Projeto não encontrado')
+    expect(groups.at(-1).label).toBe('Pasta não encontrada')
     expect(groups.at(-1).projects[0].current).toBe(true)
   })
 
@@ -86,6 +86,6 @@ describe('legacy root project', () => {
         ],
       }],
     })
-    expect(listDestinations(legacy)[0].projects).toEqual([{ key: 'podesubir', label: 'Do workspace' }])
+    expect(listDestinations(legacy)[0].projects).toEqual([{ key: 'podesubir', label: 'Sem pasta' }])
   })
 })

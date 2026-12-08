@@ -158,9 +158,9 @@ describe('locationLabel and placeName', () => {
     ['Pessoal/tn-sandbox', 'Pessoal › tn-sandbox'],
     ['Pessoal/lab-voz', 'Pessoal › lab-voz (não cadastrada)'],
     ['Pessoal/a/b', 'Pessoal › a/b (não cadastrada)'],
-    ['NewCo/x', 'Sem workspace › NewCo/x'],
-    ['.w9/.p9', 'Projeto não encontrado › .w9/.p9'],
-    ['Pessoal', 'Pessoal › Do workspace'],
+    ['NewCo/x', 'Sem projeto › NewCo/x'],
+    ['.w9/.p9', 'Pasta não encontrada › .w9/.p9'],
+    ['Pessoal', 'Pessoal › Sem pasta'],
   ])('labels %s as %s', (key, label) => {
     expect(locationLabel(key, index)).toBe(label)
   })
@@ -178,7 +178,7 @@ describe('workspaceOptions', () => {
 
   it('lists all workspaces first and hides archived workspaces by default', () => {
     expect(workspaceOptions(index)).toEqual([
-      { value: '', label: 'Todos os workspaces' },
+      { value: '', label: 'Todos os projetos' },
       { value: 'Pessoal', label: 'Pessoal' },
       { value: '.w3', label: 'Estudos' },
     ])
@@ -186,12 +186,12 @@ describe('workspaceOptions', () => {
 
   it('adds "Sem workspace" only when something lives there', () => {
     const options = workspaceOptions(index, { hasUnassigned: true })
-    expect(options[options.length - 1]).toEqual({ value: NO_WORKSPACE_VALUE, label: 'Sem workspace' })
+    expect(options[options.length - 1]).toEqual({ value: NO_WORKSPACE_VALUE, label: 'Sem projeto' })
     expect(workspaceOptions(index, { hasUnassigned: false }).some((o) => o.value === NO_WORKSPACE_VALUE)).toBe(false)
   })
 
   it('includes archived workspaces when archived rows are shown', () => {
     const labels = workspaceOptions(index, { showArchived: true }).map((o) => o.label)
-    expect(labels).toEqual(['Todos os workspaces', 'Pessoal', 'Estudos', 'RD Station'])
+    expect(labels).toEqual(['Todos os projetos', 'Pessoal', 'Estudos', 'RD Station'])
   })
 })

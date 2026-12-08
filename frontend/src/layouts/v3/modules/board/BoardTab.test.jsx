@@ -5,6 +5,9 @@ import { BOARD_VIEW_STORAGE_KEY } from '../../../../utils/boardView.js'
 import { NO_WORKSPACE_VALUE } from '../projects/registryIndex.js'
 import BoardTab from './BoardTab.jsx'
 import { CARDS, COLUMNS, card, registry } from './boardFixtures.js'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
+
+installDialogElementStub()
 
 const index = registry()
 
@@ -147,17 +150,17 @@ describe('BoardTab: scope of the header', () => {
   it('the project select is disabled without a real workspace and lists the projects with one', async () => {
     const { rerenderWith } = setup()
     await loaded()
-    expect(select('Projeto').disabled).toBe(true)
+    expect(select('Pasta').disabled).toBe(true)
     rerenderWith({ workspaceKey: 'Pessoal' })
-    expect(select('Projeto').disabled).toBe(false)
-    expect(within(select('Projeto')).getAllByRole('option').map((option) => option.textContent))
-      .toEqual(['Todos os projetos', 'tn-sandbox', 'silent-a', 'Do workspace'])
+    expect(select('Pasta').disabled).toBe(false)
+    expect(within(select('Pasta')).getAllByRole('option').map((option) => option.textContent))
+      .toEqual(['Todas as pastas', 'tn-sandbox', 'silent-a', 'Sem pasta'])
   })
 
   it('choosing a project narrows the cards and asks the server for that exact key', async () => {
     setup({ workspaceKey: 'Pessoal' })
     await loaded()
-    fireEvent.change(select('Projeto'), { target: { value: 'Pessoal/tn-sandbox' } })
+    fireEvent.change(select('Pasta'), { target: { value: 'Pessoal/tn-sandbox' } })
     await waitFor(() => expect(api.fetchCards).toHaveBeenLastCalledWith(['Pessoal/tn-sandbox']))
     await waitFor(() => expect(titlesIn('A fazer')).toEqual(['Card 1']))
     // the project is the filter: its chip is not repeated on every card
@@ -167,7 +170,7 @@ describe('BoardTab: scope of the header', () => {
   it('"Do workspace" shows only the workspace root', async () => {
     setup({ workspaceKey: 'Pessoal' })
     await loaded()
-    fireEvent.change(select('Projeto'), { target: { value: '__workspace' } })
+    fireEvent.change(select('Pasta'), { target: { value: '__workspace' } })
     await waitFor(() => expect(api.fetchCards).toHaveBeenLastCalledWith(['Pessoal']))
     await waitFor(() => expect(titlesIn('A fazer')).toEqual(['Card 2']))
   })
@@ -176,10 +179,10 @@ describe('BoardTab: scope of the header', () => {
     const { rerenderWith } = setup({ workspaceKey: 'Pessoal' })
     await loaded()
     fireEvent.change(select('Prioridade'), { target: { value: 'alta' } })
-    fireEvent.change(select('Projeto'), { target: { value: 'Pessoal/tn-sandbox' } })
-    expect(select('Projeto').value).toBe('Pessoal/tn-sandbox')
+    fireEvent.change(select('Pasta'), { target: { value: 'Pessoal/tn-sandbox' } })
+    expect(select('Pasta').value).toBe('Pessoal/tn-sandbox')
     rerenderWith({ workspaceKey: 'podesubir' })
-    expect(select('Projeto').value).toBe('')
+    expect(select('Pasta').value).toBe('')
     expect(select('Prioridade').value).toBe('alta')
     await waitFor(() => expect(api.fetchCards).toHaveBeenLastCalledWith([]))
   })
@@ -256,10 +259,10 @@ describe('BoardTab: filters and sorting', () => {
     const bar = screen.getByRole('group', { name: 'Filtros do board' })
     expect(within(bar).queryByRole('button', { name: 'Limpar filtros' })).toBeNull()
     fireEvent.change(select('Ordenar'), { target: { value: 'titulo' } })
-    fireEvent.change(select('Projeto'), { target: { value: 'Pessoal/tn-sandbox' } })
+    fireEvent.change(select('Pasta'), { target: { value: 'Pessoal/tn-sandbox' } })
     fireEvent.click(within(bar).getByRole('button', { name: 'Limpar filtros' }))
     expect(select('Ordenar').value).toBe('manual')
-    expect(select('Projeto').value).toBe('')
+    expect(select('Pasta').value).toBe('')
     expect(within(bar).queryByRole('button', { name: 'Limpar filtros' })).toBeNull()
   })
 
@@ -328,21 +331,23 @@ describe('BoardTab: what the header needs to know and the focus request', () => 
     await loaded()
     await waitFor(() => expect(onHasUnassigned).toHaveBeenCalledWith(true))
     onHasUnassigned.mockClear()
-    fireEvent.change(select('Projeto'), { target: { value: 'Pessoal/tn-sandbox' } })
+    fireEvent.change(select('Pasta'), { target: { value: 'Pessoal/tn-sandbox' } })
     await waitFor(() => expect(api.fetchCards).toHaveBeenLastCalledWith(['Pessoal/tn-sandbox']))
     await waitFor(() => expect(titlesIn('A fazer')).toEqual(['Card 1']))
     expect(onHasUnassigned).not.toHaveBeenCalled()
   })
 
-  it('moves the focus to the "Board" heading when asked and reports the request as served', async () => {
-    const onFocusServed = vi.fn()
-    setup({ focusRequest: 3, onFocusServed })
+  it('says when columns and cards are on screen, and opens "Novo card" on a new request only', async () => {
+    const onDataReady = vi.fn()
+    const { rerenderWith } = setup({ onDataReady, createRequest: 3 })
     await loaded()
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Board', level: 2 }))
-    expect(onFocusServed).toHaveBeenCalledWith(3)
+    await waitFor(() => expect(onDataReady).toHaveBeenLastCalledWith(true))
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull()
+    rerenderWith({ createRequest: 4 })
+    expect(screen.getByRole('dialog', { name: 'Novo card', hidden: true })).toBeTruthy()
   })
 
-  it('does not take the focus without a request', async () => {
+  it('does not take the focus on its own', async () => {
     setup()
     await loaded()
     expect(document.activeElement).toBe(document.body)

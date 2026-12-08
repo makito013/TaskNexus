@@ -33,7 +33,7 @@ describe('ViewerPanel states', () => {
   it('without a conversation says to open one', async () => {
     stubFetch([])
     renderWithShell(<ViewerPanel scope={null} variant="dock" onClose={vi.fn()} />, { activeSessionKey: null })
-    expect(within(panel()).getByText('Abra uma conversa para ver arquivos do projeto.')).toBeTruthy()
+    expect(within(panel()).getByText('Abra uma conversa para ver arquivos da pasta.')).toBeTruthy()
   })
 
   it('with no tabs says so and where they come from', async () => {

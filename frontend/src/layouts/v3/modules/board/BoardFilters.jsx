@@ -51,7 +51,7 @@ export default function BoardFilters({ view, onViewChange, projectOptions, proje
   const change = (key) => (value) => onViewChange({ ...view, [key]: value })
   return (
     <>
-      <Select label="Projeto" value={projectKey} choices={projectOptions} disabled={projectDisabled} onChange={onProjectChange} />
+      <Select label="Pasta" value={projectKey} choices={projectOptions} disabled={projectDisabled} onChange={onProjectChange} />
       <Select label="Prioridade" value={view.prioridade} choices={PRIORITY_CHOICES} onChange={change('prioridade')} />
       <Select label="Tipo" value={view.tipo} choices={TYPE_CHOICES} onChange={change('tipo')} />
       <Select label="Prazo" value={view.prazo} choices={DUE_CHOICES} onChange={change('prazo')} />

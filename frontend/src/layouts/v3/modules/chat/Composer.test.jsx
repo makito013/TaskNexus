@@ -172,10 +172,10 @@ describe('Composer "/" menu', () => {
     expect(box().getAttribute('aria-expanded')).toBe('true')
     const list = screen.getByRole('listbox', { name: 'Comandos' })
     expect(box().getAttribute('aria-controls')).toBe(list.id)
-    expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Do projeto', 'Seus comandos', 'Internos do chat'])
+    expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Da pasta', 'Seus comandos', 'Internos do chat'])
     const options = screen.getAllByRole('option')
     expect(options.map((option) => option.querySelector('.v3-chat-slash__name').textContent)).toEqual(['/orquestrador-status', '/deploy', '/compact', '/model'])
-    expect(options.map((option) => option.querySelector('.v3-chip').textContent)).toEqual(['projeto', 'usuário', 'interno', 'interno'])
+    expect(options.map((option) => option.querySelector('.v3-chip').textContent)).toEqual(['pasta', 'usuário', 'interno', 'interno'])
     expect(screen.queryByText('/login')).toBeNull() // hidden
     expect(screen.queryByText('Gerenciar comandos', { exact: false })).toBeNull()
     expect(document.activeElement === box() || document.activeElement === document.body).toBe(true)

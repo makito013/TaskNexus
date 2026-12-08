@@ -25,7 +25,7 @@ describe('RenameColumnDialog', () => {
     expect(screen.getByRole('dialog', { name: 'Renomear coluna' })).toBeTruthy()
     expect(field.value).toBe('A fazer')
     expect(document.activeElement).toBe(field)
-    expect(screen.getByText('A coluna vale para todos os workspaces.')).toBeTruthy()
+    expect(screen.getByText('A coluna vale para todos os projetos.')).toBeTruthy()
   })
 
   it('renames and closes', async () => {
@@ -119,10 +119,10 @@ describe('DeleteColumnDialog', () => {
   it('asks, naming the column and saying the effect is global, with the focus on Cancelar', () => {
     setup()
     const dialog = screen.getByRole('dialog', { name: 'Excluir coluna' })
-    expect(dialog.textContent).toContain('Excluir a coluna A fazer? Ela some de todos os workspaces.')
+    expect(dialog.textContent).toContain('Excluir a coluna A fazer? Ela some de todos os projetos.')
     expect(within(dialog).getByText('A fazer').tagName).toBe('B')
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancelar' }))
-    expect(dialog.querySelector('.v3-callout--warn').textContent).toContain('Excluir a coluna A fazer? Ela some de todos os workspaces.')
+    expect(dialog.querySelector('.v3-callout--warn').textContent).toContain('Excluir a coluna A fazer? Ela some de todos os projetos.')
   })
 
   it('deletes and closes', async () => {
@@ -170,7 +170,7 @@ describe('DeleteColumnDialog', () => {
     const onDelete = vi.fn().mockRejectedValue(failure('x', { reason: 'coluna_com_cards', cards: 3 }))
     setup({ onDelete })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Excluir' })) })
-    expect(screen.getByRole('dialog').textContent).toContain('São 3 cards, em todos os workspaces.')
+    expect(screen.getByRole('dialog').textContent).toContain('São 3 cards, em todos os projetos.')
   })
 
   it('a failure of the network keeps the question open with a message inside', async () => {

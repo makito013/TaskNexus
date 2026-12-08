@@ -145,7 +145,7 @@ describe('toTaskItems', () => {
 describe('projectLabel', () => {
   it('shows the name, "Sem projeto" without a project, and nothing for an unresolvable project', () => {
     expect(projectLabel({ projectName: 'Site', projectId: 'acme/site' })).toBe('Site')
-    expect(projectLabel({ projectName: null, projectId: null })).toBe('Sem projeto')
+    expect(projectLabel({ projectName: null, projectId: null })).toBe('Sem pasta')
     expect(projectLabel({ projectName: null, projectId: 'ghost/x' })).toBeNull()
   })
 })

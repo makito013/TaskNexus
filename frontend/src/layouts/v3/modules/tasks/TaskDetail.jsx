@@ -57,7 +57,7 @@ export default function TaskDetail({ item, today, saving, mutationError, onCompl
       )}
 
       {projectLabel(item) && (
-        <p className="v3-type-caption v3-task-detail__project">Projeto: {projectLabel(item)}</p>
+        <p className="v3-type-caption v3-task-detail__project">Pasta: {projectLabel(item)}</p>
       )}
 
       {descriptionHtml ? (

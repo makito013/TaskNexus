@@ -49,7 +49,7 @@ describe('Island', () => {
       />,
     )
     const buttons = document.querySelectorAll('.v3-island__colleague')
-    expect(buttons).toHaveLength(4)
+    expect(buttons).toHaveLength(5)
     fireEvent.click(screen.getByRole('button', { name: 'Abrir Finanças com Fin' }))
     expect(onColleagueSelect).toHaveBeenCalledWith('finance')
     // Colleague pets are decorative: the name is on the button.

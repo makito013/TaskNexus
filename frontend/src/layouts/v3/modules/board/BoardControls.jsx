@@ -43,7 +43,7 @@ export default function BoardControls({
           </Button>
           {!clearTarget && (
             <span id="v3-board-clear-hint" className="v3-board-controls__hint v3-type-caption">
-              Escolha um projeto ou "Do workspace".
+              Escolha uma pasta ou "Sem pasta".
             </span>
           )}
         </>

@@ -122,7 +122,7 @@ describe('small formatters', () => {
   })
 
   it('permissionReasonText speaks only for the gates of the product, and a protected path or a shell is never remembered', () => {
-    expect(permissionReasonText('protected_path')).toMatch(/configuração do projeto ou do agente/)
+    expect(permissionReasonText('protected_path')).toMatch(/configuração da pasta ou do agente/)
     expect(permissionReasonText('shell_in_accept_edits')).toMatch(/shell/)
     expect(permissionReasonText('outside_folders')).toMatch(/fora das pastas/)
     expect(permissionReasonText('protected_tool')).toMatch(/\.claude ou no \.git/)

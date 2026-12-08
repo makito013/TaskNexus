@@ -27,7 +27,7 @@ function workspace(id, key, name, projects = [], archived = false) {
 const READY = (workspaces) => ({ status: 'ready', index: buildRegistryIndex(registry(workspaces)) })
 
 describe('resolveChatPlace', () => {
-  it('while the registry loads there is no workspace and the way back is the Workspaces home', () => {
+  it('while the registry loads there is no workspace and the way back is the "Todos" scope of Projetos', () => {
     expect(resolveChatPlace('.w5/.p50', { status: 'loading', index: null })).toEqual({
       status: 'loading',
       workspace: null,
@@ -50,7 +50,7 @@ describe('resolveChatPlace', () => {
     expect(resolveChatPlace('Pessoal/x', READY([]))).not.toHaveProperty('pendingName')
   })
 
-  it('when the registry failed there is no workspace and the way back is the Workspaces home', () => {
+  it('when the registry failed there is no workspace and the way back is the "Todos" scope of Projetos', () => {
     expect(resolveChatPlace('.w5/.p50', { status: 'failed', index: null })).toEqual({
       status: 'failed',
       workspace: null,
@@ -85,17 +85,17 @@ describe('resolveChatPlace', () => {
     expect(place.path).toBe('/projects/w/.w9')
   })
 
-  it('a project outside every workspace falls back to the Workspaces home', () => {
+  it('a project outside every workspace falls back to the "Todos" scope of Projetos', () => {
     const place = resolveChatPlace('Loose/thing', READY([workspace(5, '.w5', 'QA C4')]))
     expect(place).toEqual({ status: 'ready', workspace: null, path: '/projects' })
   })
 
-  it('a minted key that is not in the registry falls back to the Workspaces home', () => {
+  it('a minted key that is not in the registry falls back to the "Todos" scope of Projetos', () => {
     const place = resolveChatPlace('.w5/.p99', READY([workspace(5, '.w5', 'QA C4', ['.w5/.p50'])]))
     expect(place).toEqual({ status: 'ready', workspace: null, path: '/projects' })
   })
 
-  it('a workspace key that does not survive the route round trip falls back to the Workspaces home', () => {
+  it('a workspace key that does not survive the route round trip falls back to the "Todos" scope of Projetos', () => {
     // "a/b" is two path segments once encoded into a route: the route table refuses it, so it is no workspace page.
     const place = resolveChatPlace('a/b/.p1', READY([workspace(7, 'a/b', 'Slashed', ['a/b/.p1'])]))
     expect(place).toEqual({ status: 'ready', workspace: null, path: '/projects' })

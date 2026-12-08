@@ -55,17 +55,17 @@ describe('CardDialog: creating', () => {
     expect(dialog().textContent).toContain('Novo card')
     expect(document.activeElement).toBe(field('Título'))
     expect(field('Status').value).toBe('em_andamento')
-    expect(field('Projeto').value).toBe('Pessoal/tn-sandbox')
+    expect(field('Pasta').value).toBe('Pessoal/tn-sandbox')
     expect(within(dialog()).queryByRole('button', { name: 'Excluir card' })).toBeNull()
     expect(within(dialog()).queryByText(/^Imagens/)).toBeNull()
   })
 
   it('offers only registered, active destinations: no archived project, no archived workspace, no stray bucket', () => {
     setup({ mode: 'create', card: null })
-    const workspaces = [...field('Workspace').options].map((option) => option.textContent)
+    const workspaces = [...field('Projeto').options].map((option) => option.textContent)
     expect(workspaces).toEqual(['Pessoal', 'podesubir', 'Estudos'])
-    const projects = [...field('Projeto').options].map((option) => option.textContent)
-    expect(projects).toEqual(['Do workspace', 'tn-sandbox', 'silent-a'])
+    const projects = [...field('Pasta').options].map((option) => option.textContent)
+    expect(projects).toEqual(['Sem pasta', 'tn-sandbox', 'silent-a'])
   })
 
   it('refuses an empty title in words, moves the focus to it and sends nothing', () => {
@@ -198,10 +198,10 @@ describe('CardDialog: editing', () => {
 
   it('moving to a place outside the current list warns, and sends only the new place', async () => {
     const { onSave, onClose } = setup({ leavesView: (key) => key === 'podesubir/ymci' })
-    fireEvent.change(field('Workspace'), { target: { value: String([...field('Workspace').options].findIndex((option) => option.textContent === 'podesubir')) } })
-    expect(field('Projeto').value).toBe('podesubir')
-    fireEvent.change(field('Projeto'), { target: { value: 'podesubir/ymci' } })
-    expect(within(dialog()).getByText('Este card vai sair da lista atual (outro workspace ou projeto).')).toBeTruthy()
+    fireEvent.change(field('Projeto'), { target: { value: String([...field('Projeto').options].findIndex((option) => option.textContent === 'podesubir')) } })
+    expect(field('Pasta').value).toBe('podesubir')
+    fireEvent.change(field('Pasta'), { target: { value: 'podesubir/ymci' } })
+    expect(within(dialog()).getByText('Este card vai sair da lista atual (outro projeto ou pasta).')).toBeTruthy()
     fireEvent.click(button('Salvar'))
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(onSave).toHaveBeenCalledWith({ projeto_id: 'podesubir/ymci' })
@@ -209,8 +209,8 @@ describe('CardDialog: editing', () => {
 
   it('a card in a stray bucket keeps its place as "(atual)" and saving without touching it moves nothing', async () => {
     const { onSave, onClose } = setup({ card: card(4, 'NewCo/x', { titulo: 'Solto' }) })
-    expect([...field('Workspace').options].map((option) => option.textContent)).toContain('Sem workspace')
-    expect([...field('Projeto').options].map((option) => option.textContent)).toContain('NewCo/x (atual)')
+    expect([...field('Projeto').options].map((option) => option.textContent)).toContain('Sem projeto')
+    expect([...field('Pasta').options].map((option) => option.textContent)).toContain('NewCo/x (atual)')
     fireEvent.change(field('Título'), { target: { value: 'Solto 2' } })
     fireEvent.click(button('Salvar'))
     await waitFor(() => expect(onClose).toHaveBeenCalled())
@@ -219,7 +219,7 @@ describe('CardDialog: editing', () => {
 
   it('a subcard has no place to choose, only the explanation', () => {
     setup({ card: card(30, 'Pessoal/tn-sandbox', { parent_id: 12 }) })
-    expect(within(dialog()).queryByLabelText('Workspace')).toBeNull()
+    expect(within(dialog()).queryByLabelText('Projeto')).toBeNull()
     expect(within(dialog()).getByText('Este é um subcard; o lugar dele segue o do card principal.')).toBeTruthy()
   })
 

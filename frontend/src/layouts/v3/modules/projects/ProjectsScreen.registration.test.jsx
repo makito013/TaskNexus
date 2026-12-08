@@ -11,6 +11,8 @@ import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { IslandProvider } from '../../IslandContext.jsx'
 import ProjectsScreen from './ProjectsScreen.jsx'
+import ProjectsScreenHost from '../../testHelpers/ProjectsScreenHost.jsx'
+import { chooseScope, scopeCombobox, scopeValue } from '../../../../test/scopeCombobox.js'
 
 installDialogElementStub()
 afterEach(() => {
@@ -65,15 +67,16 @@ function mockData({ registry = REGISTRY, persisted = PERSISTED } = {}) {
   return { fetchWorkspaces }
 }
 
-async function renderLoaded(options = {}) {
+// `workspaceKey`: the scope the screen opens on ('' is "Todos"). The selector remounts the screen as the shell does.
+async function renderLoaded({ workspaceKey = '', ...options } = {}) {
   const spies = mockData(options)
   const reports = []
   const utils = render(
     <IslandProvider value={(report) => reports.push(report)}>
-      <ProjectsScreen />
+      <ProjectsScreenHost initialKey={workspaceKey} />
     </IslandProvider>,
   )
-  await screen.findByRole('heading', { level: 1, name: 'Projetos e agentes' })
+  await screen.findByRole('heading', { level: 1 })
   await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
   return { ...utils, ...spies, reports, lastReport: () => reports.filter(Boolean).at(-1) }
 }
@@ -83,19 +86,26 @@ const headerButton = (name) => within(screen.getByRole('heading', { level: 1 }).
 const esc = () => fireEvent.keyDown(document.activeElement, { key: 'Escape' })
 // Opens "Gerenciar projetos" and answers its trigger and its dialog.
 const openManage = () => {
-  const trigger = headerButton('Gerenciar projetos')
+  const trigger = headerButton('Gerenciar pastas')
   trigger.focus()
   fireEvent.click(trigger)
-  return { trigger, manage: screen.getByRole('dialog', { name: 'Gerenciar projetos' }) }
+  return { trigger, manage: screen.getByRole('dialog', { name: 'Gerenciar pastas' }) }
 }
 
 describe('header buttons and the workspace dialog', () => {
-  it('shows "Novo workspace" (secondary), "Gerenciar projetos" (secondary) and "Adicionar projeto" (primary) once the registry is loaded', async () => {
+  it('"Todos" shows only "Gerenciar pastas" in the header (C32: no "Novo projeto" button, no "Adicionar pasta") once the registry is loaded', async () => {
     await renderLoaded()
-    expect(headerButton('Novo workspace').className).toContain('v3-button--secondary')
-    expect(headerButton('Gerenciar projetos').className).toContain('v3-button--secondary')
-    expect(headerButton('Adicionar projeto').className).toContain('v3-button--primary')
+    expect(headerButton('Gerenciar pastas').className).toContain('v3-button--secondary')
+    expect(screen.queryByRole('button', { name: 'Novo projeto' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Adicionar pasta' })).toBeNull()
     expect(document.querySelector('.v3-button--module-kan')).toBeNull()
+  })
+
+  it('a project shows "Gerenciar pastas" and "Adicionar pasta" (both secondary) once the registry is loaded', async () => {
+    await renderLoaded({ workspaceKey: 'Pessoal' })
+    expect(headerButton('Gerenciar pastas').className).toContain('v3-button--secondary')
+    expect(headerButton('Adicionar pasta').className).toContain('v3-button--secondary')
+    expect(screen.queryByRole('button', { name: 'Novo projeto' })).toBeNull()
   })
 
   it('shows neither of them while the registry failed to load', async () => {
@@ -107,19 +117,19 @@ describe('header buttons and the workspace dialog', () => {
     vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
     render(<ProjectsScreen />)
     await screen.findByText('Não foi possível carregar o cadastro de projetos')
-    expect(screen.queryByRole('button', { name: 'Novo workspace' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Adicionar projeto' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Gerenciar projetos' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Novo projeto' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Adicionar pasta' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Gerenciar pastas' })).toBeNull()
   })
 
-  it('"Novo workspace" opens the dialog and Escape gives the focus back to the button', async () => {
+  it('the "Novo projeto" action of the selector opens the dialog and Escape gives the focus back to the selector', async () => {
     await renderLoaded()
-    const trigger = headerButton('Novo workspace')
+    const trigger = scopeCombobox()
     trigger.focus()
-    fireEvent.click(trigger)
+    chooseScope('Novo projeto', trigger)
     expect(dialogs()).toHaveLength(1)
-    expect(screen.getByRole('heading', { name: 'Novo workspace', level: 2 })).toBeTruthy()
-    expect(document.activeElement).toBe(screen.getByLabelText('Nome do workspace'))
+    expect(screen.getByRole('heading', { name: 'Novo projeto', level: 2 })).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByLabelText('Nome do projeto'))
     esc()
     await waitFor(() => expect(dialogs()).toHaveLength(0))
     expect(document.activeElement).toBe(trigger)
@@ -133,40 +143,41 @@ describe('header buttons and the workspace dialog', () => {
       return { workspace: created }
     })
     const before = fetchWorkspaces.mock.calls.length
-    const trigger = headerButton('Novo workspace')
-    fireEvent.click(trigger)
-    fireEvent.change(screen.getByLabelText('Nome do workspace'), { target: { value: 'QA B' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
+    chooseScope('Novo projeto')
+    fireEvent.change(screen.getByLabelText('Nome do projeto'), { target: { value: 'QA B' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     await waitFor(() => expect(workspacesApi.createWorkspace).toHaveBeenCalledWith({ name: 'QA B', adoptLegacyKey: null }))
     await waitFor(() => expect(dialogs()).toHaveLength(0))
     expect(fetchWorkspaces.mock.calls.length).toBeGreaterThan(before)
-    expect(document.activeElement).toBe(trigger)
+    // the screen shows the project just created (the selector navigated to it)
+    await screen.findByRole('heading', { level: 1, name: 'QA B' })
+    await waitFor(() => expect(scopeValue()).toBe('QA B'))
     // the new workspace is in the registry the management dialog lists
     openManage()
-    await screen.findByRole('region', { name: 'Workspace QA B' })
+    await screen.findByRole('region', { name: 'Projeto QA B' })
   })
 
-  it('"Adicionar projeto" opens the project dialog; Escape gives the focus back', async () => {
-    await renderLoaded()
-    const trigger = headerButton('Adicionar projeto')
+  it('"Adicionar pasta" opens the project dialog; Escape gives the focus back', async () => {
+    await renderLoaded({ workspaceKey: 'Pessoal' })
+    const trigger = headerButton('Adicionar pasta')
     trigger.focus()
     fireEvent.click(trigger)
-    expect(screen.getByRole('heading', { name: 'Adicionar projeto', level: 2 })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Adicionar pasta', level: 2 })).toBeTruthy()
     esc()
     await waitFor(() => expect(dialogs()).toHaveLength(0))
     expect(document.activeElement).toBe(trigger)
   })
 
   it('creating a project through the screen posts the folders and refetches', async () => {
-    const { fetchWorkspaces } = await renderLoaded()
+    const { fetchWorkspaces } = await renderLoaded({ workspaceKey: 'Pessoal' })
     vi.spyOn(workspacesApi, 'createProject').mockResolvedValue({ project: { id: 99 }, warnings: [] })
     const before = fetchWorkspaces.mock.calls.length
-    fireEvent.click(headerButton('Adicionar projeto'))
-    fireEvent.change(screen.getByLabelText('Nome do projeto'), { target: { value: 'qa-a' } })
-    fireEvent.change(screen.getByLabelText('Adicionar pasta'), { target: { value: 'C:\\tmp\\a' } })
+    fireEvent.click(headerButton('Adicionar pasta'))
+    fireEvent.change(screen.getByLabelText('Nome da pasta'), { target: { value: 'qa-a' } })
+    fireEvent.change(screen.getByLabelText('Adicionar pasta', { selector: 'input' }), { target: { value: 'C:\\tmp\\a' } })
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar' }))
     await screen.findByText('C:\\tmp\\a', { selector: '.v3-folder__path' })
-    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Adicionar projeto' }))
+    fireEvent.click(within(dialogs().at(-1)).getByRole('button', { name: 'Adicionar pasta' }))
     await waitFor(() => expect(workspacesApi.createProject).toHaveBeenCalledWith(1, {
       name: 'qa-a', folders: [{ path: 'C:\\tmp\\a', isPrimary: true }],
     }))
@@ -175,16 +186,17 @@ describe('header buttons and the workspace dialog', () => {
   })
 })
 
-describe('workspace filter and the header "Adicionar projeto"', () => {
-  it('preselects the workspace chosen in the filter, and the first active one when the filter is "all"', async () => {
-    await renderLoaded()
-    fireEvent.click(headerButton('Adicionar projeto'))
-    expect(within(document.querySelector('dialog')).getByLabelText('Workspace').value).toBe('1')
+describe('the scope and the header "Adicionar pasta"', () => {
+  it('preselects the project of the scope, and follows the scope when the selector changes it', async () => {
+    await renderLoaded({ workspaceKey: 'Pessoal' })
+    fireEvent.click(headerButton('Adicionar pasta'))
+    expect(within(dialogs().at(-1)).getByLabelText('Projeto').value).toBe('1')
     esc()
     await waitFor(() => expect(dialogs()).toHaveLength(0))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: '.w3' } })
-    fireEvent.click(headerButton('Adicionar projeto'))
-    expect(within(document.querySelector('dialog')).getByLabelText('Workspace').value).toBe('3')
+    chooseScope('Estudos')
+    await screen.findByRole('heading', { level: 1, name: 'Estudos' })
+    fireEvent.click(headerButton('Adicionar pasta'))
+    expect(within(dialogs().at(-1)).getByLabelText('Projeto').value).toBe('3')
   })
 })
 
@@ -196,8 +208,8 @@ describe('per-project actions', () => {
     const trigger = within(sandbox).getByRole('button', { name: 'Editar' })
     expect(trigger.getAttribute('aria-describedby')).toBe(within(sandbox).getByRole('heading', { name: 'tn-sandbox' }).id)
     fireEvent.click(trigger)
-    expect(screen.getByRole('heading', { name: 'Editar projeto', level: 2 })).toBeTruthy()
-    expect(screen.getByLabelText('Nome do projeto').value).toBe('tn-sandbox')
+    expect(screen.getByRole('heading', { name: 'Editar pasta', level: 2 })).toBeTruthy()
+    expect(screen.getByLabelText('Nome da pasta').value).toBe('tn-sandbox')
     expect(document.getElementById('lock-note')).not.toBeNull()
     esc()
     // Escape closes only the dialog on top: "Gerenciar projetos" stays open and takes the focus back
@@ -207,7 +219,7 @@ describe('per-project actions', () => {
     const silent = screen.getByText('Sem sessões (1)').closest('details')
     silent.open = true
     fireEvent.click(within(silent).getByRole('button', { name: 'Editar' }))
-    expect(screen.getByLabelText('Nome do projeto').value).toBe('silent-a')
+    expect(screen.getByLabelText('Nome da pasta').value).toBe('silent-a')
   })
 
   it('"Arquivar" archives right away with only { archived: true }, refetches and moves the focus to the dialog when the row is gone', async () => {
@@ -274,7 +286,7 @@ describe('per-project actions', () => {
     silent.open = true
     const row = within(silent).getByText('old').closest('li')
     expect(within(row).queryByRole('button', { name: /Arquivar/ })).toBeNull()
-    fireEvent.click(within(row).getByRole('button', { name: 'Desarquivar projeto old' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Desarquivar pasta old' }))
     await waitFor(() => expect(update).toHaveBeenCalledWith(4, { archived: false }))
   })
 })
@@ -287,7 +299,7 @@ describe('B5: the labels of the archive buttons follow one pattern', () => {
     const silent = screen.getByText(/Sem sessões \(\d+\)/).closest('details')
     silent.open = true
     const row = within(silent).getByText('old').closest('li')
-    expect(within(row).getByRole('button', { name: 'Desarquivar projeto old' }).textContent).toBe('Desarquivar')
+    expect(within(row).getByRole('button', { name: 'Desarquivar pasta old' }).textContent).toBe('Desarquivar')
     expect(within(silent).getByRole('button', { name: 'Arquivar silent-a' })).toBeTruthy()
   })
 })
@@ -297,10 +309,10 @@ describe('unregistered folders and clients without a workspace', () => {
     await renderLoaded()
     openManage()
     const group = screen.getByRole('group', { name: 'Pasta ainda não cadastrada: Pessoal/lab-voz' })
-    const trigger = within(group).getByRole('button', { name: 'Cadastrar como projeto' })
+    const trigger = within(group).getByRole('button', { name: 'Cadastrar como pasta' })
     trigger.focus()
     fireEvent.click(trigger)
-    expect(screen.getByLabelText('Nome do projeto').value).toBe('lab-voz')
+    expect(screen.getByLabelText('Nome da pasta').value).toBe('lab-voz')
     await screen.findByText('D:\\projetos\\Pessoal\\lab-voz', { selector: '.v3-folder__path' })
     expect(screen.getByText('mantém o histórico da V2')).toBeTruthy()
     esc()
@@ -317,10 +329,10 @@ describe('unregistered folders and clients without a workspace', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
     openManage()
     const group = screen.getByRole('group', { name: 'Pasta ainda não cadastrada: Pessoal/lab-voz' })
-    const button = within(group).getByRole('button', { name: 'Cadastrar como projeto' })
+    const button = within(group).getByRole('button', { name: 'Cadastrar como pasta' })
     expect(button.getAttribute('aria-disabled')).toBe('true')
     expect(document.getElementById(button.getAttribute('aria-describedby')).textContent)
-      .toBe('Este workspace está arquivado. Desarquive-o antes de adicionar projetos.')
+      .toBe('Este projeto está arquivado. Desarquive-o antes de adicionar pastas.')
     fireEvent.click(button)
     expect(dialogs()).toHaveLength(1)
   })
@@ -328,12 +340,12 @@ describe('unregistered folders and clients without a workspace', () => {
   it('"Criar workspace a partir de NewCo" opens the dialog filled with the client name and adopts its key', async () => {
     await renderLoaded()
     openManage()
-    const group = screen.getByRole('group', { name: 'NewCo sem workspace' })
-    const trigger = within(group).getByRole('button', { name: 'Criar workspace a partir de NewCo' })
+    const group = screen.getByRole('group', { name: 'NewCo sem projeto' })
+    const trigger = within(group).getByRole('button', { name: 'Criar projeto a partir de NewCo' })
     fireEvent.click(trigger)
-    expect(screen.getByLabelText('Nome do workspace').value).toBe('NewCo')
+    expect(screen.getByLabelText('Nome do projeto').value).toBe('NewCo')
     vi.spyOn(workspacesApi, 'createWorkspace').mockResolvedValue({ workspace: { id: 8, key: 'NewCo', name: 'NewCo' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     await waitFor(() => expect(workspacesApi.createWorkspace).toHaveBeenCalledWith({ name: 'NewCo', adoptLegacyKey: 'NewCo' }))
   })
 })
@@ -342,10 +354,10 @@ describe('empty states', () => {
   it('the empty workspace gets the "Adicionar projeto" CTA with that workspace preselected', async () => {
     await renderLoaded()
     openManage()
-    const studies = screen.getByRole('region', { name: 'Workspace Estudos' })
-    expect(within(studies).getByText('Estudos ainda não tem projetos')).toBeTruthy()
-    fireEvent.click(within(studies).getByRole('button', { name: 'Adicionar projeto' }))
-    expect(within(dialogs().at(-1)).getByLabelText('Workspace').value).toBe('3')
+    const studies = screen.getByRole('region', { name: 'Projeto Estudos' })
+    expect(within(studies).getByText('Estudos ainda não tem pastas')).toBeTruthy()
+    fireEvent.click(within(studies).getByRole('button', { name: 'Adicionar pasta' }))
+    expect(within(dialogs().at(-1)).getByLabelText('Projeto').value).toBe('3')
   })
 
   it('a workspace whose projects are ALL archived does not say it has no projects', async () => {
@@ -358,31 +370,31 @@ describe('empty states', () => {
     }
     const { lastReport } = await renderLoaded({ registry })
     const { manage } = openManage()
-    const studies = screen.getByRole('region', { name: 'Workspace Estudos' })
-    expect(within(studies).queryByText('Estudos ainda não tem projetos')).toBeNull()
-    expect(within(studies).getByText('Estudos só tem projetos arquivados')).toBeTruthy()
-    expect(within(studies).getByText('Marque "Mostrar arquivados" para vê-los ou adicione um projeto novo.')).toBeTruthy()
-    expect(within(studies).getByRole('button', { name: 'Adicionar projeto' })).toBeTruthy()
+    const studies = screen.getByRole('region', { name: 'Projeto Estudos' })
+    expect(within(studies).queryByText('Estudos ainda não tem pastas')).toBeNull()
+    expect(within(studies).getByText('Estudos só tem pastas arquivadas')).toBeTruthy()
+    expect(within(studies).getByText('Marque "Mostrar arquivados" para vê-las ou adicione uma pasta nova.')).toBeTruthy()
+    expect(within(studies).getByRole('button', { name: 'Adicionar pasta' })).toBeTruthy()
     esc()
     await waitFor(() => expect(dialogs()).toHaveLength(0))
     expect(manage.isConnected).toBe(false)
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: '.w3' } })
+    chooseScope('Estudos')
     await waitFor(() => expect(lastReport().message).toBe(
-      'O workspace Estudos só tem projetos arquivados. Marque "Mostrar arquivados" ou adicione um projeto novo.',
+      'O projeto Estudos só tem pastas arquivadas. Marque "Mostrar arquivados" ou adicione uma pasta nova.',
     ))
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
     const reopened = openManage().manage
-    expect(within(reopened).queryByText('Estudos só tem projetos arquivados')).toBeNull()
+    expect(within(reopened).queryByText('Estudos só tem pastas arquivadas')).toBeNull()
     expect(within(reopened).getByText('velho')).toBeTruthy()
   })
 
   it('a truly empty workspace keeps the plan copy in the island', async () => {
     const { lastReport } = await renderLoaded()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: '.w3' } })
+    chooseScope('Estudos')
     await waitFor(() => expect(lastReport().message).toBe(
-      'O workspace Estudos ainda não tem projetos. Adicione o primeiro para eu mostrar os agentes dele.',
+      'O projeto Estudos ainda não tem pastas. Adicione a primeira para eu mostrar os agentes dele.',
     ))
   })
 
@@ -391,9 +403,9 @@ describe('empty states', () => {
     await renderLoaded({ registry })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
     openManage()
-    const studies = screen.getByRole('region', { name: 'Workspace Estudos' })
-    expect(within(studies).getByText('Estudos ainda não tem projetos')).toBeTruthy()
-    expect(within(studies).queryByRole('button', { name: 'Adicionar projeto' })).toBeNull()
+    const studies = screen.getByRole('region', { name: 'Projeto Estudos' })
+    expect(within(studies).getByText('Estudos ainda não tem pastas')).toBeTruthy()
+    expect(within(studies).queryByRole('button', { name: 'Adicionar pasta' })).toBeNull()
   })
 
   it('with every workspace archived it says so instead of "Nenhum workspace cadastrado"', async () => {
@@ -403,30 +415,30 @@ describe('empty states', () => {
     }
     await renderLoaded({ registry, persisted: {} })
     openManage()
-    expect(screen.queryByText('Nenhum workspace cadastrado')).toBeNull()
-    expect(screen.getByText('Todos os workspaces estão arquivados')).toBeTruthy()
-    expect(screen.getByText('Marque "Mostrar arquivados" aqui no diálogo para vê-los ou crie um workspace novo.')).toBeTruthy()
-    const cta = within(screen.getByText('Todos os workspaces estão arquivados').closest('.v3-state-box')).getByRole('button', { name: 'Novo workspace' })
+    expect(screen.queryByText('Nenhum projeto cadastrado')).toBeNull()
+    expect(screen.getByText('Todos os projetos estão arquivados')).toBeTruthy()
+    expect(screen.getByText('Marque "Mostrar arquivados" aqui no diálogo para vê-los ou crie um projeto novo.')).toBeTruthy()
+    const cta = within(screen.getByText('Todos os projetos estão arquivados').closest('.v3-state-box')).getByRole('button', { name: 'Novo projeto' })
     fireEvent.click(cta)
-    expect(screen.getByRole('heading', { name: 'Novo workspace', level: 2 })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Novo projeto', level: 2 })).toBeTruthy()
     esc()
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Gerenciar projetos' })).getByRole('checkbox', { name: 'Mostrar arquivados' }))
-    expect(screen.getByRole('region', { name: 'Workspace Pessoal' })).toBeTruthy()
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Gerenciar pastas' })).getByRole('checkbox', { name: 'Mostrar arquivados' }))
+    expect(screen.getByRole('region', { name: 'Projeto Pessoal' })).toBeTruthy()
   })
 
   it('with no workspace at all it keeps "Nenhum workspace cadastrado" and offers "Novo workspace"', async () => {
     await renderLoaded({ registry: { seeded: null, workspaces: [] }, persisted: {} })
     openManage()
-    expect(screen.getByText('Nenhum workspace cadastrado')).toBeTruthy()
-    expect(screen.getByText('Quando houver workspaces e projetos cadastrados, eles aparecem aqui.')).toBeTruthy()
-    const box = screen.getByText('Nenhum workspace cadastrado').closest('.v3-state-box')
-    fireEvent.click(within(box).getByRole('button', { name: 'Novo workspace' }))
-    expect(screen.getByRole('heading', { name: 'Novo workspace', level: 2 })).toBeTruthy()
+    expect(screen.getByText('Nenhum projeto cadastrado')).toBeTruthy()
+    expect(screen.getByText('Quando houver projetos e pastas cadastrados, eles aparecem aqui.')).toBeTruthy()
+    const box = screen.getByText('Nenhum projeto cadastrado').closest('.v3-state-box')
+    fireEvent.click(within(box).getByRole('button', { name: 'Novo projeto' }))
+    expect(screen.getByRole('heading', { name: 'Novo projeto', level: 2 })).toBeTruthy()
   })
 })
 
 describe('archiving a workspace from its header', () => {
-  const head = (name) => screen.getByRole('region', { name: `Workspace ${name}` }).querySelector('.v3-workspace__head')
+  const head = (name) => screen.getByRole('region', { name: `Projeto ${name}` }).querySelector('.v3-workspace__head')
 
   it('an active workspace has "Arquivar"; it asks inline first and sends only { archived: true }, then refetches', async () => {
     const { fetchWorkspaces } = await renderLoaded()
@@ -436,16 +448,16 @@ describe('archiving a workspace from its header', () => {
       return { workspace: { id: 3 } }
     })
     const before = fetchWorkspaces.mock.calls.length
-    fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' }))
+    fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Arquivar projeto Estudos' }))
     expect(update).not.toHaveBeenCalled()
-    expect(within(head('Estudos')).getByText(/Arquivar o workspace "Estudos"\?/)).toBeTruthy()
+    expect(within(head('Estudos')).getByText(/Arquivar o projeto "Estudos"\?/)).toBeTruthy()
     fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Voltar' }))
-    expect(within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' })).toBeTruthy()
-    fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' }))
+    expect(within(head('Estudos')).getByRole('button', { name: 'Arquivar projeto Estudos' })).toBeTruthy()
+    fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Arquivar projeto Estudos' }))
     fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Sim, arquivar' }))
     await waitFor(() => expect(update).toHaveBeenCalledWith(3, { archived: true }))
     expect(update).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Workspace Estudos' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Projeto Estudos' })).toBeNull())
     expect(fetchWorkspaces.mock.calls.length).toBeGreaterThan(before)
     // the header it was archived from is gone: the focus stays inside "Gerenciar projetos", not on the inert h1
     await waitFor(() => expect(document.activeElement).toBe(manage.querySelector('.v3-manage')))
@@ -459,7 +471,7 @@ describe('archiving a workspace from its header', () => {
     expect(within(head('Estudos')).queryByRole('button', { name: /^Arquivar/ })).toBeNull()
     const update = vi.spyOn(workspacesApi, 'updateWorkspace').mockResolvedValue({ workspace: { id: 3 } })
     const before = fetchWorkspaces.mock.calls.length
-    fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Desarquivar workspace Estudos' }))
+    fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Desarquivar projeto Estudos' }))
     await waitFor(() => expect(update).toHaveBeenCalledWith(3, { archived: false }))
     await waitFor(() => expect(fetchWorkspaces.mock.calls.length).toBeGreaterThan(before))
   })
@@ -468,30 +480,30 @@ describe('archiving a workspace from its header', () => {
     await renderLoaded()
     openManage()
     vi.spyOn(workspacesApi, 'updateWorkspace').mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }))
-    fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' }))
+    fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Arquivar projeto Estudos' }))
     fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Sim, arquivar' }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Não foi possível arquivar Estudos.')
-    expect(screen.getByRole('region', { name: 'Workspace Estudos' })).toBeTruthy()
-    expect(within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Projeto Estudos' })).toBeTruthy()
+    expect(within(head('Estudos')).getByRole('button', { name: 'Arquivar projeto Estudos' })).toBeTruthy()
   })
 
   it('moves the focus to "Sim, arquivar" when the confirmation opens and back to "Arquivar" on "Voltar"', async () => {
     await renderLoaded()
     openManage()
-    const ask = within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' })
+    const ask = within(head('Estudos')).getByRole('button', { name: 'Arquivar projeto Estudos' })
     ask.focus()
     fireEvent.click(ask)
     const yes = within(head('Estudos')).getByRole('button', { name: 'Sim, arquivar' })
     expect(document.activeElement).toBe(yes)
     fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Voltar' }))
-    expect(document.activeElement).toBe(within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' }))
+    expect(document.activeElement).toBe(within(head('Estudos')).getByRole('button', { name: 'Arquivar projeto Estudos' }))
   })
 
   it('never uses a kan module button', async () => {
     await renderLoaded()
     openManage()
-    fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Arquivar workspace Estudos' }))
+    fireEvent.click(within(head('Estudos')).getByRole('button', { name: 'Arquivar projeto Estudos' }))
     expect(document.querySelector('.v3-button--module-kan')).toBeNull()
     expect(within(head('Estudos')).getByRole('button', { name: 'Voltar' }).className).toContain('v3-button--secondary')
   })
@@ -501,7 +513,7 @@ describe('registration never leaks into the read-only parts', () => {
   it('opens no dialog by itself and every dialog is unmounted when closed', async () => {
     await renderLoaded()
     expect(document.querySelector('dialog')).toBeNull()
-    fireEvent.click(headerButton('Novo workspace'))
+    chooseScope('Novo projeto')
     expect(document.querySelector('dialog')).not.toBeNull()
     esc()
     await waitFor(() => expect(document.querySelector('dialog')).toBeNull())

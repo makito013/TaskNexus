@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
 import { installDialogElementStub, resetDialogElementStubState } from '../../../../test/dialogElementStub.js'
-import { ProjectsViewProvider, useProjectsView } from '../../ProjectsViewContext.jsx'
+import { BoardViewProvider, useBoardView } from '../../BoardViewContext.jsx'
 import BoardTab from './BoardTab.jsx'
 import { card, COLUMNS, registry } from './boardFixtures.js'
 
@@ -94,20 +94,20 @@ describe('BoardTab: a column that is gone in another tab', () => {
 })
 
 describe('BoardTab: the refinement of a project that was archived', () => {
-  const select = () => screen.getByRole('combobox', { name: 'Projeto' })
+  const select = () => screen.getByRole('combobox', { name: 'Pasta' })
   let seen
 
   function Probe() {
-    seen = useProjectsView().boardProject
+    seen = useBoardView('default').projectRefinement
     return null
   }
 
   function renderBoard(showArchived) {
     return (
-      <ProjectsViewProvider>
+      <BoardViewProvider>
         <Probe />
         <BoardTab registry={index} workspaceKey="Pessoal" showArchived={showArchived} />
-      </ProjectsViewProvider>
+      </BoardViewProvider>
     )
   }
 

@@ -5,7 +5,7 @@ import BoardControls from './BoardControls.jsx'
 import BoardFilters, { SORT_CHOICES } from './BoardFilters.jsx'
 
 const PROJECTS = [
-  { value: '', label: 'Todos os projetos' },
+  { value: '', label: 'Todas as pastas' },
   { value: 'Pessoal/a', label: 'a' },
 ]
 
@@ -29,7 +29,7 @@ function renderFilters(props = {}) {
 describe('BoardFilters', () => {
   it('has the five selects, each with an accessible name in Portuguese', () => {
     renderFilters()
-    for (const name of ['Projeto', 'Prioridade', 'Tipo', 'Prazo', 'Ordenar']) {
+    for (const name of ['Pasta', 'Prioridade', 'Tipo', 'Prazo', 'Ordenar']) {
       expect(screen.getByRole('combobox', { name })).toBeTruthy()
     }
   })
@@ -42,14 +42,14 @@ describe('BoardFilters', () => {
 
   it('reports the project on its own channel', () => {
     const { onProjectChange, onViewChange } = renderFilters()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal/a' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Pasta' }), { target: { value: 'Pessoal/a' } })
     expect(onProjectChange).toHaveBeenCalledWith('Pessoal/a')
     expect(onViewChange).not.toHaveBeenCalled()
   })
 
   it('disables only the project select when asked', () => {
     renderFilters({ projectDisabled: true })
-    expect(screen.getByRole('combobox', { name: 'Projeto' }).disabled).toBe(true)
+    expect(screen.getByRole('combobox', { name: 'Pasta' }).disabled).toBe(true)
     expect(screen.getByRole('combobox', { name: 'Prioridade' }).disabled).toBe(false)
   })
 

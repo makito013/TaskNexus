@@ -33,7 +33,7 @@ describe('root of a workspace registered as a project of the same key', () => {
 
   it('has its chats in "Sem projeto" and is not an idle project', () => {
     const { groups, idleProjects } = model()
-    expect(groups.map((group) => [group.kind, group.title])).toEqual([['project', 'busy'], ['root', 'Sem projeto']].sort())
+    expect(groups.map((group) => [group.kind, group.title])).toEqual([['project', 'busy'], ['root', 'Sem pasta']].sort())
     expect(idleProjects.map((p) => p.name).sort()).toEqual(['alfa', 'zeta'])
   })
 })

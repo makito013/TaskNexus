@@ -90,21 +90,22 @@ afterEach(() => {
 })
 
 describe('BoardTab: creating a card', () => {
-  it('"+ Adicionar card" of a column opens the dialog on that column with the first active workspace as the place', async () => {
+  it('"+ Adicionar card" of a column opens the dialog on that column, leaving the place to be chosen', async () => {
     setup()
     await loaded()
     fireEvent.click(within(column('Em andamento')).getByRole('button', { name: 'Adicionar card na coluna Em andamento' }))
     expect(dialog().textContent).toContain('Novo card')
     expect(field('Status').value).toBe('em_andamento')
-    expect(field('Projeto').value).toBe('Pessoal')
+    expect(field('Pasta').value).toBe('')
+    expect(field('Projeto').value).toBe('-1')
   })
 
   it('with a project refined it opens on that project', async () => {
     setup({ workspaceKey: 'Pessoal' })
     await loaded()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal/tn-sandbox' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Pasta' }), { target: { value: 'Pessoal/tn-sandbox' } })
     fireEvent.click(within(column('A fazer')).getByRole('button', { name: 'Adicionar card na coluna A fazer' }))
-    expect(field('Projeto').value).toBe('Pessoal/tn-sandbox')
+    expect(field('Pasta').value).toBe('Pessoal/tn-sandbox')
   })
 
   it('creates with the complete payload, shows the card in its column and says where it went, then gives the focus back to the button', async () => {
@@ -121,7 +122,7 @@ describe('BoardTab: creating a card', () => {
       titulo: 'Criado agora', projeto_id: 'Pessoal', status: 'em_andamento', descricao: '', tipo: null, prazo: null, prioridade: null,
     })
     expect(within(column('Em andamento')).getByText('Criado agora')).toBeTruthy()
-    expect(await screen.findByText('Card criado em Do workspace Pessoal.')).toBeTruthy()
+    expect(await screen.findByText('Card criado em Sem pasta (Pessoal).')).toBeTruthy()
     expect(document.activeElement).toBe(add)
   })
 
@@ -131,8 +132,8 @@ describe('BoardTab: creating a card', () => {
     vi.spyOn(api, 'createCard').mockResolvedValue(card(91, 'podesubir/ymci', { titulo: 'Em outro lugar' }))
     fireEvent.click(within(column('A fazer')).getByRole('button', { name: 'Adicionar card na coluna A fazer' }))
     fireEvent.change(field('Título'), { target: { value: 'Em outro lugar' } })
-    fireEvent.change(field('Workspace'), { target: { value: String([...field('Workspace').options].findIndex((option) => option.textContent === 'podesubir')) } })
-    fireEvent.change(field('Projeto'), { target: { value: 'podesubir/ymci' } })
+    fireEvent.change(field('Projeto'), { target: { value: String([...field('Projeto').options].findIndex((option) => option.textContent === 'podesubir')) } })
+    fireEvent.change(field('Pasta'), { target: { value: 'podesubir/ymci' } })
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Criar card' }))
     await screen.findByText('Card criado em ymci (podesubir).')
     expect(screen.queryByText('Em outro lugar')).toBeNull()
@@ -196,8 +197,8 @@ describe('BoardTab: opening and editing a card', () => {
     await loaded()
     await open('Card 4')
     vi.spyOn(api, 'updateCard').mockResolvedValue(card(4, 'Pessoal/tn-sandbox'))
-    fireEvent.change(field('Workspace'), { target: { value: String([...field('Workspace').options].findIndex((option) => option.textContent === 'Pessoal')) } })
-    fireEvent.change(field('Projeto'), { target: { value: 'Pessoal/tn-sandbox' } })
+    fireEvent.change(field('Projeto'), { target: { value: String([...field('Projeto').options].findIndex((option) => option.textContent === 'Pessoal')) } })
+    fireEvent.change(field('Pasta'), { target: { value: 'Pessoal/tn-sandbox' } })
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(api.updateCard).toHaveBeenCalledWith(4, { projeto_id: 'Pessoal/tn-sandbox' })
@@ -259,7 +260,8 @@ describe('BoardTab: opening and editing a card', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(api.deleteCard).toHaveBeenCalledWith(1)
     expect(screen.queryByRole('button', { name: 'Card 1' })).toBeNull()
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Board', level: 2 }))
+    // without the screen's h1 the fallback is the scroller of the board
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Board' }))
   })
 
   it('deleting a card with subtasks asks first', async () => {
@@ -285,7 +287,7 @@ describe('BoardTab: "Limpar concluídos"', () => {
     setup()
     await loaded()
     expect(button().getAttribute('aria-disabled')).toBe('true')
-    expect(screen.getByText('Escolha um projeto ou "Do workspace".')).toBeTruthy()
+    expect(screen.getByText('Escolha uma pasta ou "Sem pasta".')).toBeTruthy()
     fireEvent.click(button())
     expect(screen.queryByRole('dialog')).toBeNull()
   })
@@ -293,7 +295,7 @@ describe('BoardTab: "Limpar concluídos"', () => {
   it('with a project chosen previews, asks and runs for that exact key, then says how many went', async () => {
     setup({ workspaceKey: 'Pessoal' })
     await loaded()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal/tn-sandbox' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Pasta' }), { target: { value: 'Pessoal/tn-sandbox' } })
     vi.spyOn(api, 'previewClearFinished').mockResolvedValue({ cards: 2, imagens: 0, imagens_com_falha: 0 })
     vi.spyOn(api, 'clearFinished').mockResolvedValue({ cards: 2, imagens: 0, imagens_com_falha: 1 })
     button().focus()
@@ -313,7 +315,7 @@ describe('BoardTab: "Limpar concluídos"', () => {
     fireEvent.click(button())
     await screen.findByRole('button', { name: 'Excluir 1 card' })
     expect(api.previewClearFinished).toHaveBeenCalledWith('Pessoal')
-    expect(dialog().textContent).toContain('Do workspace Pessoal')
+    expect(dialog().textContent).toContain('Sem pasta (Pessoal)')
   })
 
   it('a refused run keeps the dialog and says it', async () => {

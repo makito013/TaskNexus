@@ -48,12 +48,12 @@ describe('BoardCardFace: content and order', () => {
   it('a card at the workspace root has a workspace chip only', () => {
     render(<BoardCardFace card={card(1, 'Pessoal')} registry={index} doneSlug="feito" today={TODAY} />)
     expect(screen.getByText('Pessoal')).toBeTruthy()
-    expect(screen.queryByText('Do workspace')).toBeNull()
+    expect(screen.queryByText('Sem pasta')).toBeNull()
   })
 
   it('places a stray card under "Sem workspace"', () => {
     render(<BoardCardFace card={card(4, 'NewCo/x')} registry={index} doneSlug="feito" today={TODAY} />)
-    expect(screen.getByText('Sem workspace')).toBeTruthy()
+    expect(screen.getByText('Sem projeto')).toBeTruthy()
     expect(screen.getByText('NewCo/x')).toBeTruthy()
   })
 

@@ -23,7 +23,8 @@ import {
 import Button from '../../components/Button/Button.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
 import { useToast } from '../../components/Toast/toastContext.js'
-import { useProjectsView } from '../../ProjectsViewContext.jsx'
+import { useBoardView } from '../../BoardViewContext.jsx'
+import { DEFAULT_BOARD_ID } from '../../modules.js'
 import { useViewer, useViewerActions } from '../../../../hooks/viewerState.jsx'
 import { cardAttachmentItem } from '../../../../services/viewerApi.js'
 import ViewerFullscreen from '../viewer/ViewerFullscreen.jsx'
@@ -32,6 +33,8 @@ import { SURFACE_CARD_ATTACHMENTS } from '../viewer/viewerLayout.js'
 import BoardColumn from './BoardColumn.jsx'
 import BoardControls from './BoardControls.jsx'
 import BoardOverlay from './BoardOverlay.jsx'
+import BoardSummary from './BoardSummary.jsx'
+import { buildBoardSummary } from './boardSummary.js'
 import CardDialog from './CardDialog.jsx'
 import ClearFinishedDialog from './ClearFinishedDialog.jsx'
 import DeleteColumnDialog from './DeleteColumnDialog.jsx'
@@ -137,25 +140,43 @@ function useCardAttachmentViewer(editingId) {
   }
 }
 
-// Aba "Board" of Projetos: the global columns with the cards of the workspace chosen in the
+// The board of the Board module: the global columns with the cards of the project chosen in the
 // header, narrowed by the filters of the bar. Columns are created, renamed, marked as done,
 // deleted and dragged here; cards are dragged between and inside columns (the V2 sensors,
 // collisions and rollback) or moved by the select of their foot.
+//   boardId          which board (the view state is kept per board)
 //   registry         the registry index of the screen
-//   workspaceKey     the header's workspace ('' = all, '__none' = outside any)
+//   workspaceKey     the header's project ('' = all, '__none' = outside any)
 //   showArchived     the header's "Mostrar arquivados"
 //   onHasUnassigned  true/false once the unfiltered cards say whether something
-//                    lives outside every workspace (the filter needs that option)
-//   focusRequest     > 0: move the focus to the "Board" heading once it exists
-//   onFocusServed    told which request was served, so a remount does not repeat it
-export default function BoardTab({ registry, workspaceKey, showArchived, onHasUnassigned, focusRequest = 0, onFocusServed }) {
-  const headingRef = useRef(null)
+//                    lives outside every project (the filter needs that option)
+//   onDataReady      true while columns and cards are on screen (the header buttons need them)
+//   summaryOpen, onSummaryClose, summaryReturnFocus   "Board · resumo", opened by the header
+//   createRequest    a counter: every increase opens "Novo card" (the header button)
+//   createReturnFocus  where the focus goes back after that dialog
+//   headingRef       the h1 of the screen, where the focus falls when its target is gone
+//   addCardDescribedBy  id of the notice that says why a card cannot be added
+export default function BoardTab({
+  boardId = DEFAULT_BOARD_ID,
+  registry,
+  workspaceKey,
+  showArchived,
+  onHasUnassigned,
+  onDataReady,
+  summaryOpen = false,
+  onSummaryClose,
+  summaryReturnFocus = null,
+  createRequest = 0,
+  createReturnFocus = null,
+  headingRef = null,
+  addCardDescribedBy,
+}) {
   const [view, setView] = useState(() => readBoardView())
-  // The project refinement belongs to the workspace it was chosen in: changing
-  // the workspace drops it in the same render (no flash of a project of another
-  // workspace). Priority, type, due and sort are kept (K8).
-  // It lives in the Projetos view state, so a trip to a chat and back keeps it.
-  const { boardProject: refinement, setBoardProject: setRefinement } = useProjectsView()
+  // The folder refinement belongs to the project it was chosen in: changing
+  // the project drops it in the same render (no flash of a folder of another
+  // project). Priority, type, due and sort are kept (K8).
+  // It lives in the Board view state, so a trip to a chat and back keeps it.
+  const { projectRefinement: refinement, setProjectRefinement: setRefinement } = useBoardView(boardId)
   const chosenProject = refinement.workspaceKey === workspaceKey ? refinement.projectKey : ALL_PROJECTS
   const [retrying, setRetrying] = useState(false)
   // A press of "Tentar de novo" asks for the focus to follow the board once it is back.
@@ -181,12 +202,10 @@ export default function BoardTab({ registry, workspaceKey, showArchived, onHasUn
   )
   const data = useBoardData({ scope })
 
+  const dataReady = !data.loading && !data.columnsError && !data.cardsError && data.cardsLoaded && data.columns.length > 0
   useEffect(() => {
-    if (focusRequest > 0) {
-      headingRef.current?.focus()
-      onFocusServed?.(focusRequest)
-    }
-  }, [focusRequest, onFocusServed])
+    onDataReady?.(dataReady)
+  }, [onDataReady, dataReady])
 
   // Only an unfiltered request says what lives outside the workspaces; a request
   // for one project cannot, so it leaves the last answer standing.
@@ -414,10 +433,33 @@ export default function BoardTab({ registry, workspaceKey, showArchived, onHasUn
     const place = placeOf(projectKey, registry)
     clearTarget = { key: projectKey, label: place.project ?? place.workspace }
   } else if (realWorkspace) {
-    clearTarget = { key: realWorkspace.key, label: `Do workspace ${realWorkspace.name}` }
+    clearTarget = { key: realWorkspace.key, label: `Sem pasta (${realWorkspace.name})` }
   }
 
-  const focusBoardFallback = () => headingRef.current
+  const focusBoardFallback = () => headingRef?.current ?? scrollerRef.current
+
+  // The header's "Novo card": a request already there when the board mounts is not replayed.
+  const servedCreateRef = useRef(createRequest)
+  useEffect(() => {
+    if (createRequest === servedCreateRef.current) return
+    servedCreateRef.current = createRequest
+    setCardDialog({ mode: 'create', slug: null })
+  }, [createRequest])
+
+  // The summary counts what was read: with a folder refined only that folder was, and the label says it.
+  const scopeName = workspaceKey === ''
+    ? 'todos os projetos'
+    : (workspaceKey === NO_WORKSPACE_VALUE ? 'Sem projeto' : (registry.workspaceByKey.get(workspaceKey)?.name ?? workspaceKey))
+  const refinedLabel = projectKey !== ALL_PROJECTS ? scope.projectOptions.find((option) => option.value === projectKey)?.label : null
+  const summaryDialog = summaryOpen && (
+    <BoardSummary
+      summary={buildBoardSummary({ cards: data.fetchedCards, columns: data.columns, registry, workspaceKey })}
+      scopeLabel={refinedLabel ? `${scopeName} · ${refinedLabel}` : scopeName}
+      unavailable={Boolean(data.cardsError || data.columnsError)}
+      onClose={onSummaryClose}
+      returnFocusTo={summaryReturnFocus}
+    />
+  )
   const returnToCard = (id) => () => (
     [...(scrollerRef.current?.querySelectorAll('[data-card-open]') ?? [])].find((node) => node.dataset.cardOpen === String(id))
     ?? focusBoardFallback()
@@ -532,6 +574,7 @@ export default function BoardTab({ registry, workspaceKey, showArchived, onHasUn
                       isRecentDrop={isRecentDrop}
                       onAddCard={(slug) => setCardDialog({ mode: 'create', slug })}
                       canAddCard={createPlace != null}
+                      addCardDescribedBy={addCardDescribedBy}
                       handleProps={handleProps}
                       dropzoneRef={dropzoneRef}
                       cardOver={cardOver}
@@ -580,7 +623,9 @@ export default function BoardTab({ registry, workspaceKey, showArchived, onHasUn
             onAnswerQuestion={(questionId, text) => data.answerQuestion(cardDialog.id, questionId, text)}
             onDeleteQuestion={(questionId) => data.deleteQuestion(cardDialog.id, questionId)}
             onClose={closeCardDialog}
-            returnFocusTo={cardDialog.mode === 'edit' ? returnToCard(cardDialog.id) : returnToAdd(cardDialog.slug)}
+            returnFocusTo={cardDialog.mode === 'edit'
+              ? returnToCard(cardDialog.id)
+              : (cardDialog.slug == null ? createReturnFocus : returnToAdd(cardDialog.slug))}
           />
         )}
         {attachments.open && (
@@ -610,7 +655,7 @@ export default function BoardTab({ registry, workspaceKey, showArchived, onHasUn
 
   return (
     <div className="v3-board">
-      <h2 ref={headingRef} tabIndex={-1} className="v3-projects__sr-only">Board</h2>
+      {summaryDialog}
       {!data.loading && !data.columnsError && (
         <BoardControls
           view={view}

@@ -3,6 +3,8 @@ import Button from '../../components/Button/Button.jsx'
 import Dialog from '../../components/Dialog/Dialog.jsx'
 import { api } from '../../../../services/api.js'
 import { chatApi } from '../../../../services/chatApi.js'
+import ProjectScopeSelect from '../projects/ProjectScopeSelect.jsx'
+import { isFieldChoice } from '../projects/projectScopeOptions.js'
 import { newPtySessionKey } from './terminal/ptySessionKey.js'
 
 const TITLE_ID = 'dlg-new-chat-title'
@@ -19,11 +21,15 @@ const EMPTY_PROJECTS_ID = 'new-chat-no-projects'
 // borrow one from): `projects` ([{ ref, name }], never archived ones) turns the fixed project into a select,
 // `initialProjectRef` pre-selects one (a ref that is not in the list falls back to the first), and
 // `workspaceName` is shown as the fixed "Workspace" field. Without `projects` nothing of this exists.
-// A third, additive mode lets the person pick the workspace too (the "Todos os chats" screen, where none is open):
-// `workspaces` ([{ key, name, projects: [{ ref, name }] }], never archived ones) turns "Workspace" into a select and
-// makes `projects` / `workspaceName` unused; `initialWorkspaceKey` pre-selects one (a key that is not in the list
-// falls back to the first) and `initialProjectRef` pre-selects a project inside it. Changing the workspace swaps the
-// projects and CLEARS the project choice (the "Escolha um projeto" option) until one is picked.
+// A third, additive mode lets the person pick the workspace too (Projetos, where none is open or the scope may differ):
+// `workspaces` ([{ key, name, projects: [{ ref, name }] }], never archived ones) turns the "Projeto" field into the
+// ProjectScopeSelect combobox (mode `field`: no "Todos", "Sem projeto" always, "Novo projeto" as an action) and makes
+// `projects` / `workspaceName` unused. The host hands over `registryIndex` and `refetchRegistry` (the registry it
+// already holds) for the options and the "Novo projeto" dialog. `initialWorkspaceKey` pre-selects one (a key that
+// is neither listed nor a project of the registry falls back to the first) and `initialProjectRef` pre-selects a folder
+// inside it. A project with no usable folder, and "Sem projeto" (there is no folder outside a project to offer), are
+// valid choices that show "Nenhuma pasta neste projeto." Changing the project swaps the folders and CLEARS the
+// folder choice (the "Escolha uma pasta" option) until one is picked.
 //   onCreated(sessionKey)      after POST /api/chat/sessions, or with the new key of a terminal session (the screen
 //                              registers the grace window and navigates)
 //   onClose()                  Esc, "Cancelar", the backdrop
@@ -32,6 +38,8 @@ export default function NewChatDialog({
   projectName,
   projects: fixedProjects = null,
   workspaces = null,
+  registryIndex = null,
+  refetchRegistry = null,
   initialWorkspaceKey = null,
   initialProjectRef = null,
   workspaceName = '',
@@ -40,13 +48,21 @@ export default function NewChatDialog({
   returnFocusTo = null,
 }) {
   const pickWorkspace = Array.isArray(workspaces)
+  // A project can be chosen when it lists folders or when the registry knows it (it may have none yet).
+  // The one just made by the "Novo projeto" action counts too, until the registry the host holds knows it.
+  const [createdKey, setCreatedKey] = useState(null)
+  const isChoosable = (key) => key === createdKey
+    || workspaces.some((workspace) => workspace.key === key)
+    || isFieldChoice(key, registryIndex)
   const [chosenWorkspaceKey, setChosenWorkspaceKey] = useState(
-    () => (workspaces?.find((workspace) => workspace.key === initialWorkspaceKey) ?? workspaces?.[0])?.key ?? '',
+    () => (pickWorkspace && initialWorkspaceKey !== null && isChoosable(initialWorkspaceKey)
+      ? initialWorkspaceKey
+      : workspaces?.[0]?.key ?? ''),
   )
   // The lists come from props and can change while the dialog is open (the screen polls), so the local choices are
   // re-checked against the current lists on every render: a workspace that left falls back to the first one with no
   // project chosen, and a project that left is "Escolha um projeto" again. A ref that is gone is never submitted.
-  const workspaceStillListed = pickWorkspace && workspaces.some((workspace) => workspace.key === chosenWorkspaceKey)
+  const workspaceStillListed = pickWorkspace && isChoosable(chosenWorkspaceKey)
   const workspaceKey = pickWorkspace ? (workspaceStillListed ? chosenWorkspaceKey : workspaces[0]?.key ?? '') : ''
   const projects = pickWorkspace
     ? (workspaces.find((workspace) => workspace.key === workspaceKey)?.projects ?? [])
@@ -149,29 +165,31 @@ export default function NewChatDialog({
           <>
             {pickWorkspace ? (
               <div className="v3-field">
-                <label className="v3-field__label" htmlFor="new-chat-workspace">Workspace</label>
-                <select
-                  id="new-chat-workspace"
-                  className="v3-input"
-                  data-autofocus={preselected ? undefined : ''}
+                <ProjectScopeSelect
+                  mode="field"
+                  inDialog
+                  initialFocus={!preselected}
                   value={workspaceKey}
-                  onChange={(event) => changeWorkspace(event.target.value)}
-                >
-                  {workspaces.map((workspace) => (
-                    <option key={workspace.key} value={workspace.key}>{workspace.name}</option>
-                  ))}
-                </select>
+                  onValueChange={(key, meta) => {
+                    if (meta?.created) setCreatedKey(key)
+                    changeWorkspace(key)
+                  }}
+                  index={registryIndex}
+                  registryStatus="ready"
+                  refetchRegistry={refetchRegistry}
+                  accent="kan"
+                />
               </div>
             ) : (
               <div className="v3-field">
-                <span className="v3-field__label">Workspace</span>
+                <span className="v3-field__label">Projeto</span>
                 <p className="v3-chat-new__project">{workspaceName}</p>
               </div>
             )}
             <div className="v3-field">
-              <label className="v3-field__label" htmlFor="new-chat-project">Projeto</label>
+              <label className="v3-field__label" htmlFor="new-chat-project">Pasta</label>
               {noProjects ? (
-                <p id={EMPTY_PROJECTS_ID} className="v3-msg v3-msg--warn">Nenhum projeto neste workspace.</p>
+                <p id={EMPTY_PROJECTS_ID} className="v3-msg v3-msg--warn">Nenhuma pasta neste projeto.</p>
               ) : (
                 <select
                   id="new-chat-project"
@@ -184,7 +202,7 @@ export default function NewChatDialog({
                     setChosenRef(event.target.value)
                   }}
                 >
-                  {selectedRef === '' && <option value="">Escolha um projeto</option>}
+                  {selectedRef === '' && <option value="">Escolha uma pasta</option>}
                   {projects.map((project) => (
                     <option key={project.ref} value={project.ref}>{project.name}</option>
                   ))}
@@ -194,7 +212,7 @@ export default function NewChatDialog({
           </>
         ) : (
           <div className="v3-field">
-            <span className="v3-field__label">Projeto</span>
+            <span className="v3-field__label">Pasta</span>
             <p className="v3-chat-new__project">{projectName}</p>
           </div>
         )}

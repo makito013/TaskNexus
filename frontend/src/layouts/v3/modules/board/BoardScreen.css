@@ -1,0 +1,68 @@
+/* Header of the Board module: title, project scope, "Mostrar arquivados" and the actions. */
+.v3-board-screen__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--v3-space-4);
+}
+.v3-board-screen__header .v3-screen__title {
+  align-self: center;
+}
+.v3-board-screen__archived {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  min-height: 44px;
+  color: var(--v3-ink-muted);
+}
+.v3-board-screen__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--v3-space-3);
+  margin-left: auto;
+}
+.v3-board-screen__link {
+  color: var(--v3-ink);
+  font-weight: 600;
+}
+
+/* "Board · resumo" */
+.v3-board-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-3);
+}
+.v3-board-summary__scope {
+  color: var(--v3-ink-muted);
+}
+.v3-board-summary__empty {
+  margin: 0;
+  color: var(--v3-ink-muted);
+}
+.v3-board-summary__row {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-3);
+  min-height: 36px;
+}
+.v3-board-summary__label {
+  width: 116px;
+}
+.v3-board-summary__bar {
+  flex: 1;
+  height: 8px;
+  overflow: hidden;
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-surface-2);
+}
+.v3-board-summary__bar i {
+  display: block;
+  height: 100%;
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-kan);
+}
+.v3-board-summary__value {
+  width: 24px;
+  text-align: right;
+}

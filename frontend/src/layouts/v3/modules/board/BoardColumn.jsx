@@ -49,6 +49,7 @@ export default function BoardColumn({
   isRecentDrop = undefined,
   onAddCard = null,
   canAddCard = true,
+  addCardDescribedBy = undefined,
 }) {
   const classes = [
     'v3-board-column',
@@ -128,7 +129,8 @@ export default function BoardColumn({
           data-add-card={column.slug}
           aria-label={`Adicionar card na coluna ${column.label}`}
           aria-disabled={canAddCard ? undefined : 'true'}
-          title={canAddCard ? undefined : 'Crie um workspace para adicionar cards.'}
+          title={canAddCard ? undefined : 'Crie um projeto para adicionar cards.'}
+          aria-describedby={canAddCard ? undefined : addCardDescribedBy}
           onClick={(event) => { if (canAddCard) onAddCard(column.slug, event.currentTarget) }}
         >
           + Adicionar card

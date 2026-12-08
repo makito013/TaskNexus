@@ -78,6 +78,8 @@ export default function CardDialog({
   const [failure, setFailure] = useState('')
   const [gone, setGone] = useState(false)
   const [titleError, setTitleError] = useState(false)
+  const [placeError, setPlaceError] = useState(false)
+  const placeRef = useRef(null)
   const [lightbox, setLightbox] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
@@ -121,6 +123,7 @@ export default function CardDialog({
     setForm((current) => ({ ...current, [target]: value }))
     setDirty((current) => (current.has(field) ? current : new Set(current).add(field)))
     if (field === 'titulo') setTitleError(false)
+    if (field === 'projeto') setPlaceError(false)
     if (failure && !gone) setFailure('')
   }
 
@@ -143,6 +146,12 @@ export default function CardDialog({
       titleRef.current?.focus()
       return
     }
+    // A new card is never sent without a place (an edited one keeps its own).
+    if (!isEdit && !values.projectKey) {
+      setPlaceError(true)
+      placeRef.current?.focus()
+      return
+    }
     // The title was touched or, when creating, always present: build from what is on screen.
     const snapshot = { ...values }
     const body = isEdit ? buildPatch(snapshot, dirty, card) : buildCreatePayload(snapshot)
@@ -160,11 +169,11 @@ export default function CardDialog({
         toast.push({ text: 'Card salvo.' })
       } else {
         const place = placeOf(snapshot.projectKey, registry)
-        // The root of a workspace is a registered project keyed like the workspace: it is "Do workspace".
+        // The root of a workspace is a registered project keyed like the workspace: it is "Sem pasta".
         const root = registry.workspaceByKey?.get(snapshot.projectKey)
         const where = root
-          ? `Do workspace ${root.name}`
-          : (place.project ? `${place.project} (${place.workspace})` : `Do workspace ${place.workspace}`)
+          ? `Sem pasta (${root.name})`
+          : (place.project ? `${place.project} (${place.workspace})` : `Sem pasta (${place.workspace})`)
         toast.push({ text: `Card criado em ${where}.` })
       }
       if (mountedRef.current) onClose()
@@ -286,6 +295,8 @@ export default function CardDialog({
           card={card}
           groups={groups}
           leaving={leaving}
+          placeError={placeError}
+          placeRef={placeRef}
           onChange={change}
           onPlaceGroup={(key) => change('projeto', key)}
         />

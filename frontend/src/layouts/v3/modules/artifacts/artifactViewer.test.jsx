@@ -242,7 +242,7 @@ describe('a link inside an open artifact', () => {
   it('a link that leaves the project says so in a toast and opens nothing', async () => {
     const open = await openWithLinks()
     fireEvent.click(screen.getByRole('link', { name: 'out' }))
-    expect(await screen.findByText('Esse link aponta para fora do projeto.')).toBeTruthy()
+    expect(await screen.findByText('Esse link aponta para fora da pasta.')).toBeTruthy()
     expect(open).not.toHaveBeenCalled()
     expect(tabs().length).toBe(1)
   })

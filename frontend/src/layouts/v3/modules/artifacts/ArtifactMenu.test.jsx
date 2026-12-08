@@ -258,7 +258,7 @@ describe('the menu in the Artefatos tab', () => {
     fireEvent.click(item('Remover da lista'))
     expect(calls('/api/artifacts/a1', 'DELETE').length).toBe(0)
     fireEvent.click(item('Toque de novo para remover (3 s)'))
-    expect(await screen.findByText('Removido da lista. O arquivo continua no projeto.')).toBeTruthy()
+    expect(await screen.findByText('Removido da lista. O arquivo continua na pasta.')).toBeTruthy()
     expect(screen.queryByText('Relatório Q3')).toBeNull()
     expect(probe.viewer.getScope('artefatos').items).toEqual([])
     expect(calls('/api/artifacts/a1', 'DELETE').length).toBe(1)
@@ -274,7 +274,7 @@ describe('the menu in the Artefatos tab', () => {
     fireEvent.click(more('Relatório Q3'))
     fireEvent.click(item('Remover da lista'))
     fireEvent.click(item('Toque de novo para remover (3 s)'))
-    expect(await screen.findByText('Removido da lista. O arquivo continua no projeto.')).toBeTruthy()
+    expect(await screen.findByText('Removido da lista. O arquivo continua na pasta.')).toBeTruthy()
     expect(screen.queryByText('Relatório Q3')).toBeNull()
   })
 

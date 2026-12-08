@@ -34,7 +34,7 @@ import './ProjectDialog.css'
 const TITLE_ID = 'dlg-proj-title'
 const NEW_WORKSPACE_VALUE = '__new'
 const PICKER_FAILED = 'Não consegui abrir o seletor de pastas. Digite o caminho.'
-const NO_WORKSPACE = 'Escolha o workspace.'
+const NO_WORKSPACE = 'Escolha o projeto.'
 
 function restOfKey(key) {
   const slash = String(key ?? '').indexOf('/')
@@ -483,14 +483,14 @@ export default function ProjectDialog({
             </button>
           </div>
           <span className="v3-field__help" id="origin-note">
-            Clonar repositório e Só terminal chegam depois. Por enquanto, o projeto aponta para pastas que já existem.
+            Clonar repositório e Só terminal chegam depois. Por enquanto, a pasta principal e as adicionais precisam já existir no disco.
           </span>
         </div>
       )}
 
       <div className="v3-two">
         <div className="v3-field">
-          <label className="v3-field__label" htmlFor="p-name">Nome do projeto</label>
+          <label className="v3-field__label" htmlFor="p-name">Nome da pasta</label>
           <input
             ref={nameRef}
             id="p-name"
@@ -511,7 +511,7 @@ export default function ProjectDialog({
           )}
           {!nameBad && !nameServerError && homonym && (
             <span className="v3-msg v3-msg--warn" id="p-name-warn">
-              <DialogIcon name="alert" size={16} />já existe um projeto com este nome neste workspace
+              <DialogIcon name="alert" size={16} />já existe uma pasta com este nome neste projeto
             </span>
           )}
           {!nameBad && !nameServerError && !homonym && (
@@ -519,7 +519,7 @@ export default function ProjectDialog({
           )}
         </div>
         <div className="v3-field">
-          <label className="v3-field__label" htmlFor="p-ws">Workspace</label>
+          <label className="v3-field__label" htmlFor="p-ws">Projeto</label>
           <select
             ref={workspaceSelectRef}
             id="p-ws"
@@ -535,13 +535,13 @@ export default function ProjectDialog({
               <>
                 {workspaceId == null && <option value="" disabled>Escolha…</option>}
                 {workspaceOptions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
-                <option value={NEW_WORKSPACE_VALUE}>+ Novo workspace…</option>
+                <option value={NEW_WORKSPACE_VALUE}>+ Novo projeto…</option>
               </>
             )}
           </select>
           {edit
-            ? <span className="v3-field__help" id="ws-fixed">O workspace não muda depois que o projeto é criado.</span>
-            : <span className="v3-field__help">Escolha onde o projeto aparece na tela.</span>}
+            ? <span className="v3-field__help" id="ws-fixed">O projeto não muda depois que a pasta é criada.</span>
+            : <span className="v3-field__help">Escolha onde a pasta aparece na tela.</span>}
         </div>
       </div>
 
@@ -639,9 +639,9 @@ export default function ProjectDialog({
 
       {edit && !project.archived && (
         <div className="v3-danger-zone">
-          <h3 className="v3-danger-zone__title">Arquivar projeto</h3>
+          <h3 className="v3-danger-zone__title">Arquivar pasta</h3>
           <p className="v3-danger-zone__text">
-            O projeto sai da lista (dá para ver de novo em &quot;Mostrar arquivados&quot;). Sessões, cards e artefatos continuam guardados e a pasta no disco não é apagada.
+            A pasta sai da lista (dá para ver de novo em &quot;Mostrar arquivados&quot;). Sessões, cards e artefatos continuam guardados e nada é apagado no disco.
           </p>
           {confirmArchive ? (
             <div className="v3-danger-zone__confirm">
@@ -651,7 +651,7 @@ export default function ProjectDialog({
             </div>
           ) : (
             <Button id="btn-archive-ask" className="v3-button--danger-outline v3-danger-zone__ask-button" onClick={() => setConfirmArchive(true)}>
-              <DialogIcon name="folder" size={16} />Arquivar projeto
+              <DialogIcon name="folder" size={16} />Arquivar pasta
             </Button>
           )}
         </div>
@@ -659,7 +659,7 @@ export default function ProjectDialog({
 
       <div className="v3-callout v3-callout--info">
         <DialogIcon name="info" />
-        <span>Remover um projeto ou pasta daqui não apaga nada no disco.</span>
+        <span>Remover uma pasta daqui não apaga nada no disco.</span>
       </div>
     </>
   )
@@ -676,7 +676,7 @@ export default function ProjectDialog({
             ? { 'aria-disabled': 'true', 'aria-describedby': 'save-why' }
             : { onClick: save })}
       >
-        {submitting ? 'Salvando…' : (edit ? 'Salvar alterações' : 'Adicionar projeto')}
+        {submitting ? 'Salvando…' : (edit ? 'Salvar alterações' : 'Adicionar pasta')}
       </Button>
     </>
   )
@@ -685,7 +685,7 @@ export default function ProjectDialog({
     <>
       <Dialog
         open
-        title={edit ? 'Editar projeto' : 'Adicionar projeto'}
+        title={edit ? 'Editar pasta' : 'Adicionar pasta'}
         titleId={TITLE_ID}
         onClose={onClose}
         footer={footer}

@@ -200,9 +200,9 @@ export const MODE_STATUS = {
 
 // The sentence a permission card adds when a gate of the product (not the user's own rules) asked.
 const REASON_TEXTS = {
-  protected_path: 'Este arquivo é de configuração do projeto ou do agente (.claude, .git ou .mcp.json). Pede aprovação em todo modo menos Liberar tudo, e só vale desta vez.',
+  protected_path: 'Este arquivo é de configuração da pasta ou do agente (.claude, .git ou .mcp.json). Pede aprovação em todo modo menos Liberar tudo, e só vale desta vez.',
   shell_in_accept_edits: 'No modo Aceita edições, todo comando de shell pede aprovação.',
-  protected_tool: 'Esta ação grava na pasta .claude ou no .git do projeto (um worktree, uma tarefa agendada). Pede aprovação em todo modo menos Liberar tudo, e só vale desta vez.',
+  protected_tool: 'Esta ação grava na pasta .claude ou no .git da pasta (um worktree, uma tarefa agendada). Pede aprovação em todo modo menos Liberar tudo, e só vale desta vez.',
   outside_folders: 'Este arquivo fica fora das pastas desta conversa.',
 }
 

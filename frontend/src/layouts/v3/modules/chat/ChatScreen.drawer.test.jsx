@@ -157,7 +157,7 @@ describe.each([768, 1024, 1279])('tablet (%i px): the list is a drawer', (width)
     fireEvent.click(chatsButton())
     expect(drawer()).toBeTruthy()
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(1)
-    fireEvent.click(within(within(drawer()).getByRole('navigation', { name: 'Chats do projeto' })).getByRole('link', { name: /Outro chat/ }))
+    fireEvent.click(within(within(drawer()).getByRole('navigation', { name: 'Chats da pasta' })).getByRole('link', { name: /Outro chat/ }))
     expect(view.openChat).toHaveBeenCalledWith(OTHER)
     expect(drawer()).toBeNull()
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(0)
@@ -168,7 +168,7 @@ describe.each([768, 1024, 1279])('tablet (%i px): the list is a drawer', (width)
     await renderScreen({ width })
     chatsButton().focus()
     fireEvent.click(chatsButton())
-    fireEvent.keyDown(within(drawer()).getByRole('navigation', { name: 'Chats do projeto' }), { key: 'Escape' })
+    fireEvent.keyDown(within(drawer()).getByRole('navigation', { name: 'Chats da pasta' }), { key: 'Escape' })
     expect(drawer()).toBeNull()
     expect(document.activeElement).toBe(chatsButton())
   })
@@ -195,11 +195,12 @@ describe.each([768, 1024, 1279])('tablet (%i px): the list is a drawer', (width)
 })
 
 describe('outside the tablet', () => {
-  it('at 1280 the list stays in the grid and there is no "Chats" button', async () => {
+  it('at 1280 the list stays in the grid and "Chats" shows and hides it, not a drawer', async () => {
     await renderScreen({ width: 1280 })
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(1)
     expect(screenElement().hasAttribute('data-list-drawer')).toBe(false)
-    expect(chatsButton()).toBeNull()
+    expect(chatsButton().getAttribute('aria-expanded')).toBe('true')
+    expect(chatsButton().hasAttribute('aria-haspopup')).toBe(false)
   })
 
   it('below 768 there is no "Chats" button: the phone keeps its list view', async () => {
@@ -216,7 +217,7 @@ describe('outside the tablet', () => {
     media.resize(1440)
     expect(drawer()).toBeNull()
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(1)
-    expect(chatsButton()).toBeNull()
+    expect(chatsButton().getAttribute('aria-expanded')).toBe('true')
   })
 
   it('a rotation from portrait to landscape inside the tablet keeps the drawer', async () => {
@@ -236,10 +237,10 @@ describe('fractional widths (zoom, Windows scaling)', () => {
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(0)
   })
 
-  it('1279.5 px is not a tablet: the list stays in the grid and there is no "Chats" button', async () => {
+  it('1279.5 px is not a tablet: the list stays in the grid and "Chats" is the toggle of the panel', async () => {
     await renderScreen({ width: 1279.5 })
     expect(screenElement().hasAttribute('data-list-drawer')).toBe(false)
-    expect(chatsButton()).toBeNull()
+    expect(chatsButton().getAttribute('aria-expanded')).toBe('true')
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(1)
   })
 })

@@ -108,8 +108,11 @@ export function CardMainFields({ mode, values, titleError, hasDescription, title
   )
 }
 
-export function CardRailFields({ mode, values, columns, doneSlug, card, groups, leaving, onChange, onPlaceGroup }) {
+export function CardRailFields({
+  mode, values, columns, doneSlug, card, groups, leaving, placeError = false, placeRef = null, onChange, onPlaceGroup,
+}) {
   const ids = useId()
+  const placeErrorId = `${ids}-place-error`
   const selectedGroup = groups ? groups.findIndex((group) => group.projects.some((project) => project.key === values.projectKey)) : -1
   const group = selectedGroup >= 0 ? groups[selectedGroup] : null
 
@@ -127,25 +130,36 @@ export function CardRailFields({ mode, values, columns, doneSlug, card, groups, 
 
       {groups ? (
         <>
-          <Field label="Workspace" id={`${ids}-workspace`}>
+          <Field label="Projeto" id={`${ids}-workspace`}>
             <select
+              ref={placeRef}
               id={`${ids}-workspace`}
               className="v3-input"
               value={String(selectedGroup)}
+              aria-invalid={placeError ? 'true' : undefined}
+              aria-describedby={placeError ? placeErrorId : undefined}
               onChange={(event) => onPlaceGroup(groups[Number(event.target.value)].projects[0].key)}
             >
+              {!group && <option value="-1" disabled>Escolha…</option>}
               {groups.map((entry, index) => <option key={`${entry.label}-${index}`} value={String(index)}>{entry.label}</option>)}
             </select>
+            {placeError && (
+              <span className="v3-msg v3-msg--err" id={placeErrorId}>
+                <DialogIcon name="alert" size={16} />
+                Escolha onde o card fica.
+              </span>
+            )}
           </Field>
-          <Field label="Projeto" id={`${ids}-project`}>
+          <Field label="Pasta" id={`${ids}-project`}>
             <select id={`${ids}-project`} className="v3-input" value={values.projectKey} onChange={(event) => onChange('projeto', event.target.value)}>
+              {!group && <option value="" disabled>Escolha…</option>}
               {(group ? group.projects : []).map((project) => <option key={project.key} value={project.key}>{project.label}</option>)}
             </select>
           </Field>
           {leaving && (
             <div className="v3-callout v3-callout--warn">
               <DialogIcon name="alert" />
-              <p>Este card vai sair da lista atual (outro workspace ou projeto).</p>
+              <p>Este card vai sair da lista atual (outro projeto ou pasta).</p>
             </div>
           )}
         </>

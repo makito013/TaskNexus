@@ -99,9 +99,9 @@ describe('useProjectsOverview extraLive', () => {
     expect(hook.result.current.board.liveAvailable).toBe(false)
   })
 
-  it('makes no request of its own: the same six reads as without extraLive', async () => {
+  it('makes no request of its own: the same four reads as without extraLive, never the board', async () => {
     await mount({ extraLive: chatLive })
     const calls = Object.values(spies).map((spy) => spy.mock.calls.length)
-    expect(calls).toEqual([1, 1, 1, 1, 1, 1])
+    expect(calls).toEqual([1, 1, 0, 0, 1, 1])
   })
 })

@@ -11,26 +11,26 @@ function setup(overrides = {}) {
   const onClose = vi.fn()
   const onCreated = vi.fn()
   render(<WorkspaceDialog mutations={mutations} onClose={onClose} onCreated={onCreated} {...overrides.props} />)
-  return { mutations, onClose, onCreated, input: screen.getByLabelText('Nome do workspace') }
+  return { mutations, onClose, onCreated, input: screen.getByLabelText('Nome do projeto') }
 }
 
 describe('WorkspaceDialog', () => {
   it('shows the plan copy: title, label, placeholder, help, callout and the two buttons', () => {
     const { input } = setup()
-    expect(screen.getByRole('heading', { name: 'Novo workspace' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Novo projeto' })).toBeTruthy()
     expect(input.getAttribute('placeholder')).toBe('Ex.: Estudos')
     expect(input.getAttribute('maxlength')).toBe('80')
     expect(input.getAttribute('aria-required')).toBe('true')
     expect(screen.getByText('1 a 80 caracteres. Você pode renomear depois.')).toBeTruthy()
-    expect(screen.getByText('Um workspace agrupa projetos, como um cliente. Ele nasce vazio e você adiciona projetos em seguida.')).toBeTruthy()
+    expect(screen.getByText('Um projeto agrupa pastas, como um cliente. Ele nasce vazio e você adiciona pastas em seguida.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Cancelar' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Criar workspace' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Criar projeto' })).toBeTruthy()
     expect(document.activeElement).toBe(input)
   })
 
   it('an empty name does not submit: aria-invalid, the error is the description, focus stays on the field', () => {
     const { mutations, input } = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     expect(mutations.createWorkspace).not.toHaveBeenCalled()
     expect(input.getAttribute('aria-invalid')).toBe('true')
     const error = screen.getByText('Informe um nome com 1 a 80 caracteres.')
@@ -42,7 +42,7 @@ describe('WorkspaceDialog', () => {
   it('a blank name is as invalid as an empty one', () => {
     const { mutations, input } = setup()
     fireEvent.change(input, { target: { value: '    ' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     expect(mutations.createWorkspace).not.toHaveBeenCalled()
     expect(input.getAttribute('aria-invalid')).toBe('true')
   })
@@ -50,14 +50,14 @@ describe('WorkspaceDialog', () => {
   it('accepts 1 and 80 characters and sends the trimmed name', async () => {
     const { mutations, input } = setup()
     fireEvent.change(input, { target: { value: '  Estudos  ' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     await waitFor(() => expect(mutations.createWorkspace).toHaveBeenCalledWith({ name: 'Estudos', adoptLegacyKey: null }))
 
     cleanup()
     const second = setup()
     const eighty = 'x'.repeat(80)
     fireEvent.change(second.input, { target: { value: eighty } })
-    fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     await waitFor(() => expect(second.mutations.createWorkspace).toHaveBeenCalledWith({ name: eighty, adoptLegacyKey: null }))
   })
 
@@ -75,7 +75,7 @@ describe('WorkspaceDialog', () => {
     const createWorkspace = vi.fn(() => new Promise((resolve) => { finish = resolve }))
     const { input, onCreated } = setup({ mutations: { createWorkspace } })
     fireEvent.change(input, { target: { value: 'Estudos' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     const busy = await screen.findByRole('button', { name: 'Criando…' })
     expect(busy.getAttribute('aria-busy')).toBe('true')
     expect(busy.getAttribute('aria-disabled')).toBe('true')
@@ -86,31 +86,31 @@ describe('WorkspaceDialog', () => {
   })
 
   it('shows the server sentence of a 409 as an alert and keeps the dialog open', async () => {
-    const conflict = Object.assign(new Error('Esse workspace já existe arquivado. Desarquive-o em "Mostrar arquivados".'), {
+    const conflict = Object.assign(new Error('Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".'), {
       status: 409, code: 'adopt_conflict',
     })
     const { onClose, onCreated, input } = setup({ mutations: { createWorkspace: vi.fn().mockRejectedValue(conflict) } })
     fireEvent.change(input, { target: { value: 'NewCo' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toBe('Esse workspace já existe arquivado. Desarquive-o em "Mostrar arquivados".')
+    expect(alert.textContent).toBe('Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".')
     expect(onClose).not.toHaveBeenCalled()
     expect(onCreated).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Criar workspace' })).toBeTruthy() // can try again
+    expect(screen.getByRole('button', { name: 'Criar projeto' })).toBeTruthy() // can try again
   })
 
   it('a network failure shows the generic line, not the raw English message', async () => {
     const { input } = setup({ mutations: { createWorkspace: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) } })
     fireEvent.change(input, { target: { value: 'Estudos' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     expect((await screen.findByRole('alert')).textContent).toBe('Não foi possível concluir agora. Nada foi alterado.')
   })
 
   it('the adoption mode pre-fills the name, titles the dialog and sends adoptLegacyKey', async () => {
     const { mutations, input } = setup({ props: { initialName: 'NewCo', adoptLegacyKey: 'NewCo' } })
-    expect(screen.getByRole('heading', { name: 'Criar workspace a partir de NewCo' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Criar projeto a partir de NewCo' })).toBeTruthy()
     expect(input.value).toBe('NewCo')
-    fireEvent.click(screen.getByRole('button', { name: 'Criar workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     await waitFor(() => expect(mutations.createWorkspace).toHaveBeenCalledWith({ name: 'NewCo', adoptLegacyKey: 'NewCo' }))
   })
 
@@ -118,7 +118,7 @@ describe('WorkspaceDialog', () => {
     const { onClose } = setup()
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
     fireEvent.click(screen.getByRole('button', { name: 'Fechar' }))
-    fireEvent.keyDown(screen.getByLabelText('Nome do workspace'), { key: 'Escape' })
+    fireEvent.keyDown(screen.getByLabelText('Nome do projeto'), { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(3)
   })
 })

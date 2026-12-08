@@ -101,8 +101,8 @@ describe('ChatDrawer', () => {
   })
 
   it('takes the title from the caller', () => {
-    render(<Harness title="Chats do workspace" />)
+    render(<Harness title="Chats do projeto" />)
     fireEvent.click(screen.getByRole('button', { name: 'Chats' }))
-    expect(screen.getByRole('dialog', { name: 'Chats do workspace' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Chats do projeto' })).toBeTruthy()
   })
 })

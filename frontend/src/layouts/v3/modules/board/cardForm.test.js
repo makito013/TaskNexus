@@ -49,13 +49,18 @@ describe('resolveCreateDefaults', () => {
   it('the "Do workspace" refinement means the root of the workspace', () => {
     expect(resolveCreateDefaults({ ...base, workspaceKey: 'Pessoal', projectKey: '__workspace' }).projectKey).toBe('Pessoal')
   })
-  it('with no filter, or outside every workspace, uses the root of the first active workspace', () => {
-    expect(resolveCreateDefaults(base).projectKey).toBe('Pessoal')
-    expect(resolveCreateDefaults({ ...base, workspaceKey: '__none' }).projectKey).toBe('Pessoal')
+  it('with several projects and no filter, or "Sem projeto", leaves the place to be chosen', () => {
+    expect(resolveCreateDefaults(base).projectKey).toBe('')
+    expect(resolveCreateDefaults({ ...base, workspaceKey: '__none' }).projectKey).toBe('')
   })
-  it('never lands in an archived project or workspace', () => {
+  it('with a single project and no filter, prefills its root; "Sem projeto" still asks', () => {
+    const single = { ...index, workspaces: index.workspaces.filter((workspace) => workspace.key === 'Pessoal') }
+    expect(resolveCreateDefaults({ ...base, registry: single }).projectKey).toBe('Pessoal')
+    expect(resolveCreateDefaults({ ...base, registry: single, workspaceKey: '__none' }).projectKey).toBe('')
+  })
+  it('never lands in an archived folder or project', () => {
     expect(resolveCreateDefaults({ ...base, workspaceKey: 'Pessoal', projectKey: 'Pessoal/old' }).projectKey).toBe('Pessoal')
-    expect(resolveCreateDefaults({ ...base, workspaceKey: 'Velho' }).projectKey).toBe('Pessoal')
+    expect(resolveCreateDefaults({ ...base, workspaceKey: 'Velho' }).projectKey).toBe('')
   })
   it('is null when there is no active workspace at all', () => {
     expect(resolveCreateDefaults({ ...base, registry: { ...index, workspaces: [] } })).toBeNull()

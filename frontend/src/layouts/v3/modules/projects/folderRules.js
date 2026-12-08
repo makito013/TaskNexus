@@ -9,30 +9,30 @@ export const MAX_FOLDERS = 10
 // message in inspect/POST/PATCH and are shown as received).
 export const MESSAGES = {
   empty: 'Informe um caminho.',
-  duplicate_in_project: 'Esta pasta já está neste projeto.',
-  too_many_folders: 'Um projeto pode ter no máximo 10 pastas.',
+  duplicate_in_project: 'Esta pasta já foi adicionada.',
+  too_many_folders: 'São no máximo 10: a principal e 9 adicionais.',
   invalid_name: 'Informe um nome com 1 a 80 caracteres.',
-  no_folders: 'Adicione ao menos uma pasta.',
+  no_folders: 'Adicione a pasta principal.',
   multiple_primary: 'Marque só uma pasta como principal.',
 }
 
 // Footer line after the first blocked attempt to save.
 export const WHY = {
-  name: 'Informe o nome do projeto.',
-  noFolders: 'Adicione ao menos uma pasta.',
+  name: 'Informe o nome da pasta.',
+  noFolders: 'Adicione a pasta principal.',
   folderErrors: 'Corrija ou remova as pastas com erro para salvar.',
 }
 
 export const LOCK_TITLE = 'A pasta principal está travada.'
-export const LOCK_REST = 'A V2 ainda abre as sessões deste projeto nela, e V2 e V3 compartilham a mesma conversa. Ela destrava quando a V3 substituir a V2. Você pode renomear o projeto, adicionar ou tirar pastas extras e arquivar.'
+export const LOCK_REST = 'A V2 ainda abre nela as sessões desta pasta, e V2 e V3 compartilham a mesma conversa. Ela destrava quando a V3 substituir a V2. Você pode renomear a pasta, adicionar ou tirar pastas adicionais e arquivar.'
 export const LOCK_TEXT = `${LOCK_TITLE} ${LOCK_REST}`
 
 // Not in the plan's copy (inherited item c): a locked primary whose folder is gone
 // from the disk. Renaming and archiving never send the folders, so they still work.
-export const LOCKED_MISSING_HINT = 'Esta pasta não existe mais nesta máquina e a principal travada não pode ser trocada. Dá para renomear ou arquivar o projeto; adicionar ou tirar pastas só depois que ela voltar.'
+export const LOCKED_MISSING_HINT = 'Esta pasta não existe mais nesta máquina e a principal travada não pode ser trocada. Dá para renomear ou arquivar a pasta; adicionar ou tirar pastas só depois que ela voltar.'
 
-export const WORKSPACE_ARCHIVED_TEXT = 'Este workspace está arquivado. Desarquive-o antes de adicionar projetos.'
-export const ADOPT_CONFLICT_TEXT = 'Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".'
+export const WORKSPACE_ARCHIVED_TEXT = 'Este projeto está arquivado. Desarquive-o antes de adicionar pastas.'
+export const ADOPT_CONFLICT_TEXT = 'Essa pasta já existe arquivada. Desarquive-a em "Mostrar arquivados".'
 export const GENERIC_ERROR = 'Não foi possível concluir agora. Nada foi alterado.'
 
 const PROJECT_CONFLICT_TEXT = {

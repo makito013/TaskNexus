@@ -81,7 +81,7 @@ async function renderWorkspace(workspaceKey, { data } = {}) {
 }
 
 const dialog = () => screen.getByRole('dialog', { name: 'Novo chat' })
-const projectSelect = () => within(dialog()).getByLabelText('Projeto')
+const projectSelect = () => within(dialog()).getByLabelText('Pasta')
 const readyDialog = () => waitFor(() => expect(within(dialog()).getByLabelText('Agente').getAttribute('aria-busy')).toBeNull())
 const optionNames = () => within(projectSelect()).getAllByRole('option').map((option) => option.textContent)
 const start = () => within(dialog()).getByRole('button', { name: 'Iniciar chat' })
@@ -93,7 +93,7 @@ describe('Novo chat on a workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Novo chat em dotfiles' }))
     await readyDialog()
     expect(projectSelect().value).toBe('Pessoal/dotfiles')
-    expect(within(dialog()).getByText('Workspace')).toBeTruthy()
+    expect(within(dialog()).getByText('Projeto')).toBeTruthy()
   })
 
   it('the header button opens on the most active project: the first group of the Chats tab', async () => {
@@ -107,7 +107,7 @@ describe('Novo chat on a workspace', () => {
 
   it('a project without a chat is a button that opens the dialog with it selected', async () => {
     await renderWorkspace('Pessoal')
-    const line = screen.getByText(/Projetos sem chat:/).closest('p')
+    const line = screen.getByText(/Pastas sem chat:/).closest('p')
     fireEvent.click(within(line).getByRole('button', { name: 'Novo chat em silent' }))
     await readyDialog()
     expect(projectSelect().value).toBe('Pessoal/silent')
@@ -115,7 +115,7 @@ describe('Novo chat on a workspace', () => {
 
   it('never offers the root of the workspace (the project of the same key) nor an archived project', async () => {
     await renderWorkspace('Pessoal')
-    const line = screen.getByText(/Projetos sem chat:/).closest('p')
+    const line = screen.getByText(/Pastas sem chat:/).closest('p')
     expect(within(line).queryByRole('button', { name: 'Novo chat em Pessoal' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Novo chat em Pessoal' })).toBeNull()
     expect(line.textContent).not.toContain('old')
@@ -127,9 +127,10 @@ describe('Novo chat on a workspace', () => {
 
   it('puts the chats of the root in "Sem projeto", with no "+" on that group', async () => {
     await renderWorkspace('Pessoal')
-    const group = screen.getByRole('region', { name: 'Sem projeto' })
+    const group = screen.getByRole('region', { name: (accessible) => accessible.startsWith('Sem pasta') })
     expect(within(group).getByText('Conversa na raiz')).toBeTruthy()
-    expect(within(group).queryByRole('button')).toBeNull()
+    // its header is the fold button; there is no "Novo chat em ..." beside it
+    expect(within(group).queryByRole('button', { name: /^Novo chat/ })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Pessoal' })).toBeNull()
   })
 
@@ -208,7 +209,7 @@ describe('Novo chat on a workspace', () => {
   it('keeps the way to start a chat while "Só quem espera você" hides the idle projects', async () => {
     await renderWorkspace('Pessoal')
     fireEvent.click(screen.getByRole('checkbox', { name: /Só quem espera você/ }))
-    expect(screen.queryByText(/Projetos sem chat/)).toBeNull()
+    expect(screen.queryByText(/Pastas sem chat/)).toBeNull()
     // the project that waits keeps its "+", and the header button still lists every project
     expect(screen.getByRole('button', { name: 'Novo chat em tn-sandbox' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Novo chat' }))
@@ -221,8 +222,8 @@ describe('Novo chat where there is no project to use', () => {
   it('a workspace with only its root has no "Novo chat", and its empty state asks for a project', async () => {
     await renderWorkspace('Solo', { data: { persisted: {} } })
     expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
-    expect(screen.getByText('Adicione um projeto para começar.')).toBeTruthy()
-    const add = screen.getAllByRole('button', { name: 'Adicionar projeto' })
+    expect(screen.getByText('Adicione uma pasta para começar ou veja os chats de todos os projetos.')).toBeTruthy()
+    const add = screen.getAllByRole('button', { name: 'Adicionar pasta' })
     expect(add.length).toBe(2)
     fireEvent.click(add[1])
     await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
@@ -232,24 +233,24 @@ describe('Novo chat where there is no project to use', () => {
   it('the root with a chat still gives no "Novo chat" (that chat is under "Sem projeto")', async () => {
     await renderWorkspace('Solo')
     expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
-    expect(within(screen.getByRole('region', { name: 'Sem projeto' })).getByText('Conversa do Solo')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: (accessible) => accessible.startsWith('Sem pasta') })).getByText('Conversa do Solo')).toBeTruthy()
   })
 
   it('a workspace without any project asks for one', async () => {
     await renderWorkspace('Vazio', { data: { persisted: {} } })
     expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
-    expect(screen.getByText('Adicione um projeto para começar.')).toBeTruthy()
+    expect(screen.getByText('Adicione uma pasta para começar ou veja os chats de todos os projetos.')).toBeTruthy()
   })
 
   it('an archived workspace offers no new chat at all', async () => {
     await renderWorkspace('Antigo', { data: { persisted: {} } })
     expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Adicionar projeto' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Adicionar pasta' })).toBeNull()
   })
 
   it('an empty workspace with a project has "Novo chat" in its empty state too', async () => {
     await renderWorkspace('Pessoal', { data: { persisted: {} } })
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat em Pessoal ainda' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Este projeto ainda não tem chats' })).toBeTruthy()
     const buttons = screen.getAllByRole('button', { name: 'Novo chat' })
     expect(buttons.length).toBe(2)
     fireEvent.click(buttons[1])

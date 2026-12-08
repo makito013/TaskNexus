@@ -39,7 +39,7 @@ function WorkspaceArchiveControls({ workspace, actions }) {
       <span className="v3-workspace__actions">
         <Button
           size="sm"
-          aria-label={`Desarquivar workspace ${workspace.name}`}
+          aria-label={`Desarquivar projeto ${workspace.name}`}
           {...(busyProps || { onClick: (event) => actions.onSetWorkspaceArchived(workspace, false, event.currentTarget) })}
         >
           Desarquivar
@@ -49,9 +49,9 @@ function WorkspaceArchiveControls({ workspace, actions }) {
   }
   if (confirming) {
     return (
-      <span className="v3-workspace__actions" role="group" aria-label={`Arquivar workspace ${workspace.name}`}>
+      <span className="v3-workspace__actions" role="group" aria-label={`Arquivar projeto ${workspace.name}`}>
         <span className="v3-workspace__ask v3-type-label">
-          Arquivar o workspace &quot;{workspace.name}&quot;? Os projetos dele saem da lista e deixam de receber escrita dos agentes.
+          Arquivar o projeto &quot;{workspace.name}&quot;? As pastas dele saem da lista e deixam de receber escrita dos agentes.
         </span>
         <Button
           size="sm"
@@ -75,7 +75,7 @@ function WorkspaceArchiveControls({ workspace, actions }) {
       <Button
         size="sm"
         id={`ws-archive-ask-${workspace.id}`}
-        aria-label={`Arquivar workspace ${workspace.name}`}
+        aria-label={`Arquivar projeto ${workspace.name}`}
         onClick={() => setConfirming(true)}
       >
         Arquivar
@@ -94,22 +94,22 @@ function EmptyWorkspace({ workspace, actions }) {
     <div className="v3-state-box">
       {onlyArchived ? (
         <>
-          <h3 className="v3-type-title-md v3-state-box__title">{workspace.name} só tem projetos arquivados</h3>
+          <h3 className="v3-type-title-md v3-state-box__title">{workspace.name} só tem pastas arquivadas</h3>
           <p className="v3-type-body v3-state-box__text">
-            Marque &quot;Mostrar arquivados&quot; para vê-los ou adicione um projeto novo.
+            Marque &quot;Mostrar arquivados&quot; para vê-las ou adicione uma pasta nova.
           </p>
         </>
       ) : (
         <>
-          <h3 className="v3-type-title-md v3-state-box__title">{workspace.name} ainda não tem projetos</h3>
+          <h3 className="v3-type-title-md v3-state-box__title">{workspace.name} ainda não tem pastas</h3>
           <p className="v3-type-body v3-state-box__text">
-            Um projeto junta uma ou mais pastas e aparece aqui com os agentes que já têm sessão.
+            Cada pasta aparece aqui com os agentes que já têm sessão.
           </p>
         </>
       )}
       {actions && !workspace.archived && (
         <Button variant="primary" onClick={(event) => actions.onAddProject(workspace, event.currentTarget)}>
-          Adicionar projeto
+          Adicionar pasta
         </Button>
       )}
     </div>
@@ -123,11 +123,11 @@ export default function WorkspaceGroupView({ group, actions = null }) {
   const { workspace } = group
   const count = group.projectCount
   return (
-    <section aria-label={`Workspace ${workspace.name}`} className="v3-workspace">
+    <section aria-label={`Projeto ${workspace.name}`} className="v3-workspace">
       <WorkspaceHead
         name={workspace.name}
         dot={CLIENT_DOT[workspace.key] || '--v3-ink-faint'}
-        meta={`${count} ${count === 1 ? 'projeto' : 'projetos'}`}
+        meta={`${count} ${count === 1 ? 'pasta' : 'pastas'}`}
         archived={workspace.archived}
       >
         {actions && <WorkspaceArchiveControls workspace={workspace} actions={actions} />}
@@ -135,8 +135,8 @@ export default function WorkspaceGroupView({ group, actions = null }) {
       {group.empty && <EmptyWorkspace workspace={workspace} actions={actions} />}
       {group.projects.map((entry) => <ProjectGroupView key={entry.project.key} group={entry} actions={actions} />)}
       {group.workspaceLevel.length > 0 && (
-        <section aria-label="Do workspace" className="v3-project">
-          <h3 className="v3-project__name v3-type-body">Do workspace</h3>
+        <section aria-label="Sem pasta" className="v3-project">
+          <h3 className="v3-project__name v3-type-body">Sem pasta</h3>
           <div className="v3-projects__cards">
             {group.workspaceLevel.map((card) => <AgentCard key={card.id} card={card} />)}
           </div>

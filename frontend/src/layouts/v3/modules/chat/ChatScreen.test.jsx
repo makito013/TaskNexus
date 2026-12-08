@@ -123,7 +123,7 @@ describe('ChatScreen opening states', () => {
   it('the screen is the chat section with the list on the left and the open chat marked', async () => {
     await ready()
     expect(document.querySelector('[data-session-key]').getAttribute('data-session-key')).toBe(KEY)
-    expect(screen.getByRole('navigation', { name: 'Chats do projeto' })).toBeTruthy()
+    expect(screen.getByRole('navigation', { name: 'Chats da pasta' })).toBeTruthy()
     expect(screen.getByRole('link', { name: /Revisar o deploy/ }).getAttribute('aria-current')).toBe('true')
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
   })
@@ -147,7 +147,7 @@ describe('ChatScreen opening states', () => {
     const view = await renderScreen()
     act(() => lastSocket().drop(4404))
     expect(await screen.findByRole('heading', { level: 1, name: 'Não encontramos esta conversa.' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Voltar para Projetos' }))
+    fireEvent.click(within(document.querySelector('.v3-chat-state')).getByRole('button', { name: 'Voltar para Projetos' }))
     expect(view.goTo).toHaveBeenCalledWith('/projects')
     cleanup()
     resetSockets()
@@ -606,7 +606,7 @@ describe('ChatScreen status banners (R-REC)', () => {
   it('spawn_failed for a missing folder', async () => {
     await ready()
     play(f('status', 1, { code: 'spawn_failed', reason: 'folder_unavailable' }))
-    expect(bannerText()).toContain('A pasta do projeto não foi encontrada. Verifique o projeto.')
+    expect(bannerText()).toContain('A pasta não foi encontrada. Verifique a pasta.')
   })
 
   it('spawn_failed by an exposed connector: security wording, "Abrir de novo", no promise about connectors', async () => {

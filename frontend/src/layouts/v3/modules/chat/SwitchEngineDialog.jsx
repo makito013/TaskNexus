@@ -77,7 +77,7 @@ export default function SwitchEngineDialog({ sessionKey, direction = 'chat', tur
     ? [
       'O chat será fechado e a conversa continua no terminal.',
       turnRunning ? 'O turno em andamento será interrompido.' : null,
-      extraFolders ? 'As pastas extras do projeto não acompanham o terminal.' : null,
+      extraFolders ? 'As pastas adicionais não acompanham o terminal.' : null,
     ].filter(Boolean).join(' ')
     : 'Ao abrir no chat, esta conversa deixa de aparecer na V2 (versão atual do TaskNexus). Você pode voltar com “Abrir no terminal”. Continuar?'
   const cancel = () => !busy && onCancel()

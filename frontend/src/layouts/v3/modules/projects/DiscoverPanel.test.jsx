@@ -78,7 +78,7 @@ describe('DiscoverPanel', () => {
     const box = screen.getByRole('checkbox', { name: /tn-sandbox/ })
     expect(box.disabled).toBe(true)
     expect(box.checked).toBe(true)
-    expect(screen.getByText('já neste projeto')).toBeTruthy()
+    expect(screen.getByText('já adicionada')).toBeTruthy()
   })
 
   it('one chip per project already using the folder, with the exact words; the own project is left out', () => {
@@ -102,12 +102,12 @@ describe('DiscoverPanel', () => {
   it('never promises the V2 history when adoption cannot happen: edit mode, or the owner workspace is archived', () => {
     setup({ allowAdoption: false })
     expect(screen.queryByText('mantém o histórico da V2')).toBeNull()
-    expect(screen.queryByText('workspace Old arquivado')).toBeNull()
+    expect(screen.queryByText('projeto Old arquivado')).toBeNull()
     cleanup()
     // the folder whose V2 client is an ARCHIVED workspace: no promise, an explanation
     setup({ workspaceId: 9 })
     expect(within(screen.getByRole('checkbox', { name: /arch/ }).closest('.v3-discover__entry')).queryByText('mantém o histórico da V2')).toBeNull()
-    expect(screen.getByText('workspace Old arquivado')).toBeTruthy()
+    expect(screen.getByText('projeto Old arquivado')).toBeTruthy()
   })
 
   it('"Usar selecionadas (0)" is aria-disabled, inert and described by the note', () => {

@@ -25,12 +25,6 @@ const SPEC_COPY = {
     pet: 'fin',
     name: 'Fin',
   },
-  '/browser': {
-    island: 'Ainda estou me preparando.',
-    panel: 'Ainda estou me preparando. Quando eu acordar, pesquiso, leio a página inteira e volto com resumo e links.',
-    pet: 'navi',
-    name: 'Navi',
-  },
 }
 
 describe('v3 shell QA', () => {
@@ -60,9 +54,9 @@ describe('v3 shell QA', () => {
     expect(within(island).getByText(spec.name)).toBeTruthy()
     expect(island.querySelector(`.v3-pet--${spec.pet}.v3-pet--sleeping`)).toBeTruthy()
     expect(screen.getByRole('main').textContent).toContain(spec.panel)
-    // only the four colleague buttons: no actions and no voice button
+    // only the five colleague buttons: no actions and no voice button
     const islandButtons = within(island).getAllByRole('button')
-    expect(islandButtons).toHaveLength(4)
+    expect(islandButtons).toHaveLength(5)
     expect(islandButtons.every((b) => /^Abrir .+ com .+$/.test(b.getAttribute('aria-label')))).toBe(true)
   })
 
@@ -74,16 +68,17 @@ describe('v3 shell QA', () => {
       'Abrir Início com Bit',
       'Abrir Tarefas com Tiq',
       'Abrir Projetos com Kan',
-      'Abrir Navegador com Navi',
+      'Abrir Board com Navi',
+      'Abrir Artefatos com Arti',
     ])
   })
 
-  it('the three modules without a screen say "Em breve" as text in the rail', () => {
+  it('the two modules without a screen say "Em breve" as text in the rail', () => {
     window.history.replaceState({}, '', '/tasks')
     render(<AppV3 initialTheme="light" />)
     const rail = screen.getByRole('navigation', { name: 'Módulos' })
     const soon = rail.querySelectorAll('.v3-rail__soon')
-    expect(soon).toHaveLength(3)
+    expect(soon).toHaveLength(2)
     soon.forEach((node) => expect(node.textContent).toBe('Em breve'))
     expect(screen.getByRole('button', { name: 'Tarefas' }).querySelector('.v3-rail__soon')).toBeNull()
   })
@@ -93,14 +88,15 @@ describe('v3 shell QA', () => {
     render(<AppV3 initialTheme="light" />)
     const rail = screen.getByRole('navigation', { name: 'Módulos' })
     const focusables = [...rail.querySelectorAll('button, a[href], [tabindex]')]
-    expect(focusables.map((el) => el.tagName)).toEqual(Array(6).fill('BUTTON'))
+    expect(focusables.map((el) => el.tagName)).toEqual(Array(7).fill('BUTTON'))
     expect(focusables.every((el) => !(el.tabIndex > 0))).toBe(true)
     expect(focusables.map((el) => el.getAttribute('aria-label'))).toEqual([
       'Início, em breve',
       'Tarefas',
       'Finanças, em breve',
       'Projetos e agentes',
-      'Navegador, em breve',
+      'Board',
+      'Artefatos',
       'Mudar para tema escuro',
     ])
     // the rail comes before the island and the screen in DOM order
@@ -113,7 +109,7 @@ describe('v3 shell QA', () => {
     const lengthBefore = window.history.length
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(screen.getByRole('button', { name: 'Finanças, em breve' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Navegador, em breve' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
     expect(window.history.length).toBe(lengthBefore + 2)
 
     window.history.back()

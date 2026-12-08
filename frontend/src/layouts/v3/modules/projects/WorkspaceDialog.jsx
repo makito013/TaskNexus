@@ -64,7 +64,7 @@ export default function WorkspaceDialog({
     }
   }
 
-  const title = adoptLegacyKey ? `Criar workspace a partir de ${adoptLegacyKey}` : 'Novo workspace'
+  const title = adoptLegacyKey ? `Criar projeto a partir de ${adoptLegacyKey}` : 'Novo projeto'
   const footer = (
     <>
       {failure ? <p className="v3-dialog__why" role="alert">{failure}</p> : <span className="v3-dialog__footer-spacer" />}
@@ -75,7 +75,7 @@ export default function WorkspaceDialog({
         form="ws-form"
         {...(submitting ? { 'aria-busy': 'true', 'aria-disabled': 'true' } : {})}
       >
-        {submitting ? 'Criando…' : 'Criar workspace'}
+        {submitting ? 'Criando…' : 'Criar projeto'}
       </Button>
     </>
   )
@@ -83,7 +83,7 @@ export default function WorkspaceDialog({
   return (
     <Dialog open title={title} titleId={TITLE_ID} onClose={onClose} footer={footer} size="narrow" returnFocusTo={returnFocusTo}>
       <form id="ws-form" className="v3-field" onSubmit={submit} noValidate>
-        <label className="v3-field__label" htmlFor="ws-name">Nome do workspace</label>
+        <label className="v3-field__label" htmlFor="ws-name">Nome do projeto</label>
         <input
           ref={inputRef}
           id="ws-name"
@@ -108,7 +108,7 @@ export default function WorkspaceDialog({
       </form>
       <div className="v3-callout v3-callout--info">
         <DialogIcon name="info" />
-        <span>Um workspace agrupa projetos, como um cliente. Ele nasce vazio e você adiciona projetos em seguida.</span>
+        <span>Um projeto agrupa pastas, como um cliente. Ele nasce vazio e você adiciona pastas em seguida.</span>
       </div>
     </Dialog>
   )

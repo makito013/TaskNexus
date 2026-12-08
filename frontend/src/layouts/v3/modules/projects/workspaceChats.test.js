@@ -41,7 +41,7 @@ describe('buildWorkspaceChats', () => {
     const byId = Object.fromEntries(groups.map((group) => [group.id, group]))
     expect(byId['Pessoal/a']).toMatchObject({ kind: 'project', title: 'alfa' })
     expect(byId['Pessoal/b'].rows.map((row) => row.title).sort()).toEqual(['Beta chat', 'Beta terminal'])
-    expect(byId['root:Pessoal']).toMatchObject({ kind: 'root', title: 'Sem projeto', project: null })
+    expect(byId['root:Pessoal']).toMatchObject({ kind: 'root', title: 'Sem pasta', project: null })
     expect(total).toBe(5)
   })
 
@@ -54,7 +54,7 @@ describe('buildWorkspaceChats', () => {
   it('lists, in the "Sem workspace" scope, one group per raw key titled by its location', () => {
     const { groups, idleProjects } = build({ workspaceKey: NO_WORKSPACE_VALUE })
     expect(groups).toHaveLength(1)
-    expect(groups[0]).toMatchObject({ kind: 'outside', id: 'NewCo/x', title: 'Sem workspace › NewCo/x' })
+    expect(groups[0]).toMatchObject({ kind: 'outside', id: 'NewCo/x', title: 'Sem projeto › NewCo/x' })
     expect(idleProjects).toEqual([])
   })
 
@@ -62,7 +62,7 @@ describe('buildWorkspaceChats', () => {
     const { groups, idleProjects } = build({ workspaceKey: '' })
     const titles = groups.map((group) => group.title)
     expect(titles).toContain('Pessoal › alfa')
-    expect(titles).toContain('Sem workspace › NewCo/x')
+    expect(titles).toContain('Sem projeto › NewCo/x')
     expect(groups.find((group) => group.id === 'NewCo/x').kind).toBe('outside')
     expect(groups.find((group) => group.id === 'Pessoal').kind).toBe('root')
     expect(idleProjects).toEqual([])

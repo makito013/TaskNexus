@@ -20,6 +20,7 @@ export const ISLAND_NAME_SOURCES = {
   fin: ['fin-ink', 'dark'],
   kan: ['kan-ink', 'dark'],
   navi: ['navi-ink', 'dark'],
+  arti: ['arti-ink', 'dark'],
 }
 
 const FAMILY_VARIABLE = {

@@ -40,7 +40,7 @@ describe('NewChatDialog content', () => {
     setup()
     await ready()
     expect(screen.getByRole('dialog', { name: 'Novo chat' })).toBeTruthy()
-    expect(screen.getByText('Projeto')).toBeTruthy()
+    expect(screen.getByText('Pasta')).toBeTruthy()
     expect(screen.getByText('tn')).toBeTruthy()
     expect(screen.getByLabelText('Título (opcional)').getAttribute('placeholder')).toBe('Sem título')
     expect(screen.getByText('Se vazio, usamos a sua primeira mensagem.')).toBeTruthy()

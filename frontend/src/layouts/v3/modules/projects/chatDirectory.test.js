@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { filterSessions, listSessions } from './agentBoard.js'
-import { buildChatDirectory } from './chatDirectory.js'
+import { buildChatDirectory, folderOptions, folderSections } from './chatDirectory.js'
 import { NO_WORKSPACE_VALUE, buildRegistryIndex } from './registryIndex.js'
 
 const folder = (path) => [{ id: 1, path, is_primary: true, position: 0, exists: true }]
@@ -55,7 +55,7 @@ describe('buildChatDirectory — structure', () => {
 
   it('puts the root of a workspace under "Sem projeto" (kind root)', () => {
     const root = workspaceOf(build(), 'Pessoal').groups.find((group) => group.kind === 'root')
-    expect(root).toMatchObject({ id: 'root:Pessoal', title: 'Sem projeto', project: null })
+    expect(root).toMatchObject({ id: 'root:Pessoal', title: 'Sem pasta', project: null })
     expect(root.rows.map((row) => row.title)).toEqual(['Raiz'])
   })
 
@@ -66,13 +66,13 @@ describe('buildChatDirectory — structure', () => {
 
   it('collects what lives outside any workspace under "Sem workspace"', () => {
     const outside = workspaceOf(build(), NO_WORKSPACE_VALUE)
-    expect(outside).toMatchObject({ name: 'Sem workspace', outside: true })
+    expect(outside).toMatchObject({ name: 'Sem projeto', outside: true })
     expect(outside.groups[0]).toMatchObject({ kind: 'outside', id: 'NewCo/x' })
   })
 
   it('sends a key the registry does not know to "Sem workspace" too', () => {
     const directory = build({ persisted: { '.w9/.p9::claude': { display_name: 'Perdido', needs_attention: false } } })
-    expect(workspaceNames(directory)).toEqual(['Sem workspace'])
+    expect(workspaceNames(directory)).toEqual(['Sem projeto'])
   })
 
   it('lists no workspace that has no chat', () => {
@@ -92,8 +92,8 @@ describe('buildChatDirectory — order', () => {
   it('puts "Sem workspace" last even when it holds a chat that needs you', () => {
     const persisted = { ...persistedBase, 'NewCo/x::claude': { display_name: 'Fora', needs_attention: true } }
     const names = workspaceNames(build({ persisted }))
-    expect(names[names.length - 1]).toBe('Sem workspace')
-    expect(names[0]).not.toBe('Sem workspace')
+    expect(names[names.length - 1]).toBe('Sem projeto')
+    expect(names[0]).not.toBe('Sem projeto')
   })
 
   it('orders workspaces by the best state, then the newest chat, then the name', () => {
@@ -116,7 +116,7 @@ describe('buildChatDirectory — order', () => {
   it('puts "Sem projeto" after the project groups of the workspace', () => {
     const persisted = { ...persistedBase, Pessoal: { display_name: 'Raiz', needs_attention: true } }
     const titles = groupTitles(workspaceOf(build({ persisted }), 'Pessoal'))
-    expect(titles[titles.length - 1]).toBe('Sem projeto')
+    expect(titles[titles.length - 1]).toBe('Sem pasta')
   })
 
   it('orders the rows of a group by state, then recency, a row without time last', () => {
@@ -199,5 +199,73 @@ describe('buildChatDirectory — archived', () => {
   it('shows archived ones with showArchived and flags the workspace', () => {
     const directory = build({ showArchived: true })
     expect(workspaceOf(directory, 'Velho')).toMatchObject({ archived: true })
+  })
+})
+
+describe('buildChatDirectory — folder filter', () => {
+  it('keeps only the chosen folder and reflects it in the counts', () => {
+    const directory = build({ folder: 'Pessoal/a' })
+    expect(directory.total).toBe(1)
+    expect(directory.counts.all).toBe(1)
+    expect(workspaceOf(directory, 'Pessoal').groups.map((group) => group.id)).toEqual(['Pessoal/a'])
+    expect(directory.overall).toBe(6)
+  })
+
+  it('shows nothing for a folder that no row has, and everything for an empty folder id', () => {
+    expect(build({ folder: 'nowhere' }).total).toBe(0)
+    expect(build({ folder: '' }).total).toBe(6)
+  })
+
+  it('combines with the search, which then looks only inside the folder', () => {
+    expect(build({ folder: 'Pessoal/a', query: 'acao' }).total).toBe(0)
+    expect(build({ folder: 'Pessoal/b', query: 'acao' }).total).toBe(1)
+  })
+
+  it('lists the pinned row whatever the folder says', () => {
+    const directory = build({ folder: 'Pessoal/a', pinnedKey: 'Estudos/x::claude' })
+    expect(directory.total).toBe(2)
+  })
+})
+
+describe('folderSections', () => {
+  it('flattens workspace > folder into folders, in the order of the directory', () => {
+    const sections = folderSections(build(), { withProjectLabel: true })
+    expect(sections.map((section) => section.id)).toEqual(
+      build().workspaces.flatMap((workspace) => workspace.groups.map((group) => group.id)),
+    )
+    const alfa = sections.find((section) => section.id === 'Pessoal/a')
+    expect(alfa).toMatchObject({
+      title: 'alfa', projectLabel: 'Pessoal', kind: 'project', workspaceKey: 'Pessoal', workspaceArchived: false, waitingCount: 0,
+    })
+    expect(alfa.rows.map((row) => row.title)).toEqual(['Pix pago'])
+  })
+
+  it('leaves the project label out unless asked and counts who waits in the folder', () => {
+    const persisted = { ...persistedBase, 'Pessoal/a::claude': { display_name: 'Pix pago', needs_attention: true } }
+    const sections = folderSections(build({ persisted }))
+    const alfa = sections.find((section) => section.id === 'Pessoal/a')
+    expect(alfa.projectLabel).toBeNull()
+    expect(alfa.waitingCount).toBe(1)
+  })
+})
+
+describe('folderOptions', () => {
+  const rowsOf = ({ showArchived = false, persisted = persistedBase } = {}) =>
+    filterSessions(listSessions({ registry, agents, active: {}, persisted }), { showArchived })
+
+  it('has one option per folder with a chat, with its project and how many chats', () => {
+    const options = folderOptions(rowsOf())
+    const alfa = options.find((option) => option.id === 'Pessoal/a')
+    expect(alfa).toEqual({ id: 'Pessoal/a', title: 'alfa', projectLabel: 'Pessoal', total: 1 })
+    expect(options.every((option) => option.total > 0)).toBe(true)
+  })
+
+  it('respects "Mostrar arquivados"', () => {
+    expect(folderOptions(rowsOf()).some((option) => option.id === 'Pessoal/old')).toBe(false)
+    expect(folderOptions(rowsOf({ showArchived: true })).some((option) => option.id === 'Pessoal/old')).toBe(true)
+  })
+
+  it('does not depend on a search, a state chip or a folder (it takes rows, not filters)', () => {
+    expect(folderOptions(rowsOf()).length).toBe(folderSections(build()).length)
   })
 })

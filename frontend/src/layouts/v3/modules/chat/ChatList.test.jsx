@@ -120,7 +120,7 @@ describe('ChatList states and order', () => {
 
   it('labels the navigation and the heading', () => {
     setup({ chats: [RUNNING] })
-    expect(screen.getByRole('navigation', { name: 'Chats do projeto' })).toBeTruthy()
+    expect(screen.getByRole('navigation', { name: 'Chats da pasta' })).toBeTruthy()
     expect(screen.getByRole('heading', { level: 2, name: 'Chats' })).toBeTruthy()
   })
 })
@@ -151,7 +151,7 @@ describe('ChatList loading, empty and failure', () => {
 
   it('an empty project says so and offers "Novo chat"', () => {
     const { onNewChat } = setup({ chats: [] })
-    expect(screen.getByText('Nenhum chat neste projeto ainda.')).toBeTruthy()
+    expect(screen.getByText('Nenhum chat nesta pasta ainda.')).toBeTruthy()
     const buttons = screen.getAllByRole('button', { name: 'Novo chat' })
     expect(buttons).toHaveLength(2)
     fireEvent.click(buttons[1])
@@ -161,7 +161,7 @@ describe('ChatList loading, empty and failure', () => {
   it('a total failure (nothing loaded, poll down) offers "Tentar de novo"', () => {
     const { onRetry } = setup({ chats: [], available: false })
     expect(screen.getByText('Não foi possível carregar os chats.')).toBeTruthy()
-    expect(screen.queryByText('Nenhum chat neste projeto ainda.')).toBeNull()
+    expect(screen.queryByText('Nenhum chat nesta pasta ainda.')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
   })

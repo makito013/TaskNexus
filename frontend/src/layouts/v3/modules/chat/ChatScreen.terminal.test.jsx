@@ -196,7 +196,7 @@ describe('routing by engine and ia (CA46)', () => {
     await renderScreen({ chats: [meta({ engine: 'pty', status: 'switched_to_pty' })] })
     const nav = within(screen.getByRole('heading', { level: 1, name: 'Revisar o deploy' }).closest('header')).getByRole('navigation', { name: 'Caminho' })
     expect(await within(nav).findByRole('link', { name: 'Pessoal' })).toBeTruthy()
-    expect(within(nav).getByRole('link', { name: 'Workspaces' }).getAttribute('href')).toBe('/projects')
+    expect(within(nav).getByRole('link', { name: 'Projetos' }).getAttribute('href')).toBe('/projects')
   })
 
   it('a conversation of the V2 terminal (no chat row) keeps the C4 path: the R-AV dialog, no terminal mounted', async () => {
@@ -253,7 +253,7 @@ describe('chat -> terminal ("Abrir no terminal", Designer 8.2)', () => {
     openChatSocket()
     openDialog()
     await act(async () => {})
-    expect(dialogText()).toBe('O chat será fechado e a conversa continua no terminal. As pastas extras do projeto não acompanham o terminal.')
+    expect(dialogText()).toBe('O chat será fechado e a conversa continua no terminal. As pastas adicionais não acompanham o terminal.')
     cleanup()
 
     workspacesApi.fetchWorkspaces.mockResolvedValue(registry([PRIMARY]))
@@ -262,7 +262,7 @@ describe('chat -> terminal ("Abrir no terminal", Designer 8.2)', () => {
     openChatSocket()
     openDialog()
     await act(async () => {})
-    expect(dialogText()).not.toContain('pastas extras')
+    expect(dialogText()).not.toContain('pastas adicionais')
   })
 
   it('a running turn adds the sentence about the interruption', async () => {

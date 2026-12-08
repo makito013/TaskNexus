@@ -62,22 +62,22 @@ describe('buildScope: project refinement (exact key, ADR-65)', () => {
 describe('buildScope: project options and request', () => {
   it('lists the projects of the workspace, then "Do workspace"', () => {
     expect(build({ workspaceKey: 'Pessoal' }).projectOptions).toEqual([
-      { value: '', label: 'Todos os projetos' },
+      { value: '', label: 'Todas as pastas' },
       { value: 'Pessoal/tn-sandbox', label: 'tn-sandbox' },
       { value: 'Pessoal/silent-a', label: 'silent-a' },
-      { value: DO_WORKSPACE, label: 'Do workspace' },
+      { value: DO_WORKSPACE, label: 'Sem pasta' },
     ])
   })
 
   it('shows archived projects, marked, only with the switch on', () => {
     const labels = build({ workspaceKey: 'Pessoal', showArchived: true }).projectOptions.map((option) => option.label)
-    expect(labels).toContain('old (arquivado)')
+    expect(labels).toContain('old (arquivada)')
   })
 
   it('has only "Todos os projetos" without a real workspace', () => {
     for (const workspaceKey of ['', NO_WORKSPACE_VALUE, 'ghost']) {
       const scope = build({ workspaceKey })
-      expect(scope.projectOptions).toEqual([{ value: '', label: 'Todos os projetos' }])
+      expect(scope.projectOptions).toEqual([{ value: '', label: 'Todas as pastas' }])
       expect(scope.hasProjectChoice).toBe(false)
     }
   })
@@ -100,8 +100,8 @@ describe('placeOf and isUnassignedKey', () => {
     ['Pessoal/tn-sandbox', { workspace: 'Pessoal', project: 'tn-sandbox' }],
     ['Pessoal', { workspace: 'Pessoal', project: null }],
     ['Pessoal/lab-voz', { workspace: 'Pessoal', project: 'lab-voz (não cadastrada)' }],
-    ['NewCo/x', { workspace: 'Sem workspace', project: 'NewCo/x' }],
-    ['.w9/.p9', { workspace: 'Projeto não encontrado', project: '.w9/.p9' }],
+    ['NewCo/x', { workspace: 'Sem projeto', project: 'NewCo/x' }],
+    ['.w9/.p9', { workspace: 'Pasta não encontrada', project: '.w9/.p9' }],
   ])('names the place of %s', (key, expected) => {
     expect(placeOf(key, index)).toEqual(expected)
   })

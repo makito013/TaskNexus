@@ -34,7 +34,7 @@ function setup(props = {}) {
   return { ...handlers, ...view }
 }
 
-const projectSelect = () => screen.getByLabelText('Projeto')
+const projectSelect = () => screen.getByLabelText('Pasta')
 const agentSelect = () => screen.getByLabelText('Agente')
 const startButton = () => screen.getByRole('button', { name: /Iniciar chat|Iniciando|Abrir terminal/ })
 const ready = () => waitFor(() => expect(agentSelect().getAttribute('aria-busy')).toBeNull())
@@ -43,7 +43,7 @@ describe('NewChatDialog with a project to pick', () => {
   it('shows the workspace as a fixed field and a select of the projects, in the order given', async () => {
     setup()
     await ready()
-    expect(screen.getByText('Workspace')).toBeTruthy()
+    expect(screen.getByText('Projeto')).toBeTruthy()
     expect(screen.getByText('Pessoal')).toBeTruthy()
     expect(projectSelect().tagName).toBe('SELECT')
     expect(within(projectSelect()).getAllByRole('option').map((option) => option.textContent)).toEqual(['alpha', 'beta', 'gamma'])
@@ -123,8 +123,8 @@ describe('NewChatDialog with a project to pick', () => {
   it('with no project says so, offers no select and does not create anything', async () => {
     const { onCreated } = setup({ projects: [] })
     await ready()
-    expect(screen.getByText('Nenhum projeto neste workspace.')).toBeTruthy()
-    expect(screen.queryByLabelText('Projeto')).toBeNull()
+    expect(screen.getByText('Nenhuma pasta neste projeto.')).toBeTruthy()
+    expect(screen.queryByLabelText('Pasta')).toBeNull()
     const start = startButton()
     expect(start.getAttribute('aria-disabled')).toBe('true')
     expect(start.getAttribute('aria-describedby')).toBe('new-chat-no-projects')
@@ -138,9 +138,9 @@ describe('NewChatDialog with a fixed project (unchanged)', () => {
   it('keeps the plain project field: no select, no workspace field, the project given by the caller', async () => {
     setup({ projects: undefined, projectRef: 'Pessoal/tn', projectName: 'tn' })
     await ready()
-    expect(screen.queryByLabelText('Projeto')).toBeNull()
-    expect(screen.queryByText('Workspace')).toBeNull()
-    expect(screen.getByText('Projeto').tagName).toBe('SPAN')
+    expect(screen.queryByLabelText('Pasta')).toBeNull()
+    expect(screen.queryByText('Projeto')).toBeNull()
+    expect(screen.getByText('Pasta').tagName).toBe('SPAN')
     expect(screen.getByText('tn').tagName).toBe('P')
     await waitFor(() => expect(document.activeElement).toBe(agentSelect()))
     fireEvent.click(startButton())

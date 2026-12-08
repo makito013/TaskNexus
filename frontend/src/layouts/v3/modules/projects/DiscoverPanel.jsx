@@ -127,14 +127,14 @@ export default function DiscoverPanel({
                         <span className="v3-discover__path v3-type-mono-sm">{entry.path}</span>
                       </span>
                     </label>
-                    {taken && <Chip>já neste projeto</Chip>}
+                    {taken && <Chip>já adicionada</Chip>}
                     {!taken && others.map((ref) => (
                       <Chip key={ref.project_id} className="v3-folder-chip v3-folder-chip--warn">
                         <DialogIcon name="alert" size={14} />já está em {ref.workspace_name} › {ref.project_name}
                       </Chip>
                     ))}
                     {keepsHistory && <Chip className="v3-folder-chip v3-folder-chip--ok">{HISTORY_CHIP}</Chip>}
-                    {archivedOwner && <Chip>workspace {owner.name} arquivado</Chip>}
+                    {archivedOwner && <Chip>projeto {owner.name} arquivado</Chip>}
                   </div>
                 )
               })}

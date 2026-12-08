@@ -110,7 +110,7 @@ def test_messages_are_the_ones_of_the_ui_contract(world):
         "Caminhos de rede (\\\\servidor) e de dispositivo (\\\\?\\) não são aceitos. "
         "Use uma pasta local."
     )
-    assert fv.MESSAGES["drive_root"] == "Esta é a raiz de um disco. Escolha a pasta de um projeto."
+    assert fv.MESSAGES["drive_root"] == "Esta é a raiz de um disco. Escolha uma subpasta."
     assert fv.MESSAGES["not_absolute"] == "Use um caminho absoluto, como D:\\projetos\\meu-app."
 
 

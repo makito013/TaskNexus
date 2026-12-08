@@ -15,7 +15,7 @@ export const CLIENT_DOT = {
 
 const FAINT_DOT = '--v3-ink-faint'
 const MAX_TAGS = 4
-export const UNASSIGNED_NAME = 'Sem workspace'
+export const UNASSIGNED_NAME = 'Sem projeto'
 
 // Latest `updated_at` (epoch seconds) among the rows that have one. Terminal (PTY) sessions carry no time
 // at all, so they never count; null when no row has one.

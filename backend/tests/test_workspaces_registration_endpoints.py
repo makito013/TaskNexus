@@ -221,7 +221,7 @@ def test_two_primaries_zero_or_eleven_folders_are_400(env):
     assert response.status_code == 400
     assert response.json()["detail"]["problems"][0]["code"] == "too_many_folders"
     assert response.json()["detail"]["problems"][0]["message"] == (
-        "Um projeto pode ter no máximo 10 pastas."
+        "São no máximo 10: a principal e 9 adicionais."
     )
 
 
@@ -318,7 +318,7 @@ def test_create_project_in_unknown_or_archived_workspace(env):
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "workspace_archived"
     assert response.json()["detail"]["message"] == (
-        "Este workspace está arquivado. Desarquive-o antes de adicionar projetos."
+        "Este projeto está arquivado. Desarquive-o antes de adicionar pastas."
     )
 
 
@@ -457,7 +457,7 @@ def test_adoption_of_an_archived_key_is_a_409_with_the_archived_project_id(env):
     detail = response.json()["detail"]
     assert detail["code"] == "adopt_conflict"
     assert detail["archived_project_id"] == seeded["id"]
-    assert detail["message"] == 'Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".'
+    assert detail["message"] == 'Essa pasta já existe arquivada. Desarquive-a em "Mostrar arquivados".'
     # nothing was created
     assert [p["name"] for w in _workspaces(client, True) if w["key"] == "Pessoal" for p in w["projects"]
             if p["name"] == "again"] == []
@@ -835,7 +835,7 @@ def test_a_project_adoption_losing_to_an_archived_owner_is_a_409_with_its_id(env
     assert exc.status_code == 409
     assert exc.detail["code"] == "adopt_conflict"
     assert exc.detail["archived_project_id"] == winner_id
-    assert exc.detail["message"] == 'Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".'
+    assert exc.detail["message"] == 'Essa pasta já existe arquivada. Desarquive-a em "Mostrar arquivados".'
 
 
 def test_two_concurrent_workspace_adoptions_get_the_workspace_wording(env):
@@ -846,7 +846,7 @@ def test_two_concurrent_workspace_adoptions_get_the_workspace_wording(env):
     assert sorted(status for status, _ in outcomes) == ["201", "409"]
     loser = next(detail for status, detail in outcomes if status == "409")
     assert loser["code"] == "adopt_conflict"
-    assert loser["message"] == "Já existe um workspace com esse nome de cliente."
+    assert loser["message"] == "Já existe um projeto com esse nome de cliente."
     assert loser["archived"] is False
     assert loser["workspace_id"] == _workspace_id(client, "NewCo")
 
@@ -881,7 +881,7 @@ def test_a_workspace_adoption_losing_to_an_archived_owner_says_archived(env):
     assert exc.status_code == 409
     assert exc.detail["code"] == "adopt_conflict"
     assert exc.detail["archived"] is True
-    assert exc.detail["message"].startswith("Esse workspace já existe arquivado")
+    assert exc.detail["message"].startswith("Esse projeto já existe arquivado")
 
 
 # -- the owner of the legacy key changes state while the scan runs -----------------------

@@ -179,8 +179,8 @@ describe('listSessions', () => {
     expect(rows.map((row) => row.location)).toEqual([
       'Pessoal › tn-sandbox',
       'Pessoal › lab-voz (não cadastrada)',
-      'Sem workspace › NewCo/api',
-      'Projeto não encontrado › .w9/.p9',
+      'Sem projeto › NewCo/api',
+      'Pasta não encontrada › .w9/.p9',
     ])
     expect(rows.map((row) => row.scope)).toEqual(['Pessoal', 'Pessoal', '__none', '__none'])
     expect(rows[3].orphan.project).toBe(true)
@@ -482,7 +482,7 @@ describe('projectsIslandMessage', () => {
 
   it('tells an empty workspace to get its first project', () => {
     expect(projectsIslandMessage({ emptyWorkspaceName: 'Estudos' }).text).toBe(
-      'O workspace Estudos ainda não tem projetos. Adicione o primeiro para eu mostrar os agentes dele.',
+      'O projeto Estudos ainda não tem pastas. Adicione a primeira para eu mostrar os agentes dele.',
     )
   })
 })

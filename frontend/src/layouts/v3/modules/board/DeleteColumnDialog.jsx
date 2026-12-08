@@ -75,7 +75,7 @@ export default function DeleteColumnDialog({ column, onDelete, onClose, returnFo
           <div>
             <p>{COLUMN_DELETE_REFUSAL_TEXT[refusal.reason]}</p>
             {refusal.reason === 'coluna_com_cards' && refusal.cards > 0 && (
-              <p>São {refusal.cards} cards, em todos os workspaces.</p>
+              <p>São {refusal.cards} cards, em todos os projetos.</p>
             )}
           </div>
         </div>
@@ -84,7 +84,7 @@ export default function DeleteColumnDialog({ column, onDelete, onClose, returnFo
           <div className="v3-callout v3-callout--warn">
             <DialogIcon name="alert" />
             <p>
-              Excluir a coluna <b>{column.label}</b>? Ela some de todos os workspaces.
+              Excluir a coluna <b>{column.label}</b>? Ela some de todos os projetos.
             </p>
           </div>
           {failed && (

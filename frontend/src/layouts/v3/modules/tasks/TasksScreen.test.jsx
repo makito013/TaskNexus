@@ -218,7 +218,7 @@ describe('TasksScreen', () => {
 
     fireEvent.click(within(list()).getByText('Validar login'))
     expect(within(detail).getByRole('heading', { level: 2, name: 'Validar login' })).toBeTruthy()
-    expect(within(detail).getByText('Projeto: Site')).toBeTruthy()
+    expect(within(detail).getByText('Pasta: Site')).toBeTruthy()
     expect(within(detail).getByText('Pendente')).toBeTruthy()
     const current = list().querySelectorAll('[aria-current="true"]')
     expect(current).toHaveLength(1)

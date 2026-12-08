@@ -33,13 +33,13 @@ export function buildScope({ registry, workspaceKey = '', projectKey = ALL_PROJE
     return true
   }
 
-  const projectOptions = [{ value: ALL_PROJECTS, label: 'Todos os projetos' }]
+  const projectOptions = [{ value: ALL_PROJECTS, label: 'Todas as pastas' }]
   if (realWorkspace) {
     for (const project of realWorkspace.projects) {
       if (project.archived && !showArchived) continue
-      projectOptions.push({ value: project.key, label: project.archived ? `${project.name} (arquivado)` : project.name })
+      projectOptions.push({ value: project.key, label: project.archived ? `${project.name} (arquivada)` : project.name })
     }
-    projectOptions.push({ value: DO_WORKSPACE, label: 'Do workspace' })
+    projectOptions.push({ value: DO_WORKSPACE, label: 'Sem pasta' })
   }
 
   // The cards the server is asked for: only a chosen project narrows the request.
@@ -65,9 +65,9 @@ export function placeOf(cardKey, registry) {
       return { workspace: resolved.workspace.name, project: `${rest} (não cadastrada)` }
     }
     case 'unassigned':
-      return { workspace: 'Sem workspace', project: cardKey }
+      return { workspace: 'Sem projeto', project: cardKey }
     default:
-      return { workspace: 'Projeto não encontrado', project: cardKey }
+      return { workspace: 'Pasta não encontrada', project: cardKey }
   }
 }
 

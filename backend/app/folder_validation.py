@@ -37,17 +37,19 @@ MESSAGES: dict[str, str] = {
         "Caminhos de rede (\\\\servidor) e de dispositivo (\\\\?\\) não são aceitos. "
         "Use uma pasta local."
     ),
-    "drive_root": "Esta é a raiz de um disco. Escolha a pasta de um projeto.",
+    "drive_root": "Esta é a raiz de um disco. Escolha uma subpasta.",
     "projects_root_or_ancestor": "Esta pasta contém todos os seus projetos. Escolha uma subpasta.",
-    "system_folder": "Pasta do sistema não pode ser pasta de projeto.",
+    "system_folder": "Pasta do sistema não pode ser cadastrada.",
     "home_root": "Esta é a sua pasta de usuário inteira. Escolha uma subpasta.",
-    "sensitive_folder": "Pasta de chaves ou credenciais. Não pode ser pasta de projeto.",
+    "sensitive_folder": "Pasta de chaves ou credenciais. Não pode ser cadastrada.",
     "not_found": "A pasta não existe nesta máquina.",
     "not_a_directory": "Este caminho é um arquivo, não uma pasta.",
-    "duplicate_in_project": "Esta pasta já está neste projeto.",
-    "too_many_folders": f"Um projeto pode ter no máximo {MAX_FOLDERS_PER_PROJECT} pastas.",
+    "duplicate_in_project": "Esta pasta já foi adicionada.",
+    "too_many_folders": (
+        f"São no máximo {MAX_FOLDERS_PER_PROJECT}: a principal e {MAX_FOLDERS_PER_PROJECT - 1} adicionais."
+    ),
     "invalid_name": f"Informe um nome com 1 a {MAX_NAME_LENGTH} caracteres.",
-    "no_folders": "Adicione ao menos uma pasta.",
+    "no_folders": "Adicione a pasta principal.",
     "multiple_primary": "Marque só uma pasta como principal.",
 }
 

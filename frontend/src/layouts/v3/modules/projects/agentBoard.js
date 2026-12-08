@@ -404,7 +404,7 @@ export function projectsIslandMessage({
   }
   if (emptyWorkspaceName) {
     return {
-      text: `O workspace ${emptyWorkspaceName} ainda não tem projetos. Adicione o primeiro para eu mostrar os agentes dele.`,
+      text: `O projeto ${emptyWorkspaceName} ainda não tem pastas. Adicione a primeira para eu mostrar os agentes dele.`,
       state: 'idle',
     }
   }

@@ -26,7 +26,7 @@ describe('slashCommands', () => {
   })
 
   it.each([
-    [{ source: 'project', name: 'x' }, 'projeto'],
+    [{ source: 'project', name: 'x' }, 'pasta'],
     [{ source: 'user', name: 'x' }, 'usuário'],
     [{ source: 'plugin', name: 'acme:deploy' }, 'plugin:acme'],
     [{ source: 'plugin', name: 'noprefix' }, 'plugin'],

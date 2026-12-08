@@ -36,7 +36,7 @@ export default function ChatBreadcrumb({ place, goTo, current = null }) {
         onClick={internalLinkHandler(goTo, PROJECTS_HOME_PATH)}
       >
         <ParentIcon />
-        <span className="v3-chat-crumb__name">Workspaces</span>
+        <span className="v3-chat-crumb__name">Projetos</span>
       </a>
       {workspace ? (
         <>

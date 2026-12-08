@@ -17,7 +17,7 @@ export function listDestinations(registry, currentKey = null) {
       workspaceKey: workspace.key,
       label: workspace.name,
       projects: [
-        { key: workspace.key, label: 'Do workspace' },
+        { key: workspace.key, label: 'Sem pasta' },
         ...workspace.projects
           .filter((project) => !project.archived && project.key !== workspace.key)
           .map((project) => ({ key: project.key, label: project.name })),
@@ -34,7 +34,7 @@ export function listDestinations(registry, currentKey = null) {
   }
 
   const place = placeOf(currentKey, registry)
-  const current = { key: currentKey, label: `${place.project ?? 'Do workspace'} (atual)`, current: true }
+  const current = { key: currentKey, label: `${place.project ?? 'Sem pasta'} (atual)`, current: true }
   const resolved = resolveKey(currentKey, registry)
   const host = resolved.workspace ? groups.find((group) => group.workspaceKey === resolved.workspace.key) : null
   if (host) return groups.map((group) => (group === host ? { ...group, projects: [...group.projects, current] } : group))

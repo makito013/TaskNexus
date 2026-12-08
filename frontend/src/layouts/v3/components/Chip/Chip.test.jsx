@@ -29,6 +29,12 @@ describe('Chip', () => {
     expect(chip.getAttribute('style')).toBeNull()
   })
 
+  it('the arti accent is a class too, with its own dot', () => {
+    const { container } = render(<Chip tone="state" accent="arti">Gerado</Chip>)
+    expect(screen.getByText('Gerado').className).toContain('v3-chip--accent-arti')
+    expect(container.querySelector('.v3-chip__dot')).not.toBeNull()
+  })
+
   it('badge tone maps the card kind to a class', () => {
     render(<Chip tone="badge" kind="bug">bug</Chip>)
     expect(screen.getByText('bug').className).toContain('v3-chip--kind-bug')
