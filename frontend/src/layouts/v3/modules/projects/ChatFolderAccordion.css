@@ -1,14 +1,14 @@
 /*
  * The accordion of folders with their chats inside (Projetos "Todos" and a project; the chat panel shares it). Only
  * --v3-* tokens. No transform/filter/will-change/contain and no position: fixed anywhere (the position: fixed
- * invariant: this list is an ancestor of the terminal panel), so the hover effects change colour only. Open and
+ * invariant: this list is an ancestor of the terminal panel). Hover underlines text and never fills a background. Open and
  * folded are instant: the caret swaps a glyph. Every interactive target is at least --v3-control-sm tall; the header
  * of a folder and the "+" are --v3-control.
  */
 .v3-folders {
   display: flex;
   flex-direction: column;
-  gap: var(--v3-space-4);
+  gap: var(--v3-space-3);
 }
 
 /* Read aloud, never drawn. */
@@ -49,14 +49,15 @@
   cursor: pointer;
 }
 .v3-folders__toggle-all:hover {
-  background-color: var(--v3-surface-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .v3-folders__toggle-all[aria-disabled="true"] {
   color: var(--v3-ink-muted);
   cursor: not-allowed;
 }
 .v3-folders__toggle-all[aria-disabled="true"]:hover {
-  background-color: var(--v3-surface);
+  text-decoration: none;
 }
 /* The "⋯" of a folder header ("Limpar conversas") sits after the "+", inside the header's right padding. */
 .v3-folders__menu {
@@ -68,30 +69,41 @@
   color: var(--v3-ink-muted);
 }
 
-/* One rectangle per folder: the header and the chats inside it. Between folders there is space, not a line.
-   Nothing clips the folder (no overflow): the "⋯" menu of a chat opens over the rows and folders below it. The rounded
-   corners are drawn by the header and the last row themselves instead. */
+/* Model A, the flat accordion (design session 2026-12-08): no box and no band per folder. One sheet holds every
+   folder; a folder is its name over its chats, and the chats are indented to the name, which is what shows that they
+   belong to it. Hover never changes a background: the name or the title is underlined. Nothing clips a folder (no
+   overflow): the "⋯" menu of a chat opens over the rows and folders below it.
+   --v3-folders-head-pad, --v3-folders-gap: set again by the chat panel for its narrow column. */
+.v3-folders {
+  --v3-folders-head-pad: var(--v3-space-4);
+  --v3-folders-caret: var(--v3-space-4);
+  --v3-folders-caret-gap: var(--v3-space-2);
+  --v3-folders-indent: calc(var(--v3-folders-head-pad) + var(--v3-folders-caret) + var(--v3-folders-caret-gap));
+  --v3-folders-gap: var(--v3-space-6);
+}
+.v3-folders__sheet {
+  padding: var(--v3-space-2);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-2xl);
+  background-color: var(--v3-surface);
+}
 .v3-folders__folder {
   /* Positioned so the read-aloud-only text (.v3-folders__sr, absolute) is placed inside the folder instead of
-     stretching the document past the viewport. */
+     stretching the document past the viewport. No z-index: a row menu still paints over the folders below. */
   position: relative;
-  border: 1px solid var(--v3-line);
-  border-radius: var(--v3-radius-xl);
-  background-color: var(--v3-surface);
+}
+.v3-folders__folder + .v3-folders__folder {
+  margin-top: var(--v3-folders-gap);
+}
+/* Folded folders in a row stay together, so they do not turn into a column of gaps. */
+.v3-folders__folder[data-open="false"] + .v3-folders__folder[data-open="false"] {
+  margin-top: var(--v3-space-1);
 }
 .v3-folders__folder-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--v3-space-2);
+  gap: var(--v3-space-1);
   min-height: var(--v3-control);
-  padding-right: var(--v3-space-3);
-  border-radius: var(--v3-radius-xl) var(--v3-radius-xl) 0 0;
-  background-color: var(--v3-surface-2);
-}
-/* A folded folder is its header alone: all four corners round. */
-.v3-folders__folder-head:last-child {
-  border-radius: var(--v3-radius-xl);
 }
 .v3-folders__heading {
   flex: 1 1 auto;
@@ -102,37 +114,39 @@
 .v3-folders__static {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--v3-space-1) var(--v3-space-3);
   width: 100%;
   min-height: var(--v3-control);
-  padding: var(--v3-space-2) var(--v3-space-5);
+  padding: var(--v3-space-2) var(--v3-folders-head-pad);
   border: 0;
+  border-radius: var(--v3-radius-lg);
   background-color: transparent;
   color: var(--v3-ink);
   font: inherit;
   text-align: left;
 }
 .v3-folders__toggle {
-  border-radius: inherit;
   cursor: pointer;
 }
-/* The hover of the header button stays inside the rounded corner(s) on its left. */
-.v3-folders__heading {
-  border-radius: var(--v3-radius-xl) 0 0 0;
+.v3-folders__toggle:hover .v3-folders__name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
-.v3-folders__folder-head:last-child .v3-folders__heading {
-  border-radius: var(--v3-radius-xl) 0 0 var(--v3-radius-xl);
-}
-.v3-folders__toggle:hover {
-  background-color: var(--v3-surface);
+/* An inner ring, so the scroll of the panel or the drawer never cuts it (it must win over the global :focus-visible). */
+:root[data-layout="v3"] .v3-folders__toggle:focus-visible,
+:root[data-layout="v3"] .v3-folders__list .v3-ws-chat:focus-visible,
+:root[data-layout="v3"] .v3-folders__list .v3-chat-row__link:focus-visible {
+  outline-offset: -2px;
 }
 .v3-folders__caret {
   flex: none;
-  width: 1ch;
+  width: var(--v3-folders-caret);
+  margin-right: calc(var(--v3-folders-caret-gap) - var(--v3-space-3));
   color: var(--v3-ink-muted);
 }
-.v3-folders__name {
+/* Scoped twice so the weight wins over .v3-type-body, which tokens.css loads later with the same specificity. */
+.v3-folders .v3-folders__name {
   min-width: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -155,16 +169,39 @@
   background-color: var(--v3-fin);
 }
 
-/* The chats sit flush inside the folder: no guide line, no separators, their text lined up with the caret. */
+/* The "+" and the "⋯" of the folder and of each chat: no fill on hover, a border that was there all along shows. */
+.v3-folders .v3-ws-plus,
+.v3-folders .v3-chat-menu__button {
+  border: 1px solid transparent;
+  background-color: transparent;
+}
+.v3-folders .v3-ws-plus:hover,
+.v3-folders .v3-chat-menu__button:hover {
+  border-color: var(--v3-line-strong);
+  background-color: transparent;
+  color: var(--v3-ink);
+}
+
+/* The chats: no guide line, no separators, their text lined up with the folder name. */
 .v3-folders__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-1);
   margin: 0;
   padding: 0;
   list-style: none;
 }
-/* The hover of the last chat follows the rounded bottom of the folder. */
-.v3-folders__list > li:last-child .v3-ws-chat {
-  border-radius: 0 0 0 var(--v3-radius-xl);
+.v3-folders__list .v3-ws-chat {
+  padding-left: var(--v3-folders-indent);
+  border-radius: var(--v3-radius-lg);
 }
-.v3-folders__list > li:last-child .v3-ws-chat:only-child {
-  border-radius: 0 0 var(--v3-radius-xl) var(--v3-radius-xl);
+.v3-folders__list .v3-ws-chat:hover {
+  background-color: transparent;
+}
+.v3-folders__list .v3-ws-chat__title b {
+  font-weight: 500;
+}
+.v3-folders__list .v3-ws-chat:hover .v3-ws-chat__title b {
+  color: inherit;
+  text-underline-offset: 3px;
 }

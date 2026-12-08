@@ -46,6 +46,7 @@
 }
 /* The list is the content of the sheet here: the sheet scrolls and draws the frame, not the list. */
 .v3-dialog--drawer .v3-chat-list {
+  --v3-chat-list-pad: 0px;
   padding: 0;
   overflow: visible;
   border: 0;

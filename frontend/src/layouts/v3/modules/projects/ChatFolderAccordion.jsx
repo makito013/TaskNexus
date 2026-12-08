@@ -92,76 +92,82 @@ export default function ChatFolderAccordion({
           )}
         </div>
       )}
-      {sections.map((section, index) => {
-        const headingId = `${idPrefix}-heading-${index}`
-        const listId = `${idPrefix}-list-${index}`
-        const canFold = foldable && !forcedOpen.has(section.id)
-        const open = !canFold || !collapsed.includes(section.id)
-        // The name of the header is its own text: "{folder}, {project}, {N} chats, {N} esperando você". The commas are read
-        // aloud and never drawn, and the "·" and the dot are drawn and never read, so the visible words are all in the name.
-        const body = (
-          <>
-            {canFold && <span className="v3-folders__caret" aria-hidden="true">{open ? '▾' : '▸'}</span>}
-            <span className="v3-folders__name v3-type-body">{section.title}</span>
-            {section.projectLabel && (
+      {sections.length > 0 && (
+        <div className="v3-folders__sheet">
+          {sections.map((section, index) => {
+            const headingId = `${idPrefix}-heading-${index}`
+            const listId = `${idPrefix}-list-${index}`
+            const canFold = foldable && !forcedOpen.has(section.id)
+            const open = !canFold || !collapsed.includes(section.id)
+            // The name of the header is its own text: "{folder}, {project}, {N} chats, {N} esperando você". The commas are read
+            // aloud and never drawn, and the "·" and the dot are drawn and never read, so the visible words are all in the name.
+            const body = (
               <>
+                {/* The caret keeps its room in a folder that cannot fold, so the name never shifts. */}
+                <span className="v3-folders__caret" aria-hidden="true">{canFold ? (open ? '▾' : '▸') : ''}</span>
+                <span className="v3-folders__name v3-type-body">{section.title}</span>
+                {section.projectLabel && (
+                  <>
+                    <span className="v3-folders__sr">, </span>
+                    <span className="v3-folders__project v3-type-body-sm"><span aria-hidden="true">· </span>{section.projectLabel}</span>
+                  </>
+                )}
                 <span className="v3-folders__sr">, </span>
-                <span className="v3-folders__project v3-type-body-sm"><span aria-hidden="true">· </span>{section.projectLabel}</span>
+                <span className="v3-folders__count v3-type-mono-sm">{plural(section.rows.length, 'chat', 'chats')}</span>
+                {section.waitingCount > 0 && (
+                  <>
+                    <span className="v3-folders__sr">, </span>
+                    <span className="v3-folders__waiting v3-type-mono-sm">
+                      <i className="v3-folders__dot" aria-hidden="true" />
+                      {section.waitingCount} esperando você
+                    </span>
+                  </>
+                )}
               </>
-            )}
-            <span className="v3-folders__sr">, </span>
-            <span className="v3-folders__count v3-type-mono-sm">{plural(section.rows.length, 'chat', 'chats')}</span>
-            {section.waitingCount > 0 && (
-              <>
-                <span className="v3-folders__sr">, </span>
-                <span className="v3-folders__waiting v3-type-mono-sm">
-                  <i className="v3-folders__dot" aria-hidden="true" />
-                  {section.waitingCount} esperando você
-                </span>
-              </>
-            )}
-          </>
-        )
-        return (
-          <section
-            key={section.id}
-            className="v3-folders__folder"
-            role={regions ? undefined : 'group'}
-            aria-labelledby={headingId}
-          >
-            <div className="v3-folders__folder-head">
-              <h2 id={headingId} className="v3-folders__heading">
-                {canFold
-                  ? (
-                    <button
-                      type="button"
-                      className="v3-folders__toggle"
-                      aria-expanded={open}
-                      aria-controls={open ? listId : undefined}
-                      onClick={() => onCollapsedChange(toggleCollapsed(collapsed, section.id))}
-                    >
-                      {body}
-                    </button>
-                  )
-                  : <div className="v3-folders__static">{body}</div>}
-              </h2>
-              {section.newChat && <PlusButton name={section.newChat.name} onClick={section.newChat.onClick} />}
-              {section.onClearChats && (
-                <ActionMenu
-                  className="v3-folders__menu"
-                  label={`Ações da pasta ${section.title}${section.projectLabel ? ` (${section.projectLabel})` : ''}`}
-                  items={[{ id: 'clear', label: 'Limpar conversas', tone: 'danger', onSelect: section.onClearChats }]}
-                />
-              )}
-            </div>
-            {open && (
-              <ul id={listId} className="v3-folders__list" aria-labelledby={headingId}>
-                {section.rows.map((row) => renderRow(row))}
-              </ul>
-            )}
-          </section>
-        )
-      })}
+            )
+            return (
+              <section
+                key={section.id}
+                className="v3-folders__folder"
+                data-open={open ? 'true' : 'false'}
+                role={regions ? undefined : 'group'}
+                aria-labelledby={headingId}
+              >
+                <div className="v3-folders__folder-head">
+                  <h2 id={headingId} className="v3-folders__heading">
+                    {canFold
+                      ? (
+                        <button
+                          type="button"
+                          className="v3-folders__toggle"
+                          aria-expanded={open}
+                          aria-controls={open ? listId : undefined}
+                          onClick={() => onCollapsedChange(toggleCollapsed(collapsed, section.id))}
+                        >
+                          {body}
+                        </button>
+                      )
+                      : <div className="v3-folders__static">{body}</div>}
+                  </h2>
+                  {section.newChat && <PlusButton name={section.newChat.name} onClick={section.newChat.onClick} />}
+                  {section.onClearChats && (
+                    <ActionMenu
+                      className="v3-folders__menu"
+                      label={`Ações da pasta ${section.title}${section.projectLabel ? ` (${section.projectLabel})` : ''}`}
+                      items={[{ id: 'clear', label: 'Limpar conversas', tone: 'danger', onSelect: section.onClearChats }]}
+                    />
+                  )}
+                </div>
+                {open && (
+                  <ul id={listId} className="v3-folders__list" aria-labelledby={headingId}>
+                    {section.rows.map((row) => renderRow(row))}
+                  </ul>
+                )}
+              </section>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
