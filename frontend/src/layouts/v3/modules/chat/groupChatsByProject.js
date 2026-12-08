@@ -2,25 +2,25 @@ import { buildProjectsLive } from '../../sessions/ProjectsSessionsProvider.jsx'
 import { filterSessions, listSessions } from '../projects/agentBoard.js'
 import { buildChatDirectory } from '../projects/chatDirectory.js'
 
-// The model of the chats column of the open chat. Pure: no React, no I/O.
+// The model of the chats panel of the open chat. Pure: no React, no I/O.
 //
-// It does NOT own any filter or grouping rule: the rows come from the same `listSessions` the "Todos os chats"
-// screen reads, and the search / state / Ativas-Salvas filters, the grouping (workspace > project, "Sem projeto"
-// last) and the order are those of `buildChatDirectory`. This file only picks the scope, then hands each group
-// back with the RAW chats of the API (`GET /api/chat/sessions`), which is what `ChatList` draws.
+// It does NOT own any filter or grouping rule: the rows come from the same `listSessions` the Projetos screen reads,
+// and the search / state / Ativas-Salvas filters, the grouping (folder inside project, "Sem projeto" last) and the order
+// are those of `buildChatDirectory`. This file only picks the scope, then hands each group back with the RAW chats of the
+// API (`GET /api/chat/sessions`), which is what `ChatList` draws.
 //
 // scope: where the list comes from (see chatColumnScope)
-//   { kind: 'workspace', workspaceKey } | { kind: 'all' } | { kind: 'project', projectRef }
-// -> { groups: [{ id, title, kind, workspaceLabel, chats }], counts, total, overall, others }
-//   workspaceLabel: the workspace name, only in the "all" scope (null elsewhere: the column already is one workspace)
+//   { kind: 'workspace', workspaceKey } | { kind: 'project', projectRef }
+// -> { groups: [{ id, title, kind, project, waitingCount, chats }], counts, total, overall, others }
+//   project: the registry project of a folder group (null for "Sem pasta" and the like)
+//   waitingCount: the chats of the group that need you (state of the directory, before the open chat's live override)
 //   total: the chats shown; overall: the chats of the scope before search / state / Ativas-Salvas
 //   others: the chats shown besides the open one. The open chat is listed whatever the filters say (and so is its
 //   group, expanded); `counts` do not include it unless it passes the search and Ativas-Salvas filters.
 
 const inScope = (scope) => (row) => {
   if (scope.kind === 'workspace') return row.scope === scope.workspaceKey
-  if (scope.kind === 'project') return row.projectKey === scope.projectRef
-  return true
+  return row.projectKey === scope.projectRef
 }
 
 const updatedAtOf = (chats) => Object.fromEntries(chats.map((chat) => [chat.session_key, chat.updated_at]))
@@ -48,7 +48,8 @@ export function groupChatsByProject({
     id: group.id,
     title: group.title,
     kind: group.kind,
-    workspaceLabel: scope.kind === 'all' ? workspace.name : null,
+    project: group.project ?? null,
+    waitingCount: group.rows.filter((row) => row.state === 'needs_you').length,
     chats: group.rows.map((row) => byKey.get(row.key)).filter(Boolean),
   })))
   const others = groups.reduce((sum, group) => sum + group.chats.filter((entry) => entry.session_key !== activeKey).length, 0)
@@ -61,23 +62,20 @@ export function groupChatsByProject({
 export function singleProjectColumn({ chats, projectRef, projectName }) {
   const own = chats.filter((chat) => chat.project_ref === projectRef)
   return {
-    groups: [{ id: projectRef, title: projectName, kind: 'project', workspaceLabel: null, chats: own }],
+    groups: [{ id: projectRef, title: projectName, kind: 'project', project: null, waitingCount: 0, chats: own }],
     counts: null,
     total: own.length,
     overall: own.length,
   }
 }
 
-// Where the list comes from. `fromAllChats` is true when the chat was opened from "Todos os chats" (the shell's
-// chat origin), `place` is resolveChatPlace's answer for the open chat.
-//   from "Todos os chats"         -> every chat
-//   from a workspace, or no origin (direct link) -> the workspace of the chat. A chat opened from a workspace
-//                                  belongs to it, so the two reads agree; and the open chat is always in its list
-//   no workspace known            -> only the chats of the same project
-//   registry loading or failed    -> only the project of the chat
-export function chatColumnScope({ fromAllChats, place, projectRef }) {
+// Where the list comes from: always the project of the open chat, whichever screen it was opened from.
+// `place` is resolveChatPlace's answer for the open chat.
+//   workspace known                 -> the chats of the workspace (the open chat is always in its list)
+//   no workspace known              -> only the chats of the same project (a chat with no project lists "Sem projeto")
+//   registry loading or failed      -> only the project of the chat
+export function chatColumnScope({ place, projectRef }) {
   const onlyProject = { kind: 'project', projectRef }
   if (place.status !== 'ready') return onlyProject
-  if (fromAllChats) return { kind: 'all' }
   return place.workspace ? { kind: 'workspace', workspaceKey: place.workspace.key } : onlyProject
 }

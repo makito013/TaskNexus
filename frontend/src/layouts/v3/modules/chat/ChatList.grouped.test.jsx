@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, within, waitFor } from '@testing-library/react'
 import ChatList from './ChatList.jsx'
 
 afterEach(() => cleanup())
@@ -25,8 +25,8 @@ const A1 = row('Pessoal/a', 'a1')
 const A2 = row('Pessoal/a', 'a2', { updated_at: NOW - 900, live_status: 'running' })
 const B1 = row('Pessoal/b', 'b1')
 const GROUPS = [
-  { id: 'Pessoal/a', title: 'alfa', kind: 'project', workspaceLabel: null, chats: [A1, A2] },
-  { id: 'Pessoal/b', title: 'beta', kind: 'project', workspaceLabel: null, chats: [B1] },
+  { id: 'Pessoal/a', title: 'alfa', kind: 'project', waitingCount: 0, chats: [A1, A2] },
+  { id: 'Pessoal/b', title: 'beta', kind: 'project', waitingCount: 0, chats: [B1] },
 ]
 
 function makeActions(overrides = {}) {
@@ -43,7 +43,7 @@ function makeActions(overrides = {}) {
 
 function setup(props = {}) {
   const handlers = {
-    onOpen: vi.fn(), onNewChat: vi.fn(), onEnd: vi.fn(), onRetry: vi.fn(), onToggleGroup: vi.fn(), onClearFilters: vi.fn(),
+    onOpen: vi.fn(), onNewChat: vi.fn(), onEnd: vi.fn(), onRetry: vi.fn(), onCollapsedChange: vi.fn(), onClearFilters: vi.fn(),
     onOpenTerminal: vi.fn(), onOpenChat: vi.fn(),
   }
   const actions = props.actions ?? makeActions()
@@ -54,7 +54,7 @@ function setup(props = {}) {
 }
 
 describe('ChatList with groups', () => {
-  it('draws one folding header per project and the rows of each under it', () => {
+  it('draws one folding header per folder and the rows of each under it', () => {
     setup()
     const alfa = screen.getByRole('button', { name: /alfa/ })
     expect(alfa.getAttribute('aria-expanded')).toBe('true')
@@ -66,7 +66,7 @@ describe('ChatList with groups', () => {
 
   it('orders the rows inside a group like the flat list does (running before saved)', () => {
     setup()
-    const links = within(screen.getByRole('button', { name: /alfa/ }).closest('li')).getAllByRole('link')
+    const links = within(screen.getByRole('button', { name: /alfa/ }).closest('section')).getAllByRole('link')
     expect(links[0].textContent).toContain('Chat a2')
   })
 
@@ -79,15 +79,51 @@ describe('ChatList with groups', () => {
   it('marks the open chat with aria-current and keeps its group open even when it is folded', () => {
     setup({ activeKey: A1.session_key, collapsed: ['Pessoal/a', 'Pessoal/b'] })
     expect(screen.getByRole('link', { name: /Chat a1/ }).getAttribute('aria-current')).toBe('true')
-    expect(screen.getByRole('button', { name: /alfa/ }).getAttribute('aria-expanded')).toBe('true')
+    // The folder of the open chat is a heading with no button: nothing to fold, whatever is stored.
+    expect(screen.getByRole('heading', { name: /alfa/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /alfa/ })).toBeNull()
     expect(screen.getByRole('button', { name: /beta/ }).getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('link', { name: /Chat b1/ })).toBeNull()
   })
 
-  it('folds and unfolds a group through the callback with its id (the state is the screen\'s)', () => {
-    const { onToggleGroup } = setup({ collapsed: ['Pessoal/b'] })
+  it('folds and unfolds a folder through the callback with the next list (the state is the screen\'s)', () => {
+    const { onCollapsedChange } = setup({ collapsed: ['Pessoal/b'] })
     fireEvent.click(screen.getByRole('button', { name: /beta/ }))
-    expect(onToggleGroup).toHaveBeenCalledWith('Pessoal/b')
+    expect(onCollapsedChange).toHaveBeenLastCalledWith([])
+    fireEvent.click(screen.getByRole('button', { name: /alfa/ }))
+    expect(onCollapsedChange).toHaveBeenLastCalledWith(['Pessoal/b', 'Pessoal/a'])
+  })
+
+  it('has the "Esconder todos" button of the accordion, and speaks through its own status region', async () => {
+    const { onCollapsedChange } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Esconder todos' }))
+    expect(onCollapsedChange).toHaveBeenLastCalledWith(['Pessoal/a', 'Pessoal/b'])
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Todas as pastas escondidas.'))
+  })
+
+  it('leaves the open chat\'s folder out of "Esconder todos"', () => {
+    const { onCollapsedChange } = setup({ activeKey: A1.session_key, groups: [...GROUPS, { id: 'Pessoal/c', title: 'gama', kind: 'project', waitingCount: 0, chats: [row('Pessoal/c', 'c1')] }] })
+    fireEvent.click(screen.getByRole('button', { name: 'Esconder todos' }))
+    expect(onCollapsedChange).toHaveBeenLastCalledWith(['Pessoal/b', 'Pessoal/c'])
+  })
+
+  it('a search opens every folder and makes "Esconder todos" wait (the fold is not written)', () => {
+    setup({ searching: true, collapsed: ['Pessoal/b'] })
+    expect(screen.queryByRole('button', { name: /beta/ })).toBeNull()
+    expect(screen.getByRole('link', { name: /Chat b1/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Esconder todos' }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('has no fold button when the project has one folder only', () => {
+    setup({ groups: [GROUPS[0]], chats: [A1, A2] })
+    expect(screen.queryByRole('button', { name: /alfa/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /todos/i })).toBeNull()
+    expect(screen.getByRole('heading', { name: /alfa/ })).toBeTruthy()
+  })
+
+  it('gives the <nav> the id the "Chats" button controls', () => {
+    setup()
+    expect(screen.getByRole('navigation', { name: 'Chats da pasta' }).id).toBe('v3-chat-panel-list')
   })
 
   it('names the list after what it holds', () => {
@@ -95,15 +131,12 @@ describe('ChatList with groups', () => {
     expect(screen.getByRole('navigation', { name: 'Chats do projeto' })).toBeTruthy()
   })
 
-  it('shows the workspace name once above its first group, only when the groups carry one', () => {
-    const groups = [
-      { ...GROUPS[0], workspaceLabel: 'Pessoal' },
-      { ...GROUPS[1], workspaceLabel: 'Pessoal' },
-      { id: 'Estudos/x', title: 'xis', kind: 'project', workspaceLabel: 'Estudos', chats: [row('Estudos/x', 'x1')] },
-    ]
-    setup({ groups, chats: groups.flatMap((group) => group.chats) })
-    expect(screen.getAllByText('Pessoal')).toHaveLength(1)
-    expect(screen.getAllByText('Estudos')).toHaveLength(1)
+  it('names the folder with its count and how many chats wait for you, and draws no workspace name', () => {
+    const groups = [{ ...GROUPS[0], waitingCount: 2, workspaceLabel: 'Pessoal' }, GROUPS[1]]
+    setup({ groups })
+    expect(screen.getByRole('button', { name: /alfa.*2 chats.*2 esperando você/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /beta.*1 chat$/ })).toBeTruthy()
+    expect(screen.queryByText('Pessoal')).toBeNull()
   })
 
   it('renders the toolbar slot between the head and the rows', () => {
@@ -152,12 +185,12 @@ describe('ChatList with groups', () => {
     expect(onRetry).not.toHaveBeenCalled()
   })
 
-  it('a click on the header of the open chat\'s group asks for no fold (it would have no visible effect)', () => {
-    const { onToggleGroup } = setup({ activeKey: A1.session_key })
-    fireEvent.click(screen.getByRole('button', { name: /alfa/ }))
-    expect(onToggleGroup).not.toHaveBeenCalled()
+  it('the header of the open chat\'s folder asks for no fold (it would have no visible effect)', () => {
+    const { onCollapsedChange } = setup({ activeKey: A1.session_key })
+    fireEvent.click(screen.getByRole('heading', { name: /alfa/ }))
+    expect(onCollapsedChange).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: /beta/ }))
-    expect(onToggleGroup).toHaveBeenCalledWith('Pessoal/b')
+    expect(onCollapsedChange).toHaveBeenCalledWith(['Pessoal/b'])
   })
 
   it('says there is no other chat for the filters when only the open chat is left', () => {
