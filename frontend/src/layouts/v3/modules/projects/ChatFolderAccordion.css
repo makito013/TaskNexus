@@ -137,13 +137,9 @@
   background-color: var(--v3-fin);
 }
 
-/* The chats sit inside the folder, to the right of the caret, with a thin guide on the left. */
+/* The chats sit flush inside the folder: no guide line, no separators, their text lined up with the caret. */
 .v3-folders__list {
-  margin: 0 0 0 var(--v3-space-5);
+  margin: 0;
   padding: 0;
-  border-left: 1px solid var(--v3-line);
   list-style: none;
-}
-.v3-folders__list > li + li {
-  border-top: 1px solid var(--v3-line);
 }
