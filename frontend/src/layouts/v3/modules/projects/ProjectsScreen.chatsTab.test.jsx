@@ -254,19 +254,16 @@ describe('Chats tab (level 2)', () => {
 describe('Chats tab: its own search and chips (CA15)', () => {
   const pressed = (name) => screen.getByRole('button', { name }).getAttribute('aria-pressed')
 
-  it('"12 h" and "24 h" keep the chats with recent activity; a terminal, which has no time, only shows at "Qualquer hora"', async () => {
+  it('"Recente" keeps the chats active in the last 12 hours; a terminal, which has no time, comes back when it is off', async () => {
     const chats = [...CHATS, { session_key: 'Pessoal::claude', updated_at: Math.floor(Date.now() / 1000) - 18 * 3600 }]
     await renderTab('Pessoal', { chats })
-    fireEvent.click(screen.getByRole('button', { name: '12 h' }))
-    expect(pressed('12 h')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Recente' }))
+    expect(pressed('Recente')).toBe('true')
     expect(screen.getByText('Aprovar migração')).toBeTruthy()
     expect(screen.queryByText('Conversa na raiz')).toBeNull()
     expect(screen.queryByText('Ajustar zsh')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '24 h' }))
-    expect(screen.getByText('Aprovar migração')).toBeTruthy()
-    expect(screen.getByText('Conversa na raiz')).toBeTruthy()
-    expect(screen.queryByText('Ajustar zsh')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Qualquer hora' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Recente' }))
+    expect(pressed('Recente')).toBe('false')
     expect(screen.getByText('Ajustar zsh')).toBeTruthy()
     expect(screen.getByText('Conversa na raiz')).toBeTruthy()
   })
@@ -313,13 +310,13 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     const { rerender } = render(<Tree workspaceKey="Pessoal" sessions={sessions} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'zsh' } })
-    fireEvent.click(screen.getByRole('button', { name: '24 h' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Recente' }))
 
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} show={false} />)
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
     expect(screen.getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('zsh')
-    expect(pressed('24 h')).toBe('true')
+    expect(pressed('Recente')).toBe('true')
 
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} show={false} />)
     rerender(<Tree workspaceKey="Estudos" sessions={sessions} />)
@@ -338,7 +335,7 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     expect(screen.getByRole('heading', { name: 'Ninguém está esperando você aqui' })).toBeTruthy()
     expect(screen.getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('zzzz')
     expect(screen.getByRole('button', { name: /^Rodando/ }).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: 'Todos 0' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Rodando/ }))
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: '' } })
     expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', recent: 'all', folder: '' })
   })

@@ -248,16 +248,15 @@ describe('search and chips (the filter bar of the other lists)', () => {
     expect(has('Outro chat')).toBe(false)
   })
 
-  it('"12 h" and "24 h" narrow the list by recent activity', async () => {
+  it('"Recente" narrows the list to the last 12 hours of activity, and a second press brings the rest back', async () => {
     await renderScreen({ chats: [{ ...OPEN, updated_at: hoursAgo(30) }, { ...SAME_PROJECT, updated_at: hoursAgo(18) }] })
     const bar = within(list()).getByRole('search')
-    fireEvent.click(within(bar).getByRole('button', { name: '24 h' }))
-    expect(has('Outro chat')).toBe(true)
+    fireEvent.click(within(bar).getByRole('button', { name: 'Recente' }))
+    expect(has('Outro chat')).toBe(false)
     // The open chat is older than that, yet it stays: the list always shows where you are.
     expect(within(list()).getByRole('link', { name: /Revisar o deploy/ }).getAttribute('aria-current')).toBe('true')
-    fireEvent.click(within(bar).getByRole('button', { name: '12 h' }))
-    expect(has('Outro chat')).toBe(false)
-    expect(has('Revisar o deploy')).toBe(true)
+    fireEvent.click(within(bar).getByRole('button', { name: 'Recente' }))
+    expect(has('Outro chat')).toBe(true)
   })
 
   it('says so, with "Limpar filtros", when nothing matches', async () => {

@@ -150,16 +150,14 @@ describe('Projetos e agentes: no tabs', () => {
     for (const title of ['Aprovar migração', 'bash', 'Refatorar webhooks', 'Explorar voz', 'Mapear API']) {
       expect(list.getByText(title)).toBeTruthy()
     }
-    fireEvent.click(screen.getByRole('button', { name: '12 h' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Recente' }))
     expect(list.getByText('Explorar voz')).toBeTruthy()
     expect(list.queryByText('Mapear API')).toBeNull()
     expect(list.queryByText('Aprovar migração')).toBeNull()
     expect(list.queryByText('bash')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '24 h' }))
-    expect(list.getByText('Explorar voz')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Recente' }))
     expect(list.getByText('Mapear API')).toBeTruthy()
-    expect(list.queryByText('Aprovar migração')).toBeNull()
-    expect(list.queryByText('Refatorar webhooks')).toBeNull()
+    expect(list.getByText('bash')).toBeTruthy()
     // the folders say where the session lives, also when the folder is not registered (its project beside the name) or there
     // is no project (the location is the name)
     const startsWith = (text) => (accessible) => accessible.startsWith(text)
@@ -168,9 +166,9 @@ describe('Projetos e agentes: no tabs', () => {
     expect(screen.queryByRole('complementary', { name: 'Resumo' })).toBeNull()
   })
 
-  it('the Chats tab says no chat matches when "12 h" leaves none, and "Limpar filtros" brings them back', async () => {
+  it('the Chats tab says no chat matches when "Recente" leaves none, and "Limpar filtros" brings them back', async () => {
     await renderLoaded({ active: {}, persisted: { 'Pessoal/tn-sandbox::claude': saved() } })
-    fireEvent.click(screen.getByRole('button', { name: '12 h' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Recente' }))
     expect(screen.getByRole('heading', { name: 'Nenhum chat neste filtro' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     expect(screen.queryByRole('heading', { name: 'Nenhum chat neste filtro' })).toBeNull()

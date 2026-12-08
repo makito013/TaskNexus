@@ -191,9 +191,9 @@ describe('the open chat stays listed under every filter (CA21)', () => {
     expect(within(list()).queryByRole('link', { name: /Chat de estudo/ })).toBeNull()
   })
 
-  it('"12 h" keeps an old open chat and says there is no other one; "Limpar filtros" brings the rest back', async () => {
+  it('"Recente" keeps an old open chat and says there is no other one; "Limpar filtros" brings the rest back', async () => {
     await renderScreen({ chats: [{ ...OPEN, updated_at: hoursAgo(30) }, { ...SIBLING, updated_at: hoursAgo(30) }] })
-    fireEvent.click(chip('12 h'))
+    fireEvent.click(chip('Recente'))
     expectOpenListed()
     expect(within(list()).queryByRole('link', { name: /Outro chat/ })).toBeNull()
     expect(within(list()).getByText('Nenhum outro chat para esses filtros.')).toBeTruthy()
@@ -202,9 +202,9 @@ describe('the open chat stays listed under every filter (CA21)', () => {
     expect(within(list()).queryByText('Nenhum outro chat para esses filtros.')).toBeNull()
   })
 
-  it('"24 h" keeps the open chat too, even when it is older than that', async () => {
-    await renderScreen({ chats: [{ ...OPEN, updated_at: hoursAgo(30) }, { ...SIBLING, updated_at: hoursAgo(18) }] })
-    fireEvent.click(chip('24 h'))
+  it('"Recente" lists a chat active within 12 hours beside the old open one', async () => {
+    await renderScreen({ chats: [{ ...OPEN, updated_at: hoursAgo(30) }, { ...SIBLING, updated_at: hoursAgo(6) }] })
+    fireEvent.click(chip('Recente'))
     expectOpenListed()
     expect(within(list()).getByRole('link', { name: /Outro chat/ })).toBeTruthy()
   })
@@ -233,11 +233,11 @@ describe('folds and the open chat\'s folder', () => {
   it('the recency choice survives switching to another chat of the column', async () => {
     const chats = [OPEN, OTHER_PROJECT]
     const view = await renderScreen({ chats })
-    fireEvent.click(within(list()).getByRole('button', { name: '24 h' }))
-    expect(stateOf('panel:Pessoal').recent).toBe('24h')
+    fireEvent.click(within(list()).getByRole('button', { name: 'Recente' }))
+    expect(stateOf('panel:Pessoal').recent).toBe('12h')
     view.rerenderWith(OTHER_PROJECT.session_key)
     await act(async () => {})
-    expect(within(list()).getByRole('button', { name: '24 h' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(list()).getByRole('button', { name: 'Recente' }).getAttribute('aria-pressed')).toBe('true')
   })
 })
 
