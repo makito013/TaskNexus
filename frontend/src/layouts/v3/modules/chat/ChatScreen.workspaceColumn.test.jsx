@@ -248,8 +248,8 @@ describe('search and chips (the filter bar of the other lists)', () => {
     expect(has('Outro chat')).toBe(false)
   })
 
-  it('"Recente" narrows the list to the last 12 hours of activity, and a second press brings the rest back', async () => {
-    await renderScreen({ chats: [{ ...OPEN, updated_at: hoursAgo(30) }, { ...SAME_PROJECT, updated_at: hoursAgo(18) }] })
+  it('"Recente" narrows the list to the last 24 hours of activity, and a second press brings the rest back', async () => {
+    await renderScreen({ chats: [{ ...OPEN, updated_at: hoursAgo(30) }, { ...SAME_PROJECT, updated_at: hoursAgo(36) }] })
     const bar = within(list()).getByRole('search')
     fireEvent.click(within(bar).getByRole('button', { name: 'Recente' }))
     expect(has('Outro chat')).toBe(false)

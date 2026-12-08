@@ -32,7 +32,7 @@ const isRecent = (updatedAt, now, span) => typeof updatedAt === 'number' && now 
 //   unless they need you, as in the workspace screen).
 // updatedAtByKey: session_key -> epoch seconds (only chats carry one).
 // query / state: the filters of chatDirectoryQuery ('all' = no filter).
-// recent: 'all' | '12h' | '24h' — only the chats with activity (`updatedAtByKey`) in the last 12 or 24 hours. A row with
+// recent: 'all' | '12h' | '24h' (the "Recente" chip uses '24h') — only the chats with activity (`updatedAtByKey`) in the last 12 or 24 hours. A row with
 //   no time (a terminal agent) is out under a recency filter. `now` (epoch seconds) is given by the caller: this stays pure.
 // -> {
 //   workspaces: [{ key, name, dot, archived, outside, groups: ChatGroup[], waitingCount, total }],

@@ -254,8 +254,8 @@ describe('Chats tab (level 2)', () => {
 describe('Chats tab: its own search and chips (CA15)', () => {
   const pressed = (name) => screen.getByRole('button', { name }).getAttribute('aria-pressed')
 
-  it('"Recente" keeps the chats active in the last 12 hours; a terminal, which has no time, comes back when it is off', async () => {
-    const chats = [...CHATS, { session_key: 'Pessoal::claude', updated_at: Math.floor(Date.now() / 1000) - 18 * 3600 }]
+  it('"Recente" keeps the chats active in the last 24 hours; a terminal, which has no time, comes back when it is off', async () => {
+    const chats = [...CHATS, { session_key: 'Pessoal::claude', updated_at: Math.floor(Date.now() / 1000) - 30 * 3600 }]
     await renderTab('Pessoal', { chats })
     fireEvent.click(screen.getByRole('button', { name: 'Recente' }))
     expect(pressed('Recente')).toBe('true')

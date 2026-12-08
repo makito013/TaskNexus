@@ -7,7 +7,7 @@ const STATE_CHIPS = [
 ]
 // "Recente": the chats with activity (their last event: a message, a tool, a rename...) in this window. Terminal agents
 // carry no time, so it leaves them out.
-export const RECENT_CHIP_WINDOW = '12h'
+export const RECENT_CHIP_WINDOW = '24h'
 
 // The search box and the chips of a list of chats (Projetos and the chats panel share it).
 // Controlled: the screen owns the values (the view context).

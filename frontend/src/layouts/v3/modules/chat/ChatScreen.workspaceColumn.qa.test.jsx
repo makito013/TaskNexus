@@ -234,7 +234,7 @@ describe('folds and the open chat\'s folder', () => {
     const chats = [OPEN, OTHER_PROJECT]
     const view = await renderScreen({ chats })
     fireEvent.click(within(list()).getByRole('button', { name: 'Recente' }))
-    expect(stateOf('panel:Pessoal').recent).toBe('12h')
+    expect(stateOf('panel:Pessoal').recent).toBe('24h')
     view.rerenderWith(OTHER_PROJECT.session_key)
     await act(async () => {})
     expect(within(list()).getByRole('button', { name: 'Recente' }).getAttribute('aria-pressed')).toBe('true')

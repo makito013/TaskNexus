@@ -136,12 +136,12 @@ describe('Projetos e agentes: no tabs', () => {
     expect(within(rowOf('Aprovar migração')).queryByText('arquivado')).toBeNull()
   })
 
-  it('the Chats tab narrows the sessions by recent activity with "12 h" and "24 h", and has no side summary', async () => {
+  it('the Chats tab narrows the sessions by recent activity with "Recente" (24 h), and has no side summary', async () => {
     const hoursAgo = (hours) => Math.floor(Date.now() / 1000) - hours * 3600
     await renderLoaded({
       chats: [
         { session_key: 'Pessoal/lab-voz::claude', updated_at: hoursAgo(1) },
-        { session_key: 'NewCo/api::claude', updated_at: hoursAgo(18) },
+        { session_key: 'NewCo/api::claude', updated_at: hoursAgo(30) },
         { session_key: 'Pessoal/tn-sandbox::claude', updated_at: hoursAgo(30) },
       ],
     })
