@@ -1,5 +1,5 @@
-// QA for Phase 5: state isolation between the "all" scope and a workspace, the first-message lookup cost with the
-// big list (R1), and the row actions on a grouped and filtered row.
+// QA of the chats panel: where its search, chips and folds are kept (the project's entry, never the one of "Todos"), the
+// first-message lookup cost with a big list (R1), and the row actions on a grouped and filtered row.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
@@ -66,45 +66,55 @@ function Probe({ scope }) {
 }
 
 const spies = () => ({ goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() })
-function tree({ activeKey, chats, origin, extra }) {
+function tree({ activeKey, chats, extra }) {
   const value = { ...INERT_SESSIONS, chats, graceKeys: [], loaded: true, liveAvailable: true, ...extra }
   return (
     <IslandProvider value={() => {}}>
       <ProjectsViewProvider>
         <ProjectsSessionsContext.Provider value={value}>
           <ChatSessionHost activeKey={activeKey}>
-            <ChatScreen sessionKey={activeKey} origin={origin} />
+            <ChatScreen sessionKey={activeKey} />
           </ChatSessionHost>
           <Probe scope="Pessoal" />
           <Probe scope="@all-chats" />
+          <Probe scope="project:Solta/p" />
         </ProjectsSessionsContext.Provider>
       </ProjectsViewProvider>
     </IslandProvider>
   )
 }
-async function renderScreen({ chats, origin = null, key = KEY, extra: sessions = {} }) {
+async function renderScreen({ chats, key = KEY, extra: sessions = {} }) {
   const extra = { ...spies(), ...sessions }
-  const view = render(tree({ activeKey: key, chats, origin, extra }))
+  const view = render(tree({ activeKey: key, chats, extra }))
   await act(async () => {})
   act(() => lastSocket().open())
   act(() => lastSocket().receive(f('replay.complete', null, { last_seq: 0 })))
-  return { ...view, ...extra, rerenderWith: (nextKey) => view.rerender(tree({ activeKey: nextKey, chats, origin, extra })) }
+  return { ...view, ...extra, rerenderWith: (nextKey) => view.rerender(tree({ activeKey: nextKey, chats, extra })) }
 }
 const list = () => document.querySelector('.v3-chat-list')
 
-describe('the "all" scope keeps its own column state', () => {
-  it('a search typed in "Todos os chats" is written under @all-chats and never under the workspace key', async () => {
-    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE], origin: 'all' })
-    fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'estudo' } })
-    expect(JSON.parse(screen.getByTestId('state-@all-chats').textContent).query).toBe('estudo')
-    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent).query).toBe('')
+describe('the panel keeps the column state of its project, never the one of "Todos"', () => {
+  it('a search typed in the panel is written under the project key and never under @all-chats', async () => {
+    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE] })
+    fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'lab' } })
+    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent).query).toBe('lab')
+    expect(JSON.parse(screen.getByTestId('state-@all-chats').textContent).query).toBe('')
   })
 
-  it('a fold made in the "all" scope is not applied to the workspace scope', async () => {
-    const view = await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE], origin: 'all' })
+  it('a fold made in the panel is written under the project key, shared with /projects/w/X, and not under @all-chats', async () => {
+    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE] })
     fireEvent.click(within(list()).getByRole('button', { name: /^lab/ }))
-    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent).collapsed).toEqual([])
-    view.unmount()
+    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent).collapsed).toEqual(['Pessoal/lab'])
+    expect(JSON.parse(screen.getByTestId('state-@all-chats').textContent).collapsed).toEqual([])
+  })
+
+  it('a chat with no project keeps its state under its own key and leaves the one of "Todos" alone (C42)', async () => {
+    const lost = chat('Solta/p', 'lost01', 'Perdido')
+    await renderScreen({ key: lost.session_key, chats: [lost, OPEN, OTHER_PROJECT] })
+    fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'perd' } })
+    expect(JSON.parse(screen.getByTestId('state-project:Solta/p').textContent).query).toBe('perd')
+    expect(JSON.parse(screen.getByTestId('state-@all-chats').textContent)).toMatchObject({ query: '', collapsed: [] })
+    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent)).toMatchObject({ query: '', collapsed: [] })
   })
 })
 
@@ -112,7 +122,7 @@ describe('R1: first-message lookups with the list of every chat', () => {
   it('never asks for more than MAX_LOOKUPS events per opened chat, even with many unnamed chats', async () => {
     const many = Array.from({ length: 60 }, (_, index) => chat(index % 2 ? 'Estudos/xis' : 'Pessoal/lab', `nn${String(index).padStart(3, '0')}`, ''))
     const fetchEvents = vi.spyOn(chatApi, 'fetchEvents').mockResolvedValue({ events: [] })
-    await renderScreen({ chats: [OPEN, ...many], origin: 'all' })
+    await renderScreen({ chats: [OPEN, ...many] })
     await act(async () => {})
     expect(fetchEvents.mock.calls.length).toBeLessThanOrEqual(MAX_LOOKUPS)
     expect(fetchEvents.mock.calls.length).toBeGreaterThan(0)
@@ -121,7 +131,7 @@ describe('R1: first-message lookups with the list of every chat', () => {
   it('typing in the search does not trigger new lookups beyond the cap', async () => {
     const many = Array.from({ length: 40 }, (_, index) => chat('Pessoal/lab', `nn${String(index).padStart(3, '0')}`, ''))
     const fetchEvents = vi.spyOn(chatApi, 'fetchEvents').mockResolvedValue({ events: [] })
-    await renderScreen({ chats: [OPEN, ...many], origin: 'all' })
+    await renderScreen({ chats: [OPEN, ...many] })
     await act(async () => {})
     const before = fetchEvents.mock.calls.length
     fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'a' } })
@@ -133,7 +143,7 @@ describe('R1: first-message lookups with the list of every chat', () => {
 
 describe('row actions on a grouped and filtered row', () => {
   it('keeps aria-current and the "⋯" menu (Abrir, Renomear, Encerrar) on a filtered row', async () => {
-    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE], origin: 'all' })
+    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE] })
     fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'deploy' } })
     const link = within(list()).getByRole('link', { name: /Revisar o deploy/ })
     expect(link.getAttribute('aria-current')).toBe('true')
@@ -142,14 +152,14 @@ describe('row actions on a grouped and filtered row', () => {
     expect(screen.getByRole('menuitem', { name: 'Encerrar' })).toBeTruthy()
   })
 
-  it('the open chat stays listed when a search does not match it', async () => {
-    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE], origin: 'all' })
-    fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'estudo' } })
-    expect(within(list()).getByRole('link', { name: /Chat de estudo/ })).toBeTruthy()
-    expect(within(list()).queryByRole('link', { name: /Chat do lab/ })).toBeNull()
+  it('the open chat stays listed, in its open folder, when a search does not match it', async () => {
+    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE] })
+    fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'lab' } })
+    expect(within(list()).getByRole('link', { name: /Chat do lab/ })).toBeTruthy()
+    expect(within(list()).queryByRole('link', { name: /Chat de estudo/ })).toBeNull()
     const open = within(list()).getByRole('link', { name: /Revisar o deploy/ })
     expect(open.getAttribute('aria-current')).toBe('true')
-    expect(within(open.closest('li.v3-chat-list__group')).getByRole('button', { name: /^tn-sandbox/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(within(open.closest('section')).getByRole('heading', { name: /^tn-sandbox/ })).toBeTruthy()
   })
 })
 
@@ -161,7 +171,7 @@ describe('the open chat stays listed under every filter (CA21)', () => {
   }
 
   it('a state chip that does not fit the open chat keeps it, highlighted, and filters the others', async () => {
-    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE], origin: 'all' })
+    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE] })
     fireEvent.click(chip('Rodando'))
     expectOpenListed()
     expect(within(list()).getByRole('link', { name: /Chat do lab/ })).toBeTruthy()
@@ -169,40 +179,35 @@ describe('the open chat stays listed under every filter (CA21)', () => {
   })
 
   it('Ativas keeps the open chat and says there is no other one; "Limpar filtros" brings the rest back', async () => {
-    await renderScreen({ chats: [{ ...OPEN, live_status: null }, { ...OTHER_WORKSPACE, live_status: null }], origin: 'all' })
+    await renderScreen({ chats: [{ ...OPEN, live_status: null }, { ...SIBLING, live_status: null }] })
     fireEvent.click(chip('Ativas'))
     expectOpenListed()
-    expect(within(list()).queryByRole('link', { name: /Chat de estudo/ })).toBeNull()
+    expect(within(list()).queryByRole('link', { name: /Outro chat/ })).toBeNull()
     expect(within(list()).getByText('Nenhum outro chat para esses filtros.')).toBeTruthy()
     fireEvent.click(within(list()).getByRole('button', { name: 'Limpar filtros' }))
-    expect(within(list()).getByRole('link', { name: /Chat de estudo/ })).toBeTruthy()
+    expect(within(list()).getByRole('link', { name: /Outro chat/ })).toBeTruthy()
     expect(within(list()).queryByText('Nenhum outro chat para esses filtros.')).toBeNull()
   })
 
   it('Salvas keeps the open chat too, even when it is a live one', async () => {
-    await renderScreen({ chats: [{ ...OPEN, live_status: 'running' }, { ...OTHER_WORKSPACE, live_status: null }], origin: 'all' })
+    await renderScreen({ chats: [{ ...OPEN, live_status: 'running' }, { ...SIBLING, live_status: null }] })
     fireEvent.click(chip('Salvas'))
     expectOpenListed()
-    expect(within(list()).getByRole('link', { name: /Chat de estudo/ })).toBeTruthy()
+    expect(within(list()).getByRole('link', { name: /Outro chat/ })).toBeTruthy()
   })
 
   it('does not announce "no other chat" while another one still matches', async () => {
-    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE], origin: 'all' })
-    fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'estudo' } })
+    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE] })
+    fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'lab' } })
     expect(within(list()).queryByText('Nenhum outro chat para esses filtros.')).toBeNull()
   })
 })
 
-describe('folds and the open chat\'s group', () => {
-  it('a fold made in the "all" scope is written under @all-chats', async () => {
-    await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE], origin: 'all' })
-    fireEvent.click(within(list()).getByRole('button', { name: /^lab/ }))
-    expect(JSON.parse(screen.getByTestId('state-@all-chats').textContent).collapsed).toEqual(['Pessoal/lab'])
-  })
-
-  it('a click on the header of the open chat\'s group writes no fold, so the group is not folded once another chat opens', async () => {
+describe('folds and the open chat\'s folder', () => {
+  it('a click on the header of the open chat\'s folder writes no fold, so it is not folded once another chat opens', async () => {
     const view = await renderScreen({ chats: [OPEN, SIBLING, OTHER_PROJECT] })
-    fireEvent.click(within(list()).getByRole('button', { name: /^tn-sandbox/ }))
+    expect(within(list()).queryByRole('button', { name: /^tn-sandbox/ })).toBeNull()
+    fireEvent.click(within(list()).getByRole('heading', { name: /^tn-sandbox/ }))
     expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent).collapsed).toEqual([])
     view.rerenderWith(OTHER_PROJECT.session_key)
     await act(async () => {})
@@ -212,9 +217,9 @@ describe('folds and the open chat\'s group', () => {
 
   it('the Ativas / Salvas choice survives switching to another chat of the column', async () => {
     const chats = [OPEN, OTHER_PROJECT]
-    const view = await renderScreen({ chats, origin: 'all' })
+    const view = await renderScreen({ chats })
     fireEvent.click(within(list()).getByRole('button', { name: /^Ativas/ }))
-    expect(JSON.parse(screen.getByTestId('state-@all-chats').textContent).live).toBe('active')
+    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent).live).toBe('active')
     view.rerenderWith(OTHER_PROJECT.session_key)
     await act(async () => {})
     expect(within(list()).getByRole('button', { name: /^Ativas/ }).getAttribute('aria-pressed')).toBe('true')
@@ -229,9 +234,10 @@ describe('the fold key when the registry arrives late', () => {
     workspacesApi.fetchWorkspaces.mockReturnValue(new Promise((resolve) => { resolveRegistry = resolve }))
     await renderScreen({ chats: [OPEN, OTHER_PROJECT] })
     expect(within(list()).queryByRole('searchbox', { name: 'Buscar chat' })).toBeNull()
-    fireEvent.click(within(list()).getByRole('button', { name: /^tn-sandbox/ }))
+    fireEvent.click(within(list()).getByRole('heading', { name: /^tn-sandbox/ }))
     await act(async () => { resolveRegistry(REGISTRY) })
     expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent)).toMatchObject({ query: '', collapsed: [] })
-    expect(within(list()).getByRole('button', { name: /^tn-sandbox/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(within(list()).getByRole('heading', { name: /^tn-sandbox/ })).toBeTruthy()
+    expect(within(list()).queryByRole('button', { name: /^tn-sandbox/ })).toBeNull()
   })
 })

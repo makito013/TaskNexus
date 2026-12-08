@@ -1,6 +1,6 @@
 // Projetos inside the shell: /projects is "Todos" (every project), /projects/w/<key> (and /projects/unassigned) is
 // the screen scoped to one project. URL as the source of truth: the back button goes back to "Todos", a deep link
-// opens a project cold, the rail goes to "Todos", a key nobody could have made is no route.
+// opens a project cold, the rail brings back the screen the module was left on, a key nobody could have made is no route.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, cleanup, waitFor, within } from '@testing-library/react'
 import { api } from '../../services/api.js'
@@ -111,12 +111,12 @@ describe('AppV3: Projetos level 1 and level 2', () => {
     expect(document.activeElement).toBe(heading)
   })
 
-  it('opens a workspace cold from a deep link, on the entry tab', async () => {
+  it('opens a workspace cold from a deep link, on its chats', async () => {
     startAt('/projects/w/Pessoal')
     render(<AppV3 initialTheme="light" />)
     expect(await h1('Pessoal')).toBeTruthy()
     expect(document.activeElement).toBe(document.body)
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tablist')).toBeNull()
     expect(await screen.findByRole('region', { name: /^tn-sandbox/ })).toBeTruthy()
   })
 
@@ -126,18 +126,18 @@ describe('AppV3: Projetos level 1 and level 2', () => {
     expect(await h1('Sem projeto')).toBeTruthy()
   })
 
-  it('the rail "Projetos" button goes from a project to "Todos" and does not apply the saved scope (C4)', async () => {
+  it('the rail "Projetos" button on the project the module was left on does nothing, and does not apply the saved scope', async () => {
     startAt('/projects/w/Pessoal')
-    window.localStorage.setItem('tasknexus.v3.projectScope.projects', 'Pessoal')
+    window.localStorage.setItem('tasknexus.v3.projectScope.projects', 'Estudos')
     render(<AppV3 initialTheme="light" />)
     await h1('Pessoal')
+    const push = vi.spyOn(window.history, 'pushState')
     const replace = vi.spyOn(window.history, 'replaceState')
     fireEvent.click(screen.getByRole('button', { name: 'Projetos e agentes' }))
-    expect(window.location.pathname).toBe('/projects')
-    expect(await h1(TODOS)).toBeTruthy()
     await screen.findByRole('link', { name: /Aprovar/ })
+    expect(window.location.pathname).toBe('/projects/w/Pessoal')
+    expect(push).not.toHaveBeenCalled()
     expect(replace).not.toHaveBeenCalled()
-    expect(window.location.pathname).toBe('/projects')
   })
 
   it('the rail button does not push a duplicate entry on "Todos" itself', async () => {

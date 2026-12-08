@@ -25,8 +25,11 @@ export function restoreFocusTo(target, container = null) {
 
 // The presentation of the chat's viewer: which container (dock, drawer, full screen), whether the dock column
 // exists, whether the list of conversations folds away and how wide the dock is drawn. Null without the shell.
+// `listWanted`: false while the list is hidden by the person (the chats panel is closed): the dock then leaves no room
+// for it (`listWidth` 0, the gap stays: C43), so it does not flip between dock and drawer for a list that is not there,
+// and no fold is ever reported.
 // Written into the screen: data-viewer-dock / data-list-collapsed on the grid and --v3-viewer-dock-width.
-export function useChatViewerLayout(screenRef) {
+export function useChatViewerLayout(screenRef, { listWanted = true } = {}) {
   const viewer = useViewer()
   const dock = useDockWidth()
   const viewportWidth = useViewportWidth()
@@ -58,14 +61,14 @@ export function useChatViewerLayout(screenRef) {
   if (baseMode === 'dock') {
     const resolved = resolveChatDock({
       contentWidth: contentWidth ?? viewportWidth - SHELL_CHROME_WIDTH,
-      listWidth: tablet ? LIST_WIDTH.tablet : LIST_WIDTH.desktop,
+      listWidth: listWanted ? (tablet ? LIST_WIDTH.tablet : LIST_WIDTH.desktop) : 0,
       gap: tablet ? GAP.tablet : GAP.desktop,
       dockWidth: dock.width,
       dragging: dock.dragging,
       previousMode: previousModeRef.current,
     })
     layoutMode = resolved.mode
-    collapseList = resolved.collapseList
+    collapseList = listWanted && resolved.collapseList
     width = resolved.width
   }
   useEffect(() => {

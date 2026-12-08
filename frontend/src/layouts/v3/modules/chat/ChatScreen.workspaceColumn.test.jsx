@@ -1,6 +1,5 @@
-// Phase 5: the list beside the open chat is the chats of the workspace grouped by project (or every chat, when the
-// chat was opened from "Todos os chats"), with the search and chips of the other chat lists. The shell hands the
-// origin to the screen as a prop; here it is a prop of the test.
+// The chats panel beside the open chat: the chats of the project of the chat, as folders in an accordion, with the search
+// and chips of the other chat lists. Whichever screen the chat was opened from, the panel lists the same project.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
@@ -77,14 +76,14 @@ function ColumnProbe({ scope }) {
   return <output data-testid="column-state">{JSON.stringify(getColumnState(scope))}</output>
 }
 
-function tree({ activeKey, chats, spies, origin }) {
+function tree({ activeKey, chats, spies }) {
   const value = { ...INERT_SESSIONS, chats, graceKeys: [], loaded: true, liveAvailable: true, ...spies }
   return (
     <IslandProvider value={() => {}}>
       <ProjectsViewProvider>
         <ProjectsSessionsContext.Provider value={value}>
           <ChatSessionHost activeKey={activeKey}>
-            <ChatScreen sessionKey={activeKey} origin={origin} />
+            <ChatScreen sessionKey={activeKey} />
           </ChatSessionHost>
           <ColumnProbe scope="Pessoal" />
         </ProjectsSessionsContext.Provider>
@@ -93,26 +92,28 @@ function tree({ activeKey, chats, spies, origin }) {
   )
 }
 
-async function renderScreen({ key = KEY, chats = CHATS, origin = null } = {}) {
+async function renderScreen({ key = KEY, chats = CHATS } = {}) {
   installMatchMedia(1440)
   const spies = { goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() }
-  const view = render(tree({ activeKey: key, chats, spies, origin }))
+  const view = render(tree({ activeKey: key, chats, spies }))
   await act(async () => {})
   act(() => lastSocket().open())
   act(() => lastSocket().receive(f('replay.complete', null, { last_seq: 0 })))
-  return { ...view, ...spies, rerenderWith: (nextKey, nextOrigin = origin) => view.rerender(tree({ activeKey: nextKey, chats, spies, origin: nextOrigin })) }
+  return { ...view, ...spies, rerenderWith: (nextKey) => view.rerender(tree({ activeKey: nextKey, chats, spies })) }
 }
 
 const list = () => document.querySelector('.v3-chat-list')
 const linksOf = () => within(list()).queryAllByRole('link').map((link) => link.textContent)
 const has = (name) => linksOf().some((text) => text.includes(name))
 const toggle = (name) => within(list()).getByRole('button', { name: new RegExp(`^${name}`) })
+// The folder of the open chat has a heading and no button: it cannot fold.
+const folderHeading = (name) => within(list()).getByRole('heading', { name: new RegExp(`^${name}`) })
 
 describe('scope: a chat opened from a workspace, or by a link (CA20)', () => {
   it('lists the chats of the workspace of the chat, grouped by project, and none of another workspace', async () => {
     await renderScreen()
     expect(list().getAttribute('aria-label')).toBe('Chats do projeto')
-    expect(toggle('tn-sandbox')).toBeTruthy()
+    expect(folderHeading('tn-sandbox')).toBeTruthy()
     expect(toggle('lab')).toBeTruthy()
     expect(has('Outro chat')).toBe(true)
     expect(has('Chat do lab')).toBe(true)
@@ -129,7 +130,8 @@ describe('scope: a chat opened from a workspace, or by a link (CA20)', () => {
   it('marks the open chat and keeps its project open', async () => {
     await renderScreen()
     expect(within(list()).getByRole('link', { name: /Revisar o deploy/ }).getAttribute('aria-current')).toBe('true')
-    expect(toggle('tn-sandbox').getAttribute('aria-expanded')).toBe('true')
+    expect(folderHeading('tn-sandbox')).toBeTruthy()
+    expect(within(list()).queryByRole('button', { name: /^tn-sandbox/ })).toBeNull()
   })
 
   it('a key the list does not know shows the chats of its workspace, never every chat', async () => {
@@ -146,21 +148,24 @@ describe('scope: a chat opened from a workspace, or by a link (CA20)', () => {
   })
 })
 
-describe('scope: a chat opened from "Todos os chats"', () => {
-  it('lists every chat, each project under the name of its workspace', async () => {
-    await renderScreen({ origin: 'all' })
-    expect(list().getAttribute('aria-label')).toBe('Todos os chats')
-    expect(has('Chat de estudo')).toBe(true)
-    expect(within(list()).getByText('Estudos')).toBeTruthy()
-    expect(within(list()).getByText('Meu workspace')).toBeTruthy()
+describe('scope: whichever screen the chat was opened from (P-2)', () => {
+  it('lists the project of the chat only, never every chat, and names no workspace', async () => {
+    await renderScreen()
+    expect(list().getAttribute('aria-label')).toBe('Chats do projeto')
+    expect(has('Chat de estudo')).toBe(false)
+    expect(within(list()).queryByText('Estudos')).toBeNull()
+    expect(within(list()).queryByText('Meu workspace')).toBeNull()
   })
 
-  it('keeps the scope when another chat is opened from the list', async () => {
-    const view = await renderScreen({ origin: 'all' })
-    view.rerenderWith(OTHER_WORKSPACE.session_key)
+  it('a chat of another workspace lists that workspace, and the scope follows when another chat is opened', async () => {
+    const view = await renderScreen({ key: OTHER_WORKSPACE.session_key })
+    expect(list().getAttribute('aria-label')).toBe('Chats do projeto')
+    expect(has('Chat de estudo')).toBe(true)
+    expect(has('Revisar o deploy')).toBe(false)
+    view.rerenderWith(KEY)
     await act(async () => {})
-    expect(list().getAttribute('aria-label')).toBe('Todos os chats')
     expect(has('Revisar o deploy')).toBe(true)
+    expect(has('Chat de estudo')).toBe(false)
   })
 })
 
@@ -170,13 +175,13 @@ describe('registry that is not ready (CA22)', () => {
     workspacesApi.fetchWorkspaces.mockReturnValue(new Promise((resolve) => { release = resolve }))
     await renderScreen()
     expect(linksOf().filter((text) => !text.includes('Revisar'))).toHaveLength(1)
-    const before = toggle('tn-sandbox')
+    const before = folderHeading('tn-sandbox')
     expect(has('Chat do lab')).toBe(false)
     expect(within(list()).queryByRole('search')).toBeNull()
 
     await act(async () => release(REGISTRY))
     expect(has('Chat do lab')).toBe(true)
-    expect(toggle('tn-sandbox')).toBe(before)
+    expect(folderHeading('tn-sandbox')).toBe(before)
   })
 
   it('when it failed, lists the chats of the same project in the flat list of before', async () => {

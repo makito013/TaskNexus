@@ -53,6 +53,7 @@
 .v3-island__name--fin  { color: var(--v3-island-name-fin); }
 .v3-island__name--kan  { color: var(--v3-island-name-kan); }
 .v3-island__name--navi { color: var(--v3-island-name-navi); }
+.v3-island__name--arti { color: var(--v3-island-name-arti); }
 
 .v3-island__message {
   margin: 0;

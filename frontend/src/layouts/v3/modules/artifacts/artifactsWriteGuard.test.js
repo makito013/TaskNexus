@@ -97,7 +97,7 @@ const SOURCE_FILES = listSources(HERE)
 describe('write guard of modules/artifacts', () => {
   it('scans the real source files, the owners included (positive control)', () => {
     const names = SOURCE_FILES.map((file) => path.basename(file))
-    expect(names).toEqual(expect.arrayContaining([...OWNERS, 'ArtifactCard.jsx', 'ArtifactGallery.jsx', 'ArtifactMenu.jsx', 'CiteDialog.jsx', 'artifactScope.js', 'citeTargets.js']))
+    expect(names).toEqual(expect.arrayContaining([...OWNERS, 'ArtifactsScreen.jsx', 'ArtifactCard.jsx', 'ArtifactGallery.jsx', 'ArtifactMenu.jsx', 'CiteDialog.jsx', 'artifactScope.js', 'citeTargets.js']))
   })
 
   it.each(SOURCE_FILES.map((file) => [path.relative(HERE, file), file]))('%s respects the owner rule', (_name, file) => {
@@ -166,6 +166,20 @@ describe('scanArtifactsSource (fixtures prove the detector goes red)', () => {
     expect(scan("alert('x')", 'ArtifactsTab.jsx')).not.toEqual([])
     expect(scan("fetch('/x')", 'ImportArtifactsDialog.jsx')).not.toEqual([])
     expect(scan('localStorage.clear()', 'RenameArtifactDialog.jsx')).not.toEqual([])
+  })
+
+  it('keeps the screen of the module free of storage, but lets it import the Projeto selector and the registry hook', () => {
+    expect(scan("window.localStorage.setItem('x', '1')", 'ArtifactsScreen.jsx')).not.toEqual([])
+    expect(scan("sessionStorage.getItem('x')", 'ArtifactsScreen.jsx')).not.toEqual([])
+    const imports = [
+      "import ProjectScopeSelect, { useProjectScopeFilter } from '../projects/ProjectScopeSelect.jsx'",
+      "import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'",
+      "import { countWaitingByScope } from '../projects/projectScopeOptions.js'",
+      "import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'",
+    ].join('\n')
+    expect(scan(imports, 'ArtifactsScreen.jsx')).toEqual([])
+    // the screen is no owner: the api client stays out of it
+    expect(scan("import { api } from '../../../../services/api.js'", 'ArtifactsScreen.jsx')).not.toEqual([])
   })
 
   it('does not flag comments, other words or the V3 helpers', () => {

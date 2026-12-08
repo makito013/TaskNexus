@@ -64,7 +64,7 @@ describe('groupChatsByProject: the workspace scope', () => {
   it('puts the root of the workspace under "Sem projeto", after the projects', () => {
     const column = run()
     expect(titles(column)).toEqual(['alfa', 'beta', 'Sem pasta'])
-    expect(column.groups[2]).toMatchObject({ kind: 'root', workspaceLabel: null })
+    expect(column.groups[2]).toMatchObject({ kind: 'root', project: null })
   })
 
   it('returns the raw chat rows of the API, untouched', () => {
@@ -122,17 +122,24 @@ describe('groupChatsByProject: the workspace scope', () => {
   })
 })
 
-describe('groupChatsByProject: the "all chats" scope', () => {
-  it('lists every workspace, each group carrying the name of its workspace', () => {
-    const column = run({ scope: { kind: 'all' } })
-    expect(column.groups.map((group) => `${group.workspaceLabel}/${group.title}`)).toEqual([
-      'Pessoal/alfa', 'Pessoal/beta', 'Pessoal/Sem pasta', 'Estudos/xis', 'Sem projeto/Sem projeto › NewCo/z',
-    ])
+describe('groupChatsByProject: waiting count and project of each group', () => {
+  it('carries the registry project of a folder and the number of chats that need you', () => {
+    const chats = [
+      chat('Pessoal/a', 'a1', { needs_attention: true }),
+      chat('Pessoal/a', 'a2', { pending_permissions: 1, needs_attention: true }),
+      chat('Pessoal/b', 'b1'),
+      chat('Pessoal', 'r1'),
+    ]
+    const column = run({ chats })
+    const byId = Object.fromEntries(column.groups.map((group) => [group.id, group]))
+    expect(byId['Pessoal/a'].waitingCount).toBe(2)
+    expect(byId['Pessoal/a'].project).toMatchObject({ key: 'Pessoal/a', name: 'alfa' })
+    expect(byId['Pessoal/b'].waitingCount).toBe(0)
+    expect(byId['root:Pessoal']).toMatchObject({ project: null, waitingCount: 0 })
   })
 
-  it('keeps a group id unique across workspaces', () => {
-    const ids = run({ scope: { kind: 'all' } }).groups.map((group) => group.id)
-    expect(new Set(ids).size).toBe(ids.length)
+  it('has no workspace label: the panel lists one project only', () => {
+    expect(run().groups.every((group) => !('workspaceLabel' in group))).toBe(true)
   })
 })
 
@@ -148,7 +155,7 @@ describe('singleProjectColumn (registry not read yet)', () => {
   it('is one group with the chats of the project, named after it, with the id the registry will give it', () => {
     const column = singleProjectColumn({ chats: CHATS, projectRef: 'Pessoal/a', projectName: 'alfa' })
     expect(column.groups).toHaveLength(1)
-    expect(column.groups[0]).toMatchObject({ id: 'Pessoal/a', title: 'alfa', kind: 'project', workspaceLabel: null })
+    expect(column.groups[0]).toMatchObject({ id: 'Pessoal/a', title: 'alfa', kind: 'project', project: null, waitingCount: 0 })
     expect(names(column.groups[0])).toEqual(['Chat a1', 'Chat a2'])
     const later = run({ scope: { kind: 'workspace', workspaceKey: 'Pessoal' } }).groups.find((group) => group.id === 'Pessoal/a')
     expect(later.id).toBe(column.groups[0].id)
@@ -159,27 +166,24 @@ describe('chatColumnScope: where the list comes from', () => {
   const ready = { status: 'ready', workspace: { key: 'Pessoal', name: 'Pessoal' } }
   const open = 'Pessoal/a'
 
-  it('a chat opened from a workspace, or by a direct link, lists the workspace of the chat', () => {
-    expect(chatColumnScope({ fromAllChats: false, place: ready, projectRef: open }))
-      .toEqual({ kind: 'workspace', workspaceKey: 'Pessoal' })
+  it('lists the workspace of the chat, wherever the chat was opened from', () => {
+    expect(chatColumnScope({ place: ready, projectRef: open })).toEqual({ kind: 'workspace', workspaceKey: 'Pessoal' })
   })
 
-  it('a chat opened from "Todos os chats" lists everything', () => {
-    expect(chatColumnScope({ fromAllChats: true, place: ready, projectRef: open })).toEqual({ kind: 'all' })
-  })
-
-  it('"all" wins even when the chat has no workspace', () => {
-    expect(chatColumnScope({ fromAllChats: true, place: { status: 'ready', workspace: null }, projectRef: open })).toEqual({ kind: 'all' })
-  })
-
-  it('no workspace known: only the chats of the same project', () => {
-    expect(chatColumnScope({ fromAllChats: false, place: { status: 'ready', workspace: null }, projectRef: open }))
+  it('ignores an origin: there is no "all" scope any more', () => {
+    expect(chatColumnScope({ fromAllChats: true, place: ready, projectRef: open })).toEqual({ kind: 'workspace', workspaceKey: 'Pessoal' })
+    expect(chatColumnScope({ fromAllChats: true, place: { status: 'ready', workspace: null }, projectRef: open }))
       .toEqual({ kind: 'project', projectRef: open })
   })
 
-  it('registry loading or failed: only the project, whatever the origin', () => {
+  it('no workspace known: only the chats of the same project', () => {
+    expect(chatColumnScope({ place: { status: 'ready', workspace: null }, projectRef: open }))
+      .toEqual({ kind: 'project', projectRef: open })
+  })
+
+  it('registry loading or failed: only the project', () => {
     for (const status of ['loading', 'failed']) {
-      expect(chatColumnScope({ fromAllChats: true, place: { status, workspace: null }, projectRef: open }))
+      expect(chatColumnScope({ place: { status, workspace: null }, projectRef: open }))
         .toEqual({ kind: 'project', projectRef: open })
     }
   })

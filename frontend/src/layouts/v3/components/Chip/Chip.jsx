@@ -1,7 +1,7 @@
 import './Chip.css'
 
 // tone: neutral | state | id | badge
-// accent (tone="state"): tiq | fin | kan | navi | danger | soon
+// accent (tone="state"): tiq | fin | kan | navi | arti | danger | soon
 // kind (tone="badge"): bug | hotfix | story
 // The chip never carries meaning by colour alone: the text is always present and
 // the dot of the state tone is decorative.

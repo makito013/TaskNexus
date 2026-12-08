@@ -1,5 +1,5 @@
-// Pure scope of the Artefatos tab: which artifacts belong to the workspace chosen in the header of the
-// Projetos screen, to the project refined in the bar and to "Mostrar arquivados"; how they are grouped and
+// Pure scope of the Artefatos module: which artifacts belong to the workspace chosen in the header of the
+// Artefatos screen, to the project refined in the bar and to "Mostrar arquivados"; how they are grouped and
 // named. Reads the registry index; no React, no I/O.
 //
 // A project is the EXACT artifact key (ADR-65, K13): the V2 cut by key prefix and labelled by the legacy
