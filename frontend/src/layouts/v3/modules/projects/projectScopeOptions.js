@@ -15,18 +15,25 @@ function withWaiting(option, waiting) {
   return { ...option, badge, accessibleName: `${option.text}, ${badge}` }
 }
 
-// The groups of the combobox for a screen filter: "Todos", the projects, "Sem projeto" (only when something
-// lives outside, or while it is the selected value) and the "Novo projeto" action.
-export function buildProjectScopeGroups({ index, selected = ALL_SCOPE, showArchived = false, hasUnassigned = null, waitingByScope = null }) {
+// The groups of the combobox.
+//   mode 'filter' (default): "Todos", the projects, "Sem projeto" (only when something lives outside, or while it is
+//     the selected value) and the "Novo projeto" action. The project in the address stays listed while archived.
+//   mode 'field': the Projeto field of a form: no "Todos" (a chat is born in ONE project), the active projects
+//     only, "Sem projeto" always (it is a place a chat can be started in) and the same action.
+export function buildProjectScopeGroups({
+  index, selected = ALL_SCOPE, showArchived = false, hasUnassigned = null, waitingByScope = null, mode = 'filter',
+}) {
+  const field = mode === 'field'
   const option = (value, text) => withWaiting({ value, text }, waitingByScope?.get(value))
   const projects = (index?.workspaces ?? [])
-    .filter((workspace) => showArchived || !workspace.archived)
+    .filter((workspace) => !workspace.archived || (!field && (showArchived || workspace.key === selected)))
     .map((workspace) => option(workspace.key, workspace.name))
-  const outside = hasUnassigned === true || selected === NO_PROJECT_SCOPE
+  const outside = field || hasUnassigned === true || selected === NO_PROJECT_SCOPE
     ? [option(NO_PROJECT_SCOPE, NO_PROJECT_LABEL)]
     : []
+  const everyone = field ? [] : [{ value: ALL_SCOPE, text: ALL_LABEL }]
   return [
-    { id: 'projects', label: 'Projetos', kind: 'choice', options: [{ value: ALL_SCOPE, text: ALL_LABEL }, ...projects, ...outside] },
+    { id: 'projects', label: 'Projetos', kind: 'choice', options: [...everyone, ...projects, ...outside] },
     {
       id: 'actions',
       label: 'Ações',
@@ -34,6 +41,13 @@ export function buildProjectScopeGroups({ index, selected = ALL_SCOPE, showArchi
       options: [{ value: NEW_PROJECT_ACTION, text: 'Novo projeto', accessibleName: 'Novo projeto, abre uma janela' }],
     },
   ]
+}
+
+// A value the Projeto field of a form may hold: "Sem projeto", or a project of the registry that is not archived.
+export function isFieldChoice(value, index) {
+  if (value === NO_PROJECT_SCOPE) return true
+  const workspace = index?.workspaceByKey.get(value)
+  return Boolean(workspace && !workspace.archived)
 }
 
 // The scope a screen really uses, derived from the saved one. The storage is never rewritten from here.
@@ -63,4 +77,11 @@ export function countWaitingByScope(rows) {
     counts.set(row.scope, (counts.get(row.scope) ?? 0) + 1)
   }
   return counts
+}
+
+// What the screen says after a scope was chosen, for its role="status" region ("Mostrando chats de Pessoal.").
+export function spokenScopeChoice(noun, value, name) {
+  if (value === ALL_SCOPE) return `Mostrando ${noun} de todos os projetos.`
+  if (value === NO_PROJECT_SCOPE) return `Mostrando ${noun} sem projeto.`
+  return `Mostrando ${noun} de ${name}.`
 }

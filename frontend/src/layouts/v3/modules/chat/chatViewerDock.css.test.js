@@ -45,4 +45,10 @@ describe('ChatScreen.css: the docked viewer block', () => {
     const collapsed = selectorsOf(block).filter((selector) => selector.includes('data-list-collapsed'))
     expect(collapsed).toEqual(['.v3-chat[data-viewer-dock][data-list-collapsed]'])
   })
+
+  it('a hidden chats panel drops the list column, and keeps the dock column when the viewer is docked', () => {
+    expect(selectorsOf(outside)).toContain('.v3-chat[data-panel-closed]')
+    expect(outside).toMatch(/\.v3-chat\[data-panel-closed\]\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);/)
+    expect(block).toMatch(/\.v3-chat\[data-viewer-dock\]\[data-panel-closed\]\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\) var\(--v3-viewer-dock-width\);/)
+  })
 })

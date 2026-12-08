@@ -16,12 +16,48 @@ describe('ProjectsViewContext', () => {
 
   it('keeps the Chats filters per workspace, in memory, and merges a patch into them', () => {
     const { result } = renderHook(() => useProjectsView(), { wrapper: ProjectsViewProvider })
-    expect(result.current.getChatsFilters('Pessoal')).toEqual({ q: '', state: 'all', live: 'all' })
+    expect(result.current.getChatsFilters('Pessoal')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
     act(() => result.current.setChatsFilters('Pessoal', { q: 'pix' }))
     act(() => result.current.setChatsFilters('Pessoal', { state: 'needs_you' }))
-    expect(result.current.getChatsFilters('Pessoal')).toEqual({ q: 'pix', state: 'needs_you', live: 'all' })
+    act(() => result.current.setChatsFilters('Pessoal', { folder: 'Pessoal/a' }))
+    expect(result.current.getChatsFilters('Pessoal')).toEqual({ q: 'pix', state: 'needs_you', live: 'all', folder: 'Pessoal/a' })
     // another workspace does not inherit them
-    expect(result.current.getChatsFilters('RD_Station')).toEqual({ q: '', state: 'all', live: 'all' })
+    expect(result.current.getChatsFilters('RD_Station')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
+  })
+
+  it('keeps "Só quem espera você" per workspace key, off by default, in memory', () => {
+    const { result } = renderHook(() => useProjectsView(), { wrapper: ProjectsViewProvider })
+    expect(result.current.getOnlyWaiting('')).toBe(false)
+    act(() => result.current.setOnlyWaiting('', true))
+    expect(result.current.getOnlyWaiting('')).toBe(true)
+    expect(result.current.getOnlyWaiting('Pessoal')).toBe(false)
+    act(() => result.current.setOnlyWaiting('', false))
+    expect(result.current.getOnlyWaiting('')).toBe(false)
+  })
+
+  it('keeps the filters, "Só quem espera você" and the folds across the unmount of the screen (the screen remounts on "‹")', () => {
+    let latest
+    function Screen() { latest = useProjectsView(); return <p>screen</p> }
+    function Host() {
+      const [show, setShow] = useState(true)
+      return (
+        <ProjectsViewProvider>
+          <button onClick={() => setShow((value) => !value)}>toggle</button>
+          {show && <Screen />}
+        </ProjectsViewProvider>
+      )
+    }
+    const { getByText } = render(<Host />)
+    act(() => {
+      latest.setChatsFilters('', { folder: 'Pessoal/a' })
+      latest.setOnlyWaiting('', true)
+      latest.setColumnState('@all-chats', { collapsed: ['x'] })
+    })
+    act(() => getByText('toggle').click())
+    act(() => getByText('toggle').click())
+    expect(latest.getChatsFilters('').folder).toBe('Pessoal/a')
+    expect(latest.getOnlyWaiting('')).toBe(true)
+    expect(latest.getColumnState('@all-chats').collapsed).toEqual(['x'])
   })
 
   it('keeps the state of the chats column per workspace, in memory, and merges a patch into it', () => {

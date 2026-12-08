@@ -3,7 +3,7 @@ import Panel from '../../components/Panel/Panel.jsx'
 
 const SKELETON_CARDS = 6
 
-// States shared by the two levels of Projetos (the Workspaces home and the workspace screen).
+// States shared by the scopes of Projetos.
 export function LoadingState() {
   return (
     <div role="status" aria-busy="true">

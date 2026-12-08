@@ -1,15 +1,15 @@
-// QA edge cases for "Todos os chats" new chat: archived rows, filters, focus return, terminal agents, poll while open.
+// QA edge cases for new chat in "Todos" of Projetos (moved from the old "Todos os chats" screen): archived rows, filters, focus return, terminal agents, poll while open.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { api } from '../../../../services/api.js'
 import { chatApi } from '../../../../services/chatApi.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
-import { useRoute } from '../../../../hooks/useRoute.js'
 import { IslandProvider } from '../../IslandContext.jsx'
 import { ProjectsViewProvider, useProjectsView } from '../../ProjectsViewContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
-import AllChatsScreen from './AllChatsScreen.jsx'
+import ProjectsScreen from './ProjectsScreen.jsx'
+import { chooseScope, scopeValue } from '../../../../test/scopeCombobox.js'
 
 installDialogElementStub()
 
@@ -48,13 +48,12 @@ function ShowArchived() {
   const { setShowArchived } = useProjectsView()
   return <button type="button" onClick={() => setShowArchived(true)}>qa-show-archived</button>
 }
+// "Todos": the screen with no project in the address.
 function Harness() {
-  const [, navigate, replace, search] = useRoute()
-  return <AllChatsScreen search={search} navigate={navigate} replace={replace} />
+  return <ProjectsScreen workspaceKey="" />
 }
 
 async function renderScreen() {
-  window.history.replaceState({}, '', '/projects/chats')
   mockData()
   const registerCreated = vi.fn()
   const openChat = vi.fn()
@@ -73,6 +72,16 @@ async function renderScreen() {
 }
 
 const dialog = () => screen.getByRole('dialog', { name: 'Novo chat' })
+// The Projeto field of the dialog is a combobox: its trigger and the choices it offers.
+const projectField = () => within(dialog()).getByRole('combobox', { name: /^Projeto/ })
+const projectChoices = () => {
+  const trigger = projectField()
+  fireEvent.click(trigger)
+  const names = screen.getAllByRole('option').filter((option) => option.hasAttribute('aria-selected'))
+    .map((option) => option.querySelector('.v3-scope-combobox__text').textContent)
+  fireEvent.click(trigger)
+  return names
+}
 const optionTexts = (select) => within(select).getAllByRole('option').map((option) => option.textContent)
 const waitForAgents = () => waitFor(() => expect(within(dialog()).getByLabelText('Agente').getAttribute('aria-busy')).toBeNull())
 
@@ -83,31 +92,31 @@ afterEach(() => {
   window.history.replaceState({}, '', '/')
 })
 
-describe('AllChatsScreen new chat (QA edge cases)', () => {
+describe('Projetos "Todos" new chat (QA edge cases)', () => {
   it('"Mostrar arquivados" never offers an archived project or workspace in the dialog and adds no "+" to them', async () => {
     await renderScreen()
     fireEvent.click(screen.getByText('qa-show-archived'))
-    await waitFor(() => expect(screen.getByRole('heading', { level: 3, name: /velho/ })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: /velho/ })).toBeTruthy())
     const plusNames = screen.getAllByRole('button', { name: /^Novo chat em / }).map((button) => button.getAttribute('aria-label'))
     expect(plusNames).toEqual(['Novo chat em alfa', 'Novo chat em xis'])
-    fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Novo chat' }))
     await waitForAgents()
-    expect(optionTexts(within(dialog()).getByLabelText('Projeto'))).toEqual(['Pessoal', 'Estudos'])
+    expect(projectChoices()).toEqual(['Pessoal', 'Estudos', 'Sem projeto'])
     expect(optionTexts(within(dialog()).getByLabelText('Pasta'))).toEqual(['alfa'])
   })
 
   it('an active search or chip filter does not change the dialog choices', async () => {
     await renderScreen()
     fireEvent.change(screen.getByLabelText('Buscar chat'), { target: { value: 'estudo' } })
-    fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Novo chat' }))
     await waitForAgents()
-    expect(optionTexts(within(dialog()).getByLabelText('Projeto'))).toEqual(['Pessoal', 'Estudos'])
+    expect(projectChoices()).toEqual(['Pessoal', 'Estudos', 'Sem projeto'])
   })
 
   it('a search with no result still allows starting a new chat', async () => {
     await renderScreen()
     fireEvent.change(screen.getByLabelText('Buscar chat'), { target: { value: 'zzzzzz-nada' } })
-    expect(screen.getByRole('button', { name: '+ Novo chat' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Novo chat' })).toBeTruthy()
   })
 
   it('Esc closes the dialog without creating and returns focus to the button that opened it', async () => {
@@ -145,9 +154,9 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
 
   it('submission stays blocked after switching workspace until a project is picked', async () => {
     await renderScreen()
-    fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Novo chat' }))
     await waitForAgents()
-    fireEvent.change(within(dialog()).getByLabelText('Projeto'), { target: { value: 'Estudos' } })
+    chooseScope('Estudos', projectField())
     expect(within(dialog()).getByLabelText('Pasta').value).toBe('')
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Iniciar chat' }))
     expect(chatApi.createSession).not.toHaveBeenCalled()
@@ -160,9 +169,9 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const { POLL_INTERVAL_MS } = await import('./useProjectsOverview.js')
     await renderScreen()
-    fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Novo chat' }))
     await waitFor(() => expect(within(dialog()).getByLabelText('Agente').getAttribute('aria-busy')).toBeNull())
-    fireEvent.change(within(dialog()).getByLabelText('Projeto'), { target: { value: 'Estudos' } })
+    chooseScope('Estudos', projectField())
     fireEvent.change(within(dialog()).getByLabelText('Pasta'), { target: { value: 'Estudos/x' } })
     api.fetchPersistedSessions.mockResolvedValue({
       ...PERSISTED,
@@ -174,7 +183,7 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     }
     expect(api.fetchPersistedSessions.mock.calls.length).toBeGreaterThanOrEqual(callsBefore + 2)
     expect(await screen.findByRole('link', { name: /Chat novo do poll/ })).toBeTruthy()
-    expect(within(dialog()).getByLabelText('Projeto').value).toBe('Estudos')
+    expect(scopeValue(projectField())).toBe('Estudos')
     expect(within(dialog()).getByLabelText('Pasta').value).toBe('Estudos/x')
   })
 })

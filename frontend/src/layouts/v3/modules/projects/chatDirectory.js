@@ -34,9 +34,13 @@ const countState = (placed, state) => placed.filter((entry) => entry.row.state =
 //   counts: { all, needs_you, running, stopped }  // over the search and live filters, NOT the state filter,
 //                                                  // so the chip being pressed does not zero the others
 // }
-// pinnedKey: a row that is listed whatever the search / state / live filters say (the chat that is open: the list
-//   always shows where you are). It is never counted by `counts` unless it passes the search and live filters.
-export function buildChatDirectory({ rows, updatedAtByKey = {}, query = '', state = 'all', live = 'all', pinnedKey = null }) {
+// folder: the id of ONE folder group ('' = every folder). It narrows the rows before `counts`, so the chips count what the
+//   chosen folder holds.
+// pinnedKey: a row that is listed whatever the search / state / live / folder filters say (the chat that is open: the
+//   list always shows where you are). It is never counted by `counts` unless it passes the search and live filters.
+export function buildChatDirectory({
+  rows, updatedAtByKey = {}, query = '', state = 'all', live = 'all', folder = '', pinnedKey = null,
+}) {
   const needle = fold(query.trim())
   const placed = []
   const pinned = []
@@ -44,7 +48,7 @@ export function buildChatDirectory({ rows, updatedAtByKey = {}, query = '', stat
     const workspace = workspaceOfRow(row)
     const group = groupOfRow(row, workspace.outside ? NO_WORKSPACE_VALUE : workspace.key)
     const entry = { row, workspace, group }
-    let matches = !(live === 'active' && !row.live) && !(live === 'saved' && row.live)
+    let matches = !(live === 'active' && !row.live) && !(live === 'saved' && row.live) && (folder === '' || group.id === folder)
     if (matches && needle) {
       const haystack = fold(`${row.label} ${row.agentName} ${group.title} ${workspace.name}`)
       matches = haystack.includes(needle)
@@ -105,4 +109,33 @@ export function buildChatDirectory({ rows, updatedAtByKey = {}, query = '', stat
     overallWaiting: rows.filter((row) => row.state === 'needs_you').length,
     counts,
   }
+}
+
+// The folders of a directory as one flat list, for the accordion: workspace > folder becomes folder, in the order of the
+// directory ("Sem pasta" and "não cadastrada" last of their project, "Sem projeto" last of all).
+// withProjectLabel: put the name of the project on each one (the list of "Todos", where two projects may have a folder
+//   of the same name); without it `projectLabel` is null. "Sem projeto" is not a project to name: its folders already carry
+//   their location in the title.
+// -> [{ id, title, projectLabel, rows, waitingCount, kind, project, workspaceKey, workspaceArchived }]
+export function folderSections(directory, { withProjectLabel = false } = {}) {
+  return directory.workspaces.flatMap((workspace) => workspace.groups.map((group) => ({
+    id: group.id,
+    title: group.title,
+    projectLabel: withProjectLabel && !workspace.outside ? workspace.name : null,
+    rows: group.rows,
+    waitingCount: group.rows.filter((row) => row.state === 'needs_you').length,
+    kind: group.kind,
+    project: group.project,
+    workspaceKey: workspace.key,
+    workspaceArchived: workspace.archived,
+  })))
+}
+
+// The options of the Pasta filter: one per folder that has a chat in `rows`, in list order, with how many.
+// rows: session rows after "Mostrar arquivados" and "Só quem espera você" and BEFORE the search, the state chips and the
+// folder itself, so the options do not move while the person types or picks one.
+// -> [{ id, title, projectLabel, total }]
+export function folderOptions(rows) {
+  return folderSections(buildChatDirectory({ rows }), { withProjectLabel: true })
+    .map((section) => ({ id: section.id, title: section.title, projectLabel: section.projectLabel, total: section.rows.length }))
 }

@@ -1,12 +1,12 @@
-// Static geometry of the five pet silhouettes (viewBox 0 0 48 48), copied from the
+// Static geometry of the six pet silhouettes (viewBox 0 0 48 48), copied from the
 // design-system sheet Pets.dc.html. Colours are CSS custom properties only (tokens),
 // never hex, so the pets follow the theme and the generated tokens.
 //
 // An accessory is drawn BEFORE the body (the body covers its base).
 
-export const PET_IDS = ['bit', 'tiq', 'fin', 'kan', 'navi']
+export const PET_IDS = ['bit', 'tiq', 'fin', 'kan', 'navi', 'arti']
 
-export const PET_NAMES = { bit: 'Bit', tiq: 'Tiq', fin: 'Fin', kan: 'Kan', navi: 'Navi' }
+export const PET_NAMES = { bit: 'Bit', tiq: 'Tiq', fin: 'Fin', kan: 'Kan', navi: 'Navi', arti: 'Arti' }
 
 const DOME_BODY = 'M8 29a16 16 0 0 1 32 0v5a6 6 0 0 1-6 6H14a6 6 0 0 1-6-6z'
 
@@ -54,6 +54,19 @@ export const PET_SHAPES = {
       { tag: 'circle', props: { cx: 24, cy: 5.5, r: 1.2, fill: color('navi') } },
     ],
   },
+  arti: {
+    body: 'M10 16h28a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5V21a5 5 0 0 1 5-5z',
+    visor: { x: 12, width: 24 },
+    accessory: [
+      // sheet of paper behind the head (its base, y=16, is covered by the body)
+      { tag: 'path', props: { d: 'M16 16V5a2 2 0 0 1 2-2h8l6 6v7z', fill: color('arti-deep') } },
+      // folded corner of the sheet
+      { tag: 'path', props: { d: 'M26 3v4a2 2 0 0 0 2 2h4z', fill: color('arti') } },
+      // side ears (robot screws): only the part outside the body (x 2..5 and 43..46) shows
+      { tag: 'rect', props: { x: 2, y: 24, width: 5, height: 8, rx: 2, fill: color('arti-deep') } },
+      { tag: 'rect', props: { x: 41, y: 24, width: 5, height: 8, rx: 2, fill: color('arti-deep') } },
+    ],
+  },
 }
 
 export const SIZE_PIXELS = { front: 60, side: 40, nav: 34 }
@@ -66,5 +79,6 @@ export const SIDE_IDLE_TIMING = {
   fin: { bob: 2.8, blink: 3.7 },
   kan: { bob: 3.1, blink: 5.1 },
   navi: { bob: 3.6, blink: 4.2 },
+  arti: { bob: 3.3, blink: 4.9 },
 }
 export const DEFAULT_IDLE_TIMING = { bob: 3, blink: 4 }

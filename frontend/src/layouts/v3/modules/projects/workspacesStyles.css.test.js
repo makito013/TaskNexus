@@ -1,4 +1,4 @@
-// Workspaces.css (levels 1 and 2 header of Projetos) stays on the V3 tokens, under the STRICT rules of the
+// Workspaces.css (the scope header and the chat lists of Projetos) stays on the V3 tokens, under the STRICT rules of the
 // third track's own stylesheets (colour, radius, shadow, space, V2 variables, undefined tokens).
 //
 // Note: importing scanStyle from workspaceStyles.test.js registers that file's own describe blocks again
@@ -16,7 +16,7 @@ const SHEET = path.join(HERE, 'Workspaces.css')
 describe('Workspaces.css', () => {
   it('exists (positive control)', () => {
     expect(existsSync(SHEET)).toBe(true)
-    expect(readFileSync(SHEET, 'utf8')).toContain('.v3-ws-card')
+    expect(readFileSync(SHEET, 'utf8')).toContain('.v3-ws-chat')
   })
 
   it('uses only V3 tokens, with the strict rules', () => {
@@ -24,25 +24,7 @@ describe('Workspaces.css', () => {
   })
 
   it('goes red for a literal that the strict rules refuse (control)', () => {
-    expect(scanStyle('.v3-ws-card { padding: 14px; }', { strict: true })).not.toEqual([])
-  })
-
-  it('gives the attention cell of the Lista its own full row on the phone (the badge cannot overlap)', () => {
-    const css = readFileSync(SHEET, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-    const start = css.indexOf('@media (max-width: 767px)')
-    expect(start).toBeGreaterThan(-1)
-    const phoneBlock = css.slice(start)
-    const rule = phoneBlock.match(/([^{}]*\.v3-ws-row__attention[^{}]*)\{([^}]*)\}/)
-    expect(rule).not.toBeNull()
-    expect(rule[2]).toMatch(/grid-column:\s*1\s*\/\s*-1/)
-    expect(rule[2]).toMatch(/min-width:\s*0/)
-    // and the rule is not declared before the media query (it would also hit the desktop columns)
-    expect(css.slice(0, start)).not.toMatch(/\.v3-ws-row__attention\s*[,{]/)
-  })
-
-  it('goes red when the attention rule is missing from the phone block (control)', () => {
-    const css = '@media (max-width: 767px) { .v3-ws-row__name { grid-column: 1 / -1; } }'
-    expect(css.match(/([^{}]*\.v3-ws-row__attention[^{}]*)\{([^}]*)\}/)).toBeNull()
+    expect(scanStyle('.v3-ws-chat { padding: 14px; }', { strict: true })).not.toEqual([])
   })
 
   it('gives a chat row its colour (a link never falls back to the browser blue) and a 2-line fold on the phone', () => {
@@ -56,42 +38,52 @@ describe('Workspaces.css', () => {
     expect(phone).toMatch(/\.v3-ws-chat\s*\{[^}]*min-height:\s*var\(--v3-control\)/)
   })
 
+  it('keeps the folder accordion on the V3 tokens, with the strict rules, and without anything that moves it', () => {
+    const sheet = path.join(HERE, 'ChatFolderAccordion.css')
+    expect(existsSync(sheet)).toBe(true)
+    const source = readFileSync(sheet, 'utf8')
+    expect(source).toContain('.v3-folders__folder')
+    expect(scanStyle(source, { strict: true })).toEqual([])
+    expect(source.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/position:\s*fixed|transform:|transition:|animation:/)
+  })
+
+  it('positions each folder so its read-aloud-only text cannot stretch the document past the viewport', () => {
+    const source = readFileSync(path.join(HERE, 'ChatFolderAccordion.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const folder = source.match(/\.v3-folders__folder\s*\{([^}]*)\}/)
+    expect(folder).not.toBeNull()
+    expect(folder[1]).toMatch(/position:\s*relative/)
+    expect(source).toMatch(/\.v3-folders__sr\s*\{[^}]*position:\s*absolute/)
+  })
+
   it('goes red when the chat row has no colour (control)', () => {
     expect('.v3-ws-chat { display: grid; }').not.toMatch(/\.v3-ws-chat\s*\{[^}]*color:\s*var\(--v3-ink\)/)
   })
 
-  it('puts the chat title on its own full-width line on the phone, so a long state chip cannot squeeze it', () => {
+  it('puts the chat title, then "agent · state", then the time each on a full-width line on the phone, so a long state chip cannot squeeze the title', () => {
     const css = readFileSync(SHEET, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
     const phone = css.slice(css.indexOf('@media (max-width: 767px)'))
     const desktop = css.slice(0, css.indexOf('@media (max-width: 767px)'))
     expect(phone).toMatch(/\.v3-ws-chat__title\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
     expect(phone).toMatch(/\.v3-ws-chat__title\s*\{[^}]*min-width:\s*0/)
-    expect(phone).toMatch(/\.v3-ws-chat__state\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
+    expect(phone).toMatch(/\.v3-ws-chat__meta\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
+    expect(phone).toMatch(/\.v3-ws-chat__when\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
     expect(phone).toMatch(/\.v3-ws-chat__state\s*>\s*\*\s*\{[^}]*white-space:\s*normal/)
-    // the state never goes back to a shared column next to the title
-    expect(phone).not.toMatch(/\.v3-ws-chat__state\s*\{[^}]*grid-column:\s*2/)
-    // none of it leaks to tablet and desktop
-    expect(desktop).not.toMatch(/\.v3-ws-chat__title\s*\{[^}]*grid-column/)
+    // on tablet and desktop the time sits at the right of the title, and none of the phone rules leaks there
+    expect(desktop).toMatch(/\.v3-ws-chat__when\s*\{[^}]*grid-column:\s*2/)
+    expect(desktop).not.toMatch(/\.v3-ws-chat__title\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
+    expect(desktop).not.toMatch(/\.v3-ws-chat__meta\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
     expect(desktop).not.toMatch(/\.v3-ws-chat__state/)
   })
 
-  it('goes red for the first-round fold, where the state shared the title line (control)', () => {
-    const old = '@media (max-width: 767px) { .v3-ws-chat__state { grid-column: 2; grid-row: 1; } }'
-    expect(old).not.toMatch(/\.v3-ws-chat__title\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
-    expect(old).toMatch(/\.v3-ws-chat__state\s*\{[^}]*grid-column:\s*2/)
+  it('goes red for a fold where the time shares the title line on the phone (control)', () => {
+    const old = '@media (max-width: 767px) { .v3-ws-chat__when { grid-column: 2; grid-row: 1; } }'
+    expect(old).not.toMatch(/\.v3-ws-chat__when\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
+    expect(old).toMatch(/\.v3-ws-chat__when\s*\{[^}]*grid-column:\s*2/)
   })
 
-  it('lets the tab strip scroll inside itself on the phone, only there, with tabs that do not shrink', () => {
+  it('lets the filter select shrink on the phone, only there', () => {
     const css = readFileSync(path.join(HERE, 'ProjectsScreen.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-    const start = css.indexOf('@media (max-width: 767px)')
-    expect(start).toBeGreaterThan(-1)
-    const block = css.slice(start)
-    expect(block).toMatch(/\.v3-projects-tabs\s*\{[^}]*max-width:\s*100%/)
-    expect(block).toMatch(/\.v3-projects-tabs\s*\{[^}]*min-width:\s*0/)
-    expect(block).toMatch(/\.v3-projects-tabs\s*\{[^}]*overflow-x:\s*auto/)
-    expect(block).toMatch(/\.v3-projects-tab\s*\{[^}]*flex:\s*none/)
-    const outside = css.slice(0, start)
-    expect(outside).not.toMatch(/\.v3-projects-tabs\s*\{[^}]*overflow/)
+    expect(css).not.toMatch(/\.v3-projects-tabs?/)
     // the filter select (min-width 220px) must be allowed to shrink on a 320px phone
     // and that override comes after the base 220px rule, or the base wins
     const baseAt = css.indexOf('.v3-projects__select {')

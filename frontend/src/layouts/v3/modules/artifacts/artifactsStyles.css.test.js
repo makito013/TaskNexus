@@ -9,16 +9,16 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const read = (name) => readFileSync(path.join(HERE, name), 'utf8')
 const SOURCES = readdirSync(HERE).filter((name) => /\.jsx$/.test(name) && !/\.test\.|artifactTestKit/.test(name))
-const STYLES = `${read('Artifacts.css')}\n${read('ArtifactMenu.css')}`
+const STYLES = `${read('Artifacts.css')}\n${read('ArtifactMenu.css')}\n${read('ArtifactsScreen.css')}`
 
 // The classes of this module: the ones its own stylesheets must define.
-const OWN = /\bv3-(?:artifact|artifacts|import|cite-list)[a-z0-9_-]*/g
+const OWN = /\bv3-(?:artifact|artifacts|artifacts-screen|import|cite-list)[a-z0-9_-]*/g
 
 const classesIn = (source) => new Set(source.match(OWN) ?? [])
 
-describe('the stylesheets of the Artefatos tab', () => {
+describe('the stylesheets of the Artefatos module', () => {
   it('reads the sources it is supposed to read (positive control)', () => {
-    expect(SOURCES).toEqual(expect.arrayContaining(['ArtifactsTab.jsx', 'ArtifactCard.jsx', 'ArtifactMenu.jsx', 'ArtifactsControls.jsx', 'ImportArtifactsDialog.jsx', 'CiteDialog.jsx']))
+    expect(SOURCES).toEqual(expect.arrayContaining(['ArtifactsTab.jsx', 'ArtifactsScreen.jsx', 'ArtifactCard.jsx', 'ArtifactMenu.jsx', 'ArtifactsControls.jsx', 'ImportArtifactsDialog.jsx', 'CiteDialog.jsx']))
   })
 
   it('defines every class its components use', () => {
@@ -40,6 +40,7 @@ describe('the stylesheets of the Artefatos tab', () => {
   it('imports its own stylesheets: the tab the tab itself and the menu the menu', () => {
     expect(read('ArtifactsTab.jsx')).toMatch(/import '\.\/Artifacts\.css'/)
     expect(read('ArtifactMenu.jsx')).toMatch(/import '\.\/ArtifactMenu\.css'/)
+    expect(read('ArtifactsScreen.jsx')).toMatch(/import '\.\/ArtifactsScreen\.css'/)
   })
 
   it('gives the card the iOS long-press protections, for a finger only', () => {

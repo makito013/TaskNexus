@@ -61,6 +61,7 @@
 }
 .v3-chip--accent-tiq    { --v3-chip-bg: var(--v3-tiq-tint);    --v3-chip-fg: var(--v3-tiq-ink);    --v3-chip-dot: var(--v3-tiq); }
 .v3-chip--accent-navi   { --v3-chip-bg: var(--v3-navi-tint);   --v3-chip-fg: var(--v3-navi-ink);   --v3-chip-dot: var(--v3-navi); }
+.v3-chip--accent-arti   { --v3-chip-bg: var(--v3-arti-tint);   --v3-chip-fg: var(--v3-arti-ink);   --v3-chip-dot: var(--v3-arti); }
 .v3-chip--accent-fin    { --v3-chip-bg: var(--v3-fin-tint);    --v3-chip-fg: var(--v3-fin-ink);    --v3-chip-dot: var(--v3-fin); }
 .v3-chip--accent-kan    { --v3-chip-bg: var(--v3-kan-tint);    --v3-chip-fg: var(--v3-kan-ink);    --v3-chip-dot: var(--v3-kan); }
 .v3-chip--accent-danger { --v3-chip-bg: var(--v3-danger-tint); --v3-chip-fg: var(--v3-danger-ink); --v3-chip-dot: var(--v3-danger-ink); }

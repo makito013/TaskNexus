@@ -7,6 +7,7 @@ import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { IslandProvider } from '../../IslandContext.jsx'
+import { NARROW_WINDOW_QUERY } from '../../components/NarrowNotice/NarrowNotice.jsx'
 import { ProjectsViewProvider, useProjectsView } from '../../ProjectsViewContext.jsx'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
@@ -16,6 +17,7 @@ installDialogElementStub()
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  delete window.matchMedia
 })
 
 const folder = (id, path) => ({ id, path, is_primary: true, position: 0, exists: true })
@@ -85,23 +87,36 @@ async function renderTab(workspaceKey, { data = {}, chats = CHATS } = {}) {
   return { ...utils, openChat, sessions }
 }
 
-const groupOf = (name) => screen.getByRole('region', { name })
+// A folder is a region named by its header: "{folder}, {project}, {N} chats, {N} esperando você" (the part after the folder
+// name changes with the data, so the folder is found by the start of the name).
+const nameOf = (folder) => (accessible) => accessible === folder || accessible.startsWith(`${folder},`)
+const groupOf = (name) => screen.getByRole('region', { name: nameOf(name) })
 
 describe('Chats tab (level 2)', () => {
-  it('is the tab selected on entering a workspace, and the first of two (no Agentes, no Sessões: CA14)', async () => {
+  it('is the whole screen of a workspace: no tabs (Artefatos is a module of its own), no Agentes, no Sessões (CA14)', async () => {
     await renderTab('Pessoal')
-    const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Chats', 'Artefatos'])
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[0].id)
-    expect(screen.queryByRole('tab', { name: 'Agentes' })).toBeNull()
-    expect(screen.queryByRole('tab', { name: 'Sessões' })).toBeNull()
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('tabpanel')).toBeNull()
+    expect(document.querySelector('.v3-ws-chats')).toBeTruthy()
+  })
+
+  it('keeps working below 1024 px: the chats are listed, with no "Abra no computador"', async () => {
+    window.matchMedia = (query) => ({
+      media: query,
+      matches: query === NARROW_WINDOW_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })
+    await renderTab('Pessoal')
+    expect(within(groupOf('tn-sandbox')).getByRole('link', { name: /Aprovar migração/ })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Abra no computador' })).toBeNull()
   })
 
   it('groups the chats by project with a heading and a count each', async () => {
     await renderTab('Pessoal')
     const sandbox = groupOf('tn-sandbox')
-    expect(within(sandbox).getByRole('heading', { level: 2, name: 'tn-sandbox' })).toBeTruthy()
+    expect(within(sandbox).getByRole('heading', { level: 2, name: nameOf('tn-sandbox') })).toBeTruthy()
     expect(within(sandbox).getByText('1 chat')).toBeTruthy()
     expect(groupOf('dotfiles')).toBeTruthy()
     expect(groupOf('Sem pasta')).toBeTruthy()
@@ -117,19 +132,24 @@ describe('Chats tab (level 2)', () => {
     expect(within(chat).getByText('Claude')).toBeTruthy()
     expect(within(chat).getByText('precisa de você · retomável')).toBeTruthy()
     expect(within(chat).getByText('há 5 min')).toBeTruthy()
+    // the whole line is the link, and its name has every visible word: "{title}, {agent}, {state}, {time}" (2.5.3)
+    expect(chat.getAttribute('aria-label')).toBe('Aprovar migração, Claude, precisa de você · retomável, há 5 min')
 
     const terminal = within(groupOf('dotfiles')).getByRole('link')
     expect(within(terminal).getByText('Codex')).toBeTruthy()
     expect(within(terminal).getByText('rodando')).toBeTruthy()
     expect(within(terminal).getByText('—').getAttribute('aria-hidden')).toBe('true')
-    expect(within(terminal).getByText('sem horário')).toBeTruthy()
+    expect(terminal.getAttribute('aria-label')).toBe('Ajustar zsh, Codex, rodando, sem horário')
+    // the line has neither the folder, nor the project, nor a menu
+    expect(within(chat).queryByText('tn-sandbox')).toBeNull()
+    expect(within(chat).queryByText('Pessoal')).toBeNull()
+    expect(within(groupOf('tn-sandbox')).queryByRole('button', { name: /mais ações|⋯/i })).toBeNull()
   })
 
   it('puts the group that needs you first, and "Sem projeto" after every project', async () => {
     await renderTab('Pessoal')
     // the groups of the list, not the "Esperando você" strip that sits above it
-    const headings = within(document.querySelector('.v3-ws-chats')).getAllByRole('heading', { level: 2 })
-      .map((heading) => heading.textContent)
+    const headings = [...document.querySelectorAll('.v3-ws-chats .v3-folders__name')].map((node) => node.textContent)
     expect(headings[0]).toBe('tn-sandbox')
     expect(headings.indexOf('tn-sandbox')).toBeLessThan(headings.indexOf('dotfiles'))
     expect(headings.at(-1)).toBe('Sem pasta')
@@ -164,7 +184,7 @@ describe('Chats tab (level 2)', () => {
 
   it('renders project names and titles as text, never as HTML', async () => {
     await renderTab('Pessoal')
-    const group = screen.getByRole('region', { name: '<b>x</b> \u202Eabc' })
+    const group = groupOf('<b>x</b> ' + String.fromCharCode(0x202e) + 'abc')
     expect(within(group).getByText('Título <i>html</i>')).toBeTruthy()
     // the only <b> is the title of the row itself
     expect([...group.querySelectorAll('b')].map((node) => node.textContent)).toEqual(['Título <i>html</i>'])
@@ -173,8 +193,8 @@ describe('Chats tab (level 2)', () => {
 
   it('says there is no chat yet, with the workspace name, when the workspace has none', async () => {
     await renderTab('Estudos')
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat em Estudos ainda' })).toBeTruthy()
-    expect(screen.getByText('Escolha uma pasta e um agente para começar.')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Este projeto ainda não tem chats' })).toBeTruthy()
+    expect(screen.getByText('Comece um chat nele ou veja os chats de todos os projetos.')).toBeTruthy()
     expect(screen.getByText(/Pastas sem chat:/).closest('p').textContent).toContain('x')
   })
 
@@ -190,23 +210,21 @@ describe('Chats tab (level 2)', () => {
     expect(screen.queryByText(/Pastas sem chat/)).toBeNull()
   })
 
-  it('keeps the chosen tab on reaching the same workspace again, and goes back to Chats on another one', async () => {
+  it('a tab left in the view state by an older screen reads as Chats, on the same workspace and on another one (CA14)', async () => {
     mockData()
     const sessions = { ...INERT_SESSIONS, chats: CHATS }
-    const { rerender } = render(<Tree workspaceKey="Pessoal" sessions={sessions} />)
-    await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
-    expect(seenView.tab).toBe('artifacts')
-
-    rerender(<Tree workspaceKey="Pessoal" sessions={sessions} show={false} />)
+    const { rerender } = render(<Tree workspaceKey="Pessoal" sessions={sessions} show={false} />)
+    act(() => seenView.setTab('artifacts'))
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(document.querySelector('.v3-ws-chats')).toBeTruthy()
 
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} show={false} />)
     rerender(<Tree workspaceKey="Estudos" sessions={sessions} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.getByRole('checkbox', { name: 'Só quem espera você' })).toBeTruthy()
   })
 
   it('applies "Só quem espera você" to the chats, and says so when nobody waits', async () => {
@@ -220,7 +238,7 @@ describe('Chats tab (level 2)', () => {
   it('shows the filter empty state when the filter leaves no chat', async () => {
     await renderTab('Estudos')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
-    expect(screen.getByRole('heading', { name: 'Nenhum agente espera você neste filtro' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Ninguém está esperando você aqui' })).toBeTruthy()
   })
 
   it('handles a workspace with many chats', async () => {
@@ -279,8 +297,8 @@ describe('Chats tab: its own search and chips (CA15)', () => {
   it('says no chat matches, and "Limpar filtros" brings every chat back', async () => {
     await renderTab('Pessoal')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'zzzz' } })
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat para esses filtros' })).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: /^Nenhum chat em / })).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat neste filtro' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: /^Este projeto ainda não tem chats/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     expect(screen.getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('')
     expect(screen.getByText('Aprovar migração')).toBeTruthy()
@@ -315,12 +333,12 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     await renderTab('Estudos')
     act(() => seenView.setChatsFilters('Estudos', { q: 'zzzz', state: 'running' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
-    expect(screen.getByRole('heading', { name: 'Nenhum agente espera você neste filtro' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Ninguém está esperando você aqui' })).toBeTruthy()
     expect(screen.getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('zzzz')
     expect(screen.getByRole('button', { name: /^Rodando/ }).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Todos 0' }))
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: '' } })
-    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all' })
+    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
   })
 
   it('"Limpar filtros" of the waiting-only empty state clears the search and chips of the workspace too', async () => {
@@ -329,38 +347,40 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
     fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     expect(screen.getByRole('checkbox', { name: 'Só quem espera você' }).checked).toBe(false)
-    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all' })
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat em Estudos ainda' })).toBeTruthy()
+    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
+    expect(screen.getByRole('heading', { level: 2, name: 'Este projeto ainda não tem chats' })).toBeTruthy()
   })
 
   it('shows the plain empty state, not "Nenhum chat para esses filtros", when the list is empty without the filters', async () => {
     await renderTab('Estudos')
     act(() => seenView.setChatsFilters('Estudos', { q: 'zzzz' }))
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat em Estudos ainda' })).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: 'Nenhum chat para esses filtros' })).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: 'Este projeto ainda não tem chats' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Nenhum chat neste filtro' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Limpar filtros' })).toBeNull()
   })
 })
 
 // The Board and its summary are a module of their own: modules/board/BoardScreen.test.jsx.
-describe('Chats tab without a route (compatibility)', () => {
-  it('opens on the Chats tab by default', async () => {
+describe('Chats tab in "Todos" (no project in the address)', () => {
+  it('shows the chats and no tabs by default', async () => {
     mockData()
     render(<Tree workspaceKey={undefined} sessions={{ ...INERT_SESSIONS, chats: CHATS }} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('false')
-    expect(screen.queryByRole('tab', { name: 'Board' })).toBeNull()
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(document.querySelector('.v3-ws-chats')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Resumo do board' })).toBeNull()
   })
 
-  it('shows every session by location in every scope and never an idle-projects line', async () => {
+  it('shows every folder of every project, with its project beside the name, and never an idle-folders line', async () => {
     mockData()
     render(<Tree workspaceKey={undefined} sessions={{ ...INERT_SESSIONS, chats: CHATS }} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
-    expect(groupOf('Pessoal › tn-sandbox')).toBeTruthy()
-    expect(groupOf('Sem projeto › NewCo/api')).toBeTruthy()
+    const sandbox = groupOf('tn-sandbox')
+    expect(sandbox.querySelector('.v3-folders__project').textContent).toBe('· Pessoal')
+    expect(within(sandbox).getByRole('button', { name: /^tn-sandbox,\s?Pessoal,\s?1 chat,\s?1 esperando você$/ })).toBeTruthy()
+    // a folder outside every project already carries its location: no project label
+    const outside = groupOf('Sem projeto › NewCo/api')
+    expect(outside.querySelector('.v3-folders__project')).toBeNull()
     expect(screen.queryByText(/Pastas sem chat/)).toBeNull()
   })
 
@@ -368,9 +388,9 @@ describe('Chats tab without a route (compatibility)', () => {
     mockData({ persisted: {}, active: {} })
     render(<Tree workspaceKey={undefined} sessions={INERT_SESSIONS} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
     expect(screen.getByRole('heading', { level: 2, name: 'Nenhuma sessão ainda.' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
+    // "Todos" has no empty-state button of its own: "Novo chat" is the one of the header
+    expect(within(document.querySelector('.v3-ws-chats')).queryByRole('button', { name: /Novo chat/ })).toBeNull()
   })
 })
 
@@ -387,7 +407,7 @@ describe('Chats tab: nothing but reads', () => {
       return { ok: true, status: 200, json: async () => respond[url] }
     })
     render(<Tree workspaceKey="Pessoal" sessions={{ ...INERT_SESSIONS, chats: CHATS }} />)
-    await screen.findByRole('region', { name: 'tn-sandbox' })
+    await screen.findByRole('region', { name: nameOf('tn-sandbox') })
     fireEvent.click(within(groupOf('tn-sandbox')).getByRole('link'))
     expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(4)
     for (const [url, init] of fetchSpy.mock.calls) {

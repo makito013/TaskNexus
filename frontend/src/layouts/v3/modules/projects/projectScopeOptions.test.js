@@ -42,6 +42,22 @@ describe('buildProjectScopeGroups', () => {
   })
 })
 
+describe('buildProjectScopeGroups in field mode', () => {
+  it('has no "Todos", lists only the active projects and always offers "Sem projeto"', () => {
+    const groups = buildProjectScopeGroups({ index, mode: 'field' })
+    expect(values(groups)).toEqual(['Pessoal', NO_PROJECT_SCOPE, NEW_PROJECT_ACTION])
+  })
+
+  it('does not list an archived project even when it is the selected or shown one', () => {
+    expect(values(buildProjectScopeGroups({ index, mode: 'field', selected: 'Old', showArchived: true }))).not.toContain('Old')
+  })
+
+  it('still writes the waiting count on the options', () => {
+    const [{ options }] = buildProjectScopeGroups({ index, mode: 'field', waitingByScope: new Map([['Pessoal', 1]]) })
+    expect(options[0]).toMatchObject({ accessibleName: 'Pessoal, 1 esperando você' })
+  })
+})
+
 describe('resolveProjectScope', () => {
   const resolve = (input) => resolveProjectScope({ index, ...input })
 

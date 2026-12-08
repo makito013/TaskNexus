@@ -1,16 +1,16 @@
-// "Todos os chats": starting a chat in any workspace. "+ Novo chat" at the top and the "+" of a project group open
-// the dialog in its workspace-picker mode; creating registers the chat, opens it and the list shows it in its group.
+// "Todos" of Projetos: starting a chat in any project. "Novo chat" at the top and the "+" of a folder open the dialog;
+// creating registers the chat, opens it and the list shows it in its folder. (Moved from the old "Todos os chats" screen.)
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { api } from '../../../../services/api.js'
 import { chatApi } from '../../../../services/chatApi.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
-import { useRoute } from '../../../../hooks/useRoute.js'
 import { IslandProvider } from '../../IslandContext.jsx'
 import { ProjectsViewProvider } from '../../ProjectsViewContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
-import AllChatsScreen from './AllChatsScreen.jsx'
+import ProjectsScreen from './ProjectsScreen.jsx'
+import { chooseScope, scopeValue } from '../../../../test/scopeCombobox.js'
 
 installDialogElementStub()
 
@@ -46,13 +46,12 @@ function mockData(persisted = PERSISTED) {
   vi.spyOn(chatApi, 'renameSession').mockResolvedValue({})
 }
 
+// "Todos": the screen with no project in the address.
 function Harness() {
-  const [, navigate, replace, search] = useRoute()
-  return <AllChatsScreen search={search} navigate={navigate} replace={replace} />
+  return <ProjectsScreen workspaceKey="" />
 }
 
 async function renderScreen({ sessions = {}, persisted } = {}) {
-  window.history.replaceState({}, '', '/projects/chats')
   mockData(persisted)
   const registerCreated = vi.fn()
   const openChat = vi.fn()
@@ -71,6 +70,16 @@ async function renderScreen({ sessions = {}, persisted } = {}) {
 }
 
 const dialog = () => screen.getByRole('dialog', { name: 'Novo chat' })
+// The Projeto field of the dialog is a combobox: its trigger, the text it shows and the choices it offers.
+const projectField = () => within(dialog()).getByRole('combobox', { name: /^Projeto/ })
+const projectChoices = () => {
+  const trigger = projectField()
+  fireEvent.click(trigger)
+  const names = screen.getAllByRole('option').filter((option) => option.hasAttribute('aria-selected'))
+    .map((option) => option.querySelector('.v3-scope-combobox__text').textContent)
+  fireEvent.click(trigger)
+  return names
+}
 const optionTexts = (select) => within(select).getAllByRole('option').map((option) => option.textContent)
 const waitForAgents = () => waitFor(() => expect(within(dialog()).getByLabelText('Agente').getAttribute('aria-busy')).toBeNull())
 
@@ -81,21 +90,22 @@ afterEach(() => {
   window.history.replaceState({}, '', '/')
 })
 
-describe('AllChatsScreen: new chat', () => {
+describe('Projetos "Todos": new chat', () => {
   it('"+ Novo chat" opens the dialog with every usable workspace, the most active first, none archived (CA11)', async () => {
     await renderScreen()
-    fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Novo chat' }))
     await waitForAgents()
-    const workspaceSelect = within(dialog()).getByLabelText('Projeto')
-    expect(optionTexts(workspaceSelect)).toEqual(['Pessoal', 'Estudos'])
+    // no "Todos" (a chat is born in one project), the archived project is out, "Sem projeto" is always there
+    expect(projectChoices()).toEqual(['Pessoal', 'Estudos', 'Sem projeto'])
+    expect(scopeValue(projectField())).toBe('Pessoal')
     expect(optionTexts(within(dialog()).getByLabelText('Pasta'))).toEqual(['alfa', 'beta'])
   })
 
   it('creating in a project of ANOTHER workspace registers the chat and opens it (CA08)', async () => {
     const { registerCreated, openChat } = await renderScreen()
-    fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Novo chat' }))
     await waitForAgents()
-    fireEvent.change(within(dialog()).getByLabelText('Projeto'), { target: { value: 'Estudos' } })
+    chooseScope('Estudos', projectField())
     fireEvent.change(within(dialog()).getByLabelText('Pasta'), { target: { value: 'Estudos/y' } })
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Iniciar chat' }))
     await waitFor(() => expect(openChat).toHaveBeenCalledWith('Estudos/y::claude::new001'))
@@ -113,7 +123,7 @@ describe('AllChatsScreen: new chat', () => {
       'Estudos/y::claude::new001': { display_name: 'Nova conversa', needs_attention: false },
     })
     await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS) })
-    const group = screen.getByRole('heading', { level: 3, name: /ípsilon/ }).closest('section')
+    const group = screen.getByRole('heading', { level: 2, name: /ípsilon/ }).closest('section')
     expect(within(group).getByRole('link', { name: /Nova conversa/ })).toBeTruthy()
   })
 
@@ -121,7 +131,7 @@ describe('AllChatsScreen: new chat', () => {
     await renderScreen()
     fireEvent.click(screen.getByRole('button', { name: 'Novo chat em xis' }))
     await waitForAgents()
-    expect(within(dialog()).getByLabelText('Projeto').value).toBe('Estudos')
+    expect(scopeValue(projectField())).toBe('Estudos')
     expect(within(dialog()).getByLabelText('Pasta').value).toBe('Estudos/x')
     await waitFor(() => expect(document.activeElement).toBe(within(dialog()).getByLabelText('Agente')))
   })
@@ -130,13 +140,12 @@ describe('AllChatsScreen: new chat', () => {
     await renderScreen()
     const plusNames = screen.getAllByRole('button', { name: /^Novo chat em / }).map((button) => button.getAttribute('aria-label'))
     expect(plusNames).toEqual(['Novo chat em alfa', 'Novo chat em xis'])
-    const root = screen.getByRole('heading', { level: 3, name: /Sem pasta/ }).closest('section')
+    const root = screen.getByRole('heading', { level: 2, name: /Sem pasta/ }).closest('section')
     expect(within(root).queryByRole('button', { name: /Novo chat/ })).toBeNull()
   })
 
   it('without any usable project there is no "+ Novo chat" button', async () => {
-    window.history.replaceState({}, '', '/projects/chats')
-    mockData()
+      mockData()
     vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue({ seeded: null, workspaces: [] })
     render(
       <IslandProvider value={() => {}}>
@@ -146,12 +155,12 @@ describe('AllChatsScreen: new chat', () => {
       </IslandProvider>,
     )
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.queryByRole('button', { name: '+ Novo chat' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Novo chat' })).toBeNull()
   })
 
   it('Cancelar closes the dialog without creating anything', async () => {
     const { openChat } = await renderScreen()
-    fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Novo chat' }))
     await waitForAgents()
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancelar' }))
     expect(screen.queryByRole('dialog', { name: 'Novo chat' })).toBeNull()

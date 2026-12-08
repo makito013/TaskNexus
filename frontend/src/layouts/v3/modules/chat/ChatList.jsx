@@ -3,11 +3,15 @@ import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
+import ChatFolderAccordion from '../projects/ChatFolderAccordion.jsx'
 import ActionMenu from './ActionMenu.jsx'
 import { chatTitle, orderChats } from './chatLabels.js'
 import RenameField from './RenameField.jsx'
 
 const SKELETON_ROWS = 3
+// The id of the <nav>: the "Chats" button of the header points at it (aria-controls).
+export const CHAT_LIST_ID = 'v3-chat-panel-list'
+const NO_IDS = new Set()
 
 // The one engine switch a row can offer: a conversation in the terminal goes to the chat, any other to the terminal.
 function engineItems(session, { onOpenTerminal, onOpenChat }) {
@@ -37,18 +41,20 @@ function PlusIcon() {
 //   onOpenTerminal(chat) / onOpenChat(chat)   when given, a row's menu offers the engine switch that fits its
 //                   engine: "Abrir no terminal" for a chat, "Abrir no chat" for a conversation that lives in the
 //                   terminal (the screen owns the confirmation dialogs)
-//   onLeave         phone only: "Voltar para <workspace>", or "Voltar para Projetos" when the workspace is not
+//   onLeave         phone only: "Voltar para <projeto>", or "Voltar para Projetos" when the project is not
 //                   known (the shell rail is hidden there, so the list view is the way out of the chat route)
 //   leaveLabel      the text of that button (default "Voltar para Projetos")
-//   groups          optional: [{ id, title, workspaceLabel, chats }]. Without it the list is flat, as it always was.
-//                   With it each project is a folding header over its rows (`chats` then only decides the loading /
-//                   failure states). `collapsed` is the ids folded and `onToggleGroup(id)` flips one: the state
-//                   belongs to the screen. The group of the open chat never folds.
+//   groups          optional: [{ id, title, waitingCount, chats }]. Without it the list is flat, as it always was.
+//                   With it each folder of the project is a ChatFolderAccordion section over its rows (`chats` then only
+//                   decides the loading / failure states). `collapsed` is the ids folded and `onCollapsedChange(next)`
+//                   gives the new list: the state belongs to the screen. The folder of the open chat never folds (its
+//                   header does nothing and no fold is written), and neither does any folder while `searching`.
 //   toolbar         a node under the head (the search and chips of the screen)
+//   searching       the search text is not empty: every folder stays open and "Esconder todos" waits
 //   filtering       a filter is on: an empty list says "no chat for these filters" with `onClearFilters`
 //   othersEmpty     with a filter on, the only chat left is the open one (it is listed whatever the filters say):
 //                   a line under it says "no other chat for these filters", with the same way out
-//   listLabel / emptyText   the landmark name and the empty sentence (they name the scope: project, workspace, all)
+//   listLabel / emptyText   the landmark name and the empty sentence (they name the scope: the project, or its folder)
 export default function ChatList({
   chats,
   activeKey = null,
@@ -67,8 +73,9 @@ export default function ChatList({
   onOpenChat,
   groups,
   collapsed = [],
-  onToggleGroup,
+  onCollapsedChange,
   toolbar = null,
+  searching = false,
   filtering = false,
   othersEmpty = false,
   onClearFilters,
@@ -76,6 +83,8 @@ export default function ChatList({
   emptyText = 'Nenhum chat nesta pasta ainda.',
 }) {
   const [renamingKey, setRenamingKey] = useState(null)
+  // What the persistent role="status" region says (the "Esconder todos" button speaks through it).
+  const [announcement, setAnnouncement] = useState('')
   const grouped = Array.isArray(groups)
   const ordered = orderChats(chats, overrides)
   // A filter that empties the list is not a failure: the filter message (with its way out) says it.
@@ -166,36 +175,33 @@ export default function ChatList({
       </div>
     )
   } else if (grouped) {
+    // The open chat's folder never folds under it (a stored fold would have no effect now and would surprise the user
+    // later, when another chat is opened); a search opens them all, and the fold comes back when it is cleared.
+    const sections = groups.map((group) => ({
+      id: group.id,
+      title: group.title,
+      projectLabel: null,
+      rows: orderChats(group.chats, overrides),
+      waitingCount: group.waitingCount ?? 0,
+      newChat: null,
+    }))
+    const holdsOpenChat = (section) => section.rows.some(({ session }) => session.session_key === activeKey)
+    const forcedOpen = new Set(sections.filter((section) => searching || holdsOpenChat(section)).map((section) => section.id))
     body = (
       <>
-      <ul className="v3-chat-list__groups" role="list">
-        {groups.map((group, index) => {
-          const rows = orderChats(group.chats, overrides)
-          // The open chat's group never folds under it; the fold of the others is the screen's state.
-          // Its header does nothing (no fold is written): a stored fold would have no effect now and would surprise
-          // the user later, when another chat is opened.
-          const hasOpen = rows.some(({ session }) => session.session_key === activeKey)
-          const folded = collapsed.includes(group.id) && !hasOpen
-          const startsWorkspace = group.workspaceLabel && group.workspaceLabel !== groups[index - 1]?.workspaceLabel
-          return (
-            <li key={group.id} className="v3-chat-list__group">
-              {startsWorkspace ? <p className="v3-chat-list__workspace v3-type-caption">{group.workspaceLabel}</p> : null}
-              <button
-                type="button"
-                className="v3-chat-list__group-toggle v3-type-body-sm"
-                aria-expanded={!folded}
-                aria-disabled={hasOpen ? 'true' : undefined}
-                onClick={hasOpen ? undefined : () => onToggleGroup(group.id)}
-              >
-                <span className="v3-chat-list__caret" aria-hidden="true">{folded ? '▸' : '▾'}</span>
-                <span className="v3-chat-list__group-title">{group.title}</span>
-                <span className="v3-chat-list__group-count v3-type-mono-sm">{rows.length}</span>
-              </button>
-              {folded ? null : <ul className="v3-chat-list__rows" role="list">{rows.map(renderRow)}</ul>}
-            </li>
-          )
-        })}
-      </ul>
+      <ChatFolderAccordion
+        sections={sections}
+        collapsed={collapsed}
+        onCollapsedChange={onCollapsedChange}
+        renderRow={renderRow}
+        forcedOpen={forcedOpen}
+        foldable={sections.length > 1}
+        toggleAll
+        searching={searching}
+        announce={setAnnouncement}
+        idPrefix="chat-panel"
+      />
+      <p role="status" className="v3-chat-sr-only">{announcement}</p>
       {filtering && othersEmpty ? (
         <div className="v3-chat-state">
           <p className="v3-chat-state__title">Nenhum outro chat para esses filtros.</p>
@@ -209,7 +215,7 @@ export default function ChatList({
   }
 
   return (
-    <nav className="v3-chat-list" aria-label={listLabel}>
+    <nav id={CHAT_LIST_ID} className="v3-chat-list" aria-label={listLabel}>
       {onLeave ? (
         <Button variant="text" className="v3-chat-list__leave" onClick={onLeave}>{leaveLabel}</Button>
       ) : null}

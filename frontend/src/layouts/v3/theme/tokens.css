@@ -90,6 +90,7 @@
   --v3-island-name-fin: #f2b85c;
   --v3-island-name-kan: #c4b5fd;
   --v3-island-name-navi: #7fd6b4;
+  --v3-island-name-arti: #f5a3cb;
 }
 :root[data-layout="v3"][data-theme="light"] {
   --v3-ground: #f3f4f1;
@@ -133,6 +134,11 @@
   --v3-navi-tint: #e8f4ef;
   --v3-navi-ink: #175a43;
   --v3-navi-on: #06281b;
+  --v3-arti: #d6458f;
+  --v3-arti-deep: #8f1f5a;
+  --v3-arti-tint: #fbe9f2;
+  --v3-arti-ink: #8f1f5a;
+  --v3-arti-on: #1f0412;
   --v3-ok-tint: #e2f0e6;
   --v3-ok-ink: #1e6b3a;
   --v3-danger-tint: #fceaea;
@@ -194,6 +200,11 @@
   --v3-navi-tint: #14302a;
   --v3-navi-ink: #7fd6b4;
   --v3-navi-on: #06281b;
+  --v3-arti: #d6458f;
+  --v3-arti-deep: #8f1f5a;
+  --v3-arti-tint: #3a1528;
+  --v3-arti-ink: #f5a3cb;
+  --v3-arti-on: #1f0412;
   --v3-ok-tint: #163322;
   --v3-ok-ink: #7bd88f;
   --v3-danger-tint: #3a1c1c;
