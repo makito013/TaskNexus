@@ -35,8 +35,8 @@ function setup(props = {}) {
   return { ...handlers, ...view }
 }
 
-const workspaceSelect = () => screen.getByLabelText('Workspace')
-const projectSelect = () => screen.getByLabelText('Projeto')
+const workspaceSelect = () => screen.getByLabelText('Projeto')
+const projectSelect = () => screen.getByLabelText('Pasta')
 const agentSelect = () => screen.getByLabelText('Agente')
 const startButton = () => screen.getByRole('button', { name: /Iniciar chat|Iniciando|Abrir terminal/ })
 const ready = () => waitFor(() => expect(agentSelect().getAttribute('aria-busy')).toBeNull())
@@ -78,7 +78,7 @@ describe('NewChatDialog with a workspace to pick', () => {
     const { onCreated } = setup({ initialWorkspaceKey: 'Pessoal', initialProjectRef: 'Pessoal/beta' })
     await ready()
     fireEvent.change(workspaceSelect(), { target: { value: 'Estudos' } })
-    expect(optionTexts(projectSelect())).toEqual(['Escolha um projeto', 'xis'])
+    expect(optionTexts(projectSelect())).toEqual(['Escolha uma pasta', 'xis'])
     expect(projectSelect().value).toBe('')
     const start = startButton()
     expect(start.getAttribute('aria-disabled')).toBe('true')
@@ -113,8 +113,8 @@ describe('NewChatDialog with a workspace to pick', () => {
   it('a workspace without projects says so and blocks the start', async () => {
     const { onCreated } = setup({ workspaces: [{ key: 'Vazio', name: 'Vazio', projects: [] }] })
     await ready()
-    expect(screen.getByText('Nenhum projeto neste workspace.')).toBeTruthy()
-    expect(screen.queryByLabelText('Projeto')).toBeNull()
+    expect(screen.getByText('Nenhuma pasta neste projeto.')).toBeTruthy()
+    expect(screen.queryByLabelText('Pasta')).toBeNull()
     const start = startButton()
     expect(start.getAttribute('aria-disabled')).toBe('true')
     expect(start.getAttribute('aria-describedby')).toBe('new-chat-no-projects')
@@ -136,7 +136,7 @@ describe('NewChatDialog with a workspace to pick', () => {
     const shrunk = [{ ...WORKSPACES[0], projects: [WORKSPACES[0].projects[0]] }, WORKSPACES[1]]
     rerender(<NewChatDialog workspaces={shrunk} onClose={onClose} onCreated={onCreated} />)
     expect(projectSelect().value).toBe('')
-    expect(optionTexts(projectSelect())).toEqual(['Escolha um projeto', 'alpha'])
+    expect(optionTexts(projectSelect())).toEqual(['Escolha uma pasta', 'alpha'])
     fireEvent.click(startButton())
     expect(startButton().getAttribute('aria-disabled')).toBe('true')
     expect(chatApi.createSession).not.toHaveBeenCalled()

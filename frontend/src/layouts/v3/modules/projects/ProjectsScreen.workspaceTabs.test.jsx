@@ -70,7 +70,7 @@ function Screen() {
 
 async function renderLoaded() {
   const view = render(<Screen />)
-  await screen.findByRole('button', { name: 'Gerenciar projetos' })
+  await screen.findByRole('button', { name: 'Gerenciar pastas' })
   return view
 }
 
@@ -139,7 +139,7 @@ describe('Board and Artefatos tabs: window width', () => {
     await renderLoaded()
     fireEvent.click(tab('Board'))
     await screen.findByRole('region', { name: 'Board' })
-    fireEvent.click(screen.getByRole('button', { name: 'Novo workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Novo projeto' }))
     expect(document.querySelector('dialog')?.open).toBe(true)
     act(() => media.set(true))
     expect(screen.queryByRole('heading', { name: 'Abra no computador' })).toBeNull()
@@ -169,7 +169,7 @@ describe('Board and Artefatos tabs: filters of the header', () => {
   it('the workspace chosen on Chats scopes the board, and the notices of the sessions stay out of it', async () => {
     mockData({ cards: [card(1, 'Pessoal/tn-sandbox'), card(2, 'podesubir/ymci')], active: undefined })
     await renderLoaded()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'podesubir' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'podesubir' } })
     fireEvent.click(tab('Board'))
     const board = await screen.findByRole('region', { name: 'Board' })
     await within(board).findByText('Card 2')
@@ -182,13 +182,13 @@ describe('Board and Artefatos tabs: filters of the header', () => {
   it('opening the Board tab keeps the workspace and leaves the focus on the tab', async () => {
     mockData()
     await renderLoaded()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'Pessoal' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal' } })
     tab('Board').focus()
     fireEvent.click(tab('Board'))
     expect(tab('Board').getAttribute('aria-selected')).toBe('true')
     await screen.findByRole('region', { name: 'Board' })
     expect(document.activeElement).toBe(tab('Board'))
-    expect(screen.getByRole('combobox', { name: 'Workspace' }).value).toBe('Pessoal')
+    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('Pessoal')
   })
 
   it('mounting the board again later does not take the focus of the tab', async () => {
@@ -232,14 +232,14 @@ describe('"Sem workspace" that only cards create (C1)', () => {
   it('lists "Sem workspace" once the board reports a stray card, and keeps it across a trip to the chat', async () => {
     mockData({ cards: [card(1, 'Pessoal/tn-sandbox'), card(2, 'NewCo/x')] })
     render(<Host />)
-    await screen.findByRole('button', { name: 'Gerenciar projetos' })
-    const options = () => within(screen.getByRole('combobox', { name: 'Workspace' })).getAllByRole('option').map((option) => option.textContent)
-    expect(options()).not.toContain('Sem workspace')
+    await screen.findByRole('button', { name: 'Gerenciar pastas' })
+    const options = () => within(screen.getByRole('combobox', { name: 'Projeto' })).getAllByRole('option').map((option) => option.textContent)
+    expect(options()).not.toContain('Sem projeto')
 
     fireEvent.click(tab('Board'))
     await screen.findByRole('region', { name: 'Board' })
-    await vi.waitFor(() => expect(options()).toContain('Sem workspace'))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: '__none' } })
+    await vi.waitFor(() => expect(options()).toContain('Sem projeto'))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '__none' } })
     const board = screen.getByRole('region', { name: 'Board' })
     await within(board).findByText('Card 2')
     expect(within(board).queryByText('Card 1')).toBeNull()
@@ -250,20 +250,20 @@ describe('"Sem workspace" that only cards create (C1)', () => {
     fireEvent.click(screen.getByText('to the chat and back'))
     await screen.findByRole('region', { name: 'Board' })
     expect(tab('Board').getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('combobox', { name: 'Workspace' }).value).toBe('__none')
-    expect(options()).toContain('Sem workspace')
+    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('__none')
+    expect(options()).toContain('Sem projeto')
     await within(screen.getByRole('region', { name: 'Board' })).findByText('Card 2')
   })
 
   it('has no such option when every card has a place', async () => {
     mockData({ cards: [card(1, 'Pessoal/tn-sandbox')] })
     render(<Host />)
-    await screen.findByRole('button', { name: 'Gerenciar projetos' })
+    await screen.findByRole('button', { name: 'Gerenciar pastas' })
     fireEvent.click(tab('Board'))
     await screen.findByRole('region', { name: 'Board' })
     await vi.waitFor(() => expect(api.fetchCards).toHaveBeenCalledTimes(2))
-    const labels = within(screen.getByRole('combobox', { name: 'Workspace' })).getAllByRole('option').map((option) => option.textContent)
-    expect(labels).toEqual(['Todos os workspaces', 'Pessoal', 'podesubir'])
+    const labels = within(screen.getByRole('combobox', { name: 'Projeto' })).getAllByRole('option').map((option) => option.textContent)
+    expect(labels).toEqual(['Todos os projetos', 'Pessoal', 'podesubir'])
   })
 
   it('drops "Sem workspace" again when the last stray card is gone', async () => {
@@ -271,16 +271,16 @@ describe('"Sem workspace" that only cards create (C1)', () => {
     try {
       mockData({ cards: [card(2, 'NewCo/x')] })
       render(<Host />)
-      await screen.findByRole('button', { name: 'Gerenciar projetos' })
+      await screen.findByRole('button', { name: 'Gerenciar pastas' })
       fireEvent.click(tab('Board'))
       await screen.findByRole('region', { name: 'Board' })
-      const options = () => within(screen.getByRole('combobox', { name: 'Workspace' })).getAllByRole('option').map((option) => option.textContent)
-      await vi.waitFor(() => expect(options()).toContain('Sem workspace'))
-      fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: '__none' } })
+      const options = () => within(screen.getByRole('combobox', { name: 'Projeto' })).getAllByRole('option').map((option) => option.textContent)
+      await vi.waitFor(() => expect(options()).toContain('Sem projeto'))
+      fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '__none' } })
       api.fetchCards.mockResolvedValue([card(1, 'Pessoal/tn-sandbox')])
       await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-      await vi.waitFor(() => expect(options()).not.toContain('Sem workspace'))
-      expect(screen.getByRole('combobox', { name: 'Workspace' }).value).toBe('')
+      await vi.waitFor(() => expect(options()).not.toContain('Sem projeto'))
+      expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('')
     } finally {
       vi.useRealTimers()
     }
@@ -300,17 +300,17 @@ describe('the project refined on the board (kept across a trip to the chat)', ()
     }
     mockData({ cards: [card(1, 'Pessoal/tn-sandbox'), card(2, 'Pessoal')] })
     render(<Host />)
-    await screen.findByRole('button', { name: 'Gerenciar projetos' })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'Pessoal' } })
+    await screen.findByRole('button', { name: 'Gerenciar pastas' })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal' } })
     fireEvent.click(tab('Board'))
     await screen.findByRole('region', { name: 'Board' })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal/tn-sandbox' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Pasta' }), { target: { value: 'Pessoal/tn-sandbox' } })
     await within(screen.getByRole('region', { name: 'Board' })).findByText('Card 1')
 
     fireEvent.click(screen.getByText('to the chat and back'))
     fireEvent.click(screen.getByText('to the chat and back'))
     const board = await screen.findByRole('region', { name: 'Board' })
-    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('Pessoal/tn-sandbox')
+    expect(screen.getByRole('combobox', { name: 'Pasta' }).value).toBe('Pessoal/tn-sandbox')
     await within(board).findByText('Card 1')
     expect(within(board).queryByText('Card 2')).toBeNull()
   })

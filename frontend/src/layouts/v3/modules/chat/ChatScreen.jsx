@@ -713,8 +713,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       filtering={filtering}
       othersEmpty={listModel?.others === 0}
       onClearFilters={() => setColumnState(columnKey, { query: '', state: 'all', live: 'all' })}
-      listLabel={scope.kind === 'all' ? 'Todos os chats' : scope.kind === 'workspace' ? 'Chats do workspace' : 'Chats do projeto'}
-      emptyText={scope.kind === 'all' ? 'Nenhum chat ainda.' : scope.kind === 'workspace' ? 'Nenhum chat neste workspace ainda.' : undefined}
+      listLabel={scope.kind === 'all' ? 'Todos os chats' : scope.kind === 'workspace' ? 'Chats do projeto' : 'Chats da pasta'}
+      emptyText={scope.kind === 'all' ? 'Nenhum chat ainda.' : scope.kind === 'workspace' ? 'Nenhum chat neste projeto ainda.' : undefined}
       chats={projectChats}
       activeKey={sessionKey}
       overrides={overrides}

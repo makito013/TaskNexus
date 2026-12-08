@@ -120,7 +120,7 @@ describe('BoardTab QA: the real registry shape (a root project with the key of i
   it('the root project is reachable by its own option', async () => {
     setup(cards, { workspaceKey: 'podesubir' })
     await loaded()
-    fireEvent.change(select('Projeto'), { target: { value: 'podesubir' } })
+    fireEvent.change(select('Pasta'), { target: { value: 'podesubir' } })
     await waitFor(() => expect(titlesIn('A fazer')).toEqual(['Root card']))
   })
 
@@ -129,7 +129,7 @@ describe('BoardTab QA: the real registry shape (a root project with the key of i
   it('"Do workspace" lists the cards that sit at the root of a legacy workspace', async () => {
     setup(cards, { workspaceKey: 'podesubir' })
     await loaded()
-    fireEvent.change(select('Projeto'), { target: { value: '__workspace' } })
+    fireEvent.change(select('Pasta'), { target: { value: '__workspace' } })
     await waitFor(() => expect(api.fetchCards).toHaveBeenLastCalledWith(['podesubir']))
     await waitFor(() => expect(titlesIn('A fazer')).toEqual(['Root card']))
   })

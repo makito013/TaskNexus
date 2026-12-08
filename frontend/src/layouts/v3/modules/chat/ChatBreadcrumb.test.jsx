@@ -13,7 +13,7 @@ describe('ChatBreadcrumb', () => {
   it('is a navigation landmark named "Caminho" with real links to Workspaces and to the workspace', () => {
     render(<ChatBreadcrumb place={READY_WITH_WORKSPACE} goTo={() => {}} />)
     const nav = screen.getByRole('navigation', { name: 'Caminho' })
-    expect(within(nav).getByRole('link', { name: 'Workspaces' }).getAttribute('href')).toBe('/projects')
+    expect(within(nav).getByRole('link', { name: 'Projetos' }).getAttribute('href')).toBe('/projects')
     expect(within(nav).getByRole('link', { name: 'QA C4' }).getAttribute('href')).toBe('/projects/w/.w5')
     expect(nav.querySelector('h1')).toBeNull()
   })
@@ -21,7 +21,7 @@ describe('ChatBreadcrumb', () => {
   it('without a workspace only the Workspaces link is there, and no placeholder', () => {
     render(<ChatBreadcrumb place={READY_WITHOUT_WORKSPACE} goTo={() => {}} />)
     const nav = screen.getByRole('navigation', { name: 'Caminho' })
-    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Workspaces'])
+    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Projetos'])
     expect(nav.querySelector('.v3-chat-crumb__placeholder')).toBeNull()
     expect(nav.getAttribute('data-place-status')).toBe('ready')
     expect(nav.hasAttribute('data-has-workspace')).toBe(false)
@@ -50,7 +50,7 @@ describe('ChatBreadcrumb', () => {
     expect(placeholder).toBeTruthy()
     expect(placeholder.getAttribute('aria-hidden')).toBe('true')
     expect(placeholder.closest('a')).toBeNull()
-    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Workspaces'])
+    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Projetos'])
     expect(nav.getAttribute('data-place-status')).toBe('loading')
   })
 
@@ -65,7 +65,7 @@ describe('ChatBreadcrumb', () => {
     const notCancelled = fireEvent.click(screen.getByRole('link', { name: 'QA C4' }))
     expect(goTo).toHaveBeenCalledWith('/projects/w/.w5')
     expect(notCancelled).toBe(false) // the default navigation was prevented
-    fireEvent.click(screen.getByRole('link', { name: 'Workspaces' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Projetos' }))
     expect(goTo).toHaveBeenLastCalledWith('/projects')
   })
 

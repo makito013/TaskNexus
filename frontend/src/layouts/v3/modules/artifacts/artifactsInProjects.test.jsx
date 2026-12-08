@@ -48,7 +48,7 @@ function Host() {
 }
 
 const tab = (name) => screen.getByRole('tab', { name })
-const workspaceOptions = () => within(screen.getByRole('combobox', { name: 'Workspace' })).getAllByRole('option').map((option) => option.textContent)
+const workspaceOptions = () => within(screen.getByRole('combobox', { name: 'Projeto' })).getAllByRole('option').map((option) => option.textContent)
 const gallery = () => screen.findByRole('region', { name: 'Galeria de artefatos' })
 
 beforeAll(() => Promise.all([warmBoardChunk(), warmArtifactsChunk()]))
@@ -67,7 +67,7 @@ afterEach(() => {
 
 async function renderLoaded() {
   render(<Host />)
-  await screen.findByRole('button', { name: 'Gerenciar projetos' })
+  await screen.findByRole('button', { name: 'Gerenciar pastas' })
 }
 
 describe('the Artefatos tab of the Projetos screen', () => {
@@ -85,7 +85,7 @@ describe('the Artefatos tab of the Projetos screen', () => {
   it('the workspace chosen in the header scopes the gallery and the request', async () => {
     const requests = mockData()
     await renderLoaded()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: '.w12' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '.w12' } })
     fireEvent.click(tab('Artefatos'))
     const region = await gallery()
     await within(region).findByText('Lab notes')
@@ -109,11 +109,11 @@ describe('"Sem workspace" that only an artifact creates (K12)', () => {
   it('is offered once the tab reports a stray artifact, selecting it shows the strays, and it survives a trip to the chat', async () => {
     mockData()
     await renderLoaded()
-    expect(workspaceOptions()).not.toContain('Sem workspace')
+    expect(workspaceOptions()).not.toContain('Sem projeto')
     fireEvent.click(tab('Artefatos'))
     await within(await gallery()).findByText('Relatório Q3')
-    await waitFor(() => expect(workspaceOptions()).toContain('Sem workspace'))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: '__none' } })
+    await waitFor(() => expect(workspaceOptions()).toContain('Sem projeto'))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '__none' } })
     const region = await gallery()
     await within(region).findByText('Stray')
     expect(within(region).queryByText('Relatório Q3')).toBeNull()
@@ -124,8 +124,8 @@ describe('"Sem workspace" that only an artifact creates (K12)', () => {
     fireEvent.click(screen.getByText('to the chat and back'))
     await gallery()
     expect(tab('Artefatos').getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('combobox', { name: 'Workspace' }).value).toBe('__none')
-    expect(workspaceOptions()).toContain('Sem workspace')
+    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('__none')
+    expect(workspaceOptions()).toContain('Sem projeto')
     await within(await gallery()).findByText('Stray')
   })
 
@@ -135,7 +135,7 @@ describe('"Sem workspace" that only an artifact creates (K12)', () => {
     fireEvent.click(tab('Artefatos'))
     await within(await gallery()).findByText('Relatório Q3')
     await waitFor(() => expect(screen.queryByRole('status', { name: /Carregando/ })).toBeNull())
-    expect(workspaceOptions()).not.toContain('Sem workspace')
+    expect(workspaceOptions()).not.toContain('Sem projeto')
   })
 
   it('a card alone still creates it (the answer of the Board tab is kept next to the artifacts one)', async () => {
@@ -146,11 +146,11 @@ describe('"Sem workspace" that only an artifact creates (K12)', () => {
     await renderLoaded()
     fireEvent.click(tab('Board'))
     await screen.findByRole('region', { name: 'Board' })
-    await waitFor(() => expect(workspaceOptions()).toContain('Sem workspace'))
+    await waitFor(() => expect(workspaceOptions()).toContain('Sem projeto'))
     fireEvent.click(tab('Artefatos'))
     await within(await gallery()).findByText('Relatório Q3')
     // the artifacts answer is "nothing stray", the board's is "a stray card": the OR keeps the option
-    expect(workspaceOptions()).toContain('Sem workspace')
+    expect(workspaceOptions()).toContain('Sem projeto')
   })
 })
 
@@ -179,9 +179,9 @@ async function openArtifactsTab() {
   await renderLoaded()
   fireEvent.click(tab('Artefatos'))
   await within(await gallery()).findByText('Relatório Q3')
-  await waitFor(() => expect(workspaceOptions()).toContain('Sem workspace'))
+  await waitFor(() => expect(workspaceOptions()).toContain('Sem projeto'))
 }
-const workspaceSelect = () => screen.getByRole('combobox', { name: 'Workspace' })
+const workspaceSelect = () => screen.getByRole('combobox', { name: 'Projeto' })
 
 describe('changing the workspace on the Artefatos tab (the list belongs to the workspace it was read for)', () => {
   it('Pessoal -> "Sem workspace" keeps "Sem workspace" and shows the stray artifact', async () => {
@@ -196,7 +196,7 @@ describe('changing the workspace on the Artefatos tab (the list belongs to the w
     const region = await gallery()
     await within(region).findByText('Stray')
     expect(workspaceSelect().value).toBe('__none')
-    expect(workspaceOptions()).toContain('Sem workspace')
+    expect(workspaceOptions()).toContain('Sem projeto')
     expect(within(region).queryByText('Relatório Q3')).toBeNull()
   })
 

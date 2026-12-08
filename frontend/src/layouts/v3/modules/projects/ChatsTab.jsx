@@ -77,10 +77,10 @@ export default function ChatsTab({
       })}
       {showIdle && !filtering && idleProjects.length > 0 && (
         <p className="v3-ws-idle v3-type-body-sm">
-          <b>Projetos sem chat:</b>{' '}
+          <b>Pastas sem chat:</b>{' '}
           {onNewChat ? idleProjects.map((project) => (
             project.archived
-              ? <span key={project.key} className="v3-ws-idle__item">{project.name} (arquivado)</span>
+              ? <span key={project.key} className="v3-ws-idle__item">{project.name} (arquivada)</span>
               : (
                 <Button
                   key={project.key}
@@ -104,7 +104,7 @@ function FiltersEmpty({ onClear }) {
   return (
     <div className="v3-state-box">
       <h2 className="v3-type-title-md v3-state-box__title">Nenhum chat para esses filtros</h2>
-      <p className="v3-type-body v3-state-box__text">Tire a busca ou os filtros para ver os chats deste workspace.</p>
+      <p className="v3-type-body v3-state-box__text">Tire a busca ou os filtros para ver os chats deste projeto.</p>
       <Button variant="secondary" onClick={onClear}>Limpar filtros</Button>
     </div>
   )
@@ -114,10 +114,10 @@ function ChatsEmpty({ workspaceKey, workspaceName, newChat }) {
   let title = 'Nenhuma sessão ainda.'
   let text = null
   if (workspaceKey === NO_WORKSPACE_VALUE) {
-    title = 'Nenhuma sessão fora dos workspaces.'
+    title = 'Nenhuma sessão fora dos projetos.'
   } else if (workspaceKey !== '') {
     title = `Nenhum chat em ${workspaceName} ainda`
-    text = newChat && !newChat.onNewChat ? 'Adicione um projeto para começar.' : 'Escolha um projeto e um agente para começar.'
+    text = newChat && !newChat.onNewChat ? 'Adicione uma pasta para começar.' : 'Escolha uma pasta e um agente para começar.'
   }
   return (
     <div className="v3-state-box">
@@ -127,7 +127,7 @@ function ChatsEmpty({ workspaceKey, workspaceName, newChat }) {
         <Button variant="primary" onClick={(event) => newChat.onNewChat(null, event.currentTarget)}>Novo chat</Button>
       )}
       {newChat && !newChat.onNewChat && newChat.onAddProject && (
-        <Button variant="primary" onClick={(event) => newChat.onAddProject(event.currentTarget)}>Adicionar projeto</Button>
+        <Button variant="primary" onClick={(event) => newChat.onAddProject(event.currentTarget)}>Adicionar pasta</Button>
       )}
     </div>
   )

@@ -18,7 +18,7 @@ export default function SilentProjects({ groups, actions = null }) {
             <span id={projectNameId(group.project)} className="v3-silent__name v3-type-body-sm">{group.project.name}</span>
             {group.primaryPath && <span className="v3-type-mono-sm v3-silent__path">{group.primaryPath}</span>}
             {!group.exists && <Chip tone="state" accent="danger">pasta não encontrada</Chip>}
-            {group.archived && <Chip>arquivado</Chip>}
+            {group.archived && <Chip>arquivada</Chip>}
             {actions && (
               <span className="v3-project__actions">
                 <ProjectActions project={group.project} actions={actions} />

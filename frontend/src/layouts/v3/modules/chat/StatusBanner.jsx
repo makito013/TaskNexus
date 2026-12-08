@@ -30,7 +30,7 @@ export function describeBanner(banner, { canOpenConnectors = false, canOpenTermi
         return {
           tone: 'danger',
           title: 'Não foi possível iniciar o chat',
-          text: 'A pasta do projeto não foi encontrada. Verifique o projeto.',
+          text: 'A pasta não foi encontrada. Verifique a pasta.',
           actions: [{ id: 'retry', label: 'Tentar de novo' }],
         }
       }

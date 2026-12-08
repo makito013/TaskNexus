@@ -103,7 +103,7 @@ describe('the path in the header (CA04, CA05)', () => {
     await renderScreen()
     const top = header().querySelector('.v3-chat-header__top')
     const nav = within(header()).getByRole('navigation', { name: 'Caminho' })
-    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Workspaces', 'Meu workspace'])
+    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Projetos', 'Meu workspace'])
     // DOM order: path, title, actions (the order of Tab and of a screen reader).
     const order = [...top.children].map((child) => child.tagName === 'NAV' ? 'nav' : child.tagName === 'H1' ? 'h1' : child.className)
     expect(order.indexOf('nav')).toBeLessThan(order.indexOf('h1'))
@@ -157,7 +157,7 @@ describe('the path in the header (CA04, CA05)', () => {
     const nav = within(header()).getByRole('navigation', { name: 'Caminho' })
     fireEvent.click(within(nav).getByRole('link', { name: 'Meu workspace' }))
     expect(view.goTo).toHaveBeenLastCalledWith('/projects/w/Pessoal')
-    fireEvent.click(within(nav).getByRole('link', { name: 'Workspaces' }))
+    fireEvent.click(within(nav).getByRole('link', { name: 'Projetos' }))
     expect(view.goTo).toHaveBeenLastCalledWith('/projects')
   })
 
@@ -186,7 +186,7 @@ describe('the fallback of the path (CA06): always ativable, never a URL that doe
     const nav = within(header()).getByRole('navigation', { name: 'Caminho' })
     expect(nav.getAttribute('data-place-status')).toBe('loading')
     expect(nav.querySelector('.v3-chat-crumb__placeholder')).toBeTruthy()
-    fireEvent.click(within(nav).getByRole('link', { name: 'Workspaces' }))
+    fireEvent.click(within(nav).getByRole('link', { name: 'Projetos' }))
     expect(view.goTo).toHaveBeenLastCalledWith('/projects')
   })
 
@@ -196,7 +196,7 @@ describe('the fallback of the path (CA06): always ativable, never a URL that doe
     const nav = within(header()).getByRole('navigation', { name: 'Caminho' })
     expect(nav.getAttribute('data-place-status')).toBe('failed')
     expect(within(nav).getAllByRole('link')).toHaveLength(1)
-    fireEvent.click(within(nav).getByRole('link', { name: 'Workspaces' }))
+    fireEvent.click(within(nav).getByRole('link', { name: 'Projetos' }))
     expect(view.goTo).toHaveBeenLastCalledWith('/projects')
   })
 
@@ -272,7 +272,7 @@ describe('the states with no header have a way out (CA03, CA07)', () => {
   function expectExit(width) {
     expect(exitBar()).toBeTruthy()
     const nav = within(exitBar()).getByRole('navigation', { name: 'Caminho' })
-    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Workspaces', 'Meu workspace'])
+    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Projetos', 'Meu workspace'])
     expect(within(nav).getByText('Conversa').getAttribute('aria-current')).toBe('page')
     if (width <= 767) expect(within(exitBar()).getByRole('button', BACK).textContent).toBe('Chats')
     else expect(within(exitBar()).queryByRole('button', BACK)).toBeNull()
@@ -301,7 +301,7 @@ describe('the states with no header have a way out (CA03, CA07)', () => {
     const view = await renderScreen()
     act(() => lastSocket().drop(4404))
     await screen.findByRole('heading', { level: 1, name: 'Não encontramos esta conversa.' })
-    fireEvent.click(screen.getByRole('button', { name: 'Voltar para Projetos' }))
+    fireEvent.click(within(document.querySelector('.v3-chat-state')).getByRole('button', { name: 'Voltar para Projetos' }))
     expect(view.goTo).toHaveBeenLastCalledWith('/projects')
   })
 

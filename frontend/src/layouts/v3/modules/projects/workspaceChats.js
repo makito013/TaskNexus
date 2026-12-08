@@ -29,7 +29,7 @@ export function groupOfRow(row, workspaceKey) {
     return { id: resolved.project.key, kind: 'project', project: resolved.project, title: resolved.project.name }
   }
   if (resolved.kind === 'workspace' || resolved.kind === 'project') {
-    return { id: `root:${resolved.workspace.key}`, kind: 'root', project: null, title: 'Sem projeto' }
+    return { id: `root:${resolved.workspace.key}`, kind: 'root', project: null, title: 'Sem pasta' }
   }
   return {
     id: row.projectKey,

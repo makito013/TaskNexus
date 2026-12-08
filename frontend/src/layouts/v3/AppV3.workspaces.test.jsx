@@ -75,7 +75,7 @@ describe('AppV3: Projetos level 1 and level 2', () => {
   it('/projects is the Workspaces home', async () => {
     startAt('/projects')
     render(<AppV3 initialTheme="light" />)
-    expect(await h1('Workspaces')).toBeTruthy()
+    expect(await h1('Projetos')).toBeTruthy()
     expect(await screen.findByRole('link', { name: /Pessoal/ })).toBeTruthy()
   })
 
@@ -97,7 +97,7 @@ describe('AppV3: Projetos level 1 and level 2', () => {
     fireEvent.click(await screen.findByRole('link', { name: /Pessoal/ }))
     await h1('Pessoal')
     popTo('/projects')
-    const heading = await h1('Workspaces')
+    const heading = await h1('Projetos')
     expect(document.activeElement).toBe(heading)
   })
 
@@ -113,7 +113,7 @@ describe('AppV3: Projetos level 1 and level 2', () => {
   it('/projects/unassigned is the "Sem workspace" scope', async () => {
     startAt('/projects/unassigned')
     render(<AppV3 initialTheme="light" />)
-    expect(await h1('Sem workspace')).toBeTruthy()
+    expect(await h1('Sem projeto')).toBeTruthy()
   })
 
   it('the rail "Projetos" button goes from a workspace to the Workspaces home', async () => {
@@ -122,13 +122,13 @@ describe('AppV3: Projetos level 1 and level 2', () => {
     await h1('Pessoal')
     fireEvent.click(screen.getByRole('button', { name: 'Projetos e agentes' }))
     expect(window.location.pathname).toBe('/projects')
-    expect(await h1('Workspaces')).toBeTruthy()
+    expect(await h1('Projetos')).toBeTruthy()
   })
 
   it('the rail button does not push a duplicate entry on the home itself', async () => {
     startAt('/projects')
     render(<AppV3 initialTheme="light" />)
-    await h1('Workspaces')
+    await h1('Projetos')
     const push = vi.spyOn(window.history, 'pushState')
     fireEvent.click(screen.getByRole('button', { name: 'Projetos e agentes' }))
     expect(push).not.toHaveBeenCalled()
@@ -145,7 +145,7 @@ describe('AppV3: Projetos level 1 and level 2', () => {
     startAt(`/?session=${encodeURIComponent('Pessoal/tn-sandbox::codex')}`)
     render(<AppV3 initialTheme="light" />)
     await waitFor(() => expect(window.location.pathname).toBe('/projects'))
-    expect(await h1('Workspaces')).toBeTruthy()
+    expect(await h1('Projetos')).toBeTruthy()
   })
 
   it('/projects/chats is the "Todos os chats" screen, filtered by the address', async () => {
@@ -171,7 +171,7 @@ describe('AppV3: Projetos level 1 and level 2', () => {
   it('from the home, one click reaches the list with the focus on its h1, and one more opens a chat (CA03, CA07)', async () => {
     startAt('/projects')
     render(<AppV3 initialTheme="light" />)
-    await h1('Workspaces')
+    await h1('Projetos')
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Projetos' })).getByRole('link', { name: /Todos os chats/ }))
     expect(window.location.pathname).toBe('/projects/chats')
     const heading = await h1('Todos os chats')
@@ -204,13 +204,13 @@ describe('AppV3: Projetos level 1 and level 2', () => {
     await h1('Todos os chats')
     fireEvent.click(screen.getByRole('button', { name: 'Projetos e agentes' }))
     expect(window.location.pathname).toBe('/projects')
-    expect(await h1('Workspaces')).toBeTruthy()
+    expect(await h1('Projetos')).toBeTruthy()
   })
 
   it('does not move the focus on the first load of the home', async () => {
     startAt('/projects')
     render(<AppV3 initialTheme="light" />)
-    await h1('Workspaces')
+    await h1('Projetos')
     expect(document.activeElement).toBe(document.body)
   })
 })

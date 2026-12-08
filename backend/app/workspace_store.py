@@ -271,13 +271,16 @@ def _normalize_folders(folders: list[FolderSpec]) -> list[dict]:
     when none is flagged), no duplicate canonical path."""
     if not folders:
         raise RegistryValidationError(
-            [{"code": "no_folders", "message": "O projeto precisa de ao menos uma pasta."}]
+            [{"code": "no_folders", "message": "Adicione a pasta principal."}]
         )
     if len(folders) > MAX_FOLDERS_PER_PROJECT:
         raise RegistryValidationError(
             [{
                 "code": "too_many_folders",
-                "message": f"No máximo {MAX_FOLDERS_PER_PROJECT} pastas por projeto.",
+                "message": (
+                    f"São no máximo {MAX_FOLDERS_PER_PROJECT}: "
+                    f"a principal e {MAX_FOLDERS_PER_PROJECT - 1} adicionais."
+                ),
             }]
         )
     flagged = [i for i, f in enumerate(folders) if f.get("is_primary")]
@@ -300,7 +303,7 @@ def _normalize_folders(folders: list[FolderSpec]) -> list[dict]:
                 [{
                     "path": path,
                     "code": "duplicate_in_project",
-                    "message": "A mesma pasta aparece mais de uma vez no projeto.",
+                    "message": "Esta pasta já foi adicionada.",
                 }]
             )
         seen.add(canonical)
@@ -588,13 +591,13 @@ class WorkspaceStore:
                 if has_reserved_segment(adopt_key):
                     raise RegistryValidationError([{
                         "code": "invalid_key",
-                        "message": "A chave adotada precisa ser a de um projeto legado.",
+                        "message": "A chave adotada precisa ser a de uma pasta legada.",
                     }])
                 # I1: the first segment of a project key is its workspace key.
                 if workspace_key_of(adopt_key) != workspace.key:
                     raise RegistryValidationError([{
                         "code": "workspace_mismatch",
-                        "message": "A chave adotada pertence a outro workspace.",
+                        "message": "A chave adotada pertence a outro projeto.",
                     }])
                 existing = self._snapshot.project_by_key.get(adopt_key)
                 if existing is not None:

@@ -59,12 +59,12 @@ describe('BoardTab: the cards of the filter could not be read', () => {
     await waitFor(() => expect(titlesIn('A fazer')).toHaveLength(3))
 
     fetchCards.mockRejectedValue(new Error('down'))
-    fireEvent.change(select('Projeto'), { target: { value: 'Pessoal/tn-sandbox' } })
+    fireEvent.change(select('Pasta'), { target: { value: 'Pessoal/tn-sandbox' } })
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Não consegui carregar os cards.')
     expect(screen.queryByLabelText('Carregando cards')).toBeNull()
     // the toolbar stays usable: another option is an error too until a read works
-    fireEvent.change(select('Projeto'), { target: { value: '' } })
+    fireEvent.change(select('Pasta'), { target: { value: '' } })
     await screen.findByRole('alert')
 
     fetchCards.mockResolvedValue(CARDS)
@@ -95,10 +95,10 @@ describe('BoardTab: a project that left the options', () => {
     const props = { registry: index, workspaceKey: 'Pessoal' }
     const view = render(<BoardTab {...props} showArchived />)
     await loaded()
-    fireEvent.change(select('Projeto'), { target: { value: 'Pessoal/old' } })
+    fireEvent.change(select('Pasta'), { target: { value: 'Pessoal/old' } })
     await waitFor(() => expect(titlesIn('A fazer')).toEqual(['Card 7']))
     view.rerender(<BoardTab {...props} showArchived={false} />)
-    expect(select('Projeto').value).toBe('')
+    expect(select('Pasta').value).toBe('')
     await waitFor(() => expect(api.fetchCards).toHaveBeenLastCalledWith([]))
     await waitFor(() => expect(titlesIn('A fazer')).toEqual(['Card 1', 'Card 2', 'Card 3']))
     expect(screen.queryByText('Nenhum card com esses filtros.')).toBeNull()

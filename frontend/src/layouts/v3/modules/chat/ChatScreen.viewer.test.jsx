@@ -96,7 +96,7 @@ describe('the chat screen with the viewer', () => {
     fireEvent.click(viewerButton())
     expect(section().hasAttribute('data-viewer-dock')).toBe(true)
     expect(section().hasAttribute('data-list-collapsed')).toBe(false)
-    expect(screen.getByRole('navigation', { name: 'Chats do projeto' })).toBeTruthy()
+    expect(screen.getByRole('navigation', { name: 'Chats da pasta' })).toBeTruthy()
     expect(await screen.findByRole('region', { name: 'Visualizador de arquivos' })).toBeTruthy()
     expect(FakeWebSocket.instances.length).toBe(sockets)
     // The dock is a sibling of the panel: nothing of the viewer lives inside `.v3-chat-panel`.
@@ -114,7 +114,7 @@ describe('the chat screen with the viewer', () => {
     fireEvent.click(open)
     const dialog = await screen.findByRole('dialog', { name: 'Chats' })
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(1)
-    fireEvent.click(within(within(dialog).getByRole('navigation', { name: 'Chats do projeto' })).getByRole('link', { name: /Outro chat/ }))
+    fireEvent.click(within(within(dialog).getByRole('navigation', { name: 'Chats da pasta' })).getByRole('link', { name: /Outro chat/ }))
     expect(view.openChat).toHaveBeenCalledWith(OTHER)
     expect(screen.queryByRole('dialog', { name: 'Chats' })).toBeNull()
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(0)

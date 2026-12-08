@@ -11,7 +11,7 @@ import { placeLabel } from './artifactScope.js'
 export const RECENT_WINDOW_DAYS = 5
 const SKELETON_ROWS = 6
 const OLDER_SKELETON_ROWS = 3
-const LOAD_FAILED = 'Não consegui listar os arquivos do projeto.'
+const LOAD_FAILED = 'Não consegui listar os arquivos da pasta.'
 const IMPORT_FAILED = 'Não consegui importar. Tente de novo.'
 
 const EMPTY_LIST = { status: 'idle', candidates: [], truncated: false, since: null, hasOlder: false, error: '' }
@@ -132,7 +132,7 @@ export default function ImportArtifactsDialog({ projects, registry, initialProje
         setAnnouncement(
           olderItems.length > 0
             ? `${plural(olderItems.length, 'arquivo mais antigo adicionado', 'arquivos mais antigos adicionados')}.`
-            : 'Nada mais antigo neste projeto.',
+            : 'Nada mais antigo nesta pasta.',
         )
       })
       .catch((error) => {
@@ -228,7 +228,7 @@ export default function ImportArtifactsDialog({ projects, registry, initialProje
 
   let body
   if (!projectKey) {
-    body = <p className="v3-msg v3-msg--info">Não há projeto cadastrado para importar.</p>
+    body = <p className="v3-msg v3-msg--info">Não há pasta cadastrada para importar.</p>
   } else if (loading) {
     body = (
       <div aria-busy="true">
@@ -254,7 +254,7 @@ export default function ImportArtifactsDialog({ projects, registry, initialProje
   } else if (candidates.length === 0) {
     body = (
       <div className="v3-import__empty">
-        <p className="v3-type-body">Nenhum arquivo para importar neste projeto.</p>
+        <p className="v3-type-body">Nenhum arquivo para importar nesta pasta.</p>
         <div className="v3-callout v3-callout--info">
           <p>Os .md, .html e .pdf daqui já estavam em Artefatos, ou ficam em pastas ocultas ou ignoradas.</p>
         </div>
@@ -302,7 +302,7 @@ export default function ImportArtifactsDialog({ projects, registry, initialProje
         ) : null}
         {olderLoaded ? (
           <div className="v3-import__more">
-            {olderItems.length === 0 ? <span className="v3-msg v3-msg--info">Nada mais antigo neste projeto.</span> : null}
+            {olderItems.length === 0 ? <span className="v3-msg v3-msg--info">Nada mais antigo nesta pasta.</span> : null}
             {truncatedHint}
           </div>
         ) : null}
@@ -326,10 +326,10 @@ export default function ImportArtifactsDialog({ projects, registry, initialProje
   )
 
   return (
-    <Dialog open title="Importar do projeto" titleId={`${ids}-title`} onClose={onClose} footer={footer} size="md" returnFocusTo={returnFocusTo}>
+    <Dialog open title="Importar da pasta" titleId={`${ids}-title`} onClose={onClose} footer={footer} size="md" returnFocusTo={returnFocusTo}>
       <div className="v3-import" data-testid="import-artifacts-dialog">
         <div className="v3-field">
-          <label className="v3-field__label" htmlFor={`${ids}-project`}>Projeto</label>
+          <label className="v3-field__label" htmlFor={`${ids}-project`}>Pasta</label>
           <select
             id={`${ids}-project`}
             className="v3-input"
@@ -342,7 +342,7 @@ export default function ImportArtifactsDialog({ projects, registry, initialProje
         </div>
         {extraFolders ? (
           <div className="v3-callout v3-callout--warn">
-            <p>Este projeto tem pastas adicionais; só a pasta principal pode ser importada.</p>
+            <p>Esta pasta tem pastas adicionais; só a pasta principal pode ser importada.</p>
           </div>
         ) : null}
         {body}

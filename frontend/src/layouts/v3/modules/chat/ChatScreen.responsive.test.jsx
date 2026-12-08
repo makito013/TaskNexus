@@ -142,7 +142,7 @@ describe('phone: two views of one screen', () => {
     fireEvent.click(screen.getByRole('button', BACK))
     expect(screenElement().getAttribute('data-view')).toBe('list')
     expect(document.activeElement.textContent).toBe('Chats')
-    const link = within(screen.getByRole('navigation', { name: 'Chats do projeto' })).getByRole('link', { name: /Revisar o deploy/ })
+    const link = within(screen.getByRole('navigation', { name: 'Chats da pasta' })).getByRole('link', { name: /Revisar o deploy/ })
     fireEvent.click(link)
     expect(screenElement().getAttribute('data-view')).toBe('chat')
     expect(document.activeElement.tagName).toBe('H1')
@@ -154,7 +154,7 @@ describe('phone: two views of one screen', () => {
   it('choosing ANOTHER chat in the list navigates (the route changes, the view is not flipped)', async () => {
     const view = await renderScreen({ width: 390 })
     fireEvent.click(screen.getByRole('button', BACK))
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Chats do projeto' })).getByRole('link', { name: /Outro chat/ }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Chats da pasta' })).getByRole('link', { name: /Outro chat/ }))
     expect(view.openChat).toHaveBeenCalledWith(OTHER)
     expect(screenElement().getAttribute('data-view')).toBe('list')
   })
@@ -200,7 +200,7 @@ describe('tablet and desktop keep the C4 structure', () => {
   it.each([820, 1440])('at %ipx there is no back button and no way-out button', async (width) => {
     await renderScreen({ width })
     expect(screen.queryByRole('button', BACK)).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Voltar para Projetos' })).toBeNull()
+    expect(document.querySelector('.v3-chat-list__leave')).toBeNull()
     expect(screenElement().getAttribute('data-view')).toBe('chat')
   })
 })

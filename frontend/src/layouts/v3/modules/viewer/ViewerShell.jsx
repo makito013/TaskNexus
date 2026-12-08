@@ -7,7 +7,7 @@ import ViewerFeedBridge from './ViewerFeedBridge.jsx'
 import ViewerToast from './ViewerToast.jsx'
 import { CHAT_DRAWER_MIN_VIEWPORT } from './viewerLayout.js'
 
-export const NO_CONVERSATION_MESSAGE = 'Abra uma conversa para ver arquivos do projeto.'
+export const NO_CONVERSATION_MESSAGE = 'Abra uma conversa para ver arquivos da pasta.'
 export const CONNECTION_MESSAGE = 'Sem conexão com o servidor. Tente de novo.'
 const OPEN_FAILED_MESSAGE = 'Não consegui abrir o arquivo.'
 

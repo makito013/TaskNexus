@@ -21,7 +21,7 @@ export default function ChatFilterBar({ text, onTextChange, state, onStateChange
       <input
         type="search"
         className="v3-input v3-allchats__search"
-        placeholder="Buscar chat, agente ou projeto"
+        placeholder="Buscar chat, agente ou pasta"
         aria-label="Buscar chat"
         autoComplete="off"
         value={text}

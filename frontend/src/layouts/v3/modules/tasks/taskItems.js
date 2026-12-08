@@ -27,7 +27,7 @@ import { resolveProjectName } from '../../../../utils/projectNames.js'
 // (removed or unknown) shows nothing: the raw id never stands in for a name.
 export function projectLabel(item) {
   if (item.projectName) return item.projectName
-  return item.projectId ? null : 'Sem projeto'
+  return item.projectId ? null : 'Sem pasta'
 }
 
 export const SITUATIONS = ['pending', 'today', 'overdue', 'done']

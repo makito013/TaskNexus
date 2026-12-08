@@ -80,9 +80,9 @@ function open(props = {}) {
   return { mutations, onClose, onSaved, ...utils }
 }
 
-const nameField = () => screen.getByLabelText('Nome do projeto')
-const addField = () => screen.getByLabelText('Adicionar pasta')
-const save = (name = 'Adicionar projeto') => screen.getByRole('button', { name })
+const nameField = () => screen.getByLabelText('Nome da pasta')
+const addField = () => screen.getByLabelText('Adicionar pasta', { selector: 'input' })
+const save = (name = 'Adicionar pasta') => screen.getByRole('button', { name })
 
 async function addTyped(path) {
   fireEvent.change(addField(), { target: { value: path } })
@@ -93,17 +93,17 @@ async function addTyped(path) {
 describe('ProjectDialog: the form', () => {
   it('shows the plan copy and starts on the name field', () => {
     open()
-    expect(screen.getByRole('heading', { name: 'Adicionar projeto' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Adicionar pasta' })).toBeTruthy()
     expect(document.activeElement).toBe(nameField())
     expect(nameField().getAttribute('placeholder')).toBe('Ex.: ymci-docs')
     expect(screen.getByText('Se ficar vazio, sugerimos o nome da primeira pasta.')).toBeTruthy()
-    expect(screen.getByText('Escolha onde o projeto aparece na tela.')).toBeTruthy()
+    expect(screen.getByText('Escolha onde a pasta aparece na tela.')).toBeTruthy()
     expect(screen.getByText('A pasta principal é onde os agentes abrem. As outras ficam acessíveis como pastas adicionais.')).toBeTruthy()
     expect(screen.getByText('Nenhuma pasta ainda. Digite um caminho, use Procurar ou Analisar automático.')).toBeTruthy()
     expect(addField().getAttribute('placeholder')).toBe('D:\\projetos\\meu-app')
-    expect(screen.getByText('Remover um projeto ou pasta daqui não apaga nada no disco.')).toBeTruthy()
+    expect(screen.getByText('Remover uma pasta daqui não apaga nada no disco.')).toBeTruthy()
     expect(screen.getByText(/abre o seletor de pastas do computador onde o servidor roda/)).toBeTruthy()
-    for (const label of ['Procurar…', 'Adicionar', 'Analisar automático', 'Cancelar', 'Adicionar projeto']) {
+    for (const label of ['Procurar…', 'Adicionar', 'Analisar automático', 'Cancelar', 'Adicionar pasta']) {
       expect(screen.getByRole('button', { name: label })).toBeTruthy()
     }
   })
@@ -117,7 +117,7 @@ describe('ProjectDialog: the form', () => {
       expect(option.getAttribute('aria-disabled')).toBe('true')
       expect(option.disabled).toBe(false)
       expect(document.getElementById(option.getAttribute('aria-describedby')).textContent)
-        .toBe('Clonar repositório e Só terminal chegam depois. Por enquanto, o projeto aponta para pastas que já existem.')
+        .toBe('Clonar repositório e Só terminal chegam depois. Por enquanto, a pasta principal e as adicionais precisam já existir no disco.')
       option.focus()
       expect(document.activeElement).toBe(option)
       fireEvent.click(option)
@@ -129,14 +129,14 @@ describe('ProjectDialog: the form', () => {
 
   it('lists only the ACTIVE workspaces, preselects the given one and ends with "+ Novo workspace…"', () => {
     open({ workspaceId: 2 })
-    const select = screen.getByLabelText('Workspace')
-    expect([...select.options].map((option) => option.textContent)).toEqual(['Pessoal', 'QA A', '+ Novo workspace…'])
+    const select = screen.getByLabelText('Projeto')
+    expect([...select.options].map((option) => option.textContent)).toEqual(['Pessoal', 'QA A', '+ Novo projeto…'])
     expect(select.value).toBe('2')
   })
 
   it('falls back to the first active workspace when the given one is archived', () => {
     open({ workspaceId: 3 })
-    expect(screen.getByLabelText('Workspace').value).toBe('1')
+    expect(screen.getByLabelText('Projeto').value).toBe('1')
   })
 })
 
@@ -246,7 +246,7 @@ describe('ProjectDialog: adding folders', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Usar selecionadas (1)' }))
     await screen.findByText(lab, { selector: '.v3-folder__path' })
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar' }))
-    await waitFor(() => expect(screen.getAllByRole('alert').some((a) => a.textContent.includes('Esta pasta já está neste projeto.'))).toBe(true))
+    await waitFor(() => expect(screen.getAllByRole('alert').some((a) => a.textContent.includes('Esta pasta já foi adicionada.'))).toBe(true))
     expect(screen.getAllByRole('radio', { name: 'Principal' })).toHaveLength(1)
   })
 
@@ -273,12 +273,12 @@ describe('ProjectDialog: adding folders', () => {
     await addTyped('D:\\a')
     fireEvent.change(addField(), { target: { value: 'd:/a/' } })
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar' }))
-    await waitFor(() => expect(screen.getAllByRole('alert').some((alert) => alert.textContent.includes('Esta pasta já está neste projeto.'))).toBe(true))
+    await waitFor(() => expect(screen.getAllByRole('alert').some((alert) => alert.textContent.includes('Esta pasta já foi adicionada.'))).toBe(true))
     expect(screen.getAllByRole('radio', { name: 'Principal' })).toHaveLength(1)
     for (let index = 0; index < 9; index += 1) await addTyped(`D:\\f${index}`)
     fireEvent.change(addField(), { target: { value: 'D:\\one-too-many' } })
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar' }))
-    await waitFor(() => expect(screen.getAllByRole('alert').some((alert) => alert.textContent.includes('Um projeto pode ter no máximo 10 pastas.'))).toBe(true))
+    await waitFor(() => expect(screen.getAllByRole('alert').some((alert) => alert.textContent.includes('São no máximo 10: a principal e 9 adicionais.'))).toBe(true))
     expect(screen.getAllByRole('radio', { name: 'Principal' })).toHaveLength(10)
   })
 
@@ -336,7 +336,7 @@ describe('ProjectDialog: racing and repeated adds', () => {
     expect(addField().value).toBe('')
     expect(addField().getAttribute('aria-invalid')).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.queryByText(/Esta pasta já está neste projeto/)).toBeNull()
+    expect(screen.queryByText(/Esta pasta já foi adicionada/)).toBeNull()
   })
 })
 
@@ -370,14 +370,14 @@ describe('ProjectDialog: saving a new project', () => {
     fireEvent.click(save())
     expect(mutations.createProject).not.toHaveBeenCalled()
     let why = screen.getByRole('alert')
-    expect(why.textContent).toBe('Informe o nome do projeto.')
+    expect(why.textContent).toBe('Informe o nome da pasta.')
     expect(save().getAttribute('aria-disabled')).toBe('true')
     expect(save().getAttribute('aria-describedby')).toBe(why.id)
     expect(nameField().getAttribute('aria-invalid')).toBe('true')
 
     fireEvent.change(nameField(), { target: { value: 'qa-a' } })
     why = screen.getByRole('alert')
-    expect(why.textContent).toBe('Adicione ao menos uma pasta.')
+    expect(why.textContent).toBe('Adicione a pasta principal.')
     expect(save().getAttribute('aria-describedby')).toBe(why.id)
 
     await addTyped('D:\\a')
@@ -390,7 +390,7 @@ describe('ProjectDialog: saving a new project', () => {
     fireEvent.change(nameField(), { target: { value: 'qa-a' } })
     await addTyped('D:\\a')
     fireEvent.click(save())
-    expect(screen.getByRole('alert').textContent).toBe('Escolha o workspace.')
+    expect(screen.getByRole('alert').textContent).toBe('Escolha o projeto.')
     expect(save().getAttribute('aria-disabled')).toBe('true')
     expect(mutations.createProject).not.toHaveBeenCalled()
   })
@@ -469,7 +469,7 @@ describe('ProjectDialog: saving a new project', () => {
     fireEvent.change(nameField(), { target: { value: 'lab-voz' } })
     await addTyped('D:\\projetos\\Pessoal\\lab-voz')
     fireEvent.click(save())
-    expect((await screen.findByRole('alert')).textContent).toBe('Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".')
+    expect((await screen.findByRole('alert')).textContent).toBe('Essa pasta já existe arquivada. Desarquive-a em "Mostrar arquivados".')
   })
 
   it('a network failure shows the generic line and lets the user try again', async () => {
@@ -502,7 +502,7 @@ describe('ProjectDialog: saving a new project', () => {
   it('warns about a homonym in the workspace without blocking', async () => {
     const { mutations } = open({ workspaceId: 1 })
     fireEvent.change(nameField(), { target: { value: 'QA-A' } })
-    expect(screen.getByText('já existe um projeto com este nome neste workspace')).toBeTruthy()
+    expect(screen.getByText('já existe uma pasta com este nome neste projeto')).toBeTruthy()
     await addTyped('C:\\other')
     fireEvent.click(save())
     await waitFor(() => expect(mutations.createProject).toHaveBeenCalled())
@@ -512,14 +512,14 @@ describe('ProjectDialog: saving a new project', () => {
 describe('ProjectDialog: "+ Novo workspace…"', () => {
   it('opens a second dialog on top, selects the new workspace and hands the focus back to the select', async () => {
     const { mutations } = open({ workspaceId: 1 })
-    const select = screen.getByLabelText('Workspace')
+    const select = screen.getByLabelText('Projeto')
     fireEvent.change(select, { target: { value: '__new' } })
     expect(select.value).toBe('1') // controlled: stays on the previous workspace
     const dialogs = document.querySelectorAll('dialog[open]')
     expect(dialogs).toHaveLength(2)
-    const second = screen.getByRole('heading', { name: 'Novo workspace' }).closest('dialog')
-    fireEvent.change(within(second).getByLabelText('Nome do workspace'), { target: { value: 'Estudos' } })
-    fireEvent.click(within(second).getByRole('button', { name: 'Criar workspace' }))
+    const second = screen.getByRole('heading', { name: 'Novo projeto' }).closest('dialog')
+    fireEvent.change(within(second).getByLabelText('Nome do projeto'), { target: { value: 'Estudos' } })
+    fireEvent.click(within(second).getByRole('button', { name: 'Criar projeto' }))
     await waitFor(() => expect(document.querySelectorAll('dialog[open]')).toHaveLength(1))
     expect(mutations.createWorkspace).toHaveBeenCalledWith({ name: 'Estudos', adoptLegacyKey: null })
     expect(select.value).toBe('99')
@@ -530,9 +530,9 @@ describe('ProjectDialog: "+ Novo workspace…"', () => {
   it('cancelling it leaves the select on the previous workspace and keeps the form', async () => {
     open({ workspaceId: 1 })
     fireEvent.change(nameField(), { target: { value: 'draft' } })
-    const select = screen.getByLabelText('Workspace')
+    const select = screen.getByLabelText('Projeto')
     fireEvent.change(select, { target: { value: '__new' } })
-    fireEvent.keyDown(screen.getByLabelText('Nome do workspace'), { key: 'Escape' })
+    fireEvent.keyDown(screen.getByLabelText('Nome do projeto'), { key: 'Escape' })
     await waitFor(() => expect(document.querySelectorAll('dialog[open]')).toHaveLength(1))
     expect(select.value).toBe('1')
     expect(nameField().value).toBe('draft')
@@ -585,7 +585,7 @@ describe('ProjectDialog: "Analisar automático"', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /lab-voz/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Usar selecionadas (1)' }))
     expect(screen.getAllByText('mantém o histórico da V2')).toHaveLength(1)
-    fireEvent.change(screen.getByLabelText('Workspace'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: '2' } })
     expect(screen.queryByText('mantém o histórico da V2')).toBeNull()
   })
 
@@ -607,7 +607,7 @@ describe('ProjectDialog: "Cadastrar como projeto"', () => {
     await screen.findByText('D:\\projetos\\Pessoal\\lab-voz', { selector: '.v3-folder__path' })
     expect(screen.getByRole('radio', { name: 'Principal' }).checked).toBe(true)
     expect(screen.getByText('mantém o histórico da V2')).toBeTruthy()
-    expect(screen.getByLabelText('Workspace').value).toBe('1')
+    expect(screen.getByLabelText('Projeto').value).toBe('1')
     fireEvent.click(save())
     await waitFor(() => expect(mutations.createProject).toHaveBeenCalledWith(1, {
       name: 'lab-voz',
@@ -637,11 +637,11 @@ describe('ProjectDialog: editing', () => {
 
   it('titles it, fixes the workspace with the help text and has no origin selector', () => {
     edit('Pessoal/.p11')
-    expect(screen.getByRole('heading', { name: 'Editar projeto' })).toBeTruthy()
-    const select = screen.getByLabelText('Workspace')
+    expect(screen.getByRole('heading', { name: 'Editar pasta' })).toBeTruthy()
+    const select = screen.getByLabelText('Projeto')
     expect(select.disabled).toBe(true)
     expect(select.value).toBe('1')
-    expect(document.getElementById(select.getAttribute('aria-describedby')).textContent).toBe('O workspace não muda depois que o projeto é criado.')
+    expect(document.getElementById(select.getAttribute('aria-describedby')).textContent).toBe('O projeto não muda depois que a pasta é criada.')
     expect(screen.queryByRole('radiogroup', { name: 'Origem' })).toBeNull()
     expect(nameField().value).toBe('qa-a')
     expect(screen.getByRole('button', { name: 'Salvar alterações' })).toBeTruthy()
@@ -737,13 +737,13 @@ describe('ProjectDialog: editing', () => {
   describe('archiving', () => {
     it('asks for confirmation inline and archives with only { archived: true }', async () => {
       const { mutations, onClose } = edit('Pessoal/.p11')
-      expect(screen.getByText(/O projeto sai da lista/)).toBeTruthy()
-      fireEvent.click(screen.getByRole('button', { name: 'Arquivar projeto' }))
+      expect(screen.getByText(/A pasta sai da lista/)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Arquivar pasta' }))
       expect(mutations.updateProject).not.toHaveBeenCalled()
       expect(screen.getByText('Arquivar "qa-a"?')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'Voltar' }))
-      expect(screen.getByRole('button', { name: 'Arquivar projeto' })).toBeTruthy()
-      fireEvent.click(screen.getByRole('button', { name: 'Arquivar projeto' }))
+      expect(screen.getByRole('button', { name: 'Arquivar pasta' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Arquivar pasta' }))
       fireEvent.click(screen.getByRole('button', { name: 'Sim, arquivar' }))
       await waitFor(() => expect(mutations.updateProject).toHaveBeenCalledWith(11, { archived: true }))
       await waitFor(() => expect(onClose).toHaveBeenCalled())
@@ -752,21 +752,21 @@ describe('ProjectDialog: editing', () => {
     it('keeps the focus inside the dialog: on "Sim, arquivar" when the confirmation opens, back on "Arquivar projeto" on "Voltar"', () => {
       edit('Pessoal/.p11')
       const dialog = document.querySelector('dialog')
-      const ask = screen.getByRole('button', { name: 'Arquivar projeto' })
+      const ask = screen.getByRole('button', { name: 'Arquivar pasta' })
       ask.focus()
       fireEvent.click(ask)
       const yes = screen.getByRole('button', { name: 'Sim, arquivar' })
       expect(document.activeElement).toBe(yes)
       expect(dialog.contains(document.activeElement)).toBe(true)
       fireEvent.click(screen.getByRole('button', { name: 'Voltar' }))
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Arquivar projeto' }))
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Arquivar pasta' }))
       expect(dialog.contains(document.activeElement)).toBe(true)
     })
 
     it('a failed archive keeps the dialog open and says why', async () => {
       const failure = Object.assign(new Error('boom'), { status: 500 })
       const { onClose } = edit('Pessoal/.p11', { mutations: makeMutations({ updateProject: vi.fn().mockRejectedValue(failure) }) })
-      fireEvent.click(screen.getByRole('button', { name: 'Arquivar projeto' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Arquivar pasta' }))
       fireEvent.click(screen.getByRole('button', { name: 'Sim, arquivar' }))
       expect((await screen.findByRole('alert')).textContent).toBe('Não foi possível concluir agora. Nada foi alterado.')
       expect(onClose).not.toHaveBeenCalled()
@@ -775,18 +775,18 @@ describe('ProjectDialog: editing', () => {
     it('a failed archive closes the confirmation and gives the focus back to "Arquivar projeto"', async () => {
       const failure = Object.assign(new Error('boom'), { status: 500 })
       edit('Pessoal/.p11', { mutations: makeMutations({ updateProject: vi.fn().mockRejectedValue(failure) }) })
-      fireEvent.click(screen.getByRole('button', { name: 'Arquivar projeto' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Arquivar pasta' }))
       fireEvent.click(screen.getByRole('button', { name: 'Sim, arquivar' }))
       await screen.findByRole('alert')
       expect(screen.queryByRole('button', { name: 'Sim, arquivar' })).toBeNull()
       expect(screen.queryByText('Arquivar "qa-a"?')).toBeNull()
-      const ask = screen.getByRole('button', { name: 'Arquivar projeto' })
+      const ask = screen.getByRole('button', { name: 'Arquivar pasta' })
       expect(document.activeElement).toBe(ask)
     })
 
     it('an archived project has no archive zone', () => {
       edit('Pessoal/old')
-      expect(screen.queryByRole('button', { name: 'Arquivar projeto' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Arquivar pasta' })).toBeNull()
     })
   })
 
@@ -819,7 +819,7 @@ describe('ProjectDialog: editing', () => {
 
     it('archiving still works', async () => {
       const { mutations } = open({ mode: 'edit', project: ghost, workspaces: GONE.workspaces })
-      fireEvent.click(screen.getByRole('button', { name: 'Arquivar projeto' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Arquivar pasta' }))
       fireEvent.click(screen.getByRole('button', { name: 'Sim, arquivar' }))
       await waitFor(() => expect(mutations.updateProject).toHaveBeenCalledWith(30, { archived: true }))
     })

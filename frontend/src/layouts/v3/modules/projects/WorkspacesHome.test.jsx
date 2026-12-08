@@ -63,7 +63,7 @@ async function renderHome({ sessions = {}, ...data } = {}) {
   return { ...utils, goTo, reports, lastReport: () => reports.filter(Boolean).at(-1), element }
 }
 
-const itemNames = () => [...document.querySelectorAll('[aria-label="Workspaces"] > li')].map((li) => li.textContent)
+const itemNames = () => [...document.querySelectorAll('[aria-label="Projetos"] > li')].map((li) => li.textContent)
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -79,21 +79,21 @@ describe('Workspaces home', () => {
   it('renders the h1, the meta line and one card per workspace, with Cards selected by default', async () => {
     await renderHome()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(screen.getByRole('heading', { level: 1, name: 'Workspaces' }).getAttribute('tabindex')).toBe('-1')
+    expect(screen.getByRole('heading', { level: 1, name: 'Projetos' }).getAttribute('tabindex')).toBe('-1')
     expect(document.title).toBe('Projetos · TaskNexus')
-    expect(document.querySelector('.v3-ws-home__meta').textContent).toBe('2 workspaces · 3 chats · 1 esperando você — ver')
+    expect(document.querySelector('.v3-ws-home__meta').textContent).toBe('2 projetos · 3 chats · 1 esperando você — ver')
     expect(screen.getByRole('button', { name: 'Cards' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByRole('button', { name: 'Lista' }).getAttribute('aria-pressed')).toBe('false')
     expect(document.querySelector('.v3-ws-grid')).toBeTruthy()
     // the one that waits comes first; the archived one is hidden
-    const links = within(screen.getByRole('list', { name: 'Workspaces' })).getAllByRole('link')
+    const links = within(screen.getByRole('list', { name: 'Projetos' })).getAllByRole('link')
     expect(links.map((link) => link.getAttribute('href'))).toEqual(['/projects/w/Pessoal', '/projects/w/Estudos'])
   })
 
   it('has the "Workspaces | Todos os chats" navigation, with Workspaces as the current page (CA03)', async () => {
     const { goTo } = await renderHome()
     const nav = screen.getByRole('navigation', { name: 'Projetos' })
-    expect(within(nav).getByRole('link', { name: 'Workspaces' }).getAttribute('aria-current')).toBe('page')
+    expect(within(nav).getByRole('link', { name: 'Projetos' }).getAttribute('aria-current')).toBe('page')
     const all = within(nav).getByRole('link', { name: /Todos os chats/ })
     expect(all.getAttribute('href')).toBe('/projects/chats')
     expect(all.getAttribute('aria-current')).toBeNull()
@@ -111,14 +111,14 @@ describe('Workspaces home', () => {
 
   it('keeps plain text when nobody waits', async () => {
     await renderHome({ persisted: { 'Estudos/x::claude': { display_name: 'Ler', needs_attention: false } }, active: {} })
-    expect(document.querySelector('.v3-ws-home__meta').textContent).toBe('2 workspaces · 1 chat · 0 esperando você')
+    expect(document.querySelector('.v3-ws-home__meta').textContent).toBe('2 projetos · 1 chat · 0 esperando você')
     expect(screen.queryByRole('link', { name: /esperando você — ver/ })).toBeNull()
   })
 
   it('shows the counts with readable labels and the project tags', async () => {
     await renderHome()
     const card = screen.getByRole('link', { name: /Pessoal/ })
-    expect(within(card).getByText('2 projetos')).toBeTruthy()
+    expect(within(card).getByText('2 pastas')).toBeTruthy()
     expect(within(card).getByText('2 chats')).toBeTruthy()
     expect(within(card).getByText('1 rodando')).toBeTruthy()
     expect(within(card).getByText('tn-sandbox')).toBeTruthy()
@@ -148,7 +148,7 @@ describe('Workspaces home', () => {
     expect(window.localStorage.getItem(VIEW_MODE_STORAGE_KEY)).toBe('list')
     // each cell carries its column label for a screen reader
     const row = screen.getByRole('link', { name: /Pessoal/ })
-    expect(within(row).getByText('Projetos:')).toBeTruthy()
+    expect(within(row).getByText('Pastas:')).toBeTruthy()
     expect(within(row).getByText('Chats:')).toBeTruthy()
 
     unmount()
@@ -189,12 +189,12 @@ describe('Workspaces home', () => {
 
   it('shows "Sem workspace" only when a session lives outside every workspace', async () => {
     await renderHome({ persisted: { ...PERSISTED, 'NewCo/api::claude': { display_name: 'Mapear API', needs_attention: false } } })
-    const link = screen.getByRole('link', { name: /Sem workspace/ })
+    const link = screen.getByRole('link', { name: /Sem projeto/ })
     expect(link.getAttribute('href')).toBe('/projects/unassigned')
     cleanup()
     vi.restoreAllMocks()
     await renderHome()
-    expect(screen.queryByRole('link', { name: /Sem workspace/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Sem projeto/ })).toBeNull()
   })
 
   it('offers "Mostrar arquivados" only when a workspace is archived and then shows it', async () => {
@@ -210,14 +210,14 @@ describe('Workspaces home', () => {
 
   it('says so when no workspace is registered, and keeps the h1', async () => {
     await renderHome({ registry: { seeded: null, workspaces: [] }, persisted: {}, active: {} })
-    expect(screen.getByText('Nenhum workspace cadastrado')).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: 'Novo workspace' }).length).toBeGreaterThan(0)
-    expect(screen.getByRole('heading', { level: 1, name: 'Workspaces' })).toBeTruthy()
+    expect(screen.getByText('Nenhum projeto cadastrado')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Novo projeto' }).length).toBeGreaterThan(0)
+    expect(screen.getByRole('heading', { level: 1, name: 'Projetos' })).toBeTruthy()
   })
 
   it('says so when every workspace is archived', async () => {
     await renderHome({ registry: { seeded: null, workspaces: [REGISTRY.workspaces[2]] }, persisted: {}, active: {} })
-    expect(screen.getByText('Todos os workspaces estão arquivados')).toBeTruthy()
+    expect(screen.getByText('Todos os projetos estão arquivados')).toBeTruthy()
   })
 
   it('shows the total failure with the h1 and recovers on "Tentar de novo"', async () => {
@@ -234,7 +234,7 @@ describe('Workspaces home', () => {
     )
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('GET /api/workspaces → 503')
-    expect(screen.getByRole('heading', { level: 1, name: 'Workspaces' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'Projetos' })).toBeTruthy()
     failing = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Tentar de novo' }))
     expect(await screen.findByRole('link', { name: /Pessoal/ })).toBeTruthy()
@@ -242,7 +242,7 @@ describe('Workspaces home', () => {
 
   it('"Novo workspace" opens the dialog and Escape gives the focus back to the button', async () => {
     await renderHome()
-    const trigger = screen.getByRole('button', { name: 'Novo workspace' })
+    const trigger = screen.getByRole('button', { name: 'Novo projeto' })
     trigger.focus()
     fireEvent.click(trigger)
     expect(document.querySelectorAll('dialog[open]')).toHaveLength(1)
@@ -274,7 +274,7 @@ describe('Workspaces home', () => {
     const link = screen.getByRole('link', { name: /Velho/ })
     expect(within(link).getByText('arquivado')).toBeTruthy()
     expect(within(link).getByText('1 esperando você')).toBeTruthy()
-    expect(document.querySelector('.v3-ws-home__meta').textContent).toBe('2 workspaces · 1 chat · 1 esperando você — ver')
+    expect(document.querySelector('.v3-ws-home__meta').textContent).toBe('2 projetos · 1 chat · 1 esperando você — ver')
     await waitFor(() => expect(lastReport()?.actions?.map((action) => action.label)).toEqual(['Ver quem espera']))
   })
 
@@ -321,7 +321,7 @@ describe('Workspaces home over the network', () => {
     await screen.findByRole('link', { name: /Pessoal/ })
     fireEvent.click(screen.getByRole('button', { name: 'Lista' }))
     fireEvent.click(screen.getByRole('button', { name: 'Cards' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Novo workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Novo projeto' }))
     // positive control: the six reads happened, so the assertion below means something
     expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(6)
     for (const [url, init] of fetchSpy.mock.calls) {

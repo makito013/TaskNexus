@@ -77,7 +77,7 @@ describe('CardDialog (QA)', () => {
     const { onSave } = setupCreate('Pessoal')
     await waitFor(() => expect(onSave).toHaveBeenCalled())
     expect(onSave.mock.calls[0][0].projeto_id).toBe('Pessoal')
-    expect(await screen.findByText('Card criado em Do workspace Pessoal.')).toBeTruthy()
+    expect(await screen.findByText('Card criado em Sem pasta (Pessoal).')).toBeTruthy()
   })
 
   // Seen live: after "Este card não existe mais." the "Salvar" button is unmounted and the focus falls to
@@ -253,7 +253,7 @@ describe('ClearFinishedDialog (QA)', () => {
   it('names the exact target in the ready phase and keeps "Cancelar" focused', async () => {
     render(
       <ClearFinishedDialog
-        targetLabel="Do workspace Pessoal"
+        targetLabel="Sem pasta (Pessoal)"
         onPreview={vi.fn().mockResolvedValue({ cards: 13, imagens: 0 })}
         onExecute={vi.fn()}
         onDone={vi.fn()}
@@ -263,7 +263,7 @@ describe('ClearFinishedDialog (QA)', () => {
     const dialog = screen.getByRole('dialog')
     await within(dialog).findByRole('button', { name: 'Excluir 13 cards' })
     expect(dialog.textContent).toContain('13 cards concluídos')
-    expect(dialog.textContent).toContain('Do workspace Pessoal')
+    expect(dialog.textContent).toContain('Sem pasta (Pessoal)')
     expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancelar' }))
   })
 })

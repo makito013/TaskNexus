@@ -68,7 +68,7 @@ describe('ViewerButton', () => {
     expect(button().hasAttribute('disabled')).toBe(false)
     expect(button().hasAttribute('aria-pressed')).toBe(false)
     const hint = document.getElementById(button().getAttribute('aria-describedby'))
-    expect(hint.textContent).toBe('Abra uma conversa para ver arquivos do projeto.')
+    expect(hint.textContent).toBe('Abra uma conversa para ver arquivos da pasta.')
     fireEvent.click(button())
     expect(probe.viewer.getSurface('chat').open).toBe(false)
   })

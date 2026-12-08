@@ -98,11 +98,11 @@ describe('the back arrow of the chat header (tablet and desktop)', () => {
   it('from the Workspaces home it leads back to the home', async () => {
     startAt('/projects')
     render(<AppV3 initialTheme="light" />)
-    await screen.findByRole('heading', { level: 1, name: 'Workspaces' })
+    await screen.findByRole('heading', { level: 1, name: 'Projetos' })
     popTo(chatPathOf(OPEN))
-    fireEvent.click(arrow(await chatHeader(), 'Workspaces'))
+    fireEvent.click(arrow(await chatHeader(), 'Projetos'))
     expect(window.location.pathname).toBe('/projects')
-    await screen.findByRole('heading', { level: 1, name: 'Workspaces' })
+    await screen.findByRole('heading', { level: 1, name: 'Projetos' })
   })
 
   it('switching chat from the list beside the chat keeps the destination (it never walks back chat by chat)', async () => {

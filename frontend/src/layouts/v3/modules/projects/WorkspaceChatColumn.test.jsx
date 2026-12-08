@@ -68,7 +68,7 @@ describe('WorkspaceChatColumn', () => {
   it('groups by project, with "Sem projeto" after the projects', () => {
     render(<Harness />)
     const toggles = within(column()).getAllByRole('button').filter((button) => button.hasAttribute('aria-expanded'))
-    expect(toggles.map((toggle) => toggle.textContent.replace(/[▸▾]/g, '').trim())).toEqual(['alfa', 'beta', 'Sem projeto'])
+    expect(toggles.map((toggle) => toggle.textContent.replace(/[▸▾]/g, '').trim())).toEqual(['alfa', 'beta', 'Sem pasta'])
   })
 
   it('filters by the search text (accent and case insensitive)', () => {
@@ -139,7 +139,7 @@ describe('WorkspaceChatColumn', () => {
     fireEvent.click(within(column()).getByRole('button', { name: 'Novo chat em alfa' }))
     expect(onNewChat).toHaveBeenLastCalledWith('Pessoal/a', expect.any(HTMLElement))
     // "Sem projeto" never gets a "+"
-    expect(within(column()).queryByRole('button', { name: 'Novo chat em Sem projeto' })).toBeNull()
+    expect(within(column()).queryByRole('button', { name: 'Novo chat em Sem pasta' })).toBeNull()
   })
 
   it('offers no new-chat button when the workspace cannot start one', () => {

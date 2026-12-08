@@ -85,7 +85,7 @@ export default function RenameColumnDialog({ column, onRename, onClose, returnFo
             if (failure) setFailure('')
           }}
         />
-        <span className="v3-field__help" id={helpId}>A coluna vale para todos os workspaces.</span>
+        <span className="v3-field__help" id={helpId}>A coluna vale para todos os projetos.</span>
         {failure && (
           <span className="v3-msg v3-msg--err" id={errorId} role="alert">
             <DialogIcon name="alert" size={16} />

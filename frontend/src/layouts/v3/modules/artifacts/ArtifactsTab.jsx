@@ -33,9 +33,9 @@ import { citeTargetsFor } from './citeTargets.js'
 import './Artifacts.css'
 
 const EMPTY_HINT = 'Toque num artefato da lista para abri-lo aqui.'
-const NO_CONVERSATION = 'Abra uma conversa deste projeto para citar.'
-const NO_PROJECT_FOLDER = 'Este artefato não está num projeto com pasta cadastrada.'
-const NO_IMPORT_PROJECT = 'Não há projeto cadastrado neste filtro para importar.'
+const NO_CONVERSATION = 'Abra uma conversa desta pasta para citar.'
+const NO_PROJECT_FOLDER = 'Este artefato não está numa pasta cadastrada.'
+const NO_IMPORT_PROJECT = 'Não há pasta cadastrada neste filtro para importar.'
 const CLOSED_SURFACE = { open: false, fullscreen: false }
 
 // What the shell takes from the viewport when the tab cannot be measured (jsdom, first paint): the rail and
@@ -220,7 +220,7 @@ export default function ArtifactsTab({ registry, workspaceKey = '', showArchived
     if (!item) return
     const target = resolveArtifactLink(path, options)
     if (!target) {
-      toast.push({ text: 'Esse link aponta para fora do projeto.' })
+      toast.push({ text: 'Esse link aponta para fora da pasta.' })
       return
     }
     const match = (artifacts || []).find((artifact) => artifact.project_id === item.project_id && artifact.path === target.path)
@@ -267,7 +267,7 @@ export default function ArtifactsTab({ registry, workspaceKey = '', showArchived
     }
     removeLocal(artifact.artifact_id)
     if (scopeState?.items.some((item) => item.id === artifact.artifact_id)) viewer.closeItem(SCOPE_ARTEFATOS, artifact.artifact_id)
-    toast.push({ text: 'Removido da lista. O arquivo continua no projeto.' })
+    toast.push({ text: 'Removido da lista. O arquivo continua na pasta.' })
     galleryRef.current?.focus({ preventScroll: true })
   }
 

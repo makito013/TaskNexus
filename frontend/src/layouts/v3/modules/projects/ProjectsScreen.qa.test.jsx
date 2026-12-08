@@ -77,10 +77,10 @@ async function renderLoaded({ manage = false, ...options } = {}) {
       <ProjectsScreen />
     </IslandProvider>,
   )
-  const trigger = await screen.findByRole('button', { name: 'Gerenciar projetos' })
+  const trigger = await screen.findByRole('button', { name: 'Gerenciar pastas' })
   if (manage) {
     fireEvent.click(trigger)
-    await screen.findByRole('region', { name: 'Workspace Pessoal' })
+    await screen.findByRole('region', { name: 'Projeto Pessoal' })
   }
   return { ...utils, reports, lastReport: () => reports.filter(Boolean).at(-1) }
 }
@@ -233,7 +233,7 @@ describe('Projetos e agentes: tabs', () => {
     expect(list.queryByText('Aprovar migração')).toBeNull()
     // the groups say where the session lives, also when the folder is not registered or there is no workspace
     expect(screen.getByRole('region', { name: 'Pessoal › lab-voz (não cadastrada)' })).toBeTruthy()
-    expect(screen.getByRole('region', { name: 'Sem workspace › NewCo/api' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Sem projeto › NewCo/api' })).toBeTruthy()
     expect(screen.queryByRole('complementary', { name: 'Resumo' })).toBeNull()
   })
 
@@ -292,12 +292,12 @@ describe('Projetos e agentes: the "Esperando você" strip and "Gerenciar projeto
     fireEvent.click(screen.getByRole('button', { name: 'Resumo do board' }))
     const summary = await screen.findByRole('dialog', { name: 'Board · resumo' })
     expect(within(summary).getByRole('heading', { name: 'Board · resumo' })).toBeTruthy()
-    expect(within(summary).getByText('todos os workspaces')).toBeTruthy()
+    expect(within(summary).getByText('todos os projetos')).toBeTruthy()
     expect(within(summary).queryByRole('button', { name: 'Abrir board' })).toBeNull()
     expect(screen.queryByText(/Só leitura por enquanto/)).toBeNull()
     expect(within(summary).getByText('A fazer')).toBeTruthy()
     // the page behind the modal is inert in a browser; here the filter is still reachable, and the open dialog follows it
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'podesubir' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'podesubir' } })
     expect(within(summary).getByText('podesubir')).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')
     await screen.findByRole('region', { name: 'Board' })
@@ -311,21 +311,21 @@ describe('Projetos e agentes: the "Esperando você" strip and "Gerenciar projeto
 
   it('shows the project with its path, the free line and the unregistered and unassigned buckets', async () => {
     await renderLoaded({ manage: true })
-    const pessoal = screen.getByRole('region', { name: 'Workspace Pessoal' })
+    const pessoal = screen.getByRole('region', { name: 'Projeto Pessoal' })
     const sandbox = within(pessoal).getByRole('region', { name: 'tn-sandbox' })
     expect(within(sandbox).getByText('D:\\projetos\\Pessoal/tn-sandbox')).toBeTruthy()
     expect(within(sandbox).getByText('livre:').parentElement.textContent).toBe('livre: Codex')
     expect(within(pessoal).getByRole('group', { name: 'Pasta ainda não cadastrada: Pessoal/lab-voz' })).toBeTruthy()
     expect(screen.getByText('A V2 descobriu esta pasta depois da migração. O histórico fica aqui até você cadastrar.')).toBeTruthy()
-    const noWorkspace = screen.getByRole('region', { name: 'Sem workspace' })
+    const noWorkspace = screen.getByRole('region', { name: 'Sem projeto' })
     expect(within(noWorkspace).getByText('clientes que a V2 criou depois da migração')).toBeTruthy()
-    expect(within(noWorkspace).getByRole('group', { name: 'NewCo sem workspace' })).toBeTruthy()
-    expect(within(noWorkspace).getByText('Ainda não existe workspace com este nome.')).toBeTruthy()
+    expect(within(noWorkspace).getByRole('group', { name: 'NewCo sem projeto' })).toBeTruthy()
+    expect(within(noWorkspace).getByText('Ainda não existe projeto com este nome.')).toBeTruthy()
   })
 
   it('collapses the projects without sessions in a <details> "Sem sessões (N)" with the missing-folder badge', async () => {
     await renderLoaded({ manage: true })
-    const pessoal = screen.getByRole('region', { name: 'Workspace Pessoal' })
+    const pessoal = screen.getByRole('region', { name: 'Projeto Pessoal' })
     const summary = within(pessoal).getByText('Sem sessões (2)')
     const details = summary.closest('details')
     expect(details.open).toBe(false)
@@ -339,10 +339,10 @@ describe('Projetos e agentes: the "Esperando você" strip and "Gerenciar projeto
     await renderLoaded({ manage: true })
     expect(screen.queryByRole('region', { name: 'old' })).toBeNull()
     // the dialog has its own control, bound to the same state as the one of the page behind it
-    const manage = screen.getByRole('dialog', { name: 'Gerenciar projetos' })
+    const manage = screen.getByRole('dialog', { name: 'Gerenciar pastas' })
     fireEvent.click(within(manage).getByRole('checkbox', { name: 'Mostrar arquivados' }))
     const old = screen.getByRole('region', { name: 'old' })
-    expect(within(old).getByText('arquivado')).toBeTruthy()
+    expect(within(old).getByText('arquivada')).toBeTruthy()
     fireEvent.click(within(manage).getByRole('checkbox', { name: 'Mostrar arquivados' }))
     expect(screen.queryByRole('region', { name: 'old' })).toBeNull()
   })
@@ -358,20 +358,20 @@ describe('Projetos e agentes: the "Esperando você" strip and "Gerenciar projeto
 
   it('lists the workspace select with all workspaces and "Sem workspace" only when something lives there', async () => {
     await renderLoaded()
-    const select = screen.getByRole('combobox', { name: 'Workspace' })
+    const select = screen.getByRole('combobox', { name: 'Projeto' })
     expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual([
-      'Todos os workspaces', 'Pessoal', 'podesubir', 'Estudos', 'Sem workspace',
+      'Todos os projetos', 'Pessoal', 'podesubir', 'Estudos', 'Sem projeto',
     ])
   })
 
   it('the empty workspace explains itself and the island follows when it is the filter', async () => {
     const { lastReport } = await renderLoaded({ manage: true })
-    const studies = screen.getByRole('region', { name: 'Workspace Estudos' })
-    expect(within(studies).getByText('Um projeto junta uma ou mais pastas e aparece aqui com os agentes que já têm sessão.')).toBeTruthy()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: '.w3' } })
-    expect(screen.queryByRole('region', { name: 'Workspace Pessoal' })).toBeNull()
+    const studies = screen.getByRole('region', { name: 'Projeto Estudos' })
+    expect(within(studies).getByText('Cada pasta aparece aqui com os agentes que já têm sessão.')).toBeTruthy()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '.w3' } })
+    expect(screen.queryByRole('region', { name: 'Projeto Pessoal' })).toBeNull()
     await waitFor(() => expect(lastReport().message).toBe(
-      'O workspace Estudos ainda não tem projetos. Adicione o primeiro para eu mostrar os agentes dele.',
+      'O projeto Estudos ainda não tem pastas. Adicione a primeira para eu mostrar os agentes dele.',
     ))
   })
 
@@ -379,7 +379,7 @@ describe('Projetos e agentes: the "Esperando você" strip and "Gerenciar projeto
     await renderLoaded({ active: {}, persisted: { 'Pessoal/tn-sandbox::claude': saved() } })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
     expect(screen.getByText('Nenhum agente espera você neste filtro')).toBeTruthy()
-    expect(screen.getByText('Tire o filtro "Só quem espera você" ou troque de workspace para ver as outras mesas.')).toBeTruthy()
+    expect(screen.getByText('Tire o filtro "Só quem espera você" ou troque de projeto para ver os outros chats.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     expect(screen.queryByText('Nenhum agente espera você neste filtro')).toBeNull()
     expect(within(document.querySelector('.v3-ws-chats')).getAllByRole('link')).toHaveLength(1)
@@ -392,17 +392,17 @@ describe('Projetos e agentes: the "Esperando você" strip and "Gerenciar projeto
     const list = within(document.querySelector('.v3-ws-chats'))
     expect(list.getByText('Aprovar migração')).toBeTruthy()
     expect(list.queryByText('Refatorar webhooks')).toBeNull()
-    expect(screen.queryByText(/Projetos sem chat/)).toBeNull()
+    expect(screen.queryByText(/Pastas sem chat/)).toBeNull()
     expect(screen.queryByText(/Sem sessões/)).toBeNull()
   })
 
   it('falls back to "all" when the selected workspace stops being an option', async () => {
     await renderLoaded({ manage: true })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'Pessoal' } })
-    expect(screen.queryByRole('region', { name: 'Workspace podesubir' })).toBeNull()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: '__none' } })
-    expect(screen.getByRole('region', { name: 'Sem workspace' })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Workspace Pessoal' })).toBeNull()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal' } })
+    expect(screen.queryByRole('region', { name: 'Projeto podesubir' })).toBeNull()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '__none' } })
+    expect(screen.getByRole('region', { name: 'Sem projeto' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Projeto Pessoal' })).toBeNull()
   })
 })
 
@@ -419,13 +419,13 @@ describe('Projetos e agentes: island', () => {
     expect(lastReport().actions.map((action) => action.label)).toEqual(['Ver quem espera'])
 
     fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'podesubir' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'podesubir' } })
     expect(screen.queryByRole('region', { name: 'Esperando você' })).toBeNull()
 
     act(() => lastReport().actions[0].onClick())
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Esperando você' })))
     expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('combobox', { name: 'Workspace' }).value).toBe('')
+    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('')
   })
 
   it('has no action when nobody waits, and says so', async () => {

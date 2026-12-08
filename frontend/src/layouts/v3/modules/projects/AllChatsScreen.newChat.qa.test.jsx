@@ -92,8 +92,8 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     expect(plusNames).toEqual(['Novo chat em alfa', 'Novo chat em xis'])
     fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
     await waitForAgents()
-    expect(optionTexts(within(dialog()).getByLabelText('Workspace'))).toEqual(['Pessoal', 'Estudos'])
-    expect(optionTexts(within(dialog()).getByLabelText('Projeto'))).toEqual(['alfa'])
+    expect(optionTexts(within(dialog()).getByLabelText('Projeto'))).toEqual(['Pessoal', 'Estudos'])
+    expect(optionTexts(within(dialog()).getByLabelText('Pasta'))).toEqual(['alfa'])
   })
 
   it('an active search or chip filter does not change the dialog choices', async () => {
@@ -101,7 +101,7 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     fireEvent.change(screen.getByLabelText('Buscar chat'), { target: { value: 'estudo' } })
     fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
     await waitForAgents()
-    expect(optionTexts(within(dialog()).getByLabelText('Workspace'))).toEqual(['Pessoal', 'Estudos'])
+    expect(optionTexts(within(dialog()).getByLabelText('Projeto'))).toEqual(['Pessoal', 'Estudos'])
   })
 
   it('a search with no result still allows starting a new chat', async () => {
@@ -147,11 +147,11 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     await renderScreen()
     fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
     await waitForAgents()
-    fireEvent.change(within(dialog()).getByLabelText('Workspace'), { target: { value: 'Estudos' } })
-    expect(within(dialog()).getByLabelText('Projeto').value).toBe('')
+    fireEvent.change(within(dialog()).getByLabelText('Projeto'), { target: { value: 'Estudos' } })
+    expect(within(dialog()).getByLabelText('Pasta').value).toBe('')
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Iniciar chat' }))
     expect(chatApi.createSession).not.toHaveBeenCalled()
-    fireEvent.change(within(dialog()).getByLabelText('Projeto'), { target: { value: 'Estudos/x' } })
+    fireEvent.change(within(dialog()).getByLabelText('Pasta'), { target: { value: 'Estudos/x' } })
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Iniciar chat' }))
     await waitFor(() => expect(chatApi.createSession).toHaveBeenCalledWith({ projectRef: 'Estudos/x', agentId: 'claude' }))
   })
@@ -162,8 +162,8 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     await renderScreen()
     fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
     await waitFor(() => expect(within(dialog()).getByLabelText('Agente').getAttribute('aria-busy')).toBeNull())
-    fireEvent.change(within(dialog()).getByLabelText('Workspace'), { target: { value: 'Estudos' } })
-    fireEvent.change(within(dialog()).getByLabelText('Projeto'), { target: { value: 'Estudos/x' } })
+    fireEvent.change(within(dialog()).getByLabelText('Projeto'), { target: { value: 'Estudos' } })
+    fireEvent.change(within(dialog()).getByLabelText('Pasta'), { target: { value: 'Estudos/x' } })
     api.fetchPersistedSessions.mockResolvedValue({
       ...PERSISTED,
       'Estudos/x::claude::fresh1': { display_name: 'Chat novo do poll', needs_attention: false },
@@ -174,7 +174,7 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     }
     expect(api.fetchPersistedSessions.mock.calls.length).toBeGreaterThanOrEqual(callsBefore + 2)
     expect(await screen.findByRole('link', { name: /Chat novo do poll/ })).toBeTruthy()
-    expect(within(dialog()).getByLabelText('Workspace').value).toBe('Estudos')
-    expect(within(dialog()).getByLabelText('Projeto').value).toBe('Estudos/x')
+    expect(within(dialog()).getByLabelText('Projeto').value).toBe('Estudos')
+    expect(within(dialog()).getByLabelText('Pasta').value).toBe('Estudos/x')
   })
 })

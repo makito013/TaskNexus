@@ -111,7 +111,7 @@ const toggle = (name) => within(list()).getByRole('button', { name: new RegExp(`
 describe('scope: a chat opened from a workspace, or by a link (CA20)', () => {
   it('lists the chats of the workspace of the chat, grouped by project, and none of another workspace', async () => {
     await renderScreen()
-    expect(list().getAttribute('aria-label')).toBe('Chats do workspace')
+    expect(list().getAttribute('aria-label')).toBe('Chats do projeto')
     expect(toggle('tn-sandbox')).toBeTruthy()
     expect(toggle('lab')).toBeTruthy()
     expect(has('Outro chat')).toBe(true)
@@ -182,7 +182,7 @@ describe('registry that is not ready (CA22)', () => {
   it('when it failed, lists the chats of the same project in the flat list of before', async () => {
     workspacesApi.fetchWorkspaces.mockRejectedValue(new Error('down'))
     await renderScreen()
-    expect(list().getAttribute('aria-label')).toBe('Chats do projeto')
+    expect(list().getAttribute('aria-label')).toBe('Chats da pasta')
     expect(has('Outro chat')).toBe(true)
     expect(has('Chat do lab')).toBe(false)
     expect(within(list()).queryByRole('button', { name: /^tn-sandbox/ })).toBeNull()

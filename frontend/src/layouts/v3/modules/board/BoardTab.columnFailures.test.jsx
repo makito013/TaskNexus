@@ -94,7 +94,7 @@ describe('BoardTab: a column that is gone in another tab', () => {
 })
 
 describe('BoardTab: the refinement of a project that was archived', () => {
-  const select = () => screen.getByRole('combobox', { name: 'Projeto' })
+  const select = () => screen.getByRole('combobox', { name: 'Pasta' })
   let seen
 
   function Probe() {

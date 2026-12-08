@@ -91,8 +91,8 @@ describe('ChatList with groups', () => {
   })
 
   it('names the list after what it holds', () => {
-    setup({ listLabel: 'Chats do workspace' })
-    expect(screen.getByRole('navigation', { name: 'Chats do workspace' })).toBeTruthy()
+    setup({ listLabel: 'Chats do projeto' })
+    expect(screen.getByRole('navigation', { name: 'Chats do projeto' })).toBeTruthy()
   })
 
   it('shows the workspace name once above its first group, only when the groups carry one', () => {
@@ -137,8 +137,8 @@ describe('ChatList with groups', () => {
   })
 
   it('with nothing to list and no filter, offers the new chat', () => {
-    const { onNewChat } = setup({ groups: [], chats: [], emptyText: 'Nenhum chat neste workspace ainda.' })
-    expect(screen.getByText('Nenhum chat neste workspace ainda.')).toBeTruthy()
+    const { onNewChat } = setup({ groups: [], chats: [], emptyText: 'Nenhum chat neste projeto ainda.' })
+    expect(screen.getByText('Nenhum chat neste projeto ainda.')).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button', { name: /Novo chat/ }).at(-1))
     expect(onNewChat).toHaveBeenCalled()
   })
@@ -181,7 +181,7 @@ describe('ChatList with groups', () => {
 describe('ChatList without groups', () => {
   it('is the flat list of before: no group header, "Chats do projeto"', () => {
     render(<ChatList chats={[A1, B1]} loaded available actions={makeActions()} onOpen={vi.fn()} onNewChat={vi.fn()} onEnd={vi.fn()} onRetry={vi.fn()} />)
-    expect(screen.getByRole('navigation', { name: 'Chats do projeto' })).toBeTruthy()
+    expect(screen.getByRole('navigation', { name: 'Chats da pasta' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /alfa/ })).toBeNull()
     expect(screen.getAllByRole('link')).toHaveLength(2)
   })

@@ -63,7 +63,7 @@ describe('buildArtifactScope', () => {
     expect(buildArtifactScope({ registry: index }).hasProjectChoice).toBe(false)
     const scope = buildArtifactScope({ registry: index, workspaceKey: 'Pessoal' })
     expect(scope.hasProjectChoice).toBe(true)
-    expect(scope.projectOptions.map((option) => option.label)).toEqual(['Todos os projetos', 'tn-sandbox', 'Docs', 'Do workspace'])
+    expect(scope.projectOptions.map((option) => option.label)).toEqual(['Todas as pastas', 'tn-sandbox', 'Docs', 'Sem pasta'])
     expect(scope.projectOptions[0].value).toBe(ALL_PROJECTS)
   })
 })
@@ -73,10 +73,10 @@ describe('placeLabel and groupArtifacts', () => {
     expect(placeLabel('Pessoal/tn-sandbox', index)).toBe('Pessoal / tn-sandbox')
     expect(placeLabel('.w12/.p38', index)).toBe('Estudos / Lab')
     expect(placeLabel('Pessoal/.p37', index)).toBe('Pessoal / Docs')
-    expect(placeLabel('.w12', index)).toBe('Estudos / Do workspace')
+    expect(placeLabel('.w12', index)).toBe('Estudos / Sem pasta')
     expect(placeLabel('Pessoal/lab-voz', index)).toBe('Pessoal / lab-voz (não cadastrada)')
-    expect(placeLabel('NewCo/x', index)).toBe('Sem workspace / NewCo/x')
-    expect(placeLabel('.w9/.p9', index)).toBe('Projeto não encontrado / .w9/.p9')
+    expect(placeLabel('NewCo/x', index)).toBe('Sem projeto / NewCo/x')
+    expect(placeLabel('.w9/.p9', index)).toBe('Pasta não encontrada / .w9/.p9')
     for (const key of ['.w12/.p38', 'Pessoal/.p37']) expect(placeLabel(key, index)).not.toMatch(/\.[wp]\d/)
   })
 
@@ -96,14 +96,14 @@ describe('placeLabel and groupArtifacts', () => {
   it('"nome" sorts the groups by label without accents or case', () => {
     const groups = groupArtifacts(ARTIFACTS, index, 'nome')
     expect(groups.map((group) => group.label)).toEqual([
-      'Estudos / Do workspace',
       'Estudos / Lab',
+      'Estudos / Sem pasta',
+      'Pasta não encontrada / .w9/.p9',
       'Pessoal / Docs',
       'Pessoal / lab-voz (não cadastrada)',
       'Pessoal / old',
       'Pessoal / tn-sandbox',
-      'Projeto não encontrado / .w9/.p9',
-      'Sem workspace / NewCo/x',
+      'Sem projeto / NewCo/x',
       'Velho / legacy',
     ])
   })

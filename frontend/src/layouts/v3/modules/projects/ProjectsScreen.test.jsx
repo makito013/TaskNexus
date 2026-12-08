@@ -79,7 +79,7 @@ describe('ProjectsScreen over the network', () => {
   it('only ever sends GET requests to the six read endpoints, through mount, ticks, tabs, filters and retries', async () => {
     render(<ProjectsScreen />)
     await screen.findByRole('tab', { name: 'Chats' })
-    await screen.findByRole('button', { name: 'Gerenciar projetos' })
+    await screen.findByRole('button', { name: 'Gerenciar pastas' })
     await tick()
     await tick()
 
@@ -87,11 +87,11 @@ describe('ProjectsScreen over the network', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'Pessoal' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal' } })
     // the chips and the search of the Chats tab are reads of what is already there
     fireEvent.click(screen.getByRole('button', { name: 'Ativas' }))
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'aprovar' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Gerenciar projetos' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Gerenciar pastas' }))
     for (const button of screen.getAllByRole('button', { name: 'Abrir sessão' })) fireEvent.click(button)
     await tick()
 
@@ -125,13 +125,13 @@ describe('ProjectsScreen over the network', () => {
     render(<ProjectsScreen />)
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Não foi possível carregar o cadastro de projetos')
-    expect(alert.textContent).toContain('Sem o cadastro não dá para agrupar os agentes por workspace e projeto. Nada foi alterado.')
+    expect(alert.textContent).toContain('Sem o cadastro não dá para agrupar os agentes por projeto e pasta. Nada foi alterado.')
     expect(alert.textContent).toContain('GET /api/workspaces → 503')
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
 
     failing = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Tentar de novo' }))
-    expect(await screen.findByRole('button', { name: 'Gerenciar projetos' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Gerenciar pastas' })).toBeTruthy()
     expect(screen.queryByText('Não foi possível carregar o cadastro de projetos')).toBeNull()
   })
 
@@ -159,10 +159,10 @@ describe('ProjectsScreen over the network', () => {
 
   it('shows the empty-workspace state for a workspace with no projects', async () => {
     render(<ProjectsScreen />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Gerenciar projetos' }))
-    await screen.findByRole('region', { name: 'Workspace Pessoal' })
-    const studies = screen.getByRole('region', { name: 'Workspace Estudos' })
-    expect(within(studies).getByText('Estudos ainda não tem projetos')).toBeTruthy()
-    expect(within(studies).getByText('0 projetos')).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Gerenciar pastas' }))
+    await screen.findByRole('region', { name: 'Projeto Pessoal' })
+    const studies = screen.getByRole('region', { name: 'Projeto Estudos' })
+    expect(within(studies).getByText('Estudos ainda não tem pastas')).toBeTruthy()
+    expect(within(studies).getByText('0 pastas')).toBeTruthy()
   })
 })

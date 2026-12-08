@@ -138,8 +138,8 @@ describe('canSave / whyBlocked', () => {
   })
 
   it('names the first problem with the exact copy, in the order name, folders, errors', () => {
-    expect(whyBlocked({ name: '  ', folders: [] })).toBe('Informe o nome do projeto.')
-    expect(whyBlocked({ name: 'x', folders: [] })).toBe('Adicione ao menos uma pasta.')
+    expect(whyBlocked({ name: '  ', folders: [] })).toBe('Informe o nome da pasta.')
+    expect(whyBlocked({ name: 'x', folders: [] })).toBe('Adicione a pasta principal.')
     expect(whyBlocked({ name: 'x', folders: [withErrors(ok, [{ code: 'not_found', message: 'm' }])] }))
       .toBe('Corrija ou remova as pastas com erro para salvar.')
     expect(canSave({ name: 'x', folders: [withErrors(ok, [{ code: 'not_found', message: 'm' }])] })).toBe(false)
@@ -184,11 +184,11 @@ describe('mapServerProblems', () => {
   it('sends invalid_name to the name and the other project-level problems to the form', () => {
     const mapped = mapServerProblems([
       { path: null, code: 'invalid_name', message: 'Informe um nome com 1 a 80 caracteres.' },
-      { path: null, code: 'too_many_folders', message: 'Um projeto pode ter no máximo 10 pastas.' },
+      { path: null, code: 'too_many_folders', message: 'São no máximo 10: a principal e 9 adicionais.' },
       { path: 'C:\\gone', code: 'not_found', message: 'A pasta não existe nesta máquina.' },
     ], rows)
     expect(mapped.name).toEqual(['Informe um nome com 1 a 80 caracteres.'])
-    expect(mapped.form).toEqual(['Um projeto pode ter no máximo 10 pastas.', 'A pasta não existe nesta máquina.'])
+    expect(mapped.form).toEqual(['São no máximo 10: a principal e 9 adicionais.', 'A pasta não existe nesta máquina.'])
     expect(mapped.byIndex.size).toBe(0)
   })
 
@@ -226,11 +226,11 @@ describe('describeRequestError', () => {
 
   it('words the project 409s with the plan copy and the workspace 409 with the server message', () => {
     const conflict = (code, message) => Object.assign(new Error(message), { status: 409, code })
-    expect(describeRequestError(conflict('adopt_conflict', 'server text'))).toBe('Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".')
+    expect(describeRequestError(conflict('adopt_conflict', 'server text'))).toBe('Essa pasta já existe arquivada. Desarquive-a em "Mostrar arquivados".')
     expect(describeRequestError(conflict('primary_locked', 'server text'))).toBe(LOCK_TEXT)
-    expect(describeRequestError(conflict('workspace_archived', 'server text'))).toBe('Este workspace está arquivado. Desarquive-o antes de adicionar projetos.')
-    expect(describeRequestError(conflict('adopt_conflict', 'Esse workspace já existe arquivado. Desarquive-o em "Mostrar arquivados".'), { scope: 'workspace' }))
-      .toBe('Esse workspace já existe arquivado. Desarquive-o em "Mostrar arquivados".')
+    expect(describeRequestError(conflict('workspace_archived', 'server text'))).toBe('Este projeto está arquivado. Desarquive-o antes de adicionar pastas.')
+    expect(describeRequestError(conflict('adopt_conflict', 'Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".'), { scope: 'workspace' }))
+      .toBe('Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".')
   })
 
   it('falls back to the generic line for network failures, 5xx and bare HTTP statuses', () => {

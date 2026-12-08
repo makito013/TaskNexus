@@ -63,7 +63,7 @@ describe('groupChatsByProject: the workspace scope', () => {
 
   it('puts the root of the workspace under "Sem projeto", after the projects', () => {
     const column = run()
-    expect(titles(column)).toEqual(['alfa', 'beta', 'Sem projeto'])
+    expect(titles(column)).toEqual(['alfa', 'beta', 'Sem pasta'])
     expect(column.groups[2]).toMatchObject({ kind: 'root', workspaceLabel: null })
   })
 
@@ -126,7 +126,7 @@ describe('groupChatsByProject: the "all chats" scope', () => {
   it('lists every workspace, each group carrying the name of its workspace', () => {
     const column = run({ scope: { kind: 'all' } })
     expect(column.groups.map((group) => `${group.workspaceLabel}/${group.title}`)).toEqual([
-      'Pessoal/alfa', 'Pessoal/beta', 'Pessoal/Sem projeto', 'Estudos/xis', 'Sem workspace/Sem workspace › NewCo/z',
+      'Pessoal/alfa', 'Pessoal/beta', 'Pessoal/Sem pasta', 'Estudos/xis', 'Sem projeto/Sem projeto › NewCo/z',
     ])
   })
 

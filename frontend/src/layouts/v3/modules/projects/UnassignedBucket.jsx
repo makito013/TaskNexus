@@ -6,7 +6,7 @@ import AgentCard from './AgentCard.jsx'
 // shown, never dropped. A client without a workspace can become one
 // ("Criar workspace a partir de X"), which keeps the history under the same key.
 const COPY = {
-  unassigned: { text: 'Ainda não existe workspace com este nome.', label: (title) => `${title} sem workspace` },
+  unassigned: { text: 'Ainda não existe projeto com este nome.', label: (title) => `${title} sem projeto` },
   unknown: { text: 'Esta chave não está no cadastro.', label: (title) => title },
 }
 
@@ -23,7 +23,7 @@ export default function UnassignedBucket({ title, paths = [], cards, variant = '
         </div>
         {canCreate && (
           <Button size="sm" onClick={(event) => actions.onCreateWorkspaceFrom(title, event.currentTarget)}>
-            Criar workspace a partir de {title}
+            Criar projeto a partir de {title}
           </Button>
         )}
       </div>

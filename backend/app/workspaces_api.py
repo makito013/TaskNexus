@@ -67,21 +67,21 @@ _MARKER_DIRS = (".claude", ".codex", ".gemini")
 
 CONFLICT_MESSAGES = {
     "workspace_archived": (
-        "Este workspace está arquivado. Desarquive-o antes de adicionar projetos."
+        "Este projeto está arquivado. Desarquive-o antes de adicionar pastas."
     ),
     "primary_locked": (
-        "A pasta principal está travada. A V2 ainda abre as sessões deste projeto nela, "
+        "A pasta principal está travada. A V2 ainda abre nela as sessões desta pasta, "
         "e V2 e V3 compartilham a mesma conversa. Ela destrava quando a V3 substituir "
-        "a V2. Você pode renomear o projeto, adicionar ou tirar pastas extras e arquivar."
+        "a V2. Você pode renomear a pasta, adicionar ou tirar pastas adicionais e arquivar."
     ),
     "adopt_conflict": (
-        'Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".'
+        'Essa pasta já existe arquivada. Desarquive-a em "Mostrar arquivados".'
     ),
 }
 _WORKSPACE_ADOPT_ARCHIVED = (
-    'Esse workspace já existe arquivado. Desarquive-o em "Mostrar arquivados".'
+    'Esse projeto já existe arquivado. Desarquive-o em "Mostrar arquivados".'
 )
-_WORKSPACE_ADOPT_EXISTS = "Já existe um workspace com esse nome de cliente."
+_WORKSPACE_ADOPT_EXISTS = "Já existe um projeto com esse nome de cliente."
 _WORKSPACE_ADOPT_UNKNOWN = "A V2 não conhece nenhum cliente com esse nome."
 
 

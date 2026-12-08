@@ -101,10 +101,10 @@ export default function WorkspacesHome() {
       <header className="v3-ws-home__header">
         <div className="v3-ws-home__heading">
           <AllChatsNav current="home" goTo={goTo} />
-          <h1 ref={h1Ref} tabIndex={-1} className="v3-type-title-lg v3-screen__title">Workspaces</h1>
+          <h1 ref={h1Ref} tabIndex={-1} className="v3-type-title-lg v3-screen__title">Projetos</h1>
           {summaries && (
             <p className="v3-ws-home__meta v3-type-body-sm">
-              {plural(summaries.totals.workspaces, 'workspace', 'workspaces')} · {plural(summaries.totals.chats, 'chat', 'chats')} ·{' '}
+              {plural(summaries.totals.workspaces, 'projeto', 'projetos')} · {plural(summaries.totals.chats, 'chat', 'chats')} ·{' '}
               {summaries.totals.waiting > 0
                 ? (
                   <a
@@ -131,7 +131,7 @@ export default function WorkspacesHome() {
                 Mostrar arquivados
               </label>
             )}
-            <Button variant="secondary" onClick={openNewWorkspace}>Novo workspace</Button>
+            <Button variant="secondary" onClick={openNewWorkspace}>Novo projeto</Button>
           </div>
         )}
       </header>
@@ -144,18 +144,18 @@ export default function WorkspacesHome() {
           {items.length === 0 && (
             <div className="v3-state-box">
               <h2 className="v3-type-title-md v3-state-box__title">
-                {allArchived ? 'Todos os workspaces estão arquivados' : 'Nenhum workspace cadastrado'}
+                {allArchived ? 'Todos os projetos estão arquivados' : 'Nenhum projeto cadastrado'}
               </h2>
               <p className="v3-type-body v3-state-box__text">
                 {allArchived
-                  ? 'Marque "Mostrar arquivados" para vê-los ou crie um workspace novo.'
-                  : 'Quando houver workspaces e projetos cadastrados, eles aparecem aqui.'}
+                  ? 'Marque "Mostrar arquivados" para vê-los ou crie um projeto novo.'
+                  : 'Quando houver projetos e pastas cadastrados, eles aparecem aqui.'}
               </p>
-              <Button variant="primary" onClick={openNewWorkspace}>Novo workspace</Button>
+              <Button variant="primary" onClick={openNewWorkspace}>Novo projeto</Button>
             </div>
           )}
           {items.length > 0 && mode === 'cards' && (
-            <ul className="v3-ws-grid" aria-label="Workspaces">
+            <ul className="v3-ws-grid" aria-label="Projetos">
               {items.map((item) => (
                 <li key={item.key}>
                   <a
@@ -172,7 +172,7 @@ export default function WorkspacesHome() {
                       )}
                     </span>
                     <span className="v3-ws-card__counts v3-type-body-sm">
-                      <span>{plural(item.projectCount, 'projeto', 'projetos')}</span>
+                      <span>{plural(item.projectCount, 'pasta', 'pastas')}</span>
                       <span>{plural(item.chatCount, 'chat', 'chats')}</span>
                       <span>{item.runningCount} rodando</span>
                     </span>
@@ -190,13 +190,13 @@ export default function WorkspacesHome() {
           {items.length > 0 && mode === 'list' && (
             <div className="v3-ws-table">
               <div className="v3-ws-row v3-ws-row--head v3-type-caption" aria-hidden="true">
-                <span>Workspace</span>
-                <span>Projetos</span>
+                <span>Projeto</span>
+                <span>Pastas</span>
                 <span>Chats</span>
                 <span>Atenção</span>
                 <span>Última atividade</span>
               </div>
-              <ul className="v3-ws-rows" aria-label="Workspaces">
+              <ul className="v3-ws-rows" aria-label="Projetos">
                 {items.map((item) => (
                   <li key={item.key}>
                     <a
@@ -210,7 +210,7 @@ export default function WorkspacesHome() {
                         {item.archived && <Chip>arquivado</Chip>}
                       </span>
                       <span className="v3-type-mono-sm">
-                        <span className="v3-ws-row__label">Projetos: </span>{item.projectCount}
+                        <span className="v3-ws-row__label">Pastas: </span>{item.projectCount}
                       </span>
                       <span className="v3-type-mono-sm">
                         <span className="v3-ws-row__label">Chats: </span>{item.chatCount}

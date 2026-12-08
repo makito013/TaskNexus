@@ -104,8 +104,8 @@ describe('Chats tab (level 2)', () => {
     expect(within(sandbox).getByRole('heading', { level: 2, name: 'tn-sandbox' })).toBeTruthy()
     expect(within(sandbox).getByText('1 chat')).toBeTruthy()
     expect(groupOf('dotfiles')).toBeTruthy()
-    expect(groupOf('Sem projeto')).toBeTruthy()
-    expect(within(groupOf('Sem projeto')).getByText('Conversa na raiz')).toBeTruthy()
+    expect(groupOf('Sem pasta')).toBeTruthy()
+    expect(within(groupOf('Sem pasta')).getByText('Conversa na raiz')).toBeTruthy()
     // other workspaces and keys outside every workspace are not here
     expect(screen.queryByText('Mapear API')).toBeNull()
   })
@@ -132,7 +132,7 @@ describe('Chats tab (level 2)', () => {
       .map((heading) => heading.textContent)
     expect(headings[0]).toBe('tn-sandbox')
     expect(headings.indexOf('tn-sandbox')).toBeLessThan(headings.indexOf('dotfiles'))
-    expect(headings.at(-1)).toBe('Sem projeto')
+    expect(headings.at(-1)).toBe('Sem pasta')
   })
 
   it('shows the "Esperando você" strip above the chats (CA15)', async () => {
@@ -156,7 +156,7 @@ describe('Chats tab (level 2)', () => {
 
   it('lists the projects without a chat in one line, each with a new-chat button', async () => {
     await renderTab('Pessoal')
-    const line = screen.getByText(/Projetos sem chat:/).closest('p')
+    const line = screen.getByText(/Pastas sem chat:/).closest('p')
     expect(line.textContent).toContain('silent')
     expect(line.textContent).not.toContain('tn-sandbox')
     expect(within(line).getByRole('button', { name: 'Novo chat em silent' })).toBeTruthy()
@@ -174,20 +174,20 @@ describe('Chats tab (level 2)', () => {
   it('says there is no chat yet, with the workspace name, when the workspace has none', async () => {
     await renderTab('Estudos')
     expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat em Estudos ainda' })).toBeTruthy()
-    expect(screen.getByText('Escolha um projeto e um agente para começar.')).toBeTruthy()
-    expect(screen.getByText(/Projetos sem chat:/).closest('p').textContent).toContain('x')
+    expect(screen.getByText('Escolha uma pasta e um agente para começar.')).toBeTruthy()
+    expect(screen.getByText(/Pastas sem chat:/).closest('p').textContent).toContain('x')
   })
 
   it('says nothing is outside the workspaces in the "Sem workspace" scope when nothing is', async () => {
     await renderTab('__none', { data: { persisted: {}, active: {} } })
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhuma sessão fora dos workspaces.' })).toBeTruthy()
-    expect(screen.queryByText(/Projetos sem chat/)).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: 'Nenhuma sessão fora dos projetos.' })).toBeTruthy()
+    expect(screen.queryByText(/Pastas sem chat/)).toBeNull()
   })
 
   it('lists the sessions outside the workspaces by their location in the "Sem workspace" scope', async () => {
     await renderTab('__none')
-    expect(groupOf('Sem workspace › NewCo/api')).toBeTruthy()
-    expect(screen.queryByText(/Projetos sem chat/)).toBeNull()
+    expect(groupOf('Sem projeto › NewCo/api')).toBeTruthy()
+    expect(screen.queryByText(/Pastas sem chat/)).toBeNull()
   })
 
   it('keeps the chosen tab on reaching the same workspace again, and goes back to Chats on another one', async () => {
@@ -214,7 +214,7 @@ describe('Chats tab (level 2)', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
     expect(screen.getByText('Aprovar migração')).toBeTruthy()
     expect(screen.queryByText('Ajustar zsh')).toBeNull()
-    expect(screen.queryByText(/Projetos sem chat/)).toBeNull()
+    expect(screen.queryByText(/Pastas sem chat/)).toBeNull()
   })
 
   it('shows the filter empty state when the filter leaves no chat', async () => {
@@ -260,7 +260,7 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     expect(screen.queryByText('Ajustar zsh')).toBeNull()
     expect(screen.getByRole('button', { name: /^Rodando/ }).textContent).toMatch(/1$/)
     // "Projetos sem chat" would read as "no chat at all" while a filter hides the others
-    expect(screen.queryByText(/Projetos sem chat/)).toBeNull()
+    expect(screen.queryByText(/Pastas sem chat/)).toBeNull()
   })
 
   it('the search finds a chat by its title, its agent or its project, ignoring case and accents', async () => {
@@ -402,8 +402,8 @@ describe('Chats tab without a route (compatibility)', () => {
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
     fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
     expect(groupOf('Pessoal › tn-sandbox')).toBeTruthy()
-    expect(groupOf('Sem workspace › NewCo/api')).toBeTruthy()
-    expect(screen.queryByText(/Projetos sem chat/)).toBeNull()
+    expect(groupOf('Sem projeto › NewCo/api')).toBeTruthy()
+    expect(screen.queryByText(/Pastas sem chat/)).toBeNull()
   })
 
   it('says "Nenhuma sessão ainda." when there is no session at all', async () => {

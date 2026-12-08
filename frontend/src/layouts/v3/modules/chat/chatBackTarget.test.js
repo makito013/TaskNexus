@@ -16,22 +16,22 @@ describe('chatBackTarget', () => {
   })
 
   it('calls another workspace just "Workspace" (its name is not known here)', () => {
-    expect(chatBackTarget({ from: '/projects/w/Outro', place: PLACE })).toEqual({ path: '/projects/w/Outro', label: 'Workspace' })
+    expect(chatBackTarget({ from: '/projects/w/Outro', place: PLACE })).toEqual({ path: '/projects/w/Outro', label: 'Projeto' })
   })
 
   it('names the Workspaces home and the other modules', () => {
-    expect(chatBackTarget({ from: '/projects', place: PLACE }).label).toBe('Workspaces')
+    expect(chatBackTarget({ from: '/projects', place: PLACE }).label).toBe('Projetos')
     expect(chatBackTarget({ from: '/tasks', place: PLACE })).toEqual({ path: '/tasks', label: 'Tarefas' })
   })
 
   it('with no known screen falls back to the workspace of the chat, and without one to /projects', () => {
     expect(chatBackTarget({ from: null, place: PLACE })).toEqual({ path: '/projects/w/Pessoal', label: 'Meu workspace' })
-    expect(chatBackTarget({ from: null, place: NO_PLACE })).toEqual({ path: '/projects', label: 'Workspaces' })
+    expect(chatBackTarget({ from: null, place: NO_PLACE })).toEqual({ path: '/projects', label: 'Projetos' })
   })
 
   it('while the registry loads the fallback is the path of the place with a generic name', () => {
     const loading = { status: 'loading', workspace: null, path: '/projects', pendingName: 'Pessoal' }
-    expect(chatBackTarget({ from: null, place: loading })).toEqual({ path: '/projects', label: 'Workspaces' })
+    expect(chatBackTarget({ from: null, place: loading })).toEqual({ path: '/projects', label: 'Projetos' })
   })
 })
 
@@ -75,12 +75,12 @@ describe('chatBackTarget: the workspace the user came from is another one', () =
 
   it('keeps the stored path and a generic label while the registry loads or has failed', () => {
     for (const status of ['loading', 'failed']) {
-      expect(chatBackTarget({ from: FROM, place: NO_PLACE, registry: { status, index: null } })).toEqual({ path: FROM, label: 'Workspace' })
+      expect(chatBackTarget({ from: FROM, place: NO_PLACE, registry: { status, index: null } })).toEqual({ path: FROM, label: 'Projeto' })
     }
   })
 
   it('keeps the stored path and a generic label when the registry does not know that workspace', () => {
-    expect(chatBackTarget({ from: '/projects/w/Sumiu', place: PLACE, registry: readyRegistry })).toEqual({ path: '/projects/w/Sumiu', label: 'Workspace' })
+    expect(chatBackTarget({ from: '/projects/w/Sumiu', place: PLACE, registry: readyRegistry })).toEqual({ path: '/projects/w/Sumiu', label: 'Projeto' })
   })
 
   it('keeps the stored path when the chat has no workspace of its own (place.workspace is null)', () => {
@@ -92,11 +92,11 @@ describe('chatBackTarget: the workspace the user came from is another one', () =
   })
 
   it('without a registry at all it still keeps the stored path', () => {
-    expect(chatBackTarget({ from: FROM, place: PLACE })).toEqual({ path: FROM, label: 'Workspace' })
+    expect(chatBackTarget({ from: FROM, place: PLACE })).toEqual({ path: FROM, label: 'Projeto' })
   })
 
   it('a stored path that is no screen of the app leads to the workspace of the chat instead', () => {
     expect(chatBackTarget({ from: '/nao-existe', place: PLACE })).toEqual({ path: '/projects/w/Pessoal', label: 'Meu workspace' })
-    expect(chatBackTarget({ from: '/nao-existe', place: NO_PLACE })).toEqual({ path: '/projects', label: 'Workspaces' })
+    expect(chatBackTarget({ from: '/nao-existe', place: NO_PLACE })).toEqual({ path: '/projects', label: 'Projetos' })
   })
 })

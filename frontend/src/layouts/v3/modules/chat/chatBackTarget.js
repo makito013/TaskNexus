@@ -10,13 +10,13 @@ import { ALL_CHATS_PATH, PROJECTS_HOME_PATH, moduleForPath, routeForPath } from 
 // the label of another workspace waits for its name and is just "Workspace" until then (or if it is unknown).
 // A stored path that is no screen of the app falls back to the place.
 export function chatBackTarget({ from, place, registry }) {
-  const fallback = { path: place.path, label: place.workspace ? place.workspace.name : 'Workspaces' }
+  const fallback = { path: place.path, label: place.workspace ? place.workspace.name : 'Projetos' }
   if (!from) return fallback
   const pathname = from.split(/[?#]/)[0]
   const route = routeForPath(pathname)
   if (route?.view === 'allChats' || pathname === ALL_CHATS_PATH) return { path: from, label: 'Todos os chats' }
   if (route?.view === 'workspace') return { path: from, label: workspaceLabel(route.workspaceKey, place, registry) }
-  if (pathname === PROJECTS_HOME_PATH) return { path: from, label: 'Workspaces' }
+  if (pathname === PROJECTS_HOME_PATH) return { path: from, label: 'Projetos' }
   const module = moduleForPath(pathname)
   return module ? { path: from, label: module.label } : fallback
 }
@@ -34,5 +34,5 @@ export function chatEntryOf({ route, path, search }) {
 function workspaceLabel(workspaceKey, place, registry) {
   if (place.workspace?.key === workspaceKey) return place.workspace.name
   const known = registry?.status === 'ready' ? registry.index?.workspaceByKey.get(workspaceKey) : null
-  return known ? known.name : 'Workspace'
+  return known ? known.name : 'Projeto'
 }

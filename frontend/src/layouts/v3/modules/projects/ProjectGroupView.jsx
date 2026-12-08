@@ -20,7 +20,7 @@ export function ProjectActions({ project, actions }) {
       {project.archived ? (
         <Button
           size="sm"
-          aria-label={`Desarquivar projeto ${project.name}`}
+          aria-label={`Desarquivar pasta ${project.name}`}
           aria-describedby={projectNameId(project)}
           {...(busyProps || { onClick: (event) => actions.onSetArchived(project, false, event.currentTarget) })}
         >
@@ -48,7 +48,7 @@ export default function ProjectGroupView({ group, actions = null }) {
     <section aria-label={project.name} className="v3-project">
       <div className="v3-project__head">
         <h3 id={projectNameId(project)} className="v3-project__name v3-type-body">{project.name}</h3>
-        {group.archived && <Chip>arquivado</Chip>}
+        {group.archived && <Chip>arquivada</Chip>}
         {group.primaryPath && <span className="v3-project__path v3-type-mono-sm">{group.primaryPath}</span>}
         {!group.exists && <Chip tone="state" accent="danger">pasta não encontrada</Chip>}
         {actions && (

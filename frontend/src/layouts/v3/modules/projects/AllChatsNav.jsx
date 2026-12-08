@@ -16,7 +16,7 @@ export default function AllChatsNav({ current, goTo }) {
   )
   return (
     <nav className="v3-allchats-nav" aria-label="Projetos">
-      {item('home', PROJECTS_HOME_PATH, 'Workspaces')}
+      {item('home', PROJECTS_HOME_PATH, 'Projetos')}
       {item('all', ALL_CHATS_PATH, 'Todos os chats')}
     </nav>
   )

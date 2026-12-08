@@ -14,7 +14,7 @@ export default function WorkspaceFilter({
 }) {
   return (
     <div role="group" aria-label="Filtros" className="v3-projects__filters">
-      <label htmlFor="projects-workspace-filter" className="v3-projects__sr-only">Workspace</label>
+      <label htmlFor="projects-workspace-filter" className="v3-projects__sr-only">Projeto</label>
       <select
         id="projects-workspace-filter"
         className="v3-projects__select v3-type-body-sm"

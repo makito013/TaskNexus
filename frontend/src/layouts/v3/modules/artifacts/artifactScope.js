@@ -31,7 +31,7 @@ export function buildArtifactScope({ registry, workspaceKey = '', projectKey = A
 // "Sem workspace / NewCo/x", "Projeto não encontrado / .w9/.p9".
 export function placeLabel(projectId, registry) {
   const place = placeOf(projectId, registry)
-  return `${place.workspace} / ${place.project ?? 'Do workspace'}`
+  return `${place.workspace} / ${place.project ?? 'Sem pasta'}`
 }
 
 // 'unregistered' | 'unassigned' | 'unknown' | null: the buckets get a neutral chip in the group heading.

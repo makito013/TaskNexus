@@ -127,7 +127,7 @@ export function CardRailFields({ mode, values, columns, doneSlug, card, groups, 
 
       {groups ? (
         <>
-          <Field label="Workspace" id={`${ids}-workspace`}>
+          <Field label="Projeto" id={`${ids}-workspace`}>
             <select
               id={`${ids}-workspace`}
               className="v3-input"
@@ -137,7 +137,7 @@ export function CardRailFields({ mode, values, columns, doneSlug, card, groups, 
               {groups.map((entry, index) => <option key={`${entry.label}-${index}`} value={String(index)}>{entry.label}</option>)}
             </select>
           </Field>
-          <Field label="Projeto" id={`${ids}-project`}>
+          <Field label="Pasta" id={`${ids}-project`}>
             <select id={`${ids}-project`} className="v3-input" value={values.projectKey} onChange={(event) => onChange('projeto', event.target.value)}>
               {(group ? group.projects : []).map((project) => <option key={project.key} value={project.key}>{project.label}</option>)}
             </select>
@@ -145,7 +145,7 @@ export function CardRailFields({ mode, values, columns, doneSlug, card, groups, 
           {leaving && (
             <div className="v3-callout v3-callout--warn">
               <DialogIcon name="alert" />
-              <p>Este card vai sair da lista atual (outro workspace ou projeto).</p>
+              <p>Este card vai sair da lista atual (outro projeto ou pasta).</p>
             </div>
           )}
         </>

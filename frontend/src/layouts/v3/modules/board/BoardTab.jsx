@@ -414,7 +414,7 @@ export default function BoardTab({ registry, workspaceKey, showArchived, onHasUn
     const place = placeOf(projectKey, registry)
     clearTarget = { key: projectKey, label: place.project ?? place.workspace }
   } else if (realWorkspace) {
-    clearTarget = { key: realWorkspace.key, label: `Do workspace ${realWorkspace.name}` }
+    clearTarget = { key: realWorkspace.key, label: `Sem pasta (${realWorkspace.name})` }
   }
 
   const focusBoardFallback = () => headingRef.current

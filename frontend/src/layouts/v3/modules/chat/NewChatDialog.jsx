@@ -149,7 +149,7 @@ export default function NewChatDialog({
           <>
             {pickWorkspace ? (
               <div className="v3-field">
-                <label className="v3-field__label" htmlFor="new-chat-workspace">Workspace</label>
+                <label className="v3-field__label" htmlFor="new-chat-workspace">Projeto</label>
                 <select
                   id="new-chat-workspace"
                   className="v3-input"
@@ -164,14 +164,14 @@ export default function NewChatDialog({
               </div>
             ) : (
               <div className="v3-field">
-                <span className="v3-field__label">Workspace</span>
+                <span className="v3-field__label">Projeto</span>
                 <p className="v3-chat-new__project">{workspaceName}</p>
               </div>
             )}
             <div className="v3-field">
-              <label className="v3-field__label" htmlFor="new-chat-project">Projeto</label>
+              <label className="v3-field__label" htmlFor="new-chat-project">Pasta</label>
               {noProjects ? (
-                <p id={EMPTY_PROJECTS_ID} className="v3-msg v3-msg--warn">Nenhum projeto neste workspace.</p>
+                <p id={EMPTY_PROJECTS_ID} className="v3-msg v3-msg--warn">Nenhuma pasta neste projeto.</p>
               ) : (
                 <select
                   id="new-chat-project"
@@ -184,7 +184,7 @@ export default function NewChatDialog({
                     setChosenRef(event.target.value)
                   }}
                 >
-                  {selectedRef === '' && <option value="">Escolha um projeto</option>}
+                  {selectedRef === '' && <option value="">Escolha uma pasta</option>}
                   {projects.map((project) => (
                     <option key={project.ref} value={project.ref}>{project.name}</option>
                   ))}
@@ -194,7 +194,7 @@ export default function NewChatDialog({
           </>
         ) : (
           <div className="v3-field">
-            <span className="v3-field__label">Projeto</span>
+            <span className="v3-field__label">Pasta</span>
             <p className="v3-chat-new__project">{projectName}</p>
           </div>
         )}

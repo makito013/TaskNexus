@@ -72,8 +72,8 @@ export default function ChatList({
   filtering = false,
   othersEmpty = false,
   onClearFilters,
-  listLabel = 'Chats do projeto',
-  emptyText = 'Nenhum chat neste projeto ainda.',
+  listLabel = 'Chats da pasta',
+  emptyText = 'Nenhum chat nesta pasta ainda.',
 }) {
   const [renamingKey, setRenamingKey] = useState(null)
   const grouped = Array.isArray(groups)

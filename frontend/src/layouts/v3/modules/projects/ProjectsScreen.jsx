@@ -227,7 +227,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   })
   const island = emptyAllArchived && !loading && !totalFailure
     ? {
-      text: `O workspace ${emptyGroup.workspace.name} só tem projetos arquivados. Marque "Mostrar arquivados" ou adicione um projeto novo.`,
+      text: `O projeto ${emptyGroup.workspace.name} só tem pastas arquivadas. Marque "Mostrar arquivados" ou adicione uma pasta nova.`,
       state: 'idle',
     }
     : baseIsland
@@ -249,8 +249,8 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     setOnlyWaiting(false)
   }
 
-  let scopeLabel = 'todos os workspaces'
-  if (workspaceKey === NO_WORKSPACE_VALUE) scopeLabel = 'Sem workspace'
+  let scopeLabel = 'todos os projetos'
+  if (workspaceKey === NO_WORKSPACE_VALUE) scopeLabel = 'Sem projeto'
   else if (workspaceKey && registry) scopeLabel = registry.workspaceByKey.get(workspaceKey)?.name ?? workspaceKey
 
   // ---- registration ----------------------------------------------------------
@@ -378,15 +378,15 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
       {...props}
     />
   )
-  let routedTitle = 'Workspace'
-  if (routeMissing) routedTitle = 'Workspace não encontrado'
-  else if (workspaceKey === NO_WORKSPACE_VALUE) routedTitle = 'Sem workspace'
+  let routedTitle = 'Projeto'
+  if (routeMissing) routedTitle = 'Projeto não encontrado'
+  else if (workspaceKey === NO_WORKSPACE_VALUE) routedTitle = 'Sem projeto'
   else if (routeWorkspace) routedTitle = routeWorkspace.name
   let routedMeta = null
   if (routed && ready && !routeMissing) {
     const sessionsText = plural(scopeSessions.length, 'sessão', 'sessões')
     const projectCount = routeWorkspace ? routeWorkspace.projects.filter((project) => showArchived || !project.archived).length : null
-    routedMeta = projectCount === null ? sessionsText : `${plural(projectCount, 'projeto', 'projetos')} · ${sessionsText}`
+    routedMeta = projectCount === null ? sessionsText : `${plural(projectCount, 'pasta', 'pastas')} · ${sessionsText}`
   }
   const routedDot = routeWorkspace ? CLIENT_DOT[routeWorkspace.key] || '--v3-ink-faint' : (workspaceKey === NO_WORKSPACE_VALUE ? '--v3-ink-faint' : null)
   // An archived workspace answers 409 to a new project, so it does not offer the button.
@@ -396,7 +396,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     ? (value) => goTo(value === '' ? PROJECTS_HOME_PATH : workspacePath(value))
     : setWorkspaceKey
   const manageButton = (
-    <Button variant="secondary" onClick={(event) => setManage({ trigger: event.currentTarget })}>Gerenciar projetos</Button>
+    <Button variant="secondary" onClick={(event) => setManage({ trigger: event.currentTarget })}>Gerenciar pastas</Button>
   )
 
   // The summary is a dialog behind a quiet button of the Board tab's header: it no longer takes room on the page.
@@ -417,7 +417,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
             {canAddProject
               ? (
                 <Button variant="secondary" onClick={(event) => actions.onAddProject(routeWorkspace, event.currentTarget)}>
-                  Adicionar projeto
+                  Adicionar pasta
                 </Button>
               )
               : null}
@@ -435,12 +435,12 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
             <div className="v3-projects__actions">
               {summaryButton}
               {manageButton}
-              <Button variant="secondary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo workspace</Button>
+              <Button variant="secondary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo projeto</Button>
               <Button
                 variant="primary"
                 onClick={(event) => actions.onAddProject(registry.workspaceByKey.get(workspaceKey) ?? null, event.currentTarget)}
               >
-                Adicionar projeto
+                Adicionar pasta
               </Button>
             </div>
           )}
@@ -449,12 +449,12 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
 
       {routeMissing && (
         <div className="v3-state-box">
-          <h2 className="v3-type-title-md v3-state-box__title">Workspace não encontrado</h2>
+          <h2 className="v3-type-title-md v3-state-box__title">Projeto não encontrado</h2>
           <p className="v3-type-body v3-state-box__text">
-            Não há um workspace com a chave &quot;{workspaceKey}&quot; no cadastro. Ele pode ter sido renomeado ou o endereço está errado.
+            Não há um projeto com a chave &quot;{workspaceKey}&quot; no cadastro. Ele pode ter sido renomeado ou o endereço está errado.
           </p>
           <a href={PROJECTS_HOME_PATH} className="v3-ws-back v3-type-body-sm" onClick={internalLinkHandler(goTo, PROJECTS_HOME_PATH)}>
-            Voltar para Workspaces
+            Voltar para Projetos
           </a>
         </div>
       )}
@@ -628,7 +628,7 @@ function FilterEmpty({ onClear }) {
     <div className="v3-state-box">
       <h2 className="v3-type-title-md v3-state-box__title">Nenhum agente espera você neste filtro</h2>
       <p className="v3-type-body v3-state-box__text">
-        Tire o filtro &quot;Só quem espera você&quot; ou troque de workspace para ver as outras mesas.
+        Tire o filtro &quot;Só quem espera você&quot; ou troque de projeto para ver os outros chats.
       </p>
       <Button variant="secondary" onClick={onClear}>Limpar filtros</Button>
     </div>

@@ -49,8 +49,8 @@ describe('ChatDirectory', () => {
     renderDirectory()
     const sections = [...document.querySelectorAll('.v3-allchats__workspace')]
     const last = sections[sections.length - 1]
-    expect(within(last).getByRole('heading', { level: 2 }).textContent).toContain('Sem workspace')
-    expect(screen.getByRole('heading', { level: 3, name: /Sem projeto/ })).toBeTruthy()
+    expect(within(last).getByRole('heading', { level: 2 }).textContent).toContain('Sem projeto')
+    expect(screen.getByRole('heading', { level: 3, name: /Sem pasta/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
   })
 

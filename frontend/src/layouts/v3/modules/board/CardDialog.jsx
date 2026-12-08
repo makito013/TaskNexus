@@ -160,11 +160,11 @@ export default function CardDialog({
         toast.push({ text: 'Card salvo.' })
       } else {
         const place = placeOf(snapshot.projectKey, registry)
-        // The root of a workspace is a registered project keyed like the workspace: it is "Do workspace".
+        // The root of a workspace is a registered project keyed like the workspace: it is "Sem pasta".
         const root = registry.workspaceByKey?.get(snapshot.projectKey)
         const where = root
-          ? `Do workspace ${root.name}`
-          : (place.project ? `${place.project} (${place.workspace})` : `Do workspace ${place.workspace}`)
+          ? `Sem pasta (${root.name})`
+          : (place.project ? `${place.project} (${place.workspace})` : `Sem pasta (${place.workspace})`)
         toast.push({ text: `Card criado em ${where}.` })
       }
       if (mountedRef.current) onClose()

@@ -55,7 +55,7 @@ describe('buildChatDirectory — structure', () => {
 
   it('puts the root of a workspace under "Sem projeto" (kind root)', () => {
     const root = workspaceOf(build(), 'Pessoal').groups.find((group) => group.kind === 'root')
-    expect(root).toMatchObject({ id: 'root:Pessoal', title: 'Sem projeto', project: null })
+    expect(root).toMatchObject({ id: 'root:Pessoal', title: 'Sem pasta', project: null })
     expect(root.rows.map((row) => row.title)).toEqual(['Raiz'])
   })
 
@@ -66,13 +66,13 @@ describe('buildChatDirectory — structure', () => {
 
   it('collects what lives outside any workspace under "Sem workspace"', () => {
     const outside = workspaceOf(build(), NO_WORKSPACE_VALUE)
-    expect(outside).toMatchObject({ name: 'Sem workspace', outside: true })
+    expect(outside).toMatchObject({ name: 'Sem projeto', outside: true })
     expect(outside.groups[0]).toMatchObject({ kind: 'outside', id: 'NewCo/x' })
   })
 
   it('sends a key the registry does not know to "Sem workspace" too', () => {
     const directory = build({ persisted: { '.w9/.p9::claude': { display_name: 'Perdido', needs_attention: false } } })
-    expect(workspaceNames(directory)).toEqual(['Sem workspace'])
+    expect(workspaceNames(directory)).toEqual(['Sem projeto'])
   })
 
   it('lists no workspace that has no chat', () => {
@@ -92,8 +92,8 @@ describe('buildChatDirectory — order', () => {
   it('puts "Sem workspace" last even when it holds a chat that needs you', () => {
     const persisted = { ...persistedBase, 'NewCo/x::claude': { display_name: 'Fora', needs_attention: true } }
     const names = workspaceNames(build({ persisted }))
-    expect(names[names.length - 1]).toBe('Sem workspace')
-    expect(names[0]).not.toBe('Sem workspace')
+    expect(names[names.length - 1]).toBe('Sem projeto')
+    expect(names[0]).not.toBe('Sem projeto')
   })
 
   it('orders workspaces by the best state, then the newest chat, then the name', () => {
@@ -116,7 +116,7 @@ describe('buildChatDirectory — order', () => {
   it('puts "Sem projeto" after the project groups of the workspace', () => {
     const persisted = { ...persistedBase, Pessoal: { display_name: 'Raiz', needs_attention: true } }
     const titles = groupTitles(workspaceOf(build({ persisted }), 'Pessoal'))
-    expect(titles[titles.length - 1]).toBe('Sem projeto')
+    expect(titles[titles.length - 1]).toBe('Sem pasta')
   })
 
   it('orders the rows of a group by state, then recency, a row without time last', () => {

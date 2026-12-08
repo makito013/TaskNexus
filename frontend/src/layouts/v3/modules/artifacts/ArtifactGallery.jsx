@@ -6,7 +6,7 @@ import Panel from '../../components/Panel/Panel.jsx'
 import ArtifactCard, { ArtifactCardSkeleton } from './ArtifactCard.jsx'
 
 const SKELETONS = 6
-const BUCKET_LABEL = { unassigned: 'Sem workspace', unknown: 'Projeto não encontrado', unregistered: 'Não cadastrada' }
+const BUCKET_LABEL = { unassigned: 'Sem projeto', unknown: 'Pasta não encontrada', unregistered: 'Pasta não cadastrada' }
 
 function Grid({ items, activeId, onOpen, onMenu }) {
   return (
@@ -88,7 +88,7 @@ export default function ArtifactGallery({
         <DialogIcon name="folder" size={28} />
         <h3 className="v3-type-title-md v3-state-box__title">Nenhum artefato ainda</h3>
         <p className="v3-type-body v3-state-box__text">Os arquivos que o agente publicar aparecem aqui.</p>
-        {canImport ? <Button variant="primary" onClick={onImport}>Importar do projeto</Button> : null}
+        {canImport ? <Button variant="primary" onClick={onImport}>Importar da pasta</Button> : null}
       </div>
     )
   } else if (groups) {
@@ -123,10 +123,10 @@ export default function ArtifactGallery({
             aria-disabled={canImport ? undefined : 'true'}
             onClick={() => { if (canImport) onImport() }}
           >
-            ＋ Importar do projeto…
+            ＋ Importar da pasta…
           </Button>
           <span className="v3-type-caption v3-artifacts-footer__hint">
-            Importe arquivos .md, .html e .pdf que o agente criou no projeto.
+            Importe arquivos .md, .html e .pdf que o agente criou na pasta.
           </span>
         </div>
       ) : null}

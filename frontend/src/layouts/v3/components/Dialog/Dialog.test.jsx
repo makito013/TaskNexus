@@ -13,7 +13,7 @@ function Harness({ initiallyOpen = false, onClose = () => {}, footer, size, fall
       <button id="trigger" onClick={() => setOpen(true)}>Open it</button>
       <Dialog
         open={open}
-        title="Novo workspace"
+        title="Novo projeto"
         titleId="dlg-title"
         onClose={() => { onClose(); setOpen(false) }}
         footer={footer}
@@ -37,7 +37,7 @@ describe('Dialog', () => {
     const dialog = container.querySelector('dialog')
     expect(dialog.open).toBe(false)
     expect(dialog.querySelector('.v3-dialog__panel')).toBeNull()
-    expect(screen.queryByRole('heading', { name: 'Novo workspace' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Novo projeto' })).toBeNull()
 
     const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
     fireEvent.click(screen.getByText('Open it'))
@@ -50,7 +50,7 @@ describe('Dialog', () => {
     const { container } = render(<Harness initiallyOpen size="narrow" />)
     const dialog = container.querySelector('dialog')
     expect(dialog.getAttribute('aria-labelledby')).toBe('dlg-title')
-    expect(document.getElementById('dlg-title').textContent).toBe('Novo workspace')
+    expect(document.getElementById('dlg-title').textContent).toBe('Novo projeto')
     expect(dialog.className).toContain('v3-dialog--narrow')
   })
 

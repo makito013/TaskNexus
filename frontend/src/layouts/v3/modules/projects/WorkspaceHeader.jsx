@@ -11,7 +11,7 @@ export default function WorkspaceHeader({ title, meta = null, dot = null, h1Ref,
   return (
     <div className="v3-ws-header">
       <nav aria-label="Caminho" className="v3-crumb v3-type-body-sm">
-        <a href={PROJECTS_HOME_PATH} className="v3-crumb__link" onClick={internalLinkHandler(goTo, PROJECTS_HOME_PATH)}>Workspaces</a>
+        <a href={PROJECTS_HOME_PATH} className="v3-crumb__link" onClick={internalLinkHandler(goTo, PROJECTS_HOME_PATH)}>Projetos</a>
         <span className="v3-crumb__sep" aria-hidden="true">/</span>
         <span className="v3-crumb__current" aria-current="page">{title}</span>
       </nav>

@@ -78,7 +78,7 @@ describe('citing from the card menu', () => {
     const { openChat } = renderTab({}, { chats: [chat('Other/x::claude::z', { project_ref: 'Other/x' })] })
     const cite = await openMenu()
     expect(cite.getAttribute('aria-disabled')).toBe('true')
-    expect(document.getElementById(cite.getAttribute('aria-describedby')).textContent).toBe('Abra uma conversa deste projeto para citar.')
+    expect(document.getElementById(cite.getAttribute('aria-describedby')).textContent).toBe('Abra uma conversa desta pasta para citar.')
     fireEvent.click(cite)
     expect(openChat).not.toHaveBeenCalled()
     expect(screen.getByRole('menu')).toBeTruthy()
@@ -163,7 +163,7 @@ describe('citing from the card menu', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Ações de Voice lab' }))
     const cite = screen.getByRole('menuitem', { name: 'Citar no chat' })
     expect(cite.getAttribute('aria-disabled')).toBe('true')
-    expect(document.getElementById(cite.getAttribute('aria-describedby')).textContent).toBe('Este artefato não está num projeto com pasta cadastrada.')
+    expect(document.getElementById(cite.getAttribute('aria-describedby')).textContent).toBe('Este artefato não está numa pasta cadastrada.')
   })
 
   it('the conversation that ended between opening the menu and choosing it is not cited (item turns disabled)', async () => {

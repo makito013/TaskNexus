@@ -378,7 +378,7 @@ describe('a request that a gate of the product asked', () => {
   it('a protected path says it is configuration of the project or of the agent and never offers "nesta conversa", even when allow_session is true', () => {
     setup({ card: { ...PROTECTED, allowSession: true }, phone: false })
 
-    expect(screen.getByRole('note').textContent).toMatch(/configuração do projeto ou do agente/)
+    expect(screen.getByRole('note').textContent).toMatch(/configuração da pasta ou do agente/)
     expect(allowSessionButton()).toBeNull()
     expect(screen.getByRole('button', { name: 'Permitir' })).toBeTruthy()
   })
@@ -387,7 +387,7 @@ describe('a request that a gate of the product asked', () => {
     setup({ card: { ...PROTECTED, allowSession: true } })
     openSheet()
 
-    expect(within(sheet()).getByRole('note').textContent).toMatch(/configuração do projeto ou do agente/)
+    expect(within(sheet()).getByRole('note').textContent).toMatch(/configuração da pasta ou do agente/)
     expect(within(sheet()).queryByRole('button', { name: 'Permitir nesta conversa' })).toBeNull()
   })
 

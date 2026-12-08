@@ -48,10 +48,10 @@ describe('ArtifactsTab: reading and scope', () => {
     await loaded()
     // "Recentes": the place of the newest artifact first
     expect(headings()).toEqual([
-      'Projeto não encontrado / .w9/.p9 · 1Projeto não encontrado',
-      'Sem workspace / NewCo/x · 1Sem workspace',
-      'Pessoal / lab-voz (não cadastrada) · 1Não cadastrada',
-      'Estudos / Do workspace · 1',
+      'Pasta não encontrada / .w9/.p9 · 1Pasta não encontrada',
+      'Sem projeto / NewCo/x · 1Sem projeto',
+      'Pessoal / lab-voz (não cadastrada) · 1Pasta não cadastrada',
+      'Estudos / Sem pasta · 1',
       'Estudos / Lab · 1',
       'Pessoal / Docs · 1',
       'Pessoal / tn-sandbox · 1',
@@ -100,11 +100,11 @@ describe('ArtifactsTab: reading and scope', () => {
     renderTab({ workspaceKey: '.w12' })
     await screen.findByText('Lab notes')
     expect(headings().length).toBe(2)
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '.w12/.p38' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Pasta' }), { target: { value: '.w12/.p38' } })
     expect(headings()).toEqual([])
     expect(screen.getByText('Lab notes')).toBeTruthy()
     expect(screen.queryByText('Workspace readme')).toBeNull()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '__workspace' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Pasta' }), { target: { value: '__workspace' } })
     expect(screen.getByText('Workspace readme')).toBeTruthy()
     expect(screen.queryByText('Lab notes')).toBeNull()
   })
@@ -113,13 +113,13 @@ describe('ArtifactsTab: reading and scope', () => {
     backend()
     const view = renderTab({ workspaceKey: '.w12' })
     await screen.findByText('Lab notes')
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '.w12/.p38' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Pasta' }), { target: { value: '.w12/.p38' } })
     expect(screen.queryByText('Workspace readme')).toBeNull()
     act(() => view.setProps({ workspaceKey: 'Pessoal' }))
     await screen.findByText('Relatório Q3')
     act(() => view.setProps({ workspaceKey: '.w12' }))
     await screen.findByText('Workspace readme')
-    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('')
+    expect(screen.getByRole('combobox', { name: 'Pasta' }).value).toBe('')
     expect(screen.getByText('Lab notes')).toBeTruthy()
   })
 
@@ -127,15 +127,15 @@ describe('ArtifactsTab: reading and scope', () => {
     backend()
     const view = renderTab({ workspaceKey: 'Pessoal', showArchived: true })
     await loaded()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal/old' } })
-    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('Pessoal/old')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Pasta' }), { target: { value: 'Pessoal/old' } })
+    expect(screen.getByRole('combobox', { name: 'Pasta' }).value).toBe('Pessoal/old')
     expect(screen.getByText('Old thing')).toBeTruthy()
     act(() => view.setProps({ showArchived: false }))
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe(''))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Pasta' }).value).toBe(''))
     expect(screen.queryByText('Old thing')).toBeNull()
     act(() => view.setProps({ showArchived: true }))
     // it does not come back with the switch
-    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('')
+    expect(screen.getByRole('combobox', { name: 'Pasta' }).value).toBe('')
     expect(screen.getByText('Old thing')).toBeTruthy()
     expect(screen.getByText('Relatório Q3')).toBeTruthy()
   })
@@ -144,7 +144,7 @@ describe('ArtifactsTab: reading and scope', () => {
     backend()
     renderTab()
     await loaded()
-    expect(screen.getByRole('combobox', { name: 'Projeto' }).disabled).toBe(true)
+    expect(screen.getByRole('combobox', { name: 'Pasta' }).disabled).toBe(true)
   })
 
   it('"Mostrar arquivados" brings the archived project and workspace in, marked, in their own groups', async () => {
@@ -189,8 +189,8 @@ describe('ArtifactsTab: type, search, order', () => {
     await loaded()
     expect(screen.getByRole('searchbox', { name: 'Buscar artefatos' }).getAttribute('placeholder')).toBe('Buscar por título ou caminho')
     expect(screen.getByRole('combobox', { name: 'Ordenar' })).toBeTruthy()
-    expect(screen.getByRole('combobox', { name: 'Projeto' })).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: '＋ Importar do projeto…' }).length).toBe(2)
+    expect(screen.getByRole('combobox', { name: 'Pasta' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: '＋ Importar da pasta…' }).length).toBe(2)
   })
 
   it('searches title, path and description without accents or case ("relatorio" finds "Relatório Q3")', async () => {
@@ -240,7 +240,7 @@ describe('ArtifactsTab: states', () => {
     expect(await screen.findByRole('heading', { name: 'Nenhum artefato ainda' })).toBeTruthy()
     expect(screen.getByText('Os arquivos que o agente publicar aparecem aqui.')).toBeTruthy()
     expect(screen.queryByText('Nenhum artefato com esses filtros.')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Importar do projeto' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Importar da pasta' })).toBeTruthy()
   })
 
   it('a type or a search on a scope that has NOTHING is still the empty state, not "esses filtros"', async () => {

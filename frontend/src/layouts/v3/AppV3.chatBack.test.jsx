@@ -85,7 +85,7 @@ describe('from a chat opened on the Chats tab of a workspace, back to that works
     const crumbs = await pathOfChatHeader()
     const workspaceLink = await within(crumbs).findByRole('link', { name: 'Pessoal' })
     expect(workspaceLink.getAttribute('href')).toBe('/projects/w/Pessoal')
-    expect(within(crumbs).getByRole('link', { name: 'Workspaces' }).getAttribute('href')).toBe('/projects')
+    expect(within(crumbs).getByRole('link', { name: 'Projetos' }).getAttribute('href')).toBe('/projects')
 
     fireEvent.click(workspaceLink)
     expect(window.location.pathname).toBe('/projects/w/Pessoal')
@@ -99,9 +99,9 @@ describe('from a chat opened on the Chats tab of a workspace, back to that works
     render(<AppV3 initialTheme="light" />)
     await h1('Pessoal')
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }))
-    fireEvent.click(within(await pathOfChatHeader()).getByRole('link', { name: 'Workspaces' }))
+    fireEvent.click(within(await pathOfChatHeader()).getByRole('link', { name: 'Projetos' }))
     expect(window.location.pathname).toBe('/projects')
-    const heading = await h1('Workspaces')
+    const heading = await h1('Projetos')
     await waitFor(() => expect(document.activeElement).toBe(heading))
   })
 
@@ -148,7 +148,7 @@ describe('the focus when the chat is left (C5)', () => {
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }))
     await pathOfChatHeader()
     expect(document.activeElement?.closest('.v3-ws-header')).toBeNull()
-    expect(document.activeElement).not.toBe(screen.queryByRole('heading', { level: 1, name: 'Workspaces' }))
+    expect(document.activeElement).not.toBe(screen.queryByRole('heading', { level: 1, name: 'Projetos' }))
   })
 
   it('the first load of a chat does not focus anything', async () => {

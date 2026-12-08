@@ -129,12 +129,12 @@ export function scopeOf(resolved) {
 // Options of the workspace filter. "Sem workspace" only when something lives
 // there; archived workspaces only when archived rows are being shown.
 export function workspaceOptions(index, { hasUnassigned = false, showArchived = false } = {}) {
-  const options = [{ value: '', label: 'Todos os workspaces' }]
+  const options = [{ value: '', label: 'Todos os projetos' }]
   for (const workspace of index.workspaces) {
     if (workspace.archived && !showArchived) continue
     options.push({ value: workspace.key, label: workspace.name })
   }
-  if (hasUnassigned) options.push({ value: NO_WORKSPACE_VALUE, label: 'Sem workspace' })
+  if (hasUnassigned) options.push({ value: NO_WORKSPACE_VALUE, label: 'Sem projeto' })
   return options
 }
 
@@ -144,20 +144,20 @@ function restOfKey(key) {
 }
 
 // "Pessoal › tn-sandbox", "Pessoal › lab-voz (não cadastrada)",
-// "Sem workspace › NewCo/x", "Projeto não encontrado › .w9/.p9".
+// "Sem projeto › NewCo/x", "Pasta não encontrada › .w9/.p9".
 export function locationLabel(key, index) {
   const resolved = resolveKey(key, index)
   switch (resolved.kind) {
     case 'project':
       return `${resolved.workspace.name} › ${resolved.project.name}`
     case 'workspace':
-      return `${resolved.workspace.name} › Do workspace`
+      return `${resolved.workspace.name} › Sem pasta`
     case 'unregistered':
       return `${resolved.workspace.name} › ${restOfKey(key)} (não cadastrada)`
     case 'unassigned':
-      return `Sem workspace › ${key}`
+      return `Sem projeto › ${key}`
     default:
-      return `Projeto não encontrado › ${key}`
+      return `Pasta não encontrada › ${key}`
   }
 }
 

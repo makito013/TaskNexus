@@ -77,7 +77,7 @@ describe('the origin of an open chat decides the list beside it', () => {
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }))
     const list = await chatList()
-    expect(list.getAttribute('aria-label')).toBe('Chats do workspace')
+    expect(list.getAttribute('aria-label')).toBe('Chats do projeto')
     expect(linkTexts(list).some((text) => text.includes('Chat do lab'))).toBe(true)
     expect(linkTexts(list).some((text) => text.includes('Chat de estudo'))).toBe(false)
   })
@@ -102,7 +102,7 @@ describe('the origin of an open chat decides the list beside it', () => {
     startAt(chatPathOf(OPEN))
     render(<AppV3 initialTheme="light" />)
     const list = await chatList()
-    expect(list.getAttribute('aria-label')).toBe('Chats do workspace')
+    expect(list.getAttribute('aria-label')).toBe('Chats do projeto')
     expect(linkTexts(list).some((text) => text.includes('Chat de estudo'))).toBe(false)
   })
 
@@ -111,7 +111,7 @@ describe('the origin of an open chat decides the list beside it', () => {
     render(<AppV3 initialTheme="light" />)
     const list = await chatList()
     expect(window.location.pathname).toBe(chatPathOf(OPEN))
-    expect(list.getAttribute('aria-label')).toBe('Chats do workspace')
+    expect(list.getAttribute('aria-label')).toBe('Chats do projeto')
     expect(linkTexts(list).some((text) => text.includes('Chat de estudo'))).toBe(false)
   })
 
@@ -129,7 +129,7 @@ describe('the origin of an open chat decides the list beside it', () => {
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
     const list = await chatList()
-    expect(list.getAttribute('aria-label')).toBe('Chats do workspace')
+    expect(list.getAttribute('aria-label')).toBe('Chats do projeto')
     expect(linkTexts(list).some((text) => text.includes('Chat de estudo'))).toBe(false)
   })
 
@@ -141,7 +141,7 @@ describe('the origin of an open chat decides the list beside it', () => {
     fireEvent.click(within(document.querySelector('.v3-chat-header')).getByRole('link', { name: 'Pessoal' }))
     await screen.findByRole('heading', { level: 1, name: 'Pessoal' })
     fireEvent.click(await screen.findByRole('link', { name: /Chat do lab/ }))
-    const list = await screen.findByRole('navigation', { name: 'Chats do workspace' })
+    const list = await screen.findByRole('navigation', { name: 'Chats do projeto' })
     expect(linkTexts(list).some((text) => text.includes('Chat de estudo'))).toBe(false)
   })
 

@@ -228,18 +228,18 @@ describe('chats column of a workspace', () => {
     await renderScreen()
     fireEvent.click(within(column()).getByRole('button', { name: 'Novo chat' }))
     const dialog = await screen.findByRole('dialog')
-    const field = within(dialog).getByText('Workspace').parentElement
+    const field = within(dialog).getByText('Projeto').parentElement
     expect(within(field).getByText('Pessoal')).toBeTruthy()
     // fixed: there is no select to change the workspace
-    expect(within(dialog).queryByRole('combobox', { name: 'Workspace' })).toBeNull()
-    expect(within(dialog).getByRole('combobox', { name: 'Projeto' })).toBeTruthy()
+    expect(within(dialog).queryByRole('combobox', { name: 'Projeto' })).toBeNull()
+    expect(within(dialog).getByRole('combobox', { name: 'Pasta' })).toBeTruthy()
   })
 
   it('the "+" of a project group opens the launcher with that project chosen', async () => {
     await renderScreen()
     fireEvent.click(within(column()).getByRole('button', { name: 'Novo chat em beta' }))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByRole('combobox', { name: 'Projeto' }).value).toBe('Pessoal/beta')
+    expect(within(dialog).getByRole('combobox', { name: 'Pasta' }).value).toBe('Pessoal/beta')
   })
 
   it('with the column, the Chats tab and an open terminal session, queries are unambiguous and the list is not duplicated', async () => {

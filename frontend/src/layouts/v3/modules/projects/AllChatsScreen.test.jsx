@@ -164,9 +164,9 @@ describe('AllChatsScreen: list', () => {
     await renderScreen()
     const sections = [...document.querySelectorAll('.v3-allchats__workspace')]
     expect(sections.map((section) => within(section).getByRole('heading', { level: 2 }).textContent.trim())).toEqual([
-      expect.stringContaining('Pessoal'), expect.stringContaining('Estudos'), expect.stringContaining('Sem workspace'),
+      expect.stringContaining('Pessoal'), expect.stringContaining('Estudos'), expect.stringContaining('Sem projeto'),
     ])
-    const root = screen.getByRole('heading', { level: 3, name: /Sem projeto/ }).closest('section')
+    const root = screen.getByRole('heading', { level: 3, name: /Sem pasta/ }).closest('section')
     expect(within(root).queryByRole('button', { name: /Novo chat/ })).toBeNull()
   })
 
@@ -187,7 +187,7 @@ describe('AllChatsScreen: list', () => {
     await renderScreen()
     const nav = screen.getByRole('navigation', { name: 'Projetos' })
     expect(within(nav).getByRole('link', { name: /Todos os chats/ }).getAttribute('aria-current')).toBe('page')
-    expect(within(nav).getByRole('link', { name: 'Workspaces' }).getAttribute('href')).toBe('/projects')
+    expect(within(nav).getByRole('link', { name: 'Projetos' }).getAttribute('href')).toBe('/projects')
   })
 
   it('shows the failure state without the registry', async () => {

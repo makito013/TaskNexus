@@ -9,7 +9,7 @@
 export const UI_COMMAND_CARDS = { model: 'model' }
 
 export const GROUPS = [
-  { key: 'project', label: 'Do projeto' },
+  { key: 'project', label: 'Da pasta' },
   { key: 'user', label: 'Seus comandos' },
   { key: 'plugin', label: 'Plugins' },
   { key: 'builtin', label: 'Internos do chat' },
@@ -42,11 +42,11 @@ export function selectableCommands(items) {
   return result
 }
 
-// The origin seal of a row: "projeto", "usuário", "plugin:{name}", "interno", "sessão".
+// The origin seal of a row: "pasta", "usuário", "plugin:{name}", "interno", "sessão".
 export function originLabel(item) {
   switch (item.source) {
     case 'project':
-      return 'projeto'
+      return 'pasta'
     case 'user':
       return 'usuário'
     case 'plugin': {

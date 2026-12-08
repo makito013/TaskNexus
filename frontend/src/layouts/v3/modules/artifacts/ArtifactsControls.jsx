@@ -48,7 +48,7 @@ export default function ArtifactsControls({
 
   return (
     <div role="group" aria-label="Filtros dos artefatos" className="v3-artifacts-controls">
-      <label htmlFor={`${ids}-project`} className="v3-projects__sr-only">Projeto</label>
+      <label htmlFor={`${ids}-project`} className="v3-projects__sr-only">Pasta</label>
       <select
         id={`${ids}-project`}
         className={`v3-artifacts-select v3-type-body-sm${projectKey ? ' v3-artifacts-select--active' : ''}`}
@@ -123,7 +123,7 @@ export default function ArtifactsControls({
         aria-describedby={canImport ? undefined : `${ids}-import-hint`}
         onClick={() => { if (canImport) onImport() }}
       >
-        ＋ Importar do projeto…
+        ＋ Importar da pasta…
       </Button>
       {canImport ? null : <span id={`${ids}-import-hint`} className="v3-projects__sr-only">{importHint}</span>}
     </div>

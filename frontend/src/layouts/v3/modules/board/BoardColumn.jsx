@@ -128,7 +128,7 @@ export default function BoardColumn({
           data-add-card={column.slug}
           aria-label={`Adicionar card na coluna ${column.label}`}
           aria-disabled={canAddCard ? undefined : 'true'}
-          title={canAddCard ? undefined : 'Crie um workspace para adicionar cards.'}
+          title={canAddCard ? undefined : 'Crie um projeto para adicionar cards.'}
           onClick={(event) => { if (canAddCard) onAddCard(column.slug, event.currentTarget) }}
         >
           + Adicionar card

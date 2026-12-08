@@ -107,7 +107,7 @@ describe('buildWorkspaceSummaries', () => {
     const withIt = build({ persisted: outside, hasUnassigned: true })
     const last = withIt.items[withIt.items.length - 1]
     expect(last).toMatchObject({
-      key: '__none', unassigned: true, name: 'Sem workspace', path: '/projects/unassigned', chatCount: 1, waitingCount: 1, projectCount: 0, projectTags: [],
+      key: '__none', unassigned: true, name: 'Sem projeto', path: '/projects/unassigned', chatCount: 1, waitingCount: 1, projectCount: 0, projectTags: [],
     })
   })
 

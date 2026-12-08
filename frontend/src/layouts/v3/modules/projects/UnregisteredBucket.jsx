@@ -1,7 +1,7 @@
 import Button from '../../components/Button/Button.jsx'
 import AgentCard from './AgentCard.jsx'
 
-const ARCHIVED_NOTE = 'Este workspace está arquivado. Desarquive-o antes de adicionar projetos.'
+const ARCHIVED_NOTE = 'Este projeto está arquivado. Desarquive-o antes de adicionar pastas.'
 
 // A folder the V2 discovered after the migration: its history stays here until
 // someone registers it. "Cadastrar como projeto" opens the project dialog filled
@@ -32,7 +32,7 @@ export default function UnregisteredBucket({ bucket, workspace = null, actions =
                 onClick: (event) => actions.onRegisterBucket(bucket, workspace, event.currentTarget),
               })}
           >
-            Cadastrar como projeto
+            Cadastrar como pasta
           </Button>
         )}
       </div>

@@ -105,7 +105,7 @@ describe('QA: back arrow destinations', () => {
     // "/" is no screen: the shell replaces it with the default module (Tarefas), the last screen that is not a chat.
     expect(within(header).getByRole('button', { name: 'Voltar para Tarefas' })).toBeTruthy()
     expect(within(header).queryByRole('button', { name: 'Voltar para Todos os chats' })).toBeNull()
-    expect(document.querySelector('.v3-chat-list').getAttribute('aria-label')).toBe('Chats do workspace')
+    expect(document.querySelector('.v3-chat-list').getAttribute('aria-label')).toBe('Chats do projeto')
   })
 
   it('going back and entering another chat never makes the arrow point at a chat', async () => {
