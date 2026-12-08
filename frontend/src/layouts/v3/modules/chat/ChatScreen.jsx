@@ -687,9 +687,10 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     if (key === sessionKey) goTo('/projects')
   }
 
-  // The open chat is one of them: once it is gone the screen leaves for Projetos, as "Encerrar" of this chat does.
+  // The open chat is one of them: it is ended LAST (its socket stays up while the others go), and once it is gone the
+  // screen leaves for Projetos, as "Encerrar" of this chat does.
   const confirmClear = async () => {
-    const keys = clearKeys
+    const keys = [...clearKeys.filter((key) => key !== sessionKey), ...clearKeys.filter((key) => key === sessionKey)]
     const failed = await actions.endChats(keys)
     if (failed.length > 0) {
       setClearing({ failedCount: failed.length })

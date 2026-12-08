@@ -26,9 +26,14 @@ const WRITE_WORKSPACES_API = [
 // File name -> extra calls that file (and only it) may make.
 //   workspacesApi: registry writes (useRegistryMutations.js only)
 //   webStorage:    the Projeto chosen per screen (projectScopeStorage.js), nowhere else
+//   chatWrites:    ending chats ("Encerrar" of a line, "Limpar conversas" of a project) through the chat module's
+//                  useChatListActions (the one writer of terminateSession, see chatWriteGuard): ProjectsScreen.jsx
+//                  only, after a confirmation dialog. The rest of Projetos still only reads.
+const CHAT_WRITER_MODULE = /(?:^|\/)chat\/useChatListActions(?:\.js)?$/
 const RULES_BY_FILE = {
   'useRegistryMutations.js': { workspacesApi: WRITE_WORKSPACES_API },
   'projectScopeStorage.js': { webStorage: true },
+  'ProjectsScreen.jsx': { chatWrites: true },
 }
 
 const FORBIDDEN_IMPORTS = [
@@ -107,6 +112,10 @@ export function scanProjectsModuleSource(file, source) {
   }
   for (const specifier of dynamicImportSpecifiers(code)) {
     if (CLIENT_MODULE.test(specifier)) problems.push(`dynamically imports ${specifier}`)
+  }
+
+  if (!extra.chatWrites && importSpecifiers(code).some((specifier) => CHAT_WRITER_MODULE.test(specifier))) {
+    problems.push('imports the chat writer useChatListActions outside ProjectsScreen.jsx')
   }
 
   if (/\bfetch\s*\(/.test(code)) problems.push('calls fetch( directly')
@@ -253,6 +262,16 @@ describe('scanProjectsModuleSource (fixtures prove the detector goes red)', () =
     // ...and even there, every other rule stays on
     expect(scan('api.ackSession(key)', 'projectScopeStorage.js')).not.toEqual([])
     expect(scan("await fetch('/x')", 'projectScopeStorage.js')).not.toEqual([])
+  })
+
+  it('allows the chat writer useChatListActions only inside ProjectsScreen.jsx', () => {
+    const source = "import { useChatListActions } from '../chat/useChatListActions.js'"
+    expect(scan(source, 'ChatsTab.jsx').join(' ')).toMatch(/useChatListActions/)
+    expect(scan(source, 'ChatRowItem.jsx').join(' ')).toMatch(/useChatListActions/)
+    expect(scan("const m = await import('../chat/useChatListActions')", 'ChatsTab.jsx')).not.toEqual([])
+    expect(scan(source, 'ProjectsScreen.jsx')).toEqual([])
+    const allowed = Object.entries(RULES_BY_FILE).filter(([, rule]) => rule.chatWrites).map(([name]) => name)
+    expect(allowed).toEqual(['ProjectsScreen.jsx'])
   })
 
   it('lists exactly one file with the web storage permission (the retired view-mode file is gone)', () => {
