@@ -47,9 +47,10 @@ export function buildPatch(form, dirty, card) {
   return patch
 }
 
-// Where a new card opens: the project of the filter, else the root of the filtered workspace, else (no
-// filter, or "Sem workspace") the root of the first active workspace, as the V2 does. Never an archived
-// place and never a stray bucket; null when no active workspace exists (creating is then unavailable).
+// Where a new card opens: the folder of the filter, else the root of the filtered project. With no filter
+// the root is only prefilled when there is a single project; with several, with "Sem projeto" or with an
+// archived project the place stays empty ('') and the person chooses. Never an archived place and never a
+// stray bucket; null when no active project exists (creating is then unavailable).
 export function resolveCreateDefaults({ registry, workspaceKey = '', projectKey = '', columnSlug = null, columns = [] }) {
   const groups = listDestinations(registry)
   if (groups.length === 0) return null
@@ -59,7 +60,8 @@ export function resolveCreateDefaults({ registry, workspaceKey = '', projectKey 
   let chosen = null
   if (projectKey && projectKey !== DO_WORKSPACE && allowed.has(projectKey)) chosen = projectKey
   if (!chosen && workspaceKey && workspaceKey !== NO_WORKSPACE_VALUE) chosen = rootOf(workspaceKey)
-  if (!chosen) chosen = groups[0].projects[0].key
+  if (!chosen && !workspaceKey && groups.length === 1) chosen = groups[0].projects[0].key
+  if (!chosen) chosen = ''
 
   const status = columns.some((column) => column.slug === columnSlug) ? columnSlug : (columns[0]?.slug ?? 'a_fazer')
   return { projectKey: chosen, status }

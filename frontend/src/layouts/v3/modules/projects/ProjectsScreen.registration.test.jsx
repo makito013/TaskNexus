@@ -11,6 +11,8 @@ import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { IslandProvider } from '../../IslandContext.jsx'
 import ProjectsScreen from './ProjectsScreen.jsx'
+import ProjectsScreenHost from '../../testHelpers/ProjectsScreenHost.jsx'
+import { chooseScope, scopeCombobox, scopeValue } from '../../../../test/scopeCombobox.js'
 
 installDialogElementStub()
 afterEach(() => {
@@ -65,15 +67,16 @@ function mockData({ registry = REGISTRY, persisted = PERSISTED } = {}) {
   return { fetchWorkspaces }
 }
 
-async function renderLoaded(options = {}) {
+// `workspaceKey`: the scope the screen opens on ('' is "Todos"). The selector remounts the screen as the shell does.
+async function renderLoaded({ workspaceKey = '', ...options } = {}) {
   const spies = mockData(options)
   const reports = []
   const utils = render(
     <IslandProvider value={(report) => reports.push(report)}>
-      <ProjectsScreen />
+      <ProjectsScreenHost initialKey={workspaceKey} />
     </IslandProvider>,
   )
-  await screen.findByRole('heading', { level: 1, name: 'Projetos e agentes' })
+  await screen.findByRole('heading', { level: 1 })
   await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
   return { ...utils, ...spies, reports, lastReport: () => reports.filter(Boolean).at(-1) }
 }
@@ -90,12 +93,19 @@ const openManage = () => {
 }
 
 describe('header buttons and the workspace dialog', () => {
-  it('shows "Novo workspace" (secondary), "Gerenciar projetos" (secondary) and "Adicionar projeto" (primary) once the registry is loaded', async () => {
+  it('"Todos" shows only "Gerenciar pastas" in the header (C32: no "Novo projeto" button, no "Adicionar pasta") once the registry is loaded', async () => {
     await renderLoaded()
-    expect(headerButton('Novo projeto').className).toContain('v3-button--secondary')
     expect(headerButton('Gerenciar pastas').className).toContain('v3-button--secondary')
-    expect(headerButton('Adicionar pasta').className).toContain('v3-button--primary')
+    expect(screen.queryByRole('button', { name: 'Novo projeto' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Adicionar pasta' })).toBeNull()
     expect(document.querySelector('.v3-button--module-kan')).toBeNull()
+  })
+
+  it('a project shows "Gerenciar pastas" and "Adicionar pasta" (both secondary) once the registry is loaded', async () => {
+    await renderLoaded({ workspaceKey: 'Pessoal' })
+    expect(headerButton('Gerenciar pastas').className).toContain('v3-button--secondary')
+    expect(headerButton('Adicionar pasta').className).toContain('v3-button--secondary')
+    expect(screen.queryByRole('button', { name: 'Novo projeto' })).toBeNull()
   })
 
   it('shows neither of them while the registry failed to load', async () => {
@@ -112,11 +122,11 @@ describe('header buttons and the workspace dialog', () => {
     expect(screen.queryByRole('button', { name: 'Gerenciar pastas' })).toBeNull()
   })
 
-  it('"Novo workspace" opens the dialog and Escape gives the focus back to the button', async () => {
+  it('the "Novo projeto" action of the selector opens the dialog and Escape gives the focus back to the selector', async () => {
     await renderLoaded()
-    const trigger = headerButton('Novo projeto')
+    const trigger = scopeCombobox()
     trigger.focus()
-    fireEvent.click(trigger)
+    chooseScope('Novo projeto', trigger)
     expect(dialogs()).toHaveLength(1)
     expect(screen.getByRole('heading', { name: 'Novo projeto', level: 2 })).toBeTruthy()
     expect(document.activeElement).toBe(screen.getByLabelText('Nome do projeto'))
@@ -133,21 +143,22 @@ describe('header buttons and the workspace dialog', () => {
       return { workspace: created }
     })
     const before = fetchWorkspaces.mock.calls.length
-    const trigger = headerButton('Novo projeto')
-    fireEvent.click(trigger)
+    chooseScope('Novo projeto')
     fireEvent.change(screen.getByLabelText('Nome do projeto'), { target: { value: 'QA B' } })
     fireEvent.click(screen.getByRole('button', { name: 'Criar projeto' }))
     await waitFor(() => expect(workspacesApi.createWorkspace).toHaveBeenCalledWith({ name: 'QA B', adoptLegacyKey: null }))
     await waitFor(() => expect(dialogs()).toHaveLength(0))
     expect(fetchWorkspaces.mock.calls.length).toBeGreaterThan(before)
-    expect(document.activeElement).toBe(trigger)
+    // the screen shows the project just created (the selector navigated to it)
+    await screen.findByRole('heading', { level: 1, name: 'QA B' })
+    await waitFor(() => expect(scopeValue()).toBe('QA B'))
     // the new workspace is in the registry the management dialog lists
     openManage()
     await screen.findByRole('region', { name: 'Projeto QA B' })
   })
 
-  it('"Adicionar projeto" opens the project dialog; Escape gives the focus back', async () => {
-    await renderLoaded()
+  it('"Adicionar pasta" opens the project dialog; Escape gives the focus back', async () => {
+    await renderLoaded({ workspaceKey: 'Pessoal' })
     const trigger = headerButton('Adicionar pasta')
     trigger.focus()
     fireEvent.click(trigger)
@@ -158,7 +169,7 @@ describe('header buttons and the workspace dialog', () => {
   })
 
   it('creating a project through the screen posts the folders and refetches', async () => {
-    const { fetchWorkspaces } = await renderLoaded()
+    const { fetchWorkspaces } = await renderLoaded({ workspaceKey: 'Pessoal' })
     vi.spyOn(workspacesApi, 'createProject').mockResolvedValue({ project: { id: 99 }, warnings: [] })
     const before = fetchWorkspaces.mock.calls.length
     fireEvent.click(headerButton('Adicionar pasta'))
@@ -166,7 +177,7 @@ describe('header buttons and the workspace dialog', () => {
     fireEvent.change(screen.getByLabelText('Adicionar pasta', { selector: 'input' }), { target: { value: 'C:\\tmp\\a' } })
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar' }))
     await screen.findByText('C:\\tmp\\a', { selector: '.v3-folder__path' })
-    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Adicionar pasta' }))
+    fireEvent.click(within(dialogs().at(-1)).getByRole('button', { name: 'Adicionar pasta' }))
     await waitFor(() => expect(workspacesApi.createProject).toHaveBeenCalledWith(1, {
       name: 'qa-a', folders: [{ path: 'C:\\tmp\\a', isPrimary: true }],
     }))
@@ -175,16 +186,17 @@ describe('header buttons and the workspace dialog', () => {
   })
 })
 
-describe('workspace filter and the header "Adicionar projeto"', () => {
-  it('preselects the workspace chosen in the filter, and the first active one when the filter is "all"', async () => {
-    await renderLoaded()
+describe('the scope and the header "Adicionar pasta"', () => {
+  it('preselects the project of the scope, and follows the scope when the selector changes it', async () => {
+    await renderLoaded({ workspaceKey: 'Pessoal' })
     fireEvent.click(headerButton('Adicionar pasta'))
-    expect(within(document.querySelector('dialog')).getByLabelText('Projeto').value).toBe('1')
+    expect(within(dialogs().at(-1)).getByLabelText('Projeto').value).toBe('1')
     esc()
     await waitFor(() => expect(dialogs()).toHaveLength(0))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '.w3' } })
+    chooseScope('Estudos')
+    await screen.findByRole('heading', { level: 1, name: 'Estudos' })
     fireEvent.click(headerButton('Adicionar pasta'))
-    expect(within(document.querySelector('dialog')).getByLabelText('Projeto').value).toBe('3')
+    expect(within(dialogs().at(-1)).getByLabelText('Projeto').value).toBe('3')
   })
 })
 
@@ -367,7 +379,7 @@ describe('empty states', () => {
     await waitFor(() => expect(dialogs()).toHaveLength(0))
     expect(manage.isConnected).toBe(false)
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '.w3' } })
+    chooseScope('Estudos')
     await waitFor(() => expect(lastReport().message).toBe(
       'O projeto Estudos só tem pastas arquivadas. Marque "Mostrar arquivados" ou adicione uma pasta nova.',
     ))
@@ -380,7 +392,7 @@ describe('empty states', () => {
 
   it('a truly empty workspace keeps the plan copy in the island', async () => {
     const { lastReport } = await renderLoaded()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '.w3' } })
+    chooseScope('Estudos')
     await waitFor(() => expect(lastReport().message).toBe(
       'O projeto Estudos ainda não tem pastas. Adicione a primeira para eu mostrar os agentes dele.',
     ))
@@ -501,7 +513,7 @@ describe('registration never leaks into the read-only parts', () => {
   it('opens no dialog by itself and every dialog is unmounted when closed', async () => {
     await renderLoaded()
     expect(document.querySelector('dialog')).toBeNull()
-    fireEvent.click(headerButton('Novo projeto'))
+    chooseScope('Novo projeto')
     expect(document.querySelector('dialog')).not.toBeNull()
     esc()
     await waitFor(() => expect(document.querySelector('dialog')).toBeNull())

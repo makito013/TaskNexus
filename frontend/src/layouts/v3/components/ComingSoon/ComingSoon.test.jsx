@@ -14,7 +14,7 @@ describe('ComingSoon', () => {
   })
 
   it('does not steal focus on its own (the shell moves it on module change)', () => {
-    render(<ComingSoon module={moduleById('browser')} />)
+    render(<ComingSoon module={moduleById('finance')} />)
     expect(document.activeElement).not.toBe(screen.getByRole('heading', { level: 1 }))
   })
 

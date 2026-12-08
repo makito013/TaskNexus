@@ -94,8 +94,23 @@
 .v3-button--module-bit  { --v3-button-bg: var(--v3-bit);  --v3-button-fg: var(--v3-bit-on); }
 .v3-button--module-tiq  { --v3-button-bg: var(--v3-tiq);  --v3-button-fg: var(--v3-island-ink); }
 .v3-button--module-fin  { --v3-button-bg: var(--v3-fin);  --v3-button-fg: var(--v3-fin-on); }
-.v3-button--module-kan  { --v3-button-bg: var(--v3-kan);  --v3-button-fg: var(--v3-island-ink); }
+.v3-button--module-kan  { --v3-button-bg: var(--v3-kan);  --v3-button-fg: var(--v3-kan-on); }
 .v3-button--module-navi { --v3-button-bg: var(--v3-navi); --v3-button-fg: var(--v3-navi-on); }
+.v3-button--module-arti { --v3-button-bg: var(--v3-arti); --v3-button-fg: var(--v3-arti-on); }
+/* The kan and arti texts are dark, so their hover/pressed overlay has to lighten the fill: the darkening
+   `pet-visor` overlay of the other modules would drop the pair below 4.5:1 (arti: 4.17:1 and 3.79:1). */
+.v3-button--module-kan:hover {
+  background-color: color-mix(in srgb, var(--v3-island-ink) 8%, var(--v3-button-bg));
+}
+.v3-button--module-kan:active {
+  background-color: color-mix(in srgb, var(--v3-island-ink) 14%, var(--v3-button-bg));
+}
+.v3-button--module-arti:hover {
+  background-color: color-mix(in srgb, var(--v3-island-ink) 8%, var(--v3-button-bg));
+}
+.v3-button--module-arti:active {
+  background-color: color-mix(in srgb, var(--v3-island-ink) 14%, var(--v3-button-bg));
+}
 
 .v3-button[aria-busy="true"] {
   cursor: progress;

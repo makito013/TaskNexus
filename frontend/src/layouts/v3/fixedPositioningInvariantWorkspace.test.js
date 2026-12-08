@@ -32,7 +32,7 @@ const SCANNED_FOLDERS = [
   'components/LazyBoundary',
   'components/NarrowNotice',
 ]
-const SCANNED_FILES = ['components/Dialog/modalStack.js', 'ProjectsViewContext.jsx']
+const SCANNED_FILES = ['components/Dialog/modalStack.js', 'ProjectsViewContext.jsx', 'BoardViewContext.jsx', 'ArtifactsViewContext.jsx']
 // Folders that must exist already in this phase (the others arrive with their phase).
 const REQUIRED_FOLDERS = ['modules/board', 'modules/artifacts', 'modules/viewer', 'components/Toast', 'components/LazyBoundary', 'components/NarrowNotice']
 
@@ -83,6 +83,8 @@ describe('fixed-positioning invariant on the workspace surfaces', () => {
       'modules/board/Board.css',
       'modules/board/BoardTab.jsx',
       'modules/artifacts/ArtifactsTab.jsx',
+      'modules/artifacts/ArtifactsScreen.jsx',
+      'modules/artifacts/ArtifactsScreen.css',
       'modules/viewer/ViewerDrawer.jsx',
       'modules/viewer/ViewerSurface.jsx',
       'modules/viewer/Viewer.css',

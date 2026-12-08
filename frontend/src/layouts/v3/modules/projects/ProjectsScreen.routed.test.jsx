@@ -2,19 +2,23 @@
 // the workspace name, the actions, the select as a shortcut that navigates, the "not found" state and the
 // one-way URL -> context sync. Without the prop the screen is unchanged (the other test files).
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { IslandProvider } from '../../IslandContext.jsx'
 import { ProjectsViewProvider, useProjectsView } from '../../ProjectsViewContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
+import { chooseScope, scopeValue } from '../../../../test/scopeCombobox.js'
 import ProjectsScreen from './ProjectsScreen.jsx'
+import { resetProjectScopeMemoryForTests } from './projectScopeStorage.js'
 
 installDialogElementStub()
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  window.localStorage.clear()
+  resetProjectScopeMemoryForTests()
 })
 
 const folder = (id, path) => ({ id, path, is_primary: true, position: 0, exists: true })
@@ -99,7 +103,7 @@ describe('ProjectsScreen routed to a workspace', () => {
     openManage()
     expect(screen.getByRole('region', { name: 'Projeto Pessoal' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Projeto Estudos' })).toBeNull()
-    expect(screen.getByRole('tablist', { name: 'Seções' })).toBeTruthy()
+    expect(screen.queryByRole('tablist')).toBeNull()
   })
 
   it('goes back to the Workspaces with a plain click on the breadcrumb, not with a modified one', async () => {
@@ -117,19 +121,20 @@ describe('ProjectsScreen routed to a workspace', () => {
     }
   })
 
-  it('the Workspace select navigates, and "Todos os workspaces" goes to the level 1', async () => {
+  it('the Projeto selector navigates, and "Todos" goes to /projects, saving the choice before it navigates', async () => {
     const { goTo } = await renderRouted('Pessoal')
-    const select = screen.getByRole('combobox', { name: 'Projeto' })
-    expect(select.value).toBe('Pessoal')
-    fireEvent.change(select, { target: { value: 'Estudos' } })
+    expect(scopeValue()).toBe('Pessoal')
+    chooseScope('Estudos')
     expect(goTo).toHaveBeenLastCalledWith('/projects/w/Estudos')
-    fireEvent.change(select, { target: { value: '' } })
+    expect(window.localStorage.getItem('tasknexus.v3.projectScope.projects')).toBe('Estudos')
+    chooseScope('Todos')
     expect(goTo).toHaveBeenLastCalledWith('/projects')
+    expect(window.localStorage.getItem('tasknexus.v3.projectScope.projects')).toBe('')
   })
 
   it('does not fall back to "all" or navigate by itself while the options settle (no loop)', async () => {
     const { goTo } = await renderRouted('Estudos')
-    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('Estudos')
+    expect(scopeValue()).toBe('Estudos')
     expect(goTo).not.toHaveBeenCalled()
     expect(seenView.workspaceKey).toBe('Estudos')
   })
@@ -149,7 +154,7 @@ describe('ProjectsScreen routed to a workspace', () => {
     openManage()
     expect(screen.getByRole('heading', { level: 1, name: 'Velho' })).toBeTruthy()
     expect(screen.getByRole('region', { name: 'Projeto Velho' })).toBeTruthy()
-    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('Velho')
+    expect(scopeValue()).toBe('Velho')
     expect(screen.queryByRole('button', { name: 'Adicionar pasta' })).toBeNull()
   })
 
@@ -190,45 +195,29 @@ describe('the route decides the scope, one way (URL to context)', () => {
     expect(seenView.workspaceKey).toBe('Pessoal')
   })
 
-  it('opens on the entry tab when entering a workspace, whatever tab the context had', async () => {
+  it.each(['board', 'artifacts'])('shows the chats whatever tab (%s) an older screen left in the view context', async (legacyTab) => {
     mockData()
     const goTo = vi.fn()
     const reports = []
     const { rerender } = render(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} show={false} />)
-    seenView.setTab('board')
+    act(() => seenView.setTab(legacyTab))
     rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('false')
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.getByRole('checkbox', { name: 'Só quem espera você' })).toBeTruthy()
   })
 
-  it('keeps the chosen tab when the same workspace is reached again (back from a chat)', async () => {
+  it('follows the route to another workspace when it is entered (back from a chat or from the selector)', async () => {
     mockData()
     const goTo = vi.fn()
     const reports = []
     const { rerender } = render(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    expect(seenView.tab).toBe('board')
-
-    rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} show={false} />)
-    rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
-    await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')
-  })
-
-  it('goes back to the entry tab when another workspace is entered', async () => {
-    mockData()
-    const goTo = vi.fn()
-    const reports = []
-    const { rerender } = render(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
-    await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
 
     rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} show={false} />)
     rerender(<Tree workspaceKey="Estudos" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tab')).toBeNull()
     expect(seenView.workspaceKey).toBe('Estudos')
   })
 })

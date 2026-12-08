@@ -1,20 +1,44 @@
 import { describe, it, expect } from 'vitest'
-import { moduleForPath, routeForPath } from './modules.js'
+import { legacyRedirectFor, moduleForPath, routeForPath } from './modules.js'
 
 const KEY = 'Pessoal/tn-sandbox::claude::k3x9q2'
 
-describe('routeForPath — all chats', () => {
-  it('resolves /projects/chats to the all chats view of Projetos', () => {
-    expect(routeForPath('/projects/chats')).toEqual({ moduleId: 'projects', view: 'allChats', sessionKey: null })
-  })
-
-  it('ignores a trailing slash', () => {
-    expect(routeForPath('/projects/chats/')).toEqual({ moduleId: 'projects', view: 'allChats', sessionKey: null })
-  })
-
-  it('does not match a longer segment, and leaves the chat route alone', () => {
+describe('routeForPath — retired all-chats screen', () => {
+  it('no longer resolves /projects/chats (it is only a redirect now)', () => {
+    expect(routeForPath('/projects/chats')).toBeNull()
+    expect(routeForPath('/projects/chats/')).toBeNull()
     expect(routeForPath('/projects/chatsx')).toBeNull()
+  })
+
+  it('redirects /projects/chats (with or without a trailing slash) to /projects', () => {
+    expect(legacyRedirectFor('/projects/chats')).toBe('/projects')
+    expect(legacyRedirectFor('/projects/chats/')).toBe('/projects')
+    expect(legacyRedirectFor('/projects')).toBeNull()
+  })
+
+  it('leaves the chat route alone', () => {
     expect(routeForPath('/projects/chat/abc')).toEqual({ moduleId: 'projects', view: 'chat', sessionKey: 'abc' })
+  })
+})
+
+describe('routeForPath — Artefatos', () => {
+  it('resolves /artifacts (with or without a trailing slash) to the Artefatos screen', () => {
+    const artifacts = { moduleId: 'artifacts', view: 'artifacts', sessionKey: null }
+    expect(routeForPath('/artifacts')).toEqual(artifacts)
+    expect(routeForPath('/artifacts/')).toEqual(artifacts)
+  })
+
+  it('creates no sub-route and no legacy redirect', () => {
+    expect(routeForPath('/artifacts/abc')).toBeNull()
+    expect(legacyRedirectFor('/artifacts')).toBeNull()
+  })
+})
+
+describe('routeForPath — Todos', () => {
+  it('resolves /projects (with or without a trailing slash) to the project screen scoped to every project', () => {
+    const todos = { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }
+    expect(routeForPath('/projects')).toEqual(todos)
+    expect(routeForPath('/projects/')).toEqual(todos)
   })
 })
 
@@ -51,8 +75,6 @@ describe('routeForPath', () => {
   })
 
   it('answers like moduleForPath for every other path', () => {
-    expect(routeForPath('/projects')).toEqual({ moduleId: 'projects', view: 'screen', sessionKey: null })
-    expect(routeForPath('/projects/')).toEqual({ moduleId: 'projects', view: 'screen', sessionKey: null })
     expect(routeForPath('/tasks')).toEqual({ moduleId: 'tasks', view: 'screen', sessionKey: null })
     for (const path of ['/', '/tarefas', '/dev/gallery', '/projects/chatty', '/projects/other', '/chat/abc']) {
       expect(routeForPath(path)).toBeNull()

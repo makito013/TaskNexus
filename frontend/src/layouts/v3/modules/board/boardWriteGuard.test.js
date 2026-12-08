@@ -145,6 +145,11 @@ describe('scanBoardSource (fixtures prove the detector goes red)', () => {
     expect(problems.join('\n')).toMatch(expected)
   })
 
+  it('goes red for web storage in the Board screen: the saved scope lives in modules/projects', () => {
+    expect(scan("window.localStorage.getItem('x')", 'BoardScreen.jsx').join()).toMatch(/web storage/)
+    expect(scan("import { useStoredProjectScope } from '../projects/projectScopeStorage.js'", 'BoardScreen.jsx')).toEqual([])
+  })
+
   it('lets the drag files import the drag library and nobody else', () => {
     const source = "import { DndContext } from '@dnd-kit/core'"
     for (const file of DND_FILES) expect(scan(source, file)).toEqual([])

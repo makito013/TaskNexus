@@ -2,23 +2,31 @@ import { useMemo } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import ChatFilterBar from './ChatFilterBar.jsx'
+import ChatFolderAccordion from './ChatFolderAccordion.jsx'
 import ChatRowItem from './ChatRowItem.jsx'
-import { PlusButton, PlusIcon } from './NewChatPlus.jsx'
+import { buildChatDirectory, folderSections } from './chatDirectory.js'
+import { PlusIcon } from './NewChatPlus.jsx'
 import { NO_WORKSPACE_VALUE } from './registryIndex.js'
-import { applyChatFilters, buildWorkspaceChats } from './workspaceChats.js'
+import { idleProjectsOf } from './workspaceChats.js'
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
-const NO_FILTERS = { q: '', state: 'all', live: 'all' }
+const NO_FILTERS = { q: '', state: 'all', live: 'all', folder: '' }
+const NO_IDS = new Set()
 
-// The Chats tab of level 2: every session of the workspace (Claude chats and terminal agents) grouped by
-// project. A row is a real link to the conversation (or the terminal view): a plain click opens it in the
-// app, a modified click is left to the browser. `rows` are the session rows already filtered by the toolbar;
-// `showIdle` is off while a filter hides chats (the projects it hides would look like projects without one).
-// `newChat` is only given on a routed workspace that is not archived, and holds what starts a chat:
-// { onNewChat(projectRef | null, trigger) | undefined, onAddProject(trigger) | undefined }. Without it the tab
-// only reads and offers no button. `onNewChat` is undefined when the workspace has no project to start one in.
-// `filters` ({ q, state, live }) and `onFiltersChange(patch)` give the tab its own search and chips (state is
-// the screen's, kept per workspace in the view context); without `onFiltersChange` there is no bar.
+// The Chats list of Projetos: every session of the scope (Claude chats and terminal agents) as folders with their chats
+// inside (ChatFolderAccordion), for "Todos" (`workspaceKey` ''), one project or "Sem projeto". A row is a real link to the
+// conversation (or the terminal view): a plain click opens it in the app, a modified click is left to the browser.
+// `rows` are the session rows already filtered by the screen ("Só quem espera você", "Mostrar arquivados");
+// `showIdle` is off while a filter hides chats (the folders it hides would look like folders without one).
+// `filters` ({ q, state, live, folder }) and `onFiltersChange(patch)` give the list its own search and chips; they live in
+// the view context, per scope. `folder` is the id of the one folder shown, already checked by the screen. Without
+// `onFiltersChange` there is no bar.
+// `collapsed` / `onCollapsedChange(next)`: the folded folders, in the view context under columnKeyForScope(workspaceKey).
+// `announce(text)`: the screen's role="status" region.
+// `onNewChatInFolder(projectRef, trigger)`: the "+" of a registered, active folder of an active project.
+// `newChat` is only given inside one project that is not archived, and holds what an empty project offers:
+// { onNewChat(projectRef | null, trigger) | undefined, onAddProject(trigger) | undefined, onShowAll() | undefined }.
+// `onNewChat` is undefined when the project has no folder to start one in.
 export default function ChatsTab({
   rows,
   registry,
@@ -27,19 +35,39 @@ export default function ChatsTab({
   showArchived,
   showIdle = true,
   newChat = null,
+  onNewChatInFolder = null,
   filters = NO_FILTERS,
   onFiltersChange = null,
+  collapsed,
+  onCollapsedChange,
+  announce = null,
 }) {
   const { openChat } = useProjectsSessions()
-  const { shown, counts } = useMemo(() => applyChatFilters(rows, workspaceKey, filters), [rows, workspaceKey, filters])
-  const { groups, idleProjects, total } = useMemo(
-    () => buildWorkspaceChats({ rows: shown, registry, workspaceKey, updatedAtByKey, showArchived }),
-    [shown, registry, workspaceKey, updatedAtByKey, showArchived],
+  const directory = useMemo(
+    () => buildChatDirectory({ rows, updatedAtByKey, query: filters.q, state: filters.state, live: filters.live, folder: filters.folder }),
+    [rows, updatedAtByKey, filters],
   )
-  const workspaceName = registry.workspaceByKey.get(workspaceKey)?.name ?? workspaceKey
+  const sections = useMemo(
+    () => folderSections(directory, { withProjectLabel: workspaceKey === '' }).map((section) => ({
+      ...section,
+      newChat: onNewChatInFolder && section.kind === 'project' && !section.project.archived && !section.workspaceArchived
+        ? { name: section.title, onClick: (event) => onNewChatInFolder(section.project.key, event.currentTarget) }
+        : null,
+    })),
+    [directory, workspaceKey, onNewChatInFolder],
+  )
+  const idleProjects = useMemo(
+    () => idleProjectsOf({ registry, workspaceKey, groups: sections, showArchived }),
+    [registry, workspaceKey, sections, showArchived],
+  )
   const onNewChat = newChat?.onNewChat
-  const filtering = filters.q.trim() !== '' || filters.state !== 'all' || filters.live !== 'all'
+  const searching = filters.q.trim() !== ''
+  const filtering = searching || filters.state !== 'all' || filters.live !== 'all' || filters.folder !== ''
+  const total = directory.total
   const filteredOut = filtering && rows.length > 0 && total === 0
+  // A search opens every folder it found something in (the fold is not written: it is back when the search is cleared).
+  const forcedOpen = useMemo(() => (searching ? new Set(sections.map((section) => section.id)) : NO_IDS), [searching, sections])
+  const summary = `${plural(sections.length, 'pasta', 'pastas')}, ${plural(total, 'chat', 'chats')}`
 
   return (
     <div className="v3-ws-chats">
@@ -51,30 +79,26 @@ export default function ChatsTab({
           onStateChange={(state) => onFiltersChange({ state })}
           live={filters.live}
           onLiveChange={(live) => onFiltersChange({ live })}
-          counts={counts}
+          counts={directory.counts}
         />
       )}
-      {total === 0 && !filteredOut && <ChatsEmpty workspaceKey={workspaceKey} workspaceName={workspaceName} newChat={newChat} />}
+      {total === 0 && !filteredOut && <ChatsEmpty workspaceKey={workspaceKey} newChat={newChat} />}
       {filteredOut && <FiltersEmpty onClear={() => onFiltersChange(NO_FILTERS)} />}
-      {groups.map((group) => {
-        const headingId = `ws-chats-${group.id}`
-        return (
-          <section key={group.id} className="v3-ws-chatgroup" aria-labelledby={headingId}>
-            <div className="v3-ws-chatgroup__head">
-              <h2 id={headingId} className="v3-ws-chatgroup__title v3-type-body">{group.title}</h2>
-              <div className="v3-ws-chatgroup__side">
-                <span className="v3-ws-chatgroup__count v3-type-mono-sm">{plural(group.rows.length, 'chat', 'chats')}</span>
-                {onNewChat && group.kind === 'project' && !group.project.archived && (
-                  <PlusButton name={group.project.name} onClick={(event) => onNewChat(group.project.key, event.currentTarget)} />
-                )}
-              </div>
-            </div>
-            <ul className="v3-ws-chatlist">
-              {group.rows.map((row) => <ChatRowItem key={row.key} row={row} openChat={openChat} />)}
-            </ul>
-          </section>
-        )
-      })}
+      {sections.length > 0 && (
+        <ChatFolderAccordion
+          sections={sections}
+          collapsed={collapsed}
+          onCollapsedChange={onCollapsedChange}
+          renderRow={(row) => <ChatRowItem key={row.key} row={row} openChat={openChat} />}
+          forcedOpen={forcedOpen}
+          foldable={sections.length > 1}
+          toggleAll
+          searching={searching}
+          summary={summary}
+          announce={announce}
+          idPrefix="chats"
+        />
+      )}
       {showIdle && !filtering && idleProjects.length > 0 && (
         <p className="v3-ws-idle v3-type-body-sm">
           <b>Pastas sem chat:</b>{' '}
@@ -103,21 +127,23 @@ export default function ChatsTab({
 function FiltersEmpty({ onClear }) {
   return (
     <div className="v3-state-box">
-      <h2 className="v3-type-title-md v3-state-box__title">Nenhum chat para esses filtros</h2>
-      <p className="v3-type-body v3-state-box__text">Tire a busca ou os filtros para ver os chats deste projeto.</p>
+      <h2 className="v3-type-title-md v3-state-box__title">Nenhum chat neste filtro</h2>
+      <p className="v3-type-body v3-state-box__text">Tente outra busca ou limpe os filtros.</p>
       <Button variant="secondary" onClick={onClear}>Limpar filtros</Button>
     </div>
   )
 }
 
-function ChatsEmpty({ workspaceKey, workspaceName, newChat }) {
+function ChatsEmpty({ workspaceKey, newChat }) {
   let title = 'Nenhuma sessão ainda.'
   let text = null
   if (workspaceKey === NO_WORKSPACE_VALUE) {
     title = 'Nenhuma sessão fora dos projetos.'
   } else if (workspaceKey !== '') {
-    title = `Nenhum chat em ${workspaceName} ainda`
-    text = newChat && !newChat.onNewChat ? 'Adicione uma pasta para começar.' : 'Escolha uma pasta e um agente para começar.'
+    title = 'Este projeto ainda não tem chats'
+    text = newChat && !newChat.onNewChat
+      ? 'Adicione uma pasta para começar ou veja os chats de todos os projetos.'
+      : 'Comece um chat nele ou veja os chats de todos os projetos.'
   }
   return (
     <div className="v3-state-box">
@@ -129,6 +155,7 @@ function ChatsEmpty({ workspaceKey, workspaceName, newChat }) {
       {newChat && !newChat.onNewChat && newChat.onAddProject && (
         <Button variant="primary" onClick={(event) => newChat.onAddProject(event.currentTarget)}>Adicionar pasta</Button>
       )}
+      {newChat?.onShowAll && <Button variant="secondary" onClick={newChat.onShowAll}>Ver todos</Button>}
     </div>
   )
 }

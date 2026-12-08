@@ -25,10 +25,10 @@ const WRITE_WORKSPACES_API = [
 
 // File name -> extra calls that file (and only it) may make.
 //   workspacesApi: registry writes (useRegistryMutations.js only)
-//   webStorage:    the per-browser Cards / Lista preference of the Workspaces screen (workspacesViewMode.js only)
+//   webStorage:    the Projeto chosen per screen (projectScopeStorage.js), nowhere else
 const RULES_BY_FILE = {
   'useRegistryMutations.js': { workspacesApi: WRITE_WORKSPACES_API },
-  'workspacesViewMode.js': { webStorage: true },
+  'projectScopeStorage.js': { webStorage: true },
 }
 
 const FORBIDDEN_IMPORTS = [
@@ -132,7 +132,7 @@ const SOURCE_FILES = readdirSync(HERE).filter((name) => /\.(js|jsx)$/.test(name)
 describe('read-only guard of modules/projects', () => {
   it('scans the real source files (positive control)', () => {
     expect(SOURCE_FILES).toEqual(expect.arrayContaining([
-      'agentBoard.js', 'registryIndex.js', 'boardSummary.js', 'useProjectsOverview.js', 'ProjectsScreen.jsx',
+      'agentBoard.js', 'registryIndex.js', 'useWorkspaceRegistry.js','useProjectsOverview.js', 'ProjectsScreen.jsx',
     ]))
   })
 
@@ -245,14 +245,26 @@ describe('scanProjectsModuleSource (fixtures prove the detector goes red)', () =
     expect(scan(source)).toEqual([])
   })
 
-  it('allows web storage only inside workspacesViewMode.js', () => {
-    const storage = "window.localStorage.setItem('tasknexus.v3.workspacesView', 'list')"
-    expect(scan(storage, 'Some.jsx').join('\n')).toMatch(/web storage/)
-    expect(scan(storage, 'useRegistryMutations.js').join('\n')).toMatch(/web storage/)
-    expect(scan(storage, 'workspacesViewMode.js')).toEqual([])
+  it('allows web storage only inside projectScopeStorage.js', () => {
+    const storage = "window.localStorage.setItem('tasknexus.v3.projectScope.projects', 'Estudos')"
+    expect(scan(storage, 'Some.jsx').join(' ')).toMatch(/web storage/)
+    expect(scan(storage, 'useRegistryMutations.js').join(' ')).toMatch(/web storage/)
+    expect(scan(storage, 'projectScopeStorage.js')).toEqual([])
     // ...and even there, every other rule stays on
-    expect(scan('api.ackSession(key)', 'workspacesViewMode.js')).not.toEqual([])
-    expect(scan("await fetch('/x')", 'workspacesViewMode.js')).not.toEqual([])
+    expect(scan('api.ackSession(key)', 'projectScopeStorage.js')).not.toEqual([])
+    expect(scan("await fetch('/x')", 'projectScopeStorage.js')).not.toEqual([])
+  })
+
+  it('lists exactly one file with the web storage permission (the retired view-mode file is gone)', () => {
+    const allowed = Object.entries(RULES_BY_FILE).filter(([, rule]) => rule.webStorage).map(([name]) => name)
+    expect(allowed).toEqual(['projectScopeStorage.js'])
+  })
+
+  it.each(['projectScopeStorage.js'])('lets %s use web storage and nothing else', (file) => {
+    expect(scan("window.localStorage.setItem('x', '1')", file)).toEqual([])
+    expect(scan("await fetch('/x')", file)).not.toEqual([])
+    expect(scan('workspacesApi.createWorkspace(body)', file)).not.toEqual([])
+    expect(scan('api.moveCard(1)', file)).not.toEqual([])
   })
 
   it('allows the registry writes only inside useRegistryMutations.js', () => {

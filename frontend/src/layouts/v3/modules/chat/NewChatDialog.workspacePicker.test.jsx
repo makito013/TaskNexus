@@ -1,5 +1,5 @@
-// "Novo chat" in its third mode: the person picks the Workspace and then the Projeto (the "Todos os chats" screen,
-// where no workspace is open). Changing the workspace reloads the projects and clears the project choice.
+// "Novo chat" in its third mode: the person picks the Projeto (a combobox) and then the Pasta (Projetos, where more
+// than one project may start a chat). Changing the project reloads the folders and clears the folder choice.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
@@ -18,6 +18,14 @@ const WORKSPACES = [
   { key: 'Estudos', name: 'Estudos', projects: [{ ref: 'Estudos/xis', name: 'xis' }] },
 ]
 
+// The registry index the host holds: every project the combobox may offer (Vazio has no usable folder).
+const entry = (key, name, archived = false) => ({ key, name, archived })
+const indexOf = (workspaces) => ({ workspaces, workspaceByKey: new Map(workspaces.map((workspace) => [workspace.key, workspace])) })
+const INDEX_WORKSPACES = [entry('Pessoal', 'Pessoal'), entry('Estudos', 'Estudos'), entry('Vazio', 'Vazio'), entry('Velho', 'Velho', true)]
+const INDEX = indexOf(INDEX_WORKSPACES)
+// The registry after "Estudos" was archived while the dialog was open.
+const INDEX_WITHOUT_ESTUDOS = indexOf(INDEX_WORKSPACES.map((workspace) => (workspace.key === 'Estudos' ? { ...workspace, archived: true } : workspace)))
+
 beforeEach(() => {
   vi.spyOn(api, 'fetchAgents').mockResolvedValue(AGENTS)
   vi.spyOn(chatApi, 'createSession').mockResolvedValue({ session_key: 'Estudos/xis::claude::new001', status: 'new' })
@@ -31,11 +39,18 @@ afterEach(() => {
 
 function setup(props = {}) {
   const handlers = { onClose: vi.fn(), onCreated: vi.fn() }
-  const view = render(<NewChatDialog workspaces={WORKSPACES} {...handlers} {...props} />)
+  const view = render(<NewChatDialog workspaces={WORKSPACES} registryIndex={INDEX} refetchRegistry={vi.fn().mockResolvedValue(undefined)} {...handlers} {...props} />)
   return { ...handlers, ...view }
 }
 
-const workspaceSelect = () => screen.getByLabelText('Projeto')
+const workspaceSelect = () => screen.getByRole('combobox', { name: /^Projeto/ })
+const workspaceValue = () => workspaceSelect().querySelector('.v3-scope-combobox__value').textContent
+const pickWorkspace = (name) => {
+  fireEvent.click(workspaceSelect())
+  fireEvent.click(screen.getByRole('option', { name }))
+}
+const choiceNames = () => screen.getAllByRole('option').filter((option) => option.hasAttribute('aria-selected'))
+  .map((option) => option.querySelector('.v3-scope-combobox__text').textContent)
 const projectSelect = () => screen.getByLabelText('Pasta')
 const agentSelect = () => screen.getByLabelText('Agente')
 const startButton = () => screen.getByRole('button', { name: /Iniciar chat|Iniciando|Abrir terminal/ })
@@ -46,9 +61,13 @@ describe('NewChatDialog with a workspace to pick', () => {
   it('shows a select of workspaces and a select of the projects of the chosen one', async () => {
     setup()
     await ready()
-    expect(workspaceSelect().tagName).toBe('SELECT')
-    expect(optionTexts(workspaceSelect())).toEqual(['Pessoal', 'Estudos'])
-    expect(workspaceSelect().value).toBe('Pessoal')
+    expect(workspaceSelect().getAttribute('role')).toBe('combobox')
+    fireEvent.click(workspaceSelect())
+    // No "Todos" (a chat is born in ONE project), the active projects, "Sem projeto" always; the archived one is out.
+    expect(choiceNames()).toEqual(['Pessoal', 'Estudos', 'Vazio', 'Sem projeto'])
+    expect(screen.getByRole('option', { name: 'Novo projeto, abre uma janela' })).toBeTruthy()
+    fireEvent.keyDown(workspaceSelect(), { key: 'Escape' })
+    expect(workspaceValue()).toBe('Pessoal')
     expect(optionTexts(projectSelect())).toEqual(['alpha', 'beta'])
     expect(projectSelect().value).toBe('Pessoal/alpha')
   })
@@ -56,7 +75,7 @@ describe('NewChatDialog with a workspace to pick', () => {
   it('opens pre-selected on the workspace and the project given, and focuses the agent field', async () => {
     setup({ initialWorkspaceKey: 'Estudos', initialProjectRef: 'Estudos/xis' })
     await ready()
-    expect(workspaceSelect().value).toBe('Estudos')
+    expect(workspaceValue()).toBe('Estudos')
     expect(projectSelect().value).toBe('Estudos/xis')
     await waitFor(() => expect(document.activeElement).toBe(agentSelect()))
   })
@@ -70,14 +89,14 @@ describe('NewChatDialog with a workspace to pick', () => {
   it('falls back to the first workspace when the key given is not in the list', async () => {
     setup({ initialWorkspaceKey: 'Gone', initialProjectRef: 'Gone/p' })
     await ready()
-    expect(workspaceSelect().value).toBe('Pessoal')
+    expect(workspaceValue()).toBe('Pessoal')
     expect(projectSelect().value).toBe('Pessoal/alpha')
   })
 
   it('changing the workspace swaps the projects and clears the choice, blocking the start (CA09)', async () => {
     const { onCreated } = setup({ initialWorkspaceKey: 'Pessoal', initialProjectRef: 'Pessoal/beta' })
     await ready()
-    fireEvent.change(workspaceSelect(), { target: { value: 'Estudos' } })
+    pickWorkspace('Estudos')
     expect(optionTexts(projectSelect())).toEqual(['Escolha uma pasta', 'xis'])
     expect(projectSelect().value).toBe('')
     const start = startButton()
@@ -90,7 +109,7 @@ describe('NewChatDialog with a workspace to pick', () => {
   it('creates the chat in the project of the workspace that was switched to (CA08)', async () => {
     const { onCreated } = setup({ initialWorkspaceKey: 'Pessoal', initialProjectRef: 'Pessoal/beta' })
     await ready()
-    fireEvent.change(workspaceSelect(), { target: { value: 'Estudos' } })
+    pickWorkspace('Estudos')
     fireEvent.change(projectSelect(), { target: { value: 'Estudos/xis' } })
     expect(startButton().getAttribute('aria-disabled')).toBeNull()
     fireEvent.click(startButton())
@@ -101,7 +120,7 @@ describe('NewChatDialog with a workspace to pick', () => {
   it('a terminal agent gets the PTY key of the project that was chosen (CA10)', async () => {
     const { onCreated } = setup({ initialWorkspaceKey: 'Pessoal', initialProjectRef: 'Pessoal/alpha' })
     await ready()
-    fireEvent.change(workspaceSelect(), { target: { value: 'Estudos' } })
+    pickWorkspace('Estudos')
     fireEvent.change(projectSelect(), { target: { value: 'Estudos/xis' } })
     fireEvent.change(agentSelect(), { target: { value: 'codex' } })
     fireEvent.click(screen.getByRole('button', { name: 'Abrir terminal' }))
@@ -125,7 +144,7 @@ describe('NewChatDialog with a workspace to pick', () => {
   it('opens on the workspace given without a project ref, on its first project, focusing the workspace field', async () => {
     setup({ initialWorkspaceKey: 'Estudos' })
     await ready()
-    expect(workspaceSelect().value).toBe('Estudos')
+    expect(workspaceValue()).toBe('Estudos')
     expect(projectSelect().value).toBe('Estudos/xis')
     await waitFor(() => expect(document.activeElement).toBe(workspaceSelect()))
   })
@@ -134,7 +153,7 @@ describe('NewChatDialog with a workspace to pick', () => {
     const { onCreated, rerender, onClose } = setup({ initialWorkspaceKey: 'Pessoal', initialProjectRef: 'Pessoal/beta' })
     await ready()
     const shrunk = [{ ...WORKSPACES[0], projects: [WORKSPACES[0].projects[0]] }, WORKSPACES[1]]
-    rerender(<NewChatDialog workspaces={shrunk} onClose={onClose} onCreated={onCreated} />)
+    rerender(<NewChatDialog workspaces={shrunk} registryIndex={INDEX} onClose={onClose} onCreated={onCreated} />)
     expect(projectSelect().value).toBe('')
     expect(optionTexts(projectSelect())).toEqual(['Escolha uma pasta', 'alpha'])
     fireEvent.click(startButton())
@@ -148,7 +167,7 @@ describe('NewChatDialog with a workspace to pick', () => {
     await ready()
     fireEvent.change(agentSelect(), { target: { value: 'codex' } })
     const shrunk = [{ ...WORKSPACES[0], projects: [WORKSPACES[0].projects[0]] }, WORKSPACES[1]]
-    rerender(<NewChatDialog workspaces={shrunk} onClose={onClose} onCreated={onCreated} />)
+    rerender(<NewChatDialog workspaces={shrunk} registryIndex={INDEX} onClose={onClose} onCreated={onCreated} />)
     fireEvent.click(screen.getByRole('button', { name: 'Abrir terminal' }))
     expect(onCreated).not.toHaveBeenCalled()
   })
@@ -156,8 +175,8 @@ describe('NewChatDialog with a workspace to pick', () => {
   it('falls back to the first workspace with no project chosen when the chosen workspace leaves the list', async () => {
     const { onCreated, rerender, onClose } = setup({ initialWorkspaceKey: 'Estudos', initialProjectRef: 'Estudos/xis' })
     await ready()
-    rerender(<NewChatDialog workspaces={[WORKSPACES[0]]} onClose={onClose} onCreated={onCreated} />)
-    expect(workspaceSelect().value).toBe('Pessoal')
+    rerender(<NewChatDialog workspaces={[WORKSPACES[0]]} registryIndex={INDEX_WITHOUT_ESTUDOS} onClose={onClose} onCreated={onCreated} />)
+    expect(workspaceValue()).toBe('Pessoal')
     expect(projectSelect().value).toBe('')
     expect(startButton().getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(startButton())
@@ -168,7 +187,7 @@ describe('NewChatDialog with a workspace to pick', () => {
   it('lets the person pick a project in the fallback workspace after the chosen one left the list', async () => {
     const { onCreated, rerender, onClose } = setup({ initialWorkspaceKey: 'Estudos', initialProjectRef: 'Estudos/xis' })
     await ready()
-    rerender(<NewChatDialog workspaces={[WORKSPACES[0]]} onClose={onClose} onCreated={onCreated} />)
+    rerender(<NewChatDialog workspaces={[WORKSPACES[0]]} registryIndex={INDEX_WITHOUT_ESTUDOS} onClose={onClose} onCreated={onCreated} />)
     fireEvent.change(projectSelect(), { target: { value: 'Pessoal/beta' } })
     fireEvent.click(startButton())
     await waitFor(() => expect(chatApi.createSession).toHaveBeenCalledWith({ projectRef: 'Pessoal/beta', agentId: 'claude' }))
@@ -177,7 +196,7 @@ describe('NewChatDialog with a workspace to pick', () => {
   it('keeps a still-valid choice when the list is replaced by a fresh one', async () => {
     const { onCreated, rerender, onClose } = setup({ initialWorkspaceKey: 'Pessoal', initialProjectRef: 'Pessoal/beta' })
     await ready()
-    rerender(<NewChatDialog workspaces={WORKSPACES.map((workspace) => ({ ...workspace }))} onClose={onClose} onCreated={onCreated} />)
+    rerender(<NewChatDialog workspaces={WORKSPACES.map((workspace) => ({ ...workspace }))} registryIndex={INDEX} onClose={onClose} onCreated={onCreated} />)
     expect(projectSelect().value).toBe('Pessoal/beta')
     fireEvent.click(startButton())
     await waitFor(() => expect(chatApi.createSession).toHaveBeenCalledWith({ projectRef: 'Pessoal/beta', agentId: 'claude' }))

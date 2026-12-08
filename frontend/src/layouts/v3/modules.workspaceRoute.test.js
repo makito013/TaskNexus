@@ -43,9 +43,9 @@ describe('routeForPath: the workspace routes of Projetos', () => {
     expect(routeForPath(pathname)).toBeNull()
   })
 
-  it('keeps /projects exactly as before (the screen route with three fields)', () => {
-    expect(routeForPath('/projects')).toEqual({ moduleId: 'projects', view: 'screen', sessionKey: null })
-    expect(routeForPath('/projects/')).toEqual({ moduleId: 'projects', view: 'screen', sessionKey: null })
+  it('maps /projects to "Todos": the workspace route with the empty key', () => {
+    expect(routeForPath('/projects')).toEqual(workspaceRoute(''))
+    expect(routeForPath('/projects/')).toEqual(workspaceRoute(''))
   })
 
   it('keeps the chat route working beside the workspace ones', () => {
@@ -77,7 +77,12 @@ describe('workspacePath', () => {
     expect(routeForPath(workspacePath('__none'))).toEqual(workspaceRoute('__none'))
   })
 
-  it('exports the home path of the level 1', () => {
+  it('sends "Todos" (the empty key) to /projects, which is a route, never to /projects/w/', () => {
+    expect(workspacePath('')).toBe('/projects')
+    expect(routeForPath(workspacePath(''))).toEqual(workspaceRoute(''))
+  })
+
+  it('exports the home path of Projetos', () => {
     expect(PROJECTS_HOME_PATH).toBe('/projects')
   })
 })

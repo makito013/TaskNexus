@@ -55,15 +55,16 @@ describe('ModuleRail', () => {
       'Tarefas',
       'Finanças, em breve',
       'Projetos e agentes',
-      'Navegador, em breve',
+      'Board',
+      'Artefatos',
       'Mudar para tema escuro',
     ])
   })
 
   it('calls onSelect with the module id', () => {
     const { onSelect } = renderRail()
-    fireEvent.click(screen.getByRole('button', { name: 'Navegador, em breve' }))
-    expect(onSelect).toHaveBeenCalledWith('browser')
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+    expect(onSelect).toHaveBeenCalledWith('board')
   })
 
   it('theme toggle names the next theme', () => {
@@ -76,7 +77,7 @@ describe('ModuleRail', () => {
   it('every item is at least 44px tall by class contract', () => {
     renderRail()
     const items = document.querySelectorAll('.v3-rail__item')
-    expect(items).toHaveLength(5)
+    expect(items).toHaveLength(6)
     // jsdom does not measure: the 72x56 box lives on the class (see ModuleRail.css).
     for (const item of items) expect(item.tagName).toBe('BUTTON')
   })
@@ -84,8 +85,8 @@ describe('ModuleRail', () => {
   it('uses decorative pets, with the sleeping state for modules without a screen', () => {
     renderRail()
     expect(document.querySelectorAll('.v3-rail svg[role="img"]')).toHaveLength(0)
-    expect(document.querySelectorAll('.v3-rail__item .v3-pet--sleeping')).toHaveLength(3)
-    expect(document.querySelectorAll('.v3-rail__item .v3-pet--idle')).toHaveLength(2)
+    expect(document.querySelectorAll('.v3-rail__item .v3-pet--sleeping')).toHaveLength(2)
+    expect(document.querySelectorAll('.v3-rail__item .v3-pet--idle')).toHaveLength(4)
   })
 
   it('has no V2 switch when the boot does not provide one', () => {

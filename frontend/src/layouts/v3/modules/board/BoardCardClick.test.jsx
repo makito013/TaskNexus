@@ -90,13 +90,14 @@ afterEach(() => {
 })
 
 describe('BoardTab: creating a card', () => {
-  it('"+ Adicionar card" of a column opens the dialog on that column with the first active workspace as the place', async () => {
+  it('"+ Adicionar card" of a column opens the dialog on that column, leaving the place to be chosen', async () => {
     setup()
     await loaded()
     fireEvent.click(within(column('Em andamento')).getByRole('button', { name: 'Adicionar card na coluna Em andamento' }))
     expect(dialog().textContent).toContain('Novo card')
     expect(field('Status').value).toBe('em_andamento')
-    expect(field('Pasta').value).toBe('Pessoal')
+    expect(field('Pasta').value).toBe('')
+    expect(field('Projeto').value).toBe('-1')
   })
 
   it('with a project refined it opens on that project', async () => {
@@ -259,7 +260,8 @@ describe('BoardTab: opening and editing a card', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(api.deleteCard).toHaveBeenCalledWith(1)
     expect(screen.queryByRole('button', { name: 'Card 1' })).toBeNull()
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Board', level: 2 }))
+    // without the screen's h1 the fallback is the scroller of the board
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Board' }))
   })
 
   it('deleting a card with subtasks asks first', async () => {

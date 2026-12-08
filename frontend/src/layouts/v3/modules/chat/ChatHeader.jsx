@@ -38,6 +38,16 @@ export function ExitArrow({ label, onExit }) {
   )
 }
 
+// What the "Chats" button of the panel beside the chat says about itself, for the header and the exit bar alike.
+//   chatsPanel  { mode: 'inline' | 'drawer', expanded, controls, onToggle }
+//   inline  the panel is a column of the grid and the button shows / hides it: aria-expanded always, aria-controls (the
+//           id of the list) only while it is shown, because the list is not in the page otherwise (C40)
+//   drawer  the button opens the side drawer (a dialog)
+export function chatsPanelAttributes({ mode, expanded, controls, onToggle }) {
+  if (mode === 'drawer') return { 'aria-haspopup': 'dialog', onClick: onToggle }
+  return { 'aria-expanded': expanded, 'aria-controls': controls || undefined, onClick: onToggle }
+}
+
 function TerminalIcon() {
   return (
     <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -74,9 +84,11 @@ function ConversationsIcon() {
 //   onOpenTerminal when given (a chat of a Claude agent): the "Abrir no terminal" button and its menu item
 //   onOpenChat     when given (a Claude conversation that lives in the terminal): the "Abrir no chat" menu item
 //   sessionKey     when given, the "Visualizador" button of the file viewer (it renders nothing without the viewer shell)
-//   onOpenChats    when given (the list of chats left the grid: folded away beside the open viewer, or a tablet):
-//                  "Chats" opens it in the side drawer
-//                  (a list icon with the word beside it; the stylesheet keeps only the icon in the compact header)
+//   chatsPanel     { mode, expanded, controls, onToggle } of the "Chats" button, absent on a phone (the list is the
+//                  other view there). 'inline': the panel is a column of the grid and the button shows / hides it
+//                  (aria-expanded, aria-controls); 'drawer' (a tablet, or the list folded away beside the open
+//                  viewer): the button opens the side drawer. Both are a list icon with the word beside it; the
+//                  stylesheet keeps only the icon in the compact header, and the accessible name stays "Chats"
 //   modeControl    the <PermissionModeControl/> node, built by the screen. It lives in the zone of controls and takes
 //                  the place of the plain mode chip; without it (the terminal view, a screen that does not own the
 //                  mode) the chip stays
@@ -113,7 +125,7 @@ export default function ChatHeader({
   onOpenTerminal,
   onOpenChat,
   sessionKey = null,
-  onOpenChats,
+  chatsPanel = null,
   modeControl = null,
   subagents = null,
   onOpenSubagents,
@@ -168,8 +180,8 @@ export default function ChatHeader({
               <span className="v3-chat-terminal-button__label">Abrir no terminal</span>
             </Button>
           ) : null}
-          {onOpenChats ? (
-            <Button size="sm" className="v3-chat-conversations-button" aria-label="Chats" title="Chats" onClick={onOpenChats}>
+          {chatsPanel ? (
+            <Button size="sm" className="v3-chat-conversations-button" aria-label="Chats" title="Chats" {...chatsPanelAttributes(chatsPanel)}>
               <ConversationsIcon />
               <span className="v3-chat-conversations-button__label">Chats</span>
             </Button>

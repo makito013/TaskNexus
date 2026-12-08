@@ -51,19 +51,43 @@ export const MODULES = [
     comingSoonCopy: null,
   },
   {
-    id: 'browser',
+    id: 'board',
     pet: 'navi',
-    path: '/browser',
-    label: 'Navegador',
-    ariaLabel: 'Navegador, em breve',
-    ready: false,
-    islandMessage: 'Ainda estou me preparando.',
-    comingSoonCopy:
-      'Ainda estou me preparando. Quando eu acordar, pesquiso, leio a página inteira e volto com resumo e links.',
+    path: '/board',
+    label: 'Board',
+    ariaLabel: 'Board',
+    ready: true,
+    islandMessage: 'Pronto pra cuidar do seu board.',
+    comingSoonCopy: null,
+  },
+  {
+    id: 'artifacts',
+    pet: 'arti',
+    path: '/artifacts',
+    label: 'Artefatos',
+    ariaLabel: 'Artefatos',
+    ready: true,
+    islandMessage: 'Pronto pra cuidar dos seus artefatos.',
+    comingSoonCopy: null,
   },
 ]
 
 export const DEFAULT_MODULE_ID = 'tasks'
+
+export const BOARD_PATH = '/board'
+// There is one board today. The segment after "/board/" is reserved for the board id.
+export const DEFAULT_BOARD_ID = 'default'
+// The module of the files the agents generate. The segment after "/artifacts/" is reserved: there is no sub-route.
+export const ARTIFACTS_PATH = '/artifacts'
+// Addresses that moved: the shell replaces them (the query string is dropped: "Todos os chats" and its filters are now
+// "Todos" of Projetos, whose filters live in the view context).
+export const LEGACY_REDIRECTS = { '/browser': BOARD_PATH, '/projects/chats': '/projects' }
+
+const withoutTrailingSlash = (pathname) => (pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname)
+
+export function legacyRedirectFor(pathname) {
+  return LEGACY_REDIRECTS[withoutTrailingSlash(pathname)] ?? null
+}
 
 export function moduleById(id) {
   return MODULES.find((module) => module.id === id) || null
@@ -71,7 +95,7 @@ export function moduleById(id) {
 
 // Module that owns a pathname (a trailing slash is ignored), or null.
 export function moduleForPath(pathname) {
-  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  const normalized = withoutTrailingSlash(pathname)
   return MODULES.find((module) => module.path === normalized) || null
 }
 
@@ -79,22 +103,22 @@ const CHAT_PREFIX = '/projects/chat/'
 const WORKSPACE_PREFIX = '/projects/w/'
 export const PROJECTS_HOME_PATH = '/projects'
 export const UNASSIGNED_PATH = '/projects/unassigned'
-// The "Todos os chats" screen. Its filters live in the query string, which useRoute keeps apart from the path.
-export const ALL_CHATS_PATH = '/projects/chats'
 // Scope value of "outside every workspace" (registryIndex.js NO_WORKSPACE_VALUE), spelled here so that the
 // route table does not import the Projetos module.
 const NO_WORKSPACE_KEY = '__none'
 const MAX_WORKSPACE_KEY_LENGTH = 512
 
-// Path of the workspace screen (level 2 of Projetos). The key is encoded as ONE segment.
+// Path of the screen scoped to a project. The key is encoded as ONE segment; '' is "Todos" (every project),
+// which is the module's own path.
 export function workspacePath(workspaceKey) {
+  if (workspaceKey === '') return PROJECTS_HOME_PATH
   return workspaceKey === NO_WORKSPACE_KEY ? UNASSIGNED_PATH : `${WORKSPACE_PREFIX}${encodeURIComponent(workspaceKey)}`
 }
 
 // A workspace key the app could never have made is no route (nothing is requested for it): empty, too long,
 // or holding a separator, `?`, `#` or a control character, or exactly `.` / `..` (the key is ONE segment, so
 // `Projetos..antigos` is a legitimate name; same rule as isSafeSessionKey).
-function isSafeWorkspaceKey(key) {
+export function isSafeWorkspaceKey(key) {
   return key.length > 0
     && key.length <= MAX_WORKSPACE_KEY_LENGTH
     && !/[/\\?#]/.test(key)
@@ -103,12 +127,15 @@ function isSafeWorkspaceKey(key) {
     && !/[\u0000-\u001f\u007f]/.test(key)
 }
 
-// Route of a pathname: { moduleId, view: 'screen' | 'chat' | 'workspace', sessionKey, workspaceKey? } or null.
+// Route of a pathname: { moduleId, view: 'screen' | 'board' | 'artifacts' | 'chat' | 'workspace', sessionKey, workspaceKey?,
+// boardId? } or null.
+//   /board                                            -> the Board (the one board there is)
+//   /artifacts                                        -> the Artefatos module
 //   /projects/chat/<encodeURIComponent(session_key)>  -> the chat of that session (module `projects`);
 //                                                        the key is decoded once; an empty or
 //                                                        malformed key is no route
 //   /projects/w/<encodeURIComponent(workspace key)>   -> the screen of that workspace (level 2 of Projetos)
-//   /projects/chats                                   -> "Todos os chats", every chat of every workspace
+//   /projects                                         -> "Todos": the same screen with every project (workspaceKey '')
 //   /projects/unassigned                              -> the same screen scoped to "outside every workspace"
 //   anything else                                     -> moduleForPath (a module's own screen)
 export function routeForPath(pathname) {
@@ -124,8 +151,14 @@ export function routeForPath(pathname) {
     // A key the app could never have made (a `..` segment, `?`, `#`...) is no route: nothing is requested for it.
     return isSafeSessionKey(sessionKey) ? { moduleId: 'projects', view: 'chat', sessionKey } : null
   }
-  if (normalized === ALL_CHATS_PATH) {
-    return { moduleId: 'projects', view: 'allChats', sessionKey: null }
+  if (normalized === BOARD_PATH) {
+    return { moduleId: 'board', view: 'board', sessionKey: null, boardId: DEFAULT_BOARD_ID }
+  }
+  if (normalized === ARTIFACTS_PATH) {
+    return { moduleId: 'artifacts', view: 'artifacts', sessionKey: null }
+  }
+  if (normalized === PROJECTS_HOME_PATH) {
+    return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }
   }
   if (normalized === UNASSIGNED_PATH) {
     return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: NO_WORKSPACE_KEY }

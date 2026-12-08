@@ -37,9 +37,9 @@ export const WRITERS_BY_FILE = {
   'SwitchEngineDialog.jsx': ['switchEngine'],
 }
 const SOCKET_OWNER = 'useChatSession.js'
-// E-5: the one file allowed to touch web storage (the per-browser Cards / List preference of the Workspaces
-// screen). Same per-file permission as E-1 of readOnlyGuard.test.js; every other file stays banned.
-export const WEB_STORAGE_FILES = ['workspacesViewMode.js']
+// E-5: the files allowed to touch web storage (the Projeto chosen per screen, and whether the chats panel is shown). Same per-file permission as E-1 of readOnlyGuard.test.js; every other file
+// stays banned.
+export const WEB_STORAGE_FILES = ['projectScopeStorage.js', 'chatPanelStorage.js']
 
 const CHAT_API_MODULE = /(?:^|\/)services\/chatApi(?:\.js)?$/
 const CHAT_SOCKET_MODULE = /(?:^|\/)services\/chatSocket(?:\.js)?$/
@@ -193,14 +193,29 @@ describe('scanChatSource (fixtures prove the detector goes red)', () => {
     expect(scan("import { chatApi } from '../../../../services/chatApi.js'", 'ModelCard.jsx')).toEqual([])
   })
 
-  it('allows web storage only inside workspacesViewMode.js (E-5)', () => {
-    const storage = "window.localStorage.setItem('tasknexus.v3.workspacesView', 'list')"
+  it('allows web storage only inside the files of WEB_STORAGE_FILES (E-5)', () => {
+    const storage = "window.localStorage.setItem('tasknexus.v3.projectScope.projects', 'Estudos')"
     expect(scan(storage, 'Some.jsx').join(' ')).toMatch(/web storage/)
     expect(scan(storage, 'useChatSession.js').join(' ')).toMatch(/web storage/)
-    expect(scan(storage, 'workspacesViewMode.js')).toEqual([])
-    // the permission is for storage only: the other bans still hold in that file.
-    expect(scan("await fetch('/x')", 'workspacesViewMode.js')).not.toEqual([])
-    expect(scan('chatApi.terminateSession(k)', 'workspacesViewMode.js')).not.toEqual([])
+    expect(WEB_STORAGE_FILES).toEqual(['projectScopeStorage.js', 'chatPanelStorage.js'])
+  })
+
+  it('allows web storage in projectScopeStorage.js, and still bans the other writes there (E-5)', () => {
+    expect(scan("window.localStorage.setItem('x', '1')", 'projectScopeStorage.js')).toEqual([])
+    expect(scan("await fetch('/x')", 'projectScopeStorage.js')).not.toEqual([])
+    expect(scan('chatApi.terminateSession(k)', 'projectScopeStorage.js')).not.toEqual([])
+  })
+
+  it('allows web storage in chatPanelStorage.js, and still bans the other writes there (E-5)', () => {
+    expect(scan("window.localStorage.setItem('tasknexus.v3.chatPanel.open', '1')", 'chatPanelStorage.js')).toEqual([])
+    expect(scan("await fetch('/x')", 'chatPanelStorage.js')).not.toEqual([])
+    expect(scan('chatApi.terminateSession(k)', 'chatPanelStorage.js')).not.toEqual([])
+  })
+
+  it('keeps web storage banned in the chat screen and header', () => {
+    const storage = "window.localStorage.setItem('tasknexus.v3.chatPanel.open', '0')"
+    expect(scan(storage, 'ChatScreen.jsx').join(' ')).toMatch(/web storage/)
+    expect(scan(storage, 'ChatHeader.jsx').join(' ')).toMatch(/web storage/)
   })
 
   it('ignores a forbidden word that is only in a comment', () => {

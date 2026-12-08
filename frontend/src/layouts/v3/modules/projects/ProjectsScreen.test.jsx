@@ -5,6 +5,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, within, cleanup } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import ProjectsScreen from './ProjectsScreen.jsx'
+import ProjectsScreenHost from '../../testHelpers/ProjectsScreenHost.jsx'
+import { chooseScope, findScopeCombobox } from '../../../../test/scopeCombobox.js'
 import { POLL_INTERVAL_MS } from './useProjectsOverview.js'
 
 installDialogElementStub()
@@ -76,18 +78,18 @@ describe('ProjectsScreen over the network', () => {
     document.title = ''
   })
 
-  it('only ever sends GET requests to the six read endpoints, through mount, ticks, tabs, filters and retries', async () => {
-    render(<ProjectsScreen />)
-    await screen.findByRole('tab', { name: 'Chats' })
+  it('only ever sends GET requests to the six read endpoints, through mount, ticks, filters and retries', async () => {
+    render(<ProjectsScreenHost />)
+    await screen.findByRole('checkbox', { name: 'Só quem espera você' })
     await screen.findByRole('button', { name: 'Gerenciar pastas' })
     await tick()
     await tick()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal' } })
+    chooseScope('Pessoal', await findScopeCombobox())
+    await screen.findByRole('heading', { level: 1, name: 'Pessoal' })
+    await screen.findByRole('button', { name: 'Gerenciar pastas' })
     // the chips and the search of the Chats tab are reads of what is already there
     fireEvent.click(screen.getByRole('button', { name: 'Ativas' }))
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'aprovar' } })
@@ -112,7 +114,8 @@ describe('ProjectsScreen over the network', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(screen.getByRole('heading', { level: 1, name: 'Projetos e agentes' }).getAttribute('tabindex')).toBe('-1')
     expect(document.title).toBe('Projetos · TaskNexus')
-    const status = screen.getByRole('status')
+    // The persistent region of the screen (the spoken scope) is there, empty, beside the busy one.
+    const status = screen.getAllByRole('status').find((node) => node.getAttribute('aria-busy') === 'true')
     expect(status.getAttribute('aria-busy')).toBe('true')
     expect(status.textContent).toContain('Carregando projetos e agentes…')
     expect(screen.getByText('Carregando projetos…')).toBeTruthy()

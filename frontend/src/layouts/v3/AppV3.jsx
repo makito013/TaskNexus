@@ -12,18 +12,23 @@ import {
   DEFAULT_MODULE_ID,
   MODULES,
   colleaguesOf,
+  legacyRedirectFor,
   moduleById,
   pushSessionKey,
   routeForPath,
+  workspacePath,
 } from './modules.js'
+import { locationToRemember, moduleEntryTarget } from './moduleMemory.js'
 import { chatEntryOf } from './modules/chat/chatBackTarget.js'
+import { ArtifactsViewProvider } from './ArtifactsViewContext.jsx'
+import { BoardViewProvider } from './BoardViewContext.jsx'
+import ArtifactsScreen from './modules/artifacts/ArtifactsScreen.jsx'
+import BoardScreen from './modules/board/BoardScreen.jsx'
 import ChatScreen from './modules/chat/ChatScreen.jsx'
 import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
 import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
 import { NARROW_SHELL_QUERY } from './modules/chat/viewport.js'
-import AllChatsScreen from './modules/projects/AllChatsScreen.jsx'
 import ProjectsScreen from './modules/projects/ProjectsScreen.jsx'
-import WorkspacesHome from './modules/projects/WorkspacesHome.jsx'
 import ProjectsSessionsProvider, { chatPath } from './sessions/ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from './sessions/useProjectsSessions.js'
 import TasksScreen from './modules/tasks/TasksScreen.jsx'
@@ -32,9 +37,8 @@ import { ProjectsViewProvider } from './ProjectsViewContext.jsx'
 import { useV3Theme } from './theme/useV3Theme.js'
 import './AppV3.css'
 
-// Projetos has two levels: its own entry is the Workspaces home; a workspace (route view 'workspace') is the
-// ProjectsScreen scoped by the route.
-const SCREENS = { tasks: TasksScreen, projects: WorkspacesHome }
+// Projetos is one screen scoped by the route (view 'workspace': "Todos" at /projects, or one project).
+const SCREENS = { tasks: TasksScreen }
 
 // A push notification opens `/?session=<key>`. Once the first poll answered, a key that is a chat goes
 // to its conversation and any other key goes to Projects (the V2 terminal keys have no screen here).
@@ -65,18 +69,33 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   const [linkedKey] = useState(() => pushSessionKey(window.location.pathname, window.location.search))
   const pendingPushKey = linkedKey && path === '/' ? linkedKey : null
 
+  // The one-shot intention of arriving at Projetos: { moduleId, kind: 'entry' | 'scope', to, boot? }. `to` is the exact
+  // address it is for (path + query): once the address is anything else the intention is dead (a later link back to
+  // /projects must not apply the saved scope). It is born (a) on the very first render at /projects or /projects/,
+  // (b) when the module is opened from another module or from a chat, (c) when the selector picks a scope.
+  const [arrival, setArrival] = useState(() => {
+    const first = routeForPath(path)
+    return first?.view === 'workspace' && first.workspaceKey === ''
+      ? { moduleId: 'projects', kind: 'entry', to: path + search, boot: true }
+      : null
+  })
+  const arrivalRef = useRef(arrival)
+  arrivalRef.current = arrival
+  // Set just before a `replace` or a scope navigation of the shell: the level effect below must not move the focus
+  // (the boot redirect leaves it where it is; a scope choice brings it back to the selector).
+  const skipLevelFocusRef = useRef(false)
+
   const route = routeForPath(path)
   const routed = route ? moduleById(route.moduleId) : null
   const isChat = route?.view === 'chat'
   const isWorkspace = route?.view === 'workspace'
-  const isAllChats = route?.view === 'allChats'
   const activeModule = routed || moduleById(DEFAULT_MODULE_ID)
 
   // After the redirect `path` is the replaced one (useRoute.replace updates it),
   // so nothing below reads a stale "/" or an unknown path.
   useEffect(() => {
-    if (!routed && !pendingPushKey) replace(moduleById(DEFAULT_MODULE_ID).path)
-  }, [routed, pendingPushKey, replace])
+    if (!routed && !pendingPushKey) replace(legacyRedirectFor(path) ?? moduleById(DEFAULT_MODULE_ID).path)
+  }, [routed, pendingPushKey, path, replace])
 
   const activeId = activeModule.id
 
@@ -93,15 +112,64 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   }, [isChat])
   const narrowShell = useMediaQuery(NARROW_SHELL_QUERY)
 
+  // The "alt+tab" memory: the last screen each module was left on (path + query), derived from the route while
+  // rendering (the same pattern as `chatFrom` below: it only sets state when the value differs, so it converges in
+  // one extra render). A chat is never remembered. Memory only: a reload starts every module on its entry.
+  const [moduleLocations, setModuleLocations] = useState({})
+  const rememberedHere = locationToRemember({ route, path, search })
+  if (rememberedHere !== null && moduleLocations[route.moduleId] !== rememberedHere) {
+    setModuleLocations({ ...moduleLocations, [route.moduleId]: rememberedHere })
+  }
+
   const openModule = useCallback(
     (moduleId) => {
-      const target = moduleById(moduleId)
-      // From a chat or from a workspace, the module's own entry leads back to the module's screen
-      // (for Projetos, the Workspaces home).
-      if (target && (target.id !== activeId || (route && route.view !== 'screen'))) navigate(target.path)
+      const entry = moduleEntryTarget({ moduleId, memory: moduleLocations })
+      if (!entry) return
+      // Already on the screen the module would open (the remembered one, or its entry): no new history entry.
+      if (entry.to === path + search) return
+      // Projetos is the only module whose screen reads the intention of arriving: 'entry' applies the scope saved on
+      // this device, 'restore' puts back the screen it was left on and applies nothing.
+      if (moduleId === 'projects') setArrival({ moduleId: 'projects', kind: entry.arrival, to: entry.to })
+      navigate(entry.to)
     },
-    [navigate, activeId, route],
+    [navigate, moduleLocations, path, search],
   )
+
+  // The selector of Projetos chose a scope: the screen is about to remount (its key is the scope), so the shell keeps
+  // the intention and the focus moves to the selector there, not to the heading.
+  const selectProjectsScope = useCallback(
+    (value) => {
+      const to = workspacePath(value)
+      skipLevelFocusRef.current = true
+      setArrival({ moduleId: 'projects', kind: 'scope', to })
+      navigate(to)
+    },
+    [navigate],
+  )
+
+  // The screen used the intention. `redirectTo` is the saved scope to show instead of "Todos": the shell replaces the
+  // entry (never pushes, so Back does not return to the redirect) and, when the app booted here, keeps the focus off
+  // the heading. `invalid` means a restored screen no longer exists (its project was removed): the entry of the module
+  // takes its place, with no error, and `replace` rewrites the memory of the module with that entry.
+  const handleArrival = useCallback(
+    (result) => {
+      const current = arrivalRef.current
+      setArrival(null)
+      if (result?.invalid) {
+        replace(moduleById(current?.moduleId ?? 'projects').path)
+        return
+      }
+      if (!result?.redirectTo) return
+      if (current?.boot) skipLevelFocusRef.current = true
+      replace(result.redirectTo)
+    },
+    [replace],
+  )
+  // Dead intentions go away as soon as the address moves on.
+  useEffect(() => {
+    if (arrival && arrival.to !== path + search) setArrival(null)
+  }, [arrival, path, search])
+  const liveArrival = arrival && arrival.moduleId === activeId && arrival.to === path + search ? arrival : null
 
   // Move focus to the screen heading when the module changes, not on first load.
   const previousIdRef = useRef(activeId)
@@ -111,20 +179,22 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     document.querySelector('.v3-shell__screen h1')?.focus()
   }, [activeId])
 
-  // Inside Projetos, going between the Workspaces home, "Todos os chats" and a workspace (or between two
-  // workspaces) moves focus to the new heading too, and so does LEAVING a chat for one of them (the link that was clicked
+  // Inside Projetos, going between "Todos" and a project (or between two
+  // projects) moves focus to the new heading too, and so does LEAVING a chat for one of them (the link that was clicked
   // unmounts with the chat and the focus would fall on the body). Not on the first load, not when entering a
   // chat (the chat looks after its own focus) and not on the push redirect to a chat ('chat' is a level of
-  // its own: going from chat to chat changes nothing). The level never carries the query string: changing a
-  // filter of "Todos os chats" does not move the focus.
+  // its own: going from chat to chat changes nothing). The level never carries the query string.
   const projectsLevel = activeId === 'projects' && route
-    ? (isChat ? 'chat' : isAllChats ? 'allChats' : isWorkspace ? `workspace:${route.workspaceKey}` : 'home')
+    ? (isChat ? 'chat' : isWorkspace ? `workspace:${route.workspaceKey}` : null)
     : null
   const previousLevelRef = useRef(projectsLevel)
   useEffect(() => {
     const previous = previousLevelRef.current
     previousLevelRef.current = projectsLevel
+    const skipFocus = skipLevelFocusRef.current
+    skipLevelFocusRef.current = false
     if (previous === null || projectsLevel === null || previous === projectsLevel || projectsLevel === 'chat') return undefined
+    if (skipFocus) return undefined
     return focusScreenHeadingWhenReady()
   }, [projectsLevel])
 
@@ -134,18 +204,14 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   const baseState = liveReport?.state ?? (activeModule.ready ? 'idle' : 'sleeping')
   const petState = useTalkingPulse(baseState, message)
 
-  // Where the open chat came from, so the list beside it can follow ("Todos os chats" lists every chat, anything else
-  // the workspace of the chat). Every route that is not a chat writes it; the chat route only reads it, so opening
-  // another chat from the list keeps the scope. It lives in the shell, not in the address: the chat's URL stays the
-  // same, and a reload or a link falls back to "the workspace of the chat". (React lets a component set its own state
-  // while rendering when the value is derived from what it just read.)
-  // `chatFrom` is the same idea for the header's "‹" arrow: the last routed screen that is not a chat (path and
-  // query, so "Todos os chats" comes back with its filters; the workspace tab lives in ProjectsViewProvider). Both are
-  // derived from the same route (chatEntryOf), so the list scope and the arrow never disagree.
-  const { origin: originNow, from: fromNow } = chatEntryOf({ route, path, search })
-  const [chatOrigin, setChatOrigin] = useState(null)
+  // Where the open chat came from, for the header's "‹" arrow: the last routed screen that is not a chat (path and
+  // query; the filters, "Só quem espera você" and the folds live in ProjectsViewProvider, which outlives the screen, so
+  // the list comes back as it was left). Every route that is not a chat writes it; the chat route only reads it. It lives
+  // in the shell, not in the address: the chat's URL stays the same, and a reload or a link falls back to the workspace
+  // of the chat. (React lets a component set its own state while rendering when the value is derived from what it just
+  // read.)
+  const { from: fromNow } = chatEntryOf({ route, path, search })
   const [chatFrom, setChatFrom] = useState(null)
-  if (originNow !== undefined && originNow !== chatOrigin) setChatOrigin(originNow)
   if (fromNow !== undefined && fromNow !== chatFrom) setChatFrom(fromNow)
 
   let Screen = SCREENS[activeModule.id]
@@ -153,23 +219,34 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   let screenKey
   if (isChat) {
     Screen = ChatScreen
-    screenProps = { sessionKey: route.sessionKey, origin: chatOrigin, backTo: chatFrom }
-  } else if (isAllChats) {
-    // No key: a new filter must not remount the screen (it would lose the typed text and the collapses).
-    Screen = AllChatsScreen
-    screenProps = { search, navigate, replace }
+    screenProps = { sessionKey: route.sessionKey, backTo: chatFrom }
   } else if (isWorkspace) {
     Screen = ProjectsScreen
     // A key per workspace: each one starts with a clean screen state.
     screenKey = route.workspaceKey
-    screenProps = { workspaceKey: route.workspaceKey }
+    screenProps = {
+      workspaceKey: route.workspaceKey,
+      arrival: liveArrival,
+      onArrivalHandled: handleArrival,
+      onScopeSelect: selectProjectsScope,
+    }
+  } else if (route?.view === 'board') {
+    Screen = BoardScreen
+    screenKey = route.boardId
+    screenProps = { boardId: route.boardId }
+  } else if (route?.view === 'artifacts') {
+    Screen = ArtifactsScreen
+    screenKey = 'artifacts'
   }
 
   return (
     <IslandProvider value={setIslandReport}>
       <ProjectsSessionsProvider navigate={navigate}>
-        {/* The Projetos view state and the toasts outlive the screens: a trip to a chat and back keeps the tab. */}
+        {/* The view state of Projetos, Board and Artefatos and the toasts outlive the screens: a trip to a chat or to another
+            module and back finds each one as it was. */}
         <ProjectsViewProvider>
+          <BoardViewProvider>
+          <ArtifactsViewProvider>
           <ToastHost>
             {pendingPushKey ? <PushLinkRedirect sessionKey={pendingPushKey} replace={replace} /> : null}
             {/* Above <main>: the open conversation's socket outlives the screen (CA38). Inert until a chat is opened. */}
@@ -202,6 +279,8 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
               </ViewerShell>
             </ChatSessionHost>
           </ToastHost>
+          </ArtifactsViewProvider>
+          </BoardViewProvider>
         </ProjectsViewProvider>
       </ProjectsSessionsProvider>
     </IslandProvider>
