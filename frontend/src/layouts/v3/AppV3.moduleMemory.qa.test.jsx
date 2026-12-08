@@ -104,20 +104,27 @@ describe('AppV3: module memory edge cases (QA)', () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
-  it('the Artefatos search of one project does not leak into another project', async () => {
+  it('the Projeto of Projetos does not reach Artefatos, and the search of Artefatos does not reach Projetos or the Board', async () => {
     startAt('/projects/w/Pessoal')
     render(<AppV3 initialTheme="light" />)
     await h1('Pessoal')
-    fireEvent.click(await screen.findByRole('tab', { name: 'Artefatos' }))
+    fireEvent.click(rail('Artefatos'))
+    await h1('Artefatos')
+    // Projetos is on "Pessoal" (the address); Artefatos has a value of its own, and opens on "Todos"
+    expect(screen.getByRole('combobox', { name: /^Projeto/ }).textContent).toContain('Todos')
     fireEvent.change(await screen.findByRole('searchbox', { name: 'Buscar artefatos' }, { timeout: 5000 }), { target: { value: 'Q3' } })
+    fireEvent.click(screen.getByRole('combobox', { name: /^Projeto/ }))
+    fireEvent.click(screen.getByRole('option', { name: /^Estudos/ }))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: /^Projeto/ }).textContent).toContain('Estudos'))
+    expect(window.localStorage.getItem('tasknexus.v3.projectScope.artifacts')).toBe('.w12')
+    expect(window.localStorage.getItem('tasknexus.v3.projectScope.projects')).toBeNull()
+
     fireEvent.click(rail('Board'))
     await h1('Board')
-    window.history.pushState({}, '', '/projects/w/.w12')
-    window.dispatchEvent(new PopStateEvent('popstate'))
-    await h1('Estudos')
-    fireEvent.click(await screen.findByRole('tab', { name: 'Artefatos' }))
-    const other = await screen.findByRole('searchbox', { name: 'Buscar artefatos' }, { timeout: 5000 })
-    expect(other.value).toBe('')
+    expect(screen.getByRole('combobox', { name: /^Projeto/ }).textContent).toContain('Todos')
+    fireEvent.click(rail(PROJETOS))
+    await h1('Pessoal')
+    expect(screen.queryByRole('searchbox', { name: 'Buscar artefatos' })).toBeNull()
   })
 
   it('a malformed remembered address falls back without an error', async () => {

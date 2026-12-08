@@ -111,12 +111,12 @@ describe('AppV3: Projetos level 1 and level 2', () => {
     expect(document.activeElement).toBe(heading)
   })
 
-  it('opens a workspace cold from a deep link, on the entry tab', async () => {
+  it('opens a workspace cold from a deep link, on its chats', async () => {
     startAt('/projects/w/Pessoal')
     render(<AppV3 initialTheme="light" />)
     expect(await h1('Pessoal')).toBeTruthy()
     expect(document.activeElement).toBe(document.body)
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tablist')).toBeNull()
     expect(await screen.findByRole('region', { name: /^tn-sandbox/ })).toBeTruthy()
   })
 

@@ -47,7 +47,6 @@ const V3_CHAIN_SOURCES = [
   './modules/tasks/SituationFilters.jsx',
   './modules/projects/ProjectsScreen.jsx',
   './modules/projects/ProjectsScreen.css',
-  './modules/projects/ProjectTabs.jsx',
   './modules/projects/WorkspaceFilter.jsx',
   './modules/projects/WaitingStrip.jsx',
   './modules/projects/WorkspaceGroupView.jsx',

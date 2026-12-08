@@ -22,6 +22,7 @@ import { locationToRemember, moduleEntryTarget } from './moduleMemory.js'
 import { chatEntryOf } from './modules/chat/chatBackTarget.js'
 import { ArtifactsViewProvider } from './ArtifactsViewContext.jsx'
 import { BoardViewProvider } from './BoardViewContext.jsx'
+import ArtifactsScreen from './modules/artifacts/ArtifactsScreen.jsx'
 import BoardScreen from './modules/board/BoardScreen.jsx'
 import ChatScreen from './modules/chat/ChatScreen.jsx'
 import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
@@ -233,6 +234,9 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     Screen = BoardScreen
     screenKey = route.boardId
     screenProps = { boardId: route.boardId }
+  } else if (route?.view === 'artifacts') {
+    Screen = ArtifactsScreen
+    screenKey = 'artifacts'
   }
 
   return (

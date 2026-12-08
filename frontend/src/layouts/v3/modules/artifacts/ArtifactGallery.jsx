@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
-import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
+import Pet from '../../components/Pet/Pet.jsx'
 import ArtifactCard, { ArtifactCardSkeleton } from './ArtifactCard.jsx'
 
 const SKELETONS = 6
@@ -85,9 +85,11 @@ export default function ArtifactGallery({
   } else if (items.length === 0) {
     body = (
       <div className="v3-state-box v3-artifacts-empty" data-testid="artifacts-empty">
-        <DialogIcon name="folder" size={28} />
-        <h3 className="v3-type-title-md v3-state-box__title">Nenhum artefato ainda</h3>
-        <p className="v3-type-body v3-state-box__text">Os arquivos que o agente publicar aparecem aqui.</p>
+        <span role="img" aria-label="Arti, o robô dos Artefatos">
+          <Pet pet="arti" state="idle" size={64} decorative />
+        </span>
+        <h3 className="v3-type-title-md v3-state-box__title">Nada guardado ainda</h3>
+        <p className="v3-type-body v3-state-box__text">Os arquivos que seus agentes gerarem aparecem aqui.</p>
         {canImport ? <Button variant="primary" onClick={onImport}>Importar da pasta</Button> : null}
       </div>
     )

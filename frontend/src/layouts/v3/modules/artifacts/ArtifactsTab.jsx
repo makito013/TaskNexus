@@ -45,7 +45,7 @@ const SHELL_CHROME_WIDTH = 148
 const GAP = 16
 const GALLERY_MIN_WIDTH = 320
 
-// How the viewer of the Artefatos tab is drawn: a dock beside the gallery from 1280 px, a drawer from 1024,
+// How the viewer of the gallery is drawn: a dock beside the gallery from 1280 px, a drawer from 1024,
 // a full screen when the person asked for it (the tab shows the width notice below 1024). The same shape
 // ViewerSurface reads from the chat layout; the drawn width never rewrites the saved preference.
 function useArtifactsViewerLayout(rootRef) {
@@ -96,14 +96,14 @@ function useArtifactsViewerLayout(rootRef) {
   }
 }
 
-// Aba "Artefatos" of Projetos: the deliverables (.md, .html, .pdf) of the workspaces, in a gallery scoped by
-// the registry, opened in the viewer panel beside it. The only writes of the module live here and in the
+// The gallery of the Artefatos module (the h1 and the Projeto selector are in ArtifactsScreen): the deliverables
+// (.md, .html, .pdf) of the projects, scoped by the registry, opened in the viewer panel beside it. The only writes of the module live here and in the
 // two dialogs (ADR-63): remove, the paste into a terminal and the draft of a chat; the dialogs rename and
 // import. Nothing here deletes a file.
 //   registry         the registry index of the screen
-//   workspaceKey     the header's workspace ('' = all, '__none' = outside any)
-//   stateKey         where the filters are remembered (ArtifactsViewContext): one record per key. Projetos passes the
-//                    workspace it is showing, so each project keeps its own; alone, the tab has the one record 'tab'
+//   workspaceKey     the header's Projeto ('' = all, '__none' = outside any)
+//   stateKey         where the filters are remembered (ArtifactsViewContext): one record per key. The module passes
+//                    ARTIFACTS_MODULE_KEY; rendered alone, the tab has the one record 'tab'
 //   showArchived     the header's "Mostrar arquivados"
 //   onHasUnassigned  true/false once an UNFILTERED read says whether an artifact lives outside every
 //                    workspace (the header's filter needs that option, or it would be unreachable)
@@ -341,7 +341,6 @@ export default function ArtifactsTab({ registry, workspaceKey = '', stateKey = '
   return (
     <div ref={rootRef} className="v3-artifacts" {...(layout?.sectionProps ?? {})} style={layout?.sectionStyle}>
       <div className="v3-artifacts__main">
-        <h2 className="v3-artifacts__heading">Artefatos</h2>
         <ArtifactsControls
           projectOptions={scope.projectOptions}
           projectKey={projectKey}

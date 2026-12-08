@@ -2,7 +2,7 @@
 // The Agentes and Sessões tabs are gone: what they showed lives in the Chats tab (the "Esperando você" strip,
 // one link per session, Ativas/Salvas) and in "Gerenciar projetos" (the workspaces with their projects, agent
 // cards and buckets). Tests that looked at those blocks open the dialog first (`manage: true`).
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, within, cleanup } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
@@ -11,7 +11,6 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import ProjectsScreen from './ProjectsScreen.jsx'
 import ProjectsScreenHost from '../../testHelpers/ProjectsScreenHost.jsx'
 import { chooseScope, scopeCombobox, scopeValue } from '../../../../test/scopeCombobox.js'
-import { warmArtifactsChunk, warmBoardChunk } from '../../../../test/warmLazyTabChunks.js'
 
 installDialogElementStub()
 
@@ -87,46 +86,20 @@ async function renderLoaded({ manage = false, ...options } = {}) {
   return { ...utils, reports, lastReport: () => reports.filter(Boolean).at(-1) }
 }
 
-beforeAll(() => Promise.all([warmBoardChunk(), warmArtifactsChunk()]))
 
-describe('Projetos e agentes: tabs', () => {
+describe('Projetos e agentes: no tabs', () => {
   beforeEach(() => { document.title = '' })
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
   })
 
-  it('exposes two tabs in a labelled tablist, Chats selected, the panel labelled by it', async () => {
+  it('has no tablist and no tab: Artefatos is a module of its own and the chats are the whole screen', async () => {
     await renderLoaded()
-    const tablist = screen.getByRole('tablist', { name: 'Seções' })
-    const tabs = within(tablist).getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Chats', 'Artefatos'])
-    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['true', 'false'])
-    const panel = screen.getByRole('tabpanel')
-    expect(panel.getAttribute('aria-labelledby')).toBe(tabs[0].id)
-    expect(tabs[0].getAttribute('aria-controls')).toBe(panel.id)
-  })
-
-  it('uses a roving tabindex: only the selected tab is a tab stop', async () => {
-    await renderLoaded()
-    const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1])
-  })
-
-  it('the roving tab stop returns to the selected tab when focus leaves the tablist', async () => {
-    await renderLoaded()
-    const tabs = screen.getAllByRole('tab')
-    const artifacts = tabs[1]
-    act(() => { tabs[0].focus() })
-    fireEvent.keyDown(tabs[0], { key: 'End' })
-    expect(document.activeElement).toBe(artifacts)
-    // End selected Artefatos, so it is the tab stop, focused or not.
-    expect(artifacts.getAttribute('aria-selected')).toBe('true')
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0])
-
-    act(() => { artifacts.blur() })
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0])
-    await screen.findByRole('heading', { name: 'Artefatos' })
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('tabpanel')).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Artefatos' })).toBeNull()
   })
 
   it('marks the waiting items of an archived project or workspace with the "arquivado" chip, and only those', async () => {
@@ -157,55 +130,6 @@ describe('Projetos e agentes: tabs', () => {
     expect(within(rowOf('Sessão antiga')).getByText('arquivado')).toBeTruthy()
     expect(within(rowOf('Sessão do workspace arquivado')).getByText('arquivado')).toBeTruthy()
     expect(within(rowOf('Aprovar migração')).queryByText('arquivado')).toBeNull()
-  })
-
-  it('arrows walk both tabs and the selection follows the focus on each of them', async () => {
-    await renderLoaded()
-    const [chats, artifacts] = screen.getAllByRole('tab')
-    chats.focus()
-
-    fireEvent.keyDown(chats, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(artifacts)
-    expect(artifacts.getAttribute('aria-selected')).toBe('true')
-    expect(chats.getAttribute('aria-selected')).toBe('false')
-    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(artifacts.id)
-    fireEvent.keyDown(artifacts, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(chats)
-    expect(chats.getAttribute('aria-selected')).toBe('true')
-
-    fireEvent.keyDown(chats, { key: 'ArrowLeft' })
-    expect(document.activeElement).toBe(artifacts)
-    expect(artifacts.getAttribute('aria-selected')).toBe('true')
-    fireEvent.keyDown(artifacts, { key: 'Home' })
-    expect(document.activeElement).toBe(chats)
-    expect(chats.getAttribute('aria-selected')).toBe('true')
-    fireEvent.keyDown(chats, { key: 'End' })
-    expect(document.activeElement).toBe(artifacts)
-    expect(artifacts.getAttribute('aria-selected')).toBe('true')
-    // The lazy Artefatos chunk settles before the test ends.
-    await screen.findByRole('heading', { name: 'Artefatos' })
-  })
-
-  it('Artefatos is enabled: no aria-disabled, no note, and click, Enter and Space select it', async () => {
-    await renderLoaded()
-    const [chats, artifacts] = screen.getAllByRole('tab')
-    for (const tab of [artifacts]) {
-      expect(tab.getAttribute('aria-disabled')).toBeNull()
-      expect(tab.getAttribute('aria-describedby')).toBeNull()
-      expect(within(tab).queryByText('em breve')).toBeNull()
-      for (const select of [
-        () => fireEvent.click(tab),
-        () => fireEvent.keyDown(tab, { key: 'Enter' }),
-        () => fireEvent.keyDown(tab, { key: ' ' }),
-      ]) {
-        fireEvent.click(chats)
-        expect(tab.getAttribute('aria-selected')).toBe('false')
-        select()
-        expect(tab.getAttribute('aria-selected')).toBe('true')
-      }
-    }
-    expect(document.getElementById('projects-soon-note')).toBeNull()
-    await screen.findByRole('heading', { name: 'Artefatos' })
   })
 
   it('the Chats tab splits the live sessions from the saved ones with Ativas and Salvas, and has no side summary', async () => {
@@ -400,13 +324,12 @@ describe('Projetos e agentes: island', () => {
     vi.restoreAllMocks()
   })
 
-  it('reports the waiting agents and "Ver quem espera" opens the Chats tab on the strip even from another tab and filter', async () => {
+  it('reports the waiting agents and "Ver quem espera" goes up to "Todos" when nobody waits in the project', async () => {
     const { lastReport } = await renderLoaded()
     await waitFor(() => expect(lastReport().message).toMatch(/^1 agente espera você em tn-sandbox\./))
     expect(lastReport().state).toBe('alert')
     expect(lastReport().actions.map((action) => action.label)).toEqual(['Ver quem espera'])
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     chooseScope('podesubir')
     await screen.findByRole('heading', { level: 1, name: 'podesubir' })
     expect(screen.queryByRole('region', { name: 'Esperando você' })).toBeNull()
@@ -415,7 +338,7 @@ describe('Projetos e agentes: island', () => {
     act(() => lastReport().actions[0].onClick())
     await screen.findByRole('heading', { level: 1, name: 'Projetos e agentes' })
     await waitFor(() => expect(scopeValue()).toBe('Todos'))
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tab')).toBeNull()
   })
 
   it('has no action when nobody waits, and says so', async () => {

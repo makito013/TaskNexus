@@ -83,16 +83,44 @@ describe('the back arrow of the chat header (tablet and desktop)', () => {
     await screen.findByRole('heading', { level: 1, name: 'Projetos e agentes' })
   })
 
-  it('from a workspace tab it leads back to that workspace on the same tab', async () => {
+  it('from a project it leads back to that project', async () => {
     startAt('/projects/w/Pessoal')
     render(<AppV3 initialTheme="light" />)
     await screen.findByRole('heading', { level: 1, name: 'Pessoal' })
-    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     popTo(chatPathOf(OPEN))
     fireEvent.click(arrow(await chatHeader(), 'Pessoal'))
     expect(window.location.pathname).toBe('/projects/w/Pessoal')
     await screen.findByRole('heading', { level: 1, name: 'Pessoal' })
-    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('from Artefatos it leads back to /artifacts, named "Artefatos"', async () => {
+    startAt('/artifacts')
+    render(<AppV3 initialTheme="light" />)
+    await screen.findByRole('heading', { level: 1, name: 'Artefatos' })
+    popTo(chatPathOf(OPEN))
+    const back = arrow(await chatHeader(), 'Artefatos')
+    expect(back.getAttribute('title')).toBe('Voltar para Artefatos')
+    fireEvent.click(back)
+    expect(window.location.pathname).toBe('/artifacts')
+    await screen.findByRole('heading', { level: 1, name: 'Artefatos' })
+  })
+
+  it('after "Citar no chat" on Artefatos it opens the chat and leads back to /artifacts', async () => {
+    const cited = {
+      artifact_id: 'a1', project_id: 'Pessoal/tn-sandbox', title: 'Relatório Q3', type: 'md', path: 'docs/q3.md',
+      description: '', created_at: 1, updated_at: 1, exists: true,
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ artifacts: [cited] }) })))
+    vi.spyOn(chatApi, 'listSessions').mockResolvedValue([OPEN])
+    startAt('/artifacts')
+    render(<AppV3 initialTheme="light" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Ações de Relatório Q3' }, { timeout: 5000 }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Citar no chat' }))
+    const back = arrow(await chatHeader(), 'Artefatos')
+    expect(window.location.pathname).toBe(chatPathOf(OPEN))
+    fireEvent.click(back)
+    expect(window.location.pathname).toBe('/artifacts')
+    await screen.findByRole('heading', { level: 1, name: 'Artefatos' })
   })
 
   it('from the Board it leads back to /board', async () => {

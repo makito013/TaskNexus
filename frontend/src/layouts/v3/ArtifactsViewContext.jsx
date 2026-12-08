@@ -1,8 +1,11 @@
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 
+export const ARTIFACTS_MODULE_KEY = 'module'
+
 // The filters of the Artefatos screen that have to outlive it (a trip to a chat or to another module and back), one
 // record per `stateKey`. Memory only: nothing is written to the address or to web storage. `stateKey` is the scope the
-// screen lives in: the workspace key of Projetos today, 'module' once Artefatos is a module of its own.
+// screen lives in: Artefatos is a module of its own, so its screen uses the one key ARTIFACTS_MODULE_KEY (the Projeto
+// it filters by is a choice saved per device, not a key of this state).
 //   refinement       the folder refined in the gallery, marked with the scope it was chosen in
 //   tipo, query, order  the type chip, the search text and the sort order
 //   showArchived     "Mostrar arquivados"
