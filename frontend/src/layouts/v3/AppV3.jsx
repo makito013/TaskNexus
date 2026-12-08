@@ -18,8 +18,11 @@ import {
   routeForPath,
   workspacePath,
 } from './modules.js'
+import { locationToRemember, moduleEntryTarget } from './moduleMemory.js'
 import { chatEntryOf } from './modules/chat/chatBackTarget.js'
+import { ArtifactsViewProvider } from './ArtifactsViewContext.jsx'
 import { BoardViewProvider } from './BoardViewContext.jsx'
+import ArtifactsScreen from './modules/artifacts/ArtifactsScreen.jsx'
 import BoardScreen from './modules/board/BoardScreen.jsx'
 import ChatScreen from './modules/chat/ChatScreen.jsx'
 import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
@@ -109,22 +112,27 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   }, [isChat])
   const narrowShell = useMediaQuery(NARROW_SHELL_QUERY)
 
+  // The "alt+tab" memory: the last screen each module was left on (path + query), derived from the route while
+  // rendering (the same pattern as `chatFrom` below: it only sets state when the value differs, so it converges in
+  // one extra render). A chat is never remembered. Memory only: a reload starts every module on its entry.
+  const [moduleLocations, setModuleLocations] = useState({})
+  const rememberedHere = locationToRemember({ route, path, search })
+  if (rememberedHere !== null && moduleLocations[route.moduleId] !== rememberedHere) {
+    setModuleLocations({ ...moduleLocations, [route.moduleId]: rememberedHere })
+  }
+
   const openModule = useCallback(
     (moduleId) => {
-      const target = moduleById(moduleId)
-      // From a chat or from a project, the module's own entry leads back to the module's screen
-      // (for Projetos, "Todos").
-      if (!target) return
-      // Already on the entry itself ("Todos", the Board): no new history entry.
-      if (target.path === path && search === '') return
-      // Projetos opened from another module or from a chat applies the scope saved on this device. From inside
-      // Projetos (a project) it goes to "Todos" and nothing is applied (C4), or the click would
-      // push and then replace straight back to the project it left.
-      const insideProjects = activeId === 'projects' && route && route.view !== 'chat'
-      if (target.id === 'projects' && !insideProjects) setArrival({ moduleId: 'projects', kind: 'entry', to: target.path })
-      if (target.id !== activeId || (route && route.view !== 'screen')) navigate(target.path)
+      const entry = moduleEntryTarget({ moduleId, memory: moduleLocations })
+      if (!entry) return
+      // Already on the screen the module would open (the remembered one, or its entry): no new history entry.
+      if (entry.to === path + search) return
+      // Projetos is the only module whose screen reads the intention of arriving: 'entry' applies the scope saved on
+      // this device, 'restore' puts back the screen it was left on and applies nothing.
+      if (moduleId === 'projects') setArrival({ moduleId: 'projects', kind: entry.arrival, to: entry.to })
+      navigate(entry.to)
     },
-    [navigate, activeId, route, path, search],
+    [navigate, moduleLocations, path, search],
   )
 
   // The selector of Projetos chose a scope: the screen is about to remount (its key is the scope), so the shell keeps
@@ -141,11 +149,16 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
 
   // The screen used the intention. `redirectTo` is the saved scope to show instead of "Todos": the shell replaces the
   // entry (never pushes, so Back does not return to the redirect) and, when the app booted here, keeps the focus off
-  // the heading.
+  // the heading. `invalid` means a restored screen no longer exists (its project was removed): the entry of the module
+  // takes its place, with no error, and `replace` rewrites the memory of the module with that entry.
   const handleArrival = useCallback(
     (result) => {
       const current = arrivalRef.current
       setArrival(null)
+      if (result?.invalid) {
+        replace(moduleById(current?.moduleId ?? 'projects').path)
+        return
+      }
       if (!result?.redirectTo) return
       if (current?.boot) skipLevelFocusRef.current = true
       replace(result.redirectTo)
@@ -221,14 +234,19 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     Screen = BoardScreen
     screenKey = route.boardId
     screenProps = { boardId: route.boardId }
+  } else if (route?.view === 'artifacts') {
+    Screen = ArtifactsScreen
+    screenKey = 'artifacts'
   }
 
   return (
     <IslandProvider value={setIslandReport}>
       <ProjectsSessionsProvider navigate={navigate}>
-        {/* The Projetos view state and the toasts outlive the screens: a trip to a chat and back keeps the tab. */}
+        {/* The view state of Projetos, Board and Artefatos and the toasts outlive the screens: a trip to a chat or to another
+            module and back finds each one as it was. */}
         <ProjectsViewProvider>
           <BoardViewProvider>
+          <ArtifactsViewProvider>
           <ToastHost>
             {pendingPushKey ? <PushLinkRedirect sessionKey={pendingPushKey} replace={replace} /> : null}
             {/* Above <main>: the open conversation's socket outlives the screen (CA38). Inert until a chat is opened. */}
@@ -261,6 +279,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
               </ViewerShell>
             </ChatSessionHost>
           </ToastHost>
+          </ArtifactsViewProvider>
           </BoardViewProvider>
         </ProjectsViewProvider>
       </ProjectsSessionsProvider>

@@ -83,7 +83,7 @@ function Zzz({ pet, shapes }) {
 // The character of a module. Pure SVG with SMIL animations (SMIL cannot be switched
 // off from CSS, so with prefers-reduced-motion NO <animate*> element is rendered).
 // size="nav" (the module rail) is always static and has no floor shadow.
-//   pet:   bit | tiq | fin | kan | navi
+//   pet:   bit | tiq | fin | kan | navi | arti
 //   state: idle | listening | talking | thinking | alert | sleeping
 //   size:  front | side | nav | <number of px>
 export default function Pet({ pet, state = 'idle', size = 'front', decorative = false }) {

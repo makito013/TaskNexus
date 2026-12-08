@@ -237,8 +237,9 @@ describe('ArtifactsTab: states', () => {
   it('a scope with no artifact is the empty state, with "Importar do projeto", not the filter one', async () => {
     backend({ artifacts: [] })
     renderTab({ workspaceKey: 'Pessoal' })
-    expect(await screen.findByRole('heading', { name: 'Nenhum artefato ainda' })).toBeTruthy()
-    expect(screen.getByText('Os arquivos que o agente publicar aparecem aqui.')).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Nada guardado ainda' })).toBeTruthy()
+    expect(screen.getByText('Os arquivos que seus agentes gerarem aparecem aqui.')).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'Arti, o robô dos Artefatos' })).toBeTruthy()
     expect(screen.queryByText('Nenhum artefato com esses filtros.')).toBeNull()
     expect(screen.getByRole('button', { name: 'Importar da pasta' })).toBeTruthy()
   })
@@ -246,9 +247,9 @@ describe('ArtifactsTab: states', () => {
   it('a type or a search on a scope that has NOTHING is still the empty state, not "esses filtros"', async () => {
     backend({ artifacts: [] })
     renderTab({ workspaceKey: 'Pessoal' })
-    await screen.findByRole('heading', { name: 'Nenhum artefato ainda' })
+    await screen.findByRole('heading', { name: 'Nada guardado ainda' })
     fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Tipo de arquivo' })).getByRole('radio', { name: 'PDF' }))
-    expect(screen.getByRole('heading', { name: 'Nenhum artefato ainda' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Nada guardado ainda' })).toBeTruthy()
     expect(screen.queryByText('Nenhum artefato com esses filtros.')).toBeNull()
   })
 

@@ -78,15 +78,13 @@ describe('ProjectsScreen over the network', () => {
     document.title = ''
   })
 
-  it('only ever sends GET requests to the six read endpoints, through mount, ticks, tabs, filters and retries', async () => {
+  it('only ever sends GET requests to the six read endpoints, through mount, ticks, filters and retries', async () => {
     render(<ProjectsScreenHost />)
-    await screen.findByRole('tab', { name: 'Chats' })
+    await screen.findByRole('checkbox', { name: 'Só quem espera você' })
     await screen.findByRole('button', { name: 'Gerenciar pastas' })
     await tick()
     await tick()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
-    fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
     chooseScope('Pessoal', await findScopeCombobox())
