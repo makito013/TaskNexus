@@ -173,8 +173,8 @@ describe('Chats tab (level 2)', () => {
 
   it('says there is no chat yet, with the workspace name, when the workspace has none', async () => {
     await renderTab('Estudos')
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat em Estudos ainda' })).toBeTruthy()
-    expect(screen.getByText('Escolha uma pasta e um agente para começar.')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Este projeto ainda não tem chats' })).toBeTruthy()
+    expect(screen.getByText('Comece um chat nele ou veja os chats de todos os projetos.')).toBeTruthy()
     expect(screen.getByText(/Pastas sem chat:/).closest('p').textContent).toContain('x')
   })
 
@@ -220,7 +220,7 @@ describe('Chats tab (level 2)', () => {
   it('shows the filter empty state when the filter leaves no chat', async () => {
     await renderTab('Estudos')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
-    expect(screen.getByRole('heading', { name: 'Nenhum agente espera você neste filtro' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Ninguém está esperando você aqui' })).toBeTruthy()
   })
 
   it('handles a workspace with many chats', async () => {
@@ -279,8 +279,8 @@ describe('Chats tab: its own search and chips (CA15)', () => {
   it('says no chat matches, and "Limpar filtros" brings every chat back', async () => {
     await renderTab('Pessoal')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'zzzz' } })
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat para esses filtros' })).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: /^Nenhum chat em / })).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat neste filtro' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: /^Este projeto ainda não tem chats/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     expect(screen.getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('')
     expect(screen.getByText('Aprovar migração')).toBeTruthy()
@@ -315,7 +315,7 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     await renderTab('Estudos')
     act(() => seenView.setChatsFilters('Estudos', { q: 'zzzz', state: 'running' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
-    expect(screen.getByRole('heading', { name: 'Nenhum agente espera você neste filtro' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Ninguém está esperando você aqui' })).toBeTruthy()
     expect(screen.getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('zzzz')
     expect(screen.getByRole('button', { name: /^Rodando/ }).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Todos 0' }))
@@ -330,14 +330,14 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     expect(screen.getByRole('checkbox', { name: 'Só quem espera você' }).checked).toBe(false)
     expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all' })
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat em Estudos ainda' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Este projeto ainda não tem chats' })).toBeTruthy()
   })
 
   it('shows the plain empty state, not "Nenhum chat para esses filtros", when the list is empty without the filters', async () => {
     await renderTab('Estudos')
     act(() => seenView.setChatsFilters('Estudos', { q: 'zzzz' }))
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat em Estudos ainda' })).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: 'Nenhum chat para esses filtros' })).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: 'Este projeto ainda não tem chats' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Nenhum chat neste filtro' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Limpar filtros' })).toBeNull()
   })
 })
@@ -370,7 +370,8 @@ describe('Chats tab without a route (compatibility)', () => {
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
     fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
     expect(screen.getByRole('heading', { level: 2, name: 'Nenhuma sessão ainda.' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
+    // "Todos" has no empty-state button of its own: "Novo chat" is the one of the header
+    expect(within(document.querySelector('.v3-ws-chats')).queryByRole('button', { name: /Novo chat/ })).toBeNull()
   })
 })
 

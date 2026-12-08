@@ -19,7 +19,7 @@ describe('chatBackTarget', () => {
     expect(chatBackTarget({ from: '/projects/w/Outro', place: PLACE })).toEqual({ path: '/projects/w/Outro', label: 'Projeto' })
   })
 
-  it('names the Workspaces home and the other modules', () => {
+  it('names the "Todos" scope of Projetos and the other modules', () => {
     expect(chatBackTarget({ from: '/projects', place: PLACE }).label).toBe('Projetos')
     expect(chatBackTarget({ from: '/tasks', place: PLACE })).toEqual({ path: '/tasks', label: 'Tarefas' })
   })

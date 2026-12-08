@@ -15,6 +15,15 @@
   --v3-scope-tint: var(--v3-navi-tint);
   --v3-scope-ink: var(--v3-navi-ink);
 }
+.v3-scope-combobox--field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--v3-space-1);
+}
+.v3-scope-combobox--field .v3-scope-combobox__trigger {
+  width: 100%;
+}
 .v3-scope-combobox__label {
   color: var(--v3-ink-muted);
 }
@@ -68,6 +77,16 @@
   border-radius: var(--v3-radius-lg);
   background-color: var(--v3-surface);
   box-shadow: var(--v3-shadow-dialog);
+}
+/* In a dialog that scrolls: in the flow, so the active option is never cut off by the dialog body. */
+.v3-scope-combobox__list--inflow {
+  margin-top: var(--v3-space-1);
+  max-height: 240px;
+  overflow: auto;
+  padding: var(--v3-space-1);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface);
 }
 .v3-scope-combobox__group + .v3-scope-combobox__group {
   margin-top: var(--v3-space-1);

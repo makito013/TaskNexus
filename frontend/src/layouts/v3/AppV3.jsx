@@ -16,6 +16,7 @@ import {
   moduleById,
   pushSessionKey,
   routeForPath,
+  workspacePath,
 } from './modules.js'
 import { chatEntryOf } from './modules/chat/chatBackTarget.js'
 import { BoardViewProvider } from './BoardViewContext.jsx'
@@ -26,7 +27,6 @@ import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
 import { NARROW_SHELL_QUERY } from './modules/chat/viewport.js'
 import AllChatsScreen from './modules/projects/AllChatsScreen.jsx'
 import ProjectsScreen from './modules/projects/ProjectsScreen.jsx'
-import WorkspacesHome from './modules/projects/WorkspacesHome.jsx'
 import ProjectsSessionsProvider, { chatPath } from './sessions/ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from './sessions/useProjectsSessions.js'
 import TasksScreen from './modules/tasks/TasksScreen.jsx'
@@ -35,9 +35,8 @@ import { ProjectsViewProvider } from './ProjectsViewContext.jsx'
 import { useV3Theme } from './theme/useV3Theme.js'
 import './AppV3.css'
 
-// Projetos has two levels: its own entry is the Workspaces home; a workspace (route view 'workspace') is the
-// ProjectsScreen scoped by the route.
-const SCREENS = { tasks: TasksScreen, projects: WorkspacesHome }
+// Projetos is one screen scoped by the route (view 'workspace': "Todos" at /projects, or one project).
+const SCREENS = { tasks: TasksScreen }
 
 // A push notification opens `/?session=<key>`. Once the first poll answered, a key that is a chat goes
 // to its conversation and any other key goes to Projects (the V2 terminal keys have no screen here).
@@ -67,6 +66,22 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   // Read once: after the redirect the query string is gone from the address.
   const [linkedKey] = useState(() => pushSessionKey(window.location.pathname, window.location.search))
   const pendingPushKey = linkedKey && path === '/' ? linkedKey : null
+
+  // The one-shot intention of arriving at Projetos: { moduleId, kind: 'entry' | 'scope', to, boot? }. `to` is the exact
+  // address it is for (path + query): once the address is anything else the intention is dead (a later link back to
+  // /projects must not apply the saved scope). It is born (a) on the very first render at /projects or /projects/,
+  // (b) when the module is opened from another module or from a chat, (c) when the selector picks a scope.
+  const [arrival, setArrival] = useState(() => {
+    const first = routeForPath(path)
+    return first?.view === 'workspace' && first.workspaceKey === ''
+      ? { moduleId: 'projects', kind: 'entry', to: path + search, boot: true }
+      : null
+  })
+  const arrivalRef = useRef(arrival)
+  arrivalRef.current = arrival
+  // Set just before a `replace` or a scope navigation of the shell: the level effect below must not move the focus
+  // (the boot redirect leaves it where it is; a scope choice brings it back to the selector).
+  const skipLevelFocusRef = useRef(false)
 
   const route = routeForPath(path)
   const routed = route ? moduleById(route.moduleId) : null
@@ -99,15 +114,51 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   const openModule = useCallback(
     (moduleId) => {
       const target = moduleById(moduleId)
-      // From a chat or from a workspace, the module's own entry leads back to the module's screen
-      // (for Projetos, the Workspaces home).
+      // From a chat or from a project, the module's own entry leads back to the module's screen
+      // (for Projetos, "Todos").
       if (!target) return
-      // Already on the entry itself (the Board, whose only view is not 'screen'): no new history entry.
+      // Already on the entry itself ("Todos", the Board): no new history entry.
       if (target.path === path && search === '') return
+      // Projetos opened from another module or from a chat applies the scope saved on this device. From inside
+      // Projetos (a project, "Todos os chats") it goes to "Todos" and nothing is applied (C4), or the click would
+      // push and then replace straight back to the project it left.
+      const insideProjects = activeId === 'projects' && route && route.view !== 'chat'
+      if (target.id === 'projects' && !insideProjects) setArrival({ moduleId: 'projects', kind: 'entry', to: target.path })
       if (target.id !== activeId || (route && route.view !== 'screen')) navigate(target.path)
     },
     [navigate, activeId, route, path, search],
   )
+
+  // The selector of Projetos chose a scope: the screen is about to remount (its key is the scope), so the shell keeps
+  // the intention and the focus moves to the selector there, not to the heading.
+  const selectProjectsScope = useCallback(
+    (value) => {
+      const to = workspacePath(value)
+      skipLevelFocusRef.current = true
+      setArrival({ moduleId: 'projects', kind: 'scope', to })
+      navigate(to)
+    },
+    [navigate],
+  )
+
+  // The screen used the intention. `redirectTo` is the saved scope to show instead of "Todos": the shell replaces the
+  // entry (never pushes, so Back does not return to the redirect) and, when the app booted here, keeps the focus off
+  // the heading.
+  const handleArrival = useCallback(
+    (result) => {
+      const current = arrivalRef.current
+      setArrival(null)
+      if (!result?.redirectTo) return
+      if (current?.boot) skipLevelFocusRef.current = true
+      replace(result.redirectTo)
+    },
+    [replace],
+  )
+  // Dead intentions go away as soon as the address moves on.
+  useEffect(() => {
+    if (arrival && arrival.to !== path + search) setArrival(null)
+  }, [arrival, path, search])
+  const liveArrival = arrival && arrival.moduleId === activeId && arrival.to === path + search ? arrival : null
 
   // Move focus to the screen heading when the module changes, not on first load.
   const previousIdRef = useRef(activeId)
@@ -117,20 +168,23 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     document.querySelector('.v3-shell__screen h1')?.focus()
   }, [activeId])
 
-  // Inside Projetos, going between the Workspaces home, "Todos os chats" and a workspace (or between two
-  // workspaces) moves focus to the new heading too, and so does LEAVING a chat for one of them (the link that was clicked
+  // Inside Projetos, going between "Todos", "Todos os chats" and a project (or between two
+  // projects) moves focus to the new heading too, and so does LEAVING a chat for one of them (the link that was clicked
   // unmounts with the chat and the focus would fall on the body). Not on the first load, not when entering a
   // chat (the chat looks after its own focus) and not on the push redirect to a chat ('chat' is a level of
   // its own: going from chat to chat changes nothing). The level never carries the query string: changing a
   // filter of "Todos os chats" does not move the focus.
   const projectsLevel = activeId === 'projects' && route
-    ? (isChat ? 'chat' : isAllChats ? 'allChats' : isWorkspace ? `workspace:${route.workspaceKey}` : 'home')
+    ? (isChat ? 'chat' : isAllChats ? 'allChats' : isWorkspace ? `workspace:${route.workspaceKey}` : null)
     : null
   const previousLevelRef = useRef(projectsLevel)
   useEffect(() => {
     const previous = previousLevelRef.current
     previousLevelRef.current = projectsLevel
+    const skipFocus = skipLevelFocusRef.current
+    skipLevelFocusRef.current = false
     if (previous === null || projectsLevel === null || previous === projectsLevel || projectsLevel === 'chat') return undefined
+    if (skipFocus) return undefined
     return focusScreenHeadingWhenReady()
   }, [projectsLevel])
 
@@ -168,7 +222,12 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     Screen = ProjectsScreen
     // A key per workspace: each one starts with a clean screen state.
     screenKey = route.workspaceKey
-    screenProps = { workspaceKey: route.workspaceKey }
+    screenProps = {
+      workspaceKey: route.workspaceKey,
+      arrival: liveArrival,
+      onArrivalHandled: handleArrival,
+      onScopeSelect: selectProjectsScope,
+    }
   } else if (route?.view === 'board') {
     Screen = BoardScreen
     screenKey = route.boardId

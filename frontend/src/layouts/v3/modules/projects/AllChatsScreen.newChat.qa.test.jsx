@@ -10,6 +10,7 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import { ProjectsViewProvider, useProjectsView } from '../../ProjectsViewContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import AllChatsScreen from './AllChatsScreen.jsx'
+import { chooseScope, scopeValue } from '../../../../test/scopeCombobox.js'
 
 installDialogElementStub()
 
@@ -73,6 +74,16 @@ async function renderScreen() {
 }
 
 const dialog = () => screen.getByRole('dialog', { name: 'Novo chat' })
+// The Projeto field of the dialog is a combobox: its trigger and the choices it offers.
+const projectField = () => within(dialog()).getByRole('combobox', { name: /^Projeto/ })
+const projectChoices = () => {
+  const trigger = projectField()
+  fireEvent.click(trigger)
+  const names = screen.getAllByRole('option').filter((option) => option.hasAttribute('aria-selected'))
+    .map((option) => option.querySelector('.v3-scope-combobox__text').textContent)
+  fireEvent.click(trigger)
+  return names
+}
 const optionTexts = (select) => within(select).getAllByRole('option').map((option) => option.textContent)
 const waitForAgents = () => waitFor(() => expect(within(dialog()).getByLabelText('Agente').getAttribute('aria-busy')).toBeNull())
 
@@ -92,7 +103,7 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     expect(plusNames).toEqual(['Novo chat em alfa', 'Novo chat em xis'])
     fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
     await waitForAgents()
-    expect(optionTexts(within(dialog()).getByLabelText('Projeto'))).toEqual(['Pessoal', 'Estudos'])
+    expect(projectChoices()).toEqual(['Pessoal', 'Estudos', 'Sem projeto'])
     expect(optionTexts(within(dialog()).getByLabelText('Pasta'))).toEqual(['alfa'])
   })
 
@@ -101,7 +112,7 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     fireEvent.change(screen.getByLabelText('Buscar chat'), { target: { value: 'estudo' } })
     fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
     await waitForAgents()
-    expect(optionTexts(within(dialog()).getByLabelText('Projeto'))).toEqual(['Pessoal', 'Estudos'])
+    expect(projectChoices()).toEqual(['Pessoal', 'Estudos', 'Sem projeto'])
   })
 
   it('a search with no result still allows starting a new chat', async () => {
@@ -147,7 +158,7 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     await renderScreen()
     fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
     await waitForAgents()
-    fireEvent.change(within(dialog()).getByLabelText('Projeto'), { target: { value: 'Estudos' } })
+    chooseScope('Estudos', projectField())
     expect(within(dialog()).getByLabelText('Pasta').value).toBe('')
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Iniciar chat' }))
     expect(chatApi.createSession).not.toHaveBeenCalled()
@@ -162,7 +173,7 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     await renderScreen()
     fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
     await waitFor(() => expect(within(dialog()).getByLabelText('Agente').getAttribute('aria-busy')).toBeNull())
-    fireEvent.change(within(dialog()).getByLabelText('Projeto'), { target: { value: 'Estudos' } })
+    chooseScope('Estudos', projectField())
     fireEvent.change(within(dialog()).getByLabelText('Pasta'), { target: { value: 'Estudos/x' } })
     api.fetchPersistedSessions.mockResolvedValue({
       ...PERSISTED,
@@ -174,7 +185,7 @@ describe('AllChatsScreen new chat (QA edge cases)', () => {
     }
     expect(api.fetchPersistedSessions.mock.calls.length).toBeGreaterThanOrEqual(callsBefore + 2)
     expect(await screen.findByRole('link', { name: /Chat novo do poll/ })).toBeTruthy()
-    expect(within(dialog()).getByLabelText('Projeto').value).toBe('Estudos')
+    expect(scopeValue(projectField())).toBe('Estudos')
     expect(within(dialog()).getByLabelText('Pasta').value).toBe('Estudos/x')
   })
 })

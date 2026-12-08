@@ -221,7 +221,7 @@ describe('Novo chat where there is no project to use', () => {
   it('a workspace with only its root has no "Novo chat", and its empty state asks for a project', async () => {
     await renderWorkspace('Solo', { data: { persisted: {} } })
     expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
-    expect(screen.getByText('Adicione uma pasta para começar.')).toBeTruthy()
+    expect(screen.getByText('Adicione uma pasta para começar ou veja os chats de todos os projetos.')).toBeTruthy()
     const add = screen.getAllByRole('button', { name: 'Adicionar pasta' })
     expect(add.length).toBe(2)
     fireEvent.click(add[1])
@@ -238,7 +238,7 @@ describe('Novo chat where there is no project to use', () => {
   it('a workspace without any project asks for one', async () => {
     await renderWorkspace('Vazio', { data: { persisted: {} } })
     expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
-    expect(screen.getByText('Adicione uma pasta para começar.')).toBeTruthy()
+    expect(screen.getByText('Adicione uma pasta para começar ou veja os chats de todos os projetos.')).toBeTruthy()
   })
 
   it('an archived workspace offers no new chat at all', async () => {
@@ -249,7 +249,7 @@ describe('Novo chat where there is no project to use', () => {
 
   it('an empty workspace with a project has "Novo chat" in its empty state too', async () => {
     await renderWorkspace('Pessoal', { data: { persisted: {} } })
-    expect(screen.getByRole('heading', { level: 2, name: 'Nenhum chat em Pessoal ainda' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Este projeto ainda não tem chats' })).toBeTruthy()
     const buttons = screen.getAllByRole('button', { name: 'Novo chat' })
     expect(buttons.length).toBe(2)
     fireEvent.click(buttons[1])

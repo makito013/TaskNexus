@@ -58,6 +58,8 @@ const V3_CHAIN_SOURCES = [
   './components/ScopeCombobox/ScopeCombobox.jsx',
   './components/ScopeCombobox/ScopeCombobox.css',
   './modules/projects/ProjectScopeSelect.jsx',
+  './modules/projects/WorkspaceHeader.jsx',
+  './modules/projects/ProjectsStates.jsx',
   './components/Dialog/Dialog.jsx',
   './components/Dialog/Dialog.css',
   './modules/projects/WorkspaceDialog.jsx',

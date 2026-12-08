@@ -97,8 +97,10 @@ export const ALL_CHATS_PATH = '/projects/chats'
 const NO_WORKSPACE_KEY = '__none'
 const MAX_WORKSPACE_KEY_LENGTH = 512
 
-// Path of the workspace screen (level 2 of Projetos). The key is encoded as ONE segment.
+// Path of the screen scoped to a project. The key is encoded as ONE segment; '' is "Todos" (every project),
+// which is the module's own path.
 export function workspacePath(workspaceKey) {
+  if (workspaceKey === '') return PROJECTS_HOME_PATH
   return workspaceKey === NO_WORKSPACE_KEY ? UNASSIGNED_PATH : `${WORKSPACE_PREFIX}${encodeURIComponent(workspaceKey)}`
 }
 
@@ -121,6 +123,7 @@ export function isSafeWorkspaceKey(key) {
 //                                                        the key is decoded once; an empty or
 //                                                        malformed key is no route
 //   /projects/w/<encodeURIComponent(workspace key)>   -> the screen of that workspace (level 2 of Projetos)
+//   /projects                                         -> "Todos": the same screen with every project (workspaceKey '')
 //   /projects/chats                                   -> "Todos os chats", every chat of every workspace
 //   /projects/unassigned                              -> the same screen scoped to "outside every workspace"
 //   anything else                                     -> moduleForPath (a module's own screen)
@@ -139,6 +142,9 @@ export function routeForPath(pathname) {
   }
   if (normalized === BOARD_PATH) {
     return { moduleId: 'board', view: 'board', sessionKey: null, boardId: DEFAULT_BOARD_ID }
+  }
+  if (normalized === PROJECTS_HOME_PATH) {
+    return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }
   }
   if (normalized === ALL_CHATS_PATH) {
     return { moduleId: 'projects', view: 'allChats', sessionKey: null }

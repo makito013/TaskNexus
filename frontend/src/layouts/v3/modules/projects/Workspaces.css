@@ -1,12 +1,11 @@
 /*
- * Projetos, the workspace levels: level 1 (the Workspaces home: Cards or Lista) and the header of level 2
- * (breadcrumb, h1, meta, actions). Only --v3-* tokens (workspacesStyles.css.test.js reads this file with the
+ * Projetos: the header of a project scope (breadcrumb, h1, meta, actions) and the chat lists. Only --v3-* tokens (workspacesStyles.css.test.js reads this file with the
  * strict rules). No transform/filter/will-change/contain anywhere (the position: fixed invariant: this screen
  * is an ancestor of the terminal panel), so the hover effects change colour only. Every interactive target is
  * at least --v3-control-sm tall (>= 24 px).
  */
 
-/* ---- level 1: header ---- */
+/* ---- the header of the "Todos os chats" screen ---- */
 .v3-ws-home__header {
   display: flex;
   flex-wrap: wrap;
@@ -24,165 +23,8 @@
   margin: 0;
   color: var(--v3-ink-muted);
 }
-.v3-ws-home__controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--v3-space-2) var(--v3-space-3);
-}
 
-/* Cards / Lista, a segmented toggle (aria-pressed) */
-.v3-ws-toggle {
-  display: inline-flex;
-  gap: 2px;
-  padding: var(--v3-space-1);
-  border: 1px solid var(--v3-line);
-  border-radius: var(--v3-radius-lg);
-  background-color: var(--v3-surface);
-}
-.v3-ws-toggle__button {
-  min-height: var(--v3-control-sm);
-  padding: 0 var(--v3-space-3);
-  border: 0;
-  border-radius: var(--v3-radius-md);
-  background-color: transparent;
-  color: var(--v3-ink-muted);
-  font-family: var(--v3-font-sans);
-  cursor: pointer;
-}
-.v3-ws-toggle__button[aria-pressed="true"] {
-  background-color: var(--v3-surface-2);
-  color: var(--v3-ink);
-  font-weight: 500;
-}
-
-/* ---- level 1: cards ---- */
-.v3-ws-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
-  gap: var(--v3-space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.v3-ws-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--v3-space-3);
-  box-sizing: border-box;
-  height: 100%;
-  padding: var(--v3-space-5);
-  border: 1px solid var(--v3-line);
-  border-radius: var(--v3-radius-xl);
-  background-color: var(--v3-surface);
-  color: var(--v3-ink);
-  text-decoration: none;
-  transition: border-color var(--v3-dur-fast) var(--v3-ease-out);
-}
-.v3-ws-card:hover {
-  border-color: var(--v3-line-strong);
-}
-.v3-ws-card__top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--v3-space-2) var(--v3-space-3);
-}
-.v3-ws-card__name {
-  min-width: 0;
-  font-family: var(--v3-font-display);
-  overflow-wrap: anywhere;
-}
-.v3-ws-card__badge {
-  margin-left: auto;
-}
-.v3-ws-card__counts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--v3-space-1) var(--v3-space-4);
-  font-weight: 600;
-}
-.v3-ws-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--v3-space-1) var(--v3-space-2);
-}
-.v3-ws-tag {
-  padding: var(--v3-space-1) var(--v3-space-2);
-  border-radius: var(--v3-radius-sm);
-  background-color: var(--v3-surface-2);
-  color: var(--v3-ink-muted);
-  overflow-wrap: anywhere;
-}
-.v3-ws-card__last {
-  margin-top: auto;
-  color: var(--v3-ink-muted);
-}
-
-/* ---- level 1: lista ---- */
-.v3-ws-table {
-  overflow: hidden;
-  border: 1px solid var(--v3-line);
-  border-radius: var(--v3-radius-xl);
-  background-color: var(--v3-surface);
-}
-.v3-ws-rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.v3-ws-row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) 100px 100px 180px minmax(0, 1.2fr);
-  align-items: center;
-  gap: var(--v3-space-4);
-  min-height: var(--v3-control);
-  padding: var(--v3-space-2) var(--v3-space-5);
-  color: var(--v3-ink);
-}
-.v3-ws-row--head {
-  min-height: var(--v3-control-sm);
-  border-bottom: 1px solid var(--v3-line);
-  color: var(--v3-ink-muted);
-}
-.v3-ws-row--link {
-  border-top: 1px solid var(--v3-line);
-  text-decoration: none;
-}
-.v3-ws-rows > li:first-child > .v3-ws-row--link {
-  border-top: 0;
-}
-.v3-ws-row--link:hover {
-  background-color: var(--v3-surface-2);
-}
-.v3-ws-row__name {
-  display: flex;
-  align-items: center;
-  gap: var(--v3-space-3);
-  min-width: 0;
-}
-.v3-ws-row__title {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.v3-ws-row__none,
-.v3-ws-row__last {
-  color: var(--v3-ink-muted);
-}
-/* The column label of a cell: read aloud always, drawn only when the columns stack. */
-.v3-ws-row__label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-/* ---- level 2: header ---- */
+/* ---- the header of a project scope ---- */
 .v3-ws-header {
   display: flex;
   flex-direction: column;
@@ -372,7 +214,7 @@
   border: 0;
 }
 
-/* ---- "Workspaces | Todos os chats" navigation (home and the global list) ---- */
+/* ---- "Workspaces | Todos os chats" navigation of the global list ---- */
 .v3-allchats-nav {
   display: inline-flex;
   align-self: flex-start;
@@ -398,9 +240,6 @@
   background-color: var(--v3-surface-2);
   color: var(--v3-ink);
   font-weight: 500;
-}
-.v3-ws-home__waiting {
-  color: var(--v3-kan-ink);
 }
 
 /* ---- "Todos os chats": toolbar and the workspace sections ---- */
@@ -494,20 +333,8 @@
   color: var(--v3-ink-muted);
 }
 
-/* ---- phone and narrow tablet: cards stay one column (the grid already collapses), the list stacks ---- */
+/* ---- phone and narrow tablet ---- */
 @media (max-width: 767px) {
-  .v3-ws-row--head {
-    display: none;
-  }
-  .v3-ws-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: var(--v3-space-2) var(--v3-space-4);
-  }
-  .v3-ws-row__name,
-  .v3-ws-row__attention {
-    grid-column: 1 / -1;
-    min-width: 0;
-  }
   /* A chat row folds into three lines: the title on the full width, the agent with the time, then the state
      (its chip may wrap). The title never shares a line with the chip: it would be squeezed to a sliver. */
   .v3-ws-chat {
@@ -537,15 +364,5 @@
   .v3-ws-chat__state > * {
     max-width: 100%;
     white-space: normal;
-  }
-  .v3-ws-row__label {
-    position: static;
-    width: auto;
-    height: auto;
-    margin: 0;
-    overflow: visible;
-    clip: auto;
-    white-space: normal;
-    color: var(--v3-ink-muted);
   }
 }

@@ -101,7 +101,7 @@ describe('from a chat opened on the Chats tab of a workspace, back to that works
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }))
     fireEvent.click(within(await pathOfChatHeader()).getByRole('link', { name: 'Projetos' }))
     expect(window.location.pathname).toBe('/projects')
-    const heading = await h1('Projetos')
+    const heading = await h1('Projetos e agentes')
     await waitFor(() => expect(document.activeElement).toBe(heading))
   })
 

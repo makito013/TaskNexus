@@ -14,8 +14,9 @@ const NO_FILTERS = { q: '', state: 'all', live: 'all' }
 // project. A row is a real link to the conversation (or the terminal view): a plain click opens it in the
 // app, a modified click is left to the browser. `rows` are the session rows already filtered by the toolbar;
 // `showIdle` is off while a filter hides chats (the projects it hides would look like projects without one).
-// `newChat` is only given on a routed workspace that is not archived, and holds what starts a chat:
-// { onNewChat(projectRef | null, trigger) | undefined, onAddProject(trigger) | undefined }. Without it the tab
+// `newChat` is only given inside one project that is not archived, and holds what starts a chat:
+// { onNewChat(projectRef | null, trigger) | undefined, onAddProject(trigger) | undefined, onShowAll() | undefined }.
+// Without it the tab
 // only reads and offers no button. `onNewChat` is undefined when the workspace has no project to start one in.
 // `filters` ({ q, state, live }) and `onFiltersChange(patch)` give the tab its own search and chips (state is
 // the screen's, kept per workspace in the view context); without `onFiltersChange` there is no bar.
@@ -36,7 +37,6 @@ export default function ChatsTab({
     () => buildWorkspaceChats({ rows: shown, registry, workspaceKey, updatedAtByKey, showArchived }),
     [shown, registry, workspaceKey, updatedAtByKey, showArchived],
   )
-  const workspaceName = registry.workspaceByKey.get(workspaceKey)?.name ?? workspaceKey
   const onNewChat = newChat?.onNewChat
   const filtering = filters.q.trim() !== '' || filters.state !== 'all' || filters.live !== 'all'
   const filteredOut = filtering && rows.length > 0 && total === 0
@@ -54,7 +54,7 @@ export default function ChatsTab({
           counts={counts}
         />
       )}
-      {total === 0 && !filteredOut && <ChatsEmpty workspaceKey={workspaceKey} workspaceName={workspaceName} newChat={newChat} />}
+      {total === 0 && !filteredOut && <ChatsEmpty workspaceKey={workspaceKey} newChat={newChat} />}
       {filteredOut && <FiltersEmpty onClear={() => onFiltersChange(NO_FILTERS)} />}
       {groups.map((group) => {
         const headingId = `ws-chats-${group.id}`
@@ -103,21 +103,23 @@ export default function ChatsTab({
 function FiltersEmpty({ onClear }) {
   return (
     <div className="v3-state-box">
-      <h2 className="v3-type-title-md v3-state-box__title">Nenhum chat para esses filtros</h2>
-      <p className="v3-type-body v3-state-box__text">Tire a busca ou os filtros para ver os chats deste projeto.</p>
+      <h2 className="v3-type-title-md v3-state-box__title">Nenhum chat neste filtro</h2>
+      <p className="v3-type-body v3-state-box__text">Tente outra busca ou limpe os filtros.</p>
       <Button variant="secondary" onClick={onClear}>Limpar filtros</Button>
     </div>
   )
 }
 
-function ChatsEmpty({ workspaceKey, workspaceName, newChat }) {
+function ChatsEmpty({ workspaceKey, newChat }) {
   let title = 'Nenhuma sessão ainda.'
   let text = null
   if (workspaceKey === NO_WORKSPACE_VALUE) {
     title = 'Nenhuma sessão fora dos projetos.'
   } else if (workspaceKey !== '') {
-    title = `Nenhum chat em ${workspaceName} ainda`
-    text = newChat && !newChat.onNewChat ? 'Adicione uma pasta para começar.' : 'Escolha uma pasta e um agente para começar.'
+    title = 'Este projeto ainda não tem chats'
+    text = newChat && !newChat.onNewChat
+      ? 'Adicione uma pasta para começar ou veja os chats de todos os projetos.'
+      : 'Comece um chat nele ou veja os chats de todos os projetos.'
   }
   return (
     <div className="v3-state-box">
@@ -129,6 +131,7 @@ function ChatsEmpty({ workspaceKey, workspaceName, newChat }) {
       {newChat && !newChat.onNewChat && newChat.onAddProject && (
         <Button variant="primary" onClick={(event) => newChat.onAddProject(event.currentTarget)}>Adicionar pasta</Button>
       )}
+      {newChat?.onShowAll && <Button variant="secondary" onClick={newChat.onShowAll}>Ver todos</Button>}
     </div>
   )
 }

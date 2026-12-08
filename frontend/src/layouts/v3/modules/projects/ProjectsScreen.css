@@ -677,3 +677,24 @@
   background-color: var(--v3-surface-2);
   box-shadow: inset 3px 0 0 var(--v3-action);
 }
+
+/* "N esperando você em outro projeto": a text button beside the Projeto selector. Colour never alone: the dot is decoration. */
+.v3-projects__elsewhere {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  min-height: var(--v3-control);
+  padding: 0 var(--v3-space-3);
+  border: 0;
+  background-color: transparent;
+  color: var(--v3-ink);
+  font-family: var(--v3-font-sans);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.v3-projects__elsewhere-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--v3-fin);
+}

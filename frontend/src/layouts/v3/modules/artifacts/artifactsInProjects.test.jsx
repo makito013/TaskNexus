@@ -12,6 +12,7 @@ import { ProjectsViewProvider } from '../../ProjectsViewContext.jsx'
 import ProjectsScreen from '../projects/ProjectsScreen.jsx'
 import { ARTIFACTS, REGISTRY_RESPONSE, artifact } from './artifactFixtures.js'
 import { warmArtifactsChunk, warmBoardChunk } from '../../../../test/warmLazyTabChunks.js'
+import { chooseScope, scopeCombobox, scopeValue } from '../../../../test/scopeCombobox.js'
 
 installDialogElementStub()
 
@@ -32,14 +33,17 @@ function mockData({ artifacts = ARTIFACTS, cards = [] } = {}) {
   return requests
 }
 
+// The scope plays the address: it outlives the screen (a trip to the chat and back) and a choice of the selector
+// changes it, remounting the screen on it as the shell does.
 function Host() {
   const [show, setShow] = useState(true)
+  const [workspaceKey, setWorkspaceKey] = useState('')
   return (
     <ProjectsViewProvider>
       <button onClick={() => setShow((value) => !value)}>to the chat and back</button>
       {show && (
         <IslandProvider value={() => {}}>
-          <ProjectsScreen />
+          <ProjectsScreen key={workspaceKey} workspaceKey={workspaceKey} onScopeSelect={setWorkspaceKey} />
         </IslandProvider>
       )}
     </ProjectsViewProvider>
@@ -47,7 +51,21 @@ function Host() {
 }
 
 const tab = (name) => screen.getByRole('tab', { name })
-const workspaceOptions = () => within(screen.getByRole('combobox', { name: 'Projeto' })).getAllByRole('option').map((option) => option.textContent)
+// The names of the choices of the Projeto selector (opens the list and closes it again).
+const workspaceOptions = () => {
+  const trigger = scopeCombobox()
+  fireEvent.click(trigger)
+  const names = screen.getAllByRole('option').filter((option) => option.hasAttribute('aria-selected'))
+    .map((option) => option.querySelector('.v3-scope-combobox__text').textContent)
+  fireEvent.keyDown(trigger, { key: 'Escape' })
+  return names
+}
+// Chooses a scope, which remounts the screen, and opens the Artefatos tab on the new one.
+async function chooseScopeAndOpenTab(name, heading = name) {
+  chooseScope(name)
+  await screen.findByRole('heading', { level: 1, name: heading })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Artefatos' }))
+}
 const gallery = () => screen.findByRole('region', { name: 'Galeria de artefatos' })
 
 beforeAll(() => Promise.all([warmBoardChunk(), warmArtifactsChunk()]))
@@ -84,8 +102,7 @@ describe('the Artefatos tab of the Projetos screen', () => {
   it('the workspace chosen in the header scopes the gallery and the request', async () => {
     const requests = mockData()
     await renderLoaded()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '.w12' } })
-    fireEvent.click(tab('Artefatos'))
+    await chooseScopeAndOpenTab('Estudos')
     const region = await gallery()
     await within(region).findByText('Lab notes')
     expect(within(region).queryByText('Relatório Q3')).toBeNull()
@@ -112,7 +129,7 @@ describe('"Sem workspace" that only an artifact creates (K12)', () => {
     fireEvent.click(tab('Artefatos'))
     await within(await gallery()).findByText('Relatório Q3')
     await waitFor(() => expect(workspaceOptions()).toContain('Sem projeto'))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: '__none' } })
+    await chooseScopeAndOpenTab('Sem projeto')
     const region = await gallery()
     await within(region).findByText('Stray')
     expect(within(region).queryByText('Relatório Q3')).toBeNull()
@@ -123,7 +140,7 @@ describe('"Sem workspace" that only an artifact creates (K12)', () => {
     fireEvent.click(screen.getByText('to the chat and back'))
     await gallery()
     expect(tab('Artefatos').getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('__none')
+    expect(scopeValue()).toBe('Sem projeto')
     expect(workspaceOptions()).toContain('Sem projeto')
     await within(await gallery()).findByText('Stray')
   })
@@ -178,21 +195,26 @@ async function openArtifactsTab() {
   await within(await gallery()).findByText('Relatório Q3')
   await waitFor(() => expect(workspaceOptions()).toContain('Sem projeto'))
 }
-const workspaceSelect = () => screen.getByRole('combobox', { name: 'Projeto' })
 
-describe('changing the workspace on the Artefatos tab (the list belongs to the workspace it was read for)', () => {
-  it('Pessoal -> "Sem workspace" keeps "Sem workspace" and shows the stray artifact', async () => {
+// The scope is the address: choosing another one remounts the screen (on the Chats tab), so the list of the tab can
+// never be the one read for the scope it left.
+describe('changing the project and opening the Artefatos tab (the list belongs to the project it was read for)', () => {
+  it('Pessoal -> Todos -> "Sem projeto" keeps "Sem projeto" and shows the stray artifact', async () => {
     const requests = mockPerClient()
     await openArtifactsTab()
-    fireEvent.change(workspaceSelect(), { target: { value: 'Pessoal' } })
+    await chooseScopeAndOpenTab('Pessoal')
     await waitFor(() => expect(requests).toContain('/api/artifacts?cliente_id=Pessoal'))
     await within(await gallery()).findByText('Relatório Q3')
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Galeria de artefatos' })).queryByText('Stray')).toBeNull())
-    fireEvent.change(workspaceSelect(), { target: { value: '__none' } })
+    // the stray artifact is only known from "Todos" (a project's own read leaves it out)
+    await chooseScopeAndOpenTab('Todos', 'Projetos e agentes')
+    await within(await gallery()).findByText('Stray')
+    await waitFor(() => expect(workspaceOptions()).toContain('Sem projeto'))
+    await chooseScopeAndOpenTab('Sem projeto')
     // the unfiltered read comes back: the strays are shown and the choice was never thrown away
     const region = await gallery()
     await within(region).findByText('Stray')
-    expect(workspaceSelect().value).toBe('__none')
+    expect(scopeValue()).toBe('Sem projeto')
     expect(workspaceOptions()).toContain('Sem projeto')
     expect(within(region).queryByText('Relatório Q3')).toBeNull()
   })
@@ -200,9 +222,9 @@ describe('changing the workspace on the Artefatos tab (the list belongs to the w
   it('Pessoal -> Estudos with the new read pending shows the skeleton, not an empty gallery nor the old list', async () => {
     mockPerClient({ hold: { '.w12': 'pending' } })
     await openArtifactsTab()
-    fireEvent.change(workspaceSelect(), { target: { value: 'Pessoal' } })
+    await chooseScopeAndOpenTab('Pessoal')
     await within(await gallery()).findByText('Relatório Q3')
-    fireEvent.change(workspaceSelect(), { target: { value: '.w12' } })
+    await chooseScopeAndOpenTab('Estudos')
     const region = await gallery()
     await waitFor(() => expect(region.getAttribute('aria-busy')).toBe('true'))
     expect(within(region).getByRole('status').textContent).toMatch(/Carregando os artefatos/)
@@ -213,9 +235,9 @@ describe('changing the workspace on the Artefatos tab (the list belongs to the w
   it('Pessoal -> Estudos with the new read failing shows the error with "Tentar de novo", not an empty gallery', async () => {
     const requests = mockPerClient({ hold: { '.w12': 'fail' } })
     await openArtifactsTab()
-    fireEvent.change(workspaceSelect(), { target: { value: 'Pessoal' } })
+    await chooseScopeAndOpenTab('Pessoal')
     await within(await gallery()).findByText('Relatório Q3')
-    fireEvent.change(workspaceSelect(), { target: { value: '.w12' } })
+    await chooseScopeAndOpenTab('Estudos')
     const region = await gallery()
     await waitFor(() => expect(requests).toContain('/api/artifacts?cliente_id=.w12'))
     expect(await within(region).findByText('Não consegui carregar os artefatos.')).toBeTruthy()

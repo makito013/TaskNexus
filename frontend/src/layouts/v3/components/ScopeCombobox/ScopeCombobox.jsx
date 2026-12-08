@@ -10,6 +10,9 @@ import './ScopeCombobox.css'
 //   onChange(value) for a choice, onAction(value) for an action
 //   status   'ready' | 'loading' | 'unavailable' (the last two show `statusText` and do not open)
 //   accent   'kan' | 'navi'
+//   initialFocus marks the trigger as the element a dialog focuses first (data-autofocus)
+//   inDialog the field of a form inside a dialog whose body scrolls: label above, full width, and the list opens in
+//            the flow (it pushes the content down) instead of floating over it (C34; never fixed, never a portal)
 // Arrows, Home, End and typing only move the active option; Enter, Space and a click confirm; Escape, Tab and
 // losing the focus close without choosing. An action is never "selected" and never runs by moving over it.
 // Below 768 px the list is a bottom sheet with a roving tabindex.
@@ -30,6 +33,8 @@ export default function ScopeCombobox({
   sheetTitle = label,
   triggerRef = null,
   describedBy,
+  inDialog = false,
+  initialFocus = false,
 }) {
   const ids = useId()
   const labelId = `${ids}-label`
@@ -154,7 +159,9 @@ export default function ScopeCombobox({
       id={listId}
       role="listbox"
       aria-labelledby={labelId}
-      className={sheet ? 'v3-scope-combobox__list' : 'v3-scope-combobox__list v3-scope-combobox__list--popup'}
+      className={sheet
+        ? 'v3-scope-combobox__list'
+        : `v3-scope-combobox__list v3-scope-combobox__list--${inDialog ? 'inflow' : 'popup'}`}
       // The trigger keeps the focus while the popup is being clicked.
       onMouseDown={sheet ? undefined : (event) => event.preventDefault()}
       onKeyDown={sheet ? handleSheetKeyDown : undefined}
@@ -197,7 +204,7 @@ export default function ScopeCombobox({
   )
 
   return (
-    <div className={`v3-scope-combobox v3-scope-combobox--accent-${accent}`}>
+    <div className={`v3-scope-combobox v3-scope-combobox--accent-${accent}${inDialog ? ' v3-scope-combobox--field' : ''}`}>
       <span id={labelId} className="v3-scope-combobox__label v3-type-label">{label}</span>
       <div className="v3-scope-combobox__anchor">
         <div
@@ -212,6 +219,7 @@ export default function ScopeCombobox({
           aria-controls={expanded ? listId : undefined}
           aria-activedescendant={expanded && !sheet ? optionId(active) : undefined}
           aria-disabled={ready ? undefined : 'true'}
+          data-autofocus={initialFocus ? '' : undefined}
           title={shown}
           onClick={() => (expanded ? close() : openList())}
           onKeyDown={handleTriggerKeyDown}

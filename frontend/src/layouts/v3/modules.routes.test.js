@@ -18,6 +18,14 @@ describe('routeForPath — all chats', () => {
   })
 })
 
+describe('routeForPath — Todos', () => {
+  it('resolves /projects (with or without a trailing slash) to the project screen scoped to every project', () => {
+    const todos = { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }
+    expect(routeForPath('/projects')).toEqual(todos)
+    expect(routeForPath('/projects/')).toEqual(todos)
+  })
+})
+
 describe('routeForPath', () => {
   it('resolves the chat route and decodes the key once', () => {
     expect(routeForPath(`/projects/chat/${encodeURIComponent(KEY)}`)).toEqual({
@@ -51,8 +59,6 @@ describe('routeForPath', () => {
   })
 
   it('answers like moduleForPath for every other path', () => {
-    expect(routeForPath('/projects')).toEqual({ moduleId: 'projects', view: 'screen', sessionKey: null })
-    expect(routeForPath('/projects/')).toEqual({ moduleId: 'projects', view: 'screen', sessionKey: null })
     expect(routeForPath('/tasks')).toEqual({ moduleId: 'tasks', view: 'screen', sessionKey: null })
     for (const path of ['/', '/tarefas', '/dev/gallery', '/projects/chatty', '/projects/other', '/chat/abc']) {
       expect(routeForPath(path)).toBeNull()

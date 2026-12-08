@@ -1,8 +1,8 @@
-import { ALL_CHATS_PATH, PROJECTS_HOME_PATH, moduleForPath, routeForPath } from '../../modules.js'
+import { ALL_CHATS_PATH, moduleForPath, routeForPath } from '../../modules.js'
 
 // Where the "‹" arrow of the chat header leads, and what it is called: the last screen that is not a chat the user
 // came from (kept by the shell), or, with none known (a direct link, a reload), the workspace of the chat, and
-// without a workspace the Workspaces home (that is what `place.path` already is).
+// without a workspace "Projetos" ("Todos", that is what `place.path` already is).
 //   from      path (with its query string) of that screen, or null
 //   place     ChatPlace { workspace, path }
 //   registry  the workspace registry read ({ status, index }), only to name a workspace other than the chat's
@@ -16,7 +16,6 @@ export function chatBackTarget({ from, place, registry }) {
   const route = routeForPath(pathname)
   if (route?.view === 'allChats' || pathname === ALL_CHATS_PATH) return { path: from, label: 'Todos os chats' }
   if (route?.view === 'workspace') return { path: from, label: workspaceLabel(route.workspaceKey, place, registry) }
-  if (pathname === PROJECTS_HOME_PATH) return { path: from, label: 'Projetos' }
   const module = moduleForPath(pathname)
   return module ? { path: from, label: module.label } : fallback
 }
@@ -32,6 +31,7 @@ export function chatEntryOf({ route, path, search }) {
 }
 
 function workspaceLabel(workspaceKey, place, registry) {
+  if (workspaceKey === '') return 'Projetos'
   if (place.workspace?.key === workspaceKey) return place.workspace.name
   const known = registry?.status === 'ready' ? registry.index?.workspaceByKey.get(workspaceKey) : null
   return known ? known.name : 'Projeto'

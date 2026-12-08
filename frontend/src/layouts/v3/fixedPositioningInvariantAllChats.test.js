@@ -1,7 +1,7 @@
 // Guard of the `position: fixed` invariant for the files the "Todos os chats" track adds to the v3 chain: the
 // screen, its list, the row and the navigation sit under the shell, so none of them may declare a property that
 // creates a containing block (transform, filter, will-change, contain, ...). Same scanner as
-// fixedPositioningInvariantWorkspacesHome.test.js. Later phases append their own files to the list.
+// fixedPositioningInvariantV3.test.js. Later phases append their own files to the list.
 import { describe, it, expect } from 'vitest'
 import {
   FORBIDDEN_PROPERTIES,

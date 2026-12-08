@@ -1,5 +1,5 @@
 // Phase 7: the arrow "‹" in the chat header leads to the LAST SCREEN THAT IS NOT A CHAT the user came from
-// ("Todos os chats", a workspace with its tab, the Workspaces home). Switching chat from the list beside the chat does
+// ("Todos os chats", a workspace with its tab, the "Todos" scope of Projetos). Switching chat from the list beside the chat does
 // not change it; a direct link falls back to the workspace of the chat. Nothing is mocked but the network.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
@@ -105,14 +105,14 @@ describe('the back arrow of the chat header (tablet and desktop)', () => {
     expect(window.location.pathname).toBe('/board')
   })
 
-  it('from the Workspaces home it leads back to the home', async () => {
+  it('from "Todos" it leads back to "Todos"', async () => {
     startAt('/projects')
     render(<AppV3 initialTheme="light" />)
-    await screen.findByRole('heading', { level: 1, name: 'Projetos' })
+    await screen.findByRole('heading', { level: 1, name: 'Projetos e agentes' })
     popTo(chatPathOf(OPEN))
     fireEvent.click(arrow(await chatHeader(), 'Projetos'))
     expect(window.location.pathname).toBe('/projects')
-    await screen.findByRole('heading', { level: 1, name: 'Projetos' })
+    await screen.findByRole('heading', { level: 1, name: 'Projetos e agentes' })
   })
 
   it('switching chat from the list beside the chat keeps the destination (it never walks back chat by chat)', async () => {

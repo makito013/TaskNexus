@@ -169,6 +169,8 @@ export default function AllChatsScreen({ search, navigate, replace }) {
         <NewChatDialog
           key={newChatLauncher.open.token}
           workspaces={newChatChoices}
+          registryIndex={registry}
+          refetchRegistry={refetch}
           initialWorkspaceKey={newChatLauncher.open.initialWorkspaceKey}
           initialProjectRef={newChatLauncher.open.initialProjectRef}
           onClose={newChatLauncher.close}

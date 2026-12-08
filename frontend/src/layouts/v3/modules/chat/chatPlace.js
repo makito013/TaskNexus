@@ -7,13 +7,13 @@ import { resolveKey } from '../projects/registryIndex.js'
 //   ChatPlace = {
 //     status:    'loading' | 'ready' | 'failed'   (copied from the registry read)
 //     workspace: { key, name } | null             (only a registered owner of the project, once the registry is ready)
-//     path:      the workspace screen, or the Workspaces home when the workspace is not known
+//     path:      the workspace screen, or the "Todos" scope of Projetos when the project is not known
 //     pendingName (only while loading): the likely name of the workspace, the first segment of the project reference,
 //                or null; the path reserves the room of that text so the title does not move when the real name arrives
 //   }
 //
 // The workspace is the owner of the chat's project in the registry, whatever way the user came in (the URL of
-// a chat carries no workspace). The fallback is always the Workspaces home, never a URL that does not exist:
+// a chat carries no workspace). The fallback is always the "Todos" scope of Projetos, never a URL that does not exist:
 // "unassigned" projects, unknown and minted-but-missing keys, a registry still loading or failed, and a key
 // that the route table would refuse all go there.
 const FALLBACK = (status) => ({ status, workspace: null, path: PROJECTS_HOME_PATH })

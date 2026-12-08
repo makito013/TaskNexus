@@ -11,6 +11,7 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import { ProjectsViewProvider } from '../../ProjectsViewContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import AllChatsScreen from './AllChatsScreen.jsx'
+import { chooseScope, scopeValue } from '../../../../test/scopeCombobox.js'
 
 installDialogElementStub()
 
@@ -71,6 +72,16 @@ async function renderScreen({ sessions = {}, persisted } = {}) {
 }
 
 const dialog = () => screen.getByRole('dialog', { name: 'Novo chat' })
+// The Projeto field of the dialog is a combobox: its trigger, the text it shows and the choices it offers.
+const projectField = () => within(dialog()).getByRole('combobox', { name: /^Projeto/ })
+const projectChoices = () => {
+  const trigger = projectField()
+  fireEvent.click(trigger)
+  const names = screen.getAllByRole('option').filter((option) => option.hasAttribute('aria-selected'))
+    .map((option) => option.querySelector('.v3-scope-combobox__text').textContent)
+  fireEvent.click(trigger)
+  return names
+}
 const optionTexts = (select) => within(select).getAllByRole('option').map((option) => option.textContent)
 const waitForAgents = () => waitFor(() => expect(within(dialog()).getByLabelText('Agente').getAttribute('aria-busy')).toBeNull())
 
@@ -86,8 +97,9 @@ describe('AllChatsScreen: new chat', () => {
     await renderScreen()
     fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
     await waitForAgents()
-    const workspaceSelect = within(dialog()).getByLabelText('Projeto')
-    expect(optionTexts(workspaceSelect)).toEqual(['Pessoal', 'Estudos'])
+    // no "Todos" (a chat is born in one project), the archived project is out, "Sem projeto" is always there
+    expect(projectChoices()).toEqual(['Pessoal', 'Estudos', 'Sem projeto'])
+    expect(scopeValue(projectField())).toBe('Pessoal')
     expect(optionTexts(within(dialog()).getByLabelText('Pasta'))).toEqual(['alfa', 'beta'])
   })
 
@@ -95,7 +107,7 @@ describe('AllChatsScreen: new chat', () => {
     const { registerCreated, openChat } = await renderScreen()
     fireEvent.click(screen.getByRole('button', { name: '+ Novo chat' }))
     await waitForAgents()
-    fireEvent.change(within(dialog()).getByLabelText('Projeto'), { target: { value: 'Estudos' } })
+    chooseScope('Estudos', projectField())
     fireEvent.change(within(dialog()).getByLabelText('Pasta'), { target: { value: 'Estudos/y' } })
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Iniciar chat' }))
     await waitFor(() => expect(openChat).toHaveBeenCalledWith('Estudos/y::claude::new001'))
@@ -121,7 +133,7 @@ describe('AllChatsScreen: new chat', () => {
     await renderScreen()
     fireEvent.click(screen.getByRole('button', { name: 'Novo chat em xis' }))
     await waitForAgents()
-    expect(within(dialog()).getByLabelText('Projeto').value).toBe('Estudos')
+    expect(scopeValue(projectField())).toBe('Estudos')
     expect(within(dialog()).getByLabelText('Pasta').value).toBe('Estudos/x')
     await waitFor(() => expect(document.activeElement).toBe(within(dialog()).getByLabelText('Agente')))
   })

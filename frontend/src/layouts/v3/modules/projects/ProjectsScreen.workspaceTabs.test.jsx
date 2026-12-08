@@ -7,7 +7,8 @@ import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { installDialogElementStub, resetDialogElementStubState } from '../../../../test/dialogElementStub.js'
 import { IslandProvider } from '../../IslandContext.jsx'
 import { NARROW_WINDOW_QUERY } from '../../components/NarrowNotice/NarrowNotice.jsx'
-import ProjectsScreen from './ProjectsScreen.jsx'
+import ProjectsScreenHost from '../../testHelpers/ProjectsScreenHost.jsx'
+import { chooseScope, findScopeCombobox, scopeValue } from '../../../../test/scopeCombobox.js'
 import { warmArtifactsChunk } from '../../../../test/warmLazyTabChunks.js'
 
 installDialogElementStub()
@@ -49,7 +50,7 @@ function installMatchMedia(narrow) {
 }
 
 async function renderLoaded() {
-  const view = render(<IslandProvider value={() => {}}><ProjectsScreen /></IslandProvider>)
+  const view = render(<IslandProvider value={() => {}}><ProjectsScreenHost /></IslandProvider>)
   await screen.findByRole('button', { name: 'Gerenciar pastas' })
   return view
 }
@@ -112,8 +113,8 @@ describe('Artefatos tab: window width', () => {
     await renderLoaded()
     fireEvent.click(tab('Artefatos'))
     await gallery()
-    fireEvent.click(screen.getByRole('button', { name: 'Novo projeto' }))
-    expect(document.querySelector('dialog')?.open).toBe(true)
+    chooseScope('Novo projeto', await findScopeCombobox())
+    expect(document.querySelector('dialog[open]')).toBeTruthy()
     act(() => media.set(true))
     expect(notice()).toBeNull()
     const dialog = screen.getByRole('dialog', { hidden: true })
@@ -137,12 +138,13 @@ describe('Artefatos tab: filters of the header and focus', () => {
   it('opening the tab keeps the project and leaves the focus on the tab, also the second time', async () => {
     mockData()
     await renderLoaded()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'Pessoal' } })
+    chooseScope('Pessoal', await findScopeCombobox())
+    await screen.findByRole('heading', { level: 1, name: 'Pessoal' })
     tab('Artefatos').focus()
     fireEvent.click(tab('Artefatos'))
     await gallery()
     expect(document.activeElement).toBe(tab('Artefatos'))
-    expect(screen.getByRole('combobox', { name: 'Projeto' }).value).toBe('Pessoal')
+    expect(scopeValue()).toBe('Pessoal')
     fireEvent.click(tab('Chats'))
     tab('Artefatos').focus()
     fireEvent.click(tab('Artefatos'))
