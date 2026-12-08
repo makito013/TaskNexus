@@ -153,7 +153,7 @@ describe('Projetos "Todos": the Pasta filter', () => {
     pickFolder('alfa')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'zzz-nada' } })
     fireEvent.click(await screen.findByRole('button', { name: 'Limpar filtros' }))
-    expect(seenView.getChatsFilters('')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
+    expect(seenView.getChatsFilters('')).toEqual({ q: '', state: 'all', recent: 'all', folder: '' })
     expect(screen.getByRole('combobox', { name: /^Projeto/ }).textContent).toContain('Todos')
     expect(folderRegion('gama')).toBeTruthy()
   })

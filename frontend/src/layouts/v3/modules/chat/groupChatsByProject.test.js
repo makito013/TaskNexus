@@ -45,7 +45,7 @@ const run = (overrides = {}) => groupChatsByProject({
   registryIndex,
   agents,
   scope: { kind: 'workspace', workspaceKey: 'Pessoal' },
-  filters: { q: '', state: 'all', live: 'all' },
+  filters: { q: '', state: 'all', recent: 'all' },
   showArchived: false,
   activeKey: null,
   ...overrides,
@@ -80,43 +80,54 @@ describe('groupChatsByProject: the workspace scope', () => {
 
   it('counts the chats of the scope for the chips, before the state filter', () => {
     const chats = [chat('Pessoal/a', 'a1', { needs_attention: true }), chat('Pessoal/a', 'a2'), chat('Pessoal/b', 'b1', { live_status: 'running' })]
-    const column = run({ chats, filters: { q: '', state: 'needs_you', live: 'all' } })
+    const column = run({ chats, filters: { q: '', state: 'needs_you', recent: 'all' } })
     expect(column.counts).toEqual({ all: 3, needs_you: 1, running: 1, stopped: 0 })
     expect(column.groups.flatMap((group) => names(group))).toEqual(['Chat a1'])
   })
 
-  it('filters by the search text (accent-blind) and by Ativas / Salvas', () => {
-    const chats = [chat('Pessoal/a', 'a1', { display_name: 'Ação de rotina' }), chat('Pessoal/a', 'a2', { live_status: 'idle' })]
-    expect(run({ chats, filters: { q: 'acao', state: 'all', live: 'all' } }).total).toBe(1)
-    expect(run({ chats, filters: { q: '', state: 'all', live: 'active' } }).total).toBe(1)
-    expect(run({ chats, filters: { q: '', state: 'all', live: 'saved' } }).total).toBe(1)
+  it('filters by the search text (accent-blind) and by recency', () => {
+    const now = 1_000_000
+    const chats = [
+      chat('Pessoal/a', 'a1', { display_name: 'Ação de rotina', updated_at: now - 3600 }),
+      chat('Pessoal/a', 'a2', { updated_at: now - 18 * 3600 }),
+      chat('Pessoal/a', 'a3', { updated_at: now - 30 * 3600 }),
+    ]
+    expect(run({ chats, filters: { q: 'acao', state: 'all', recent: 'all' } }).total).toBe(1)
+    expect(run({ chats, filters: { q: '', state: 'all', recent: '12h', now } }).total).toBe(1)
+    expect(run({ chats, filters: { q: '', state: 'all', recent: '24h', now } }).total).toBe(2)
   })
 
-  it('keeps the open chat under a search, a state chip and Ativas / Salvas that exclude it, filtering the others', () => {
-    const chats = [chat('Pessoal/a', 'a1', { display_name: 'Deploy' }), chat('Pessoal/a', 'a2', { display_name: 'Rotina', live_status: 'running' }), chat('Pessoal/b', 'b1', { display_name: 'Rotina b' })]
+  it('keeps the open chat under a search, a state chip and a recency filter that exclude it, filtering the others', () => {
+    const now = 1_000_000
+    const old = now - 30 * 3600
+    const chats = [
+      chat('Pessoal/a', 'a1', { display_name: 'Deploy', updated_at: old }),
+      chat('Pessoal/a', 'a2', { display_name: 'Rotina', live_status: 'running', updated_at: now }),
+      chat('Pessoal/b', 'b1', { display_name: 'Rotina b', updated_at: old }),
+    ]
     const activeKey = 'Pessoal/a::claude::a1'
     const flat = (column) => column.groups.flatMap((group) => names(group)).sort()
 
-    expect(flat(run({ chats, activeKey, filters: { q: 'rotina', state: 'all', live: 'all' } }))).toEqual(['Deploy', 'Rotina', 'Rotina b'])
-    expect(flat(run({ chats, activeKey, filters: { q: '', state: 'running', live: 'all' } }))).toEqual(['Deploy', 'Rotina'])
-    expect(flat(run({ chats, activeKey, filters: { q: '', state: 'all', live: 'active' } }))).toEqual(['Deploy', 'Rotina'])
-    expect(flat(run({ chats, activeKey: 'Pessoal/a::claude::a2', filters: { q: '', state: 'all', live: 'saved' } }))).toEqual(['Deploy', 'Rotina', 'Rotina b'])
-    expect(flat(run({ chats, activeKey: null, filters: { q: '', state: 'all', live: 'saved' } }))).toEqual(['Deploy', 'Rotina b'])
-    expect(flat(run({ chats, activeKey: null, filters: { q: 'zzzz', state: 'all', live: 'all' } }))).toEqual([])
+    expect(flat(run({ chats, activeKey, filters: { q: 'rotina', state: 'all', recent: 'all' } }))).toEqual(['Deploy', 'Rotina', 'Rotina b'])
+    expect(flat(run({ chats, activeKey, filters: { q: '', state: 'running', recent: 'all' } }))).toEqual(['Deploy', 'Rotina'])
+    expect(flat(run({ chats, activeKey, filters: { q: '', state: 'all', recent: '12h', now } }))).toEqual(['Deploy', 'Rotina'])
+    expect(flat(run({ chats, activeKey: 'Pessoal/b::claude::b1', filters: { q: '', state: 'all', recent: '24h', now } }))).toEqual(['Rotina', 'Rotina b'])
+    expect(flat(run({ chats, activeKey: null, filters: { q: '', state: 'all', recent: '24h', now } }))).toEqual(['Rotina'])
+    expect(flat(run({ chats, activeKey: null, filters: { q: 'zzzz', state: 'all', recent: 'all' } }))).toEqual([])
   })
 
   it('does not count the open chat that the filters would have excluded in the chips', () => {
     const chats = [chat('Pessoal/a', 'a1', { display_name: 'Deploy' }), chat('Pessoal/a', 'a2', { display_name: 'Rotina' })]
-    const column = run({ chats, activeKey: 'Pessoal/a::claude::a1', filters: { q: 'rotina', state: 'all', live: 'all' } })
+    const column = run({ chats, activeKey: 'Pessoal/a::claude::a1', filters: { q: 'rotina', state: 'all', recent: 'all' } })
     expect(column.counts.all).toBe(1)
     expect(column.others).toBe(1)
-    expect(run({ chats, activeKey: 'Pessoal/a::claude::a1', filters: { q: 'zzzz', state: 'all', live: 'all' } }).others).toBe(0)
+    expect(run({ chats, activeKey: 'Pessoal/a::claude::a1', filters: { q: 'zzzz', state: 'all', recent: 'all' } }).others).toBe(0)
   })
 
   it('tells "no chat" from "no chat for these filters"', () => {
     const none = run({ chats: [] })
     expect(none).toMatchObject({ total: 0, overall: 0 })
-    const filtered = run({ filters: { q: 'zzzz', state: 'all', live: 'all' } })
+    const filtered = run({ filters: { q: 'zzzz', state: 'all', recent: 'all' } })
     expect(filtered.total).toBe(0)
     expect(filtered.overall).toBe(3 + 1 + 0)
   })
@@ -148,6 +159,21 @@ describe('groupChatsByProject: the project scope', () => {
     const column = run({ scope: { kind: 'project', projectRef: 'Pessoal/a' } })
     expect(column.groups.map((group) => group.id)).toEqual(['Pessoal/a'])
     expect(column.total).toBe(2)
+  })
+})
+
+describe('groupChatsByProject: the "all" scope', () => {
+  it('lists the chats of every project, each folder carrying the name of its project', () => {
+    const column = run({ scope: { kind: 'all' } })
+    const labels = Object.fromEntries(column.groups.map((group) => [group.id, group.projectLabel]))
+    expect(labels).toEqual({
+      'Pessoal/a': 'Pessoal', 'Pessoal/b': 'Pessoal', 'root:Pessoal': 'Pessoal', 'Estudos/x': 'Estudos', 'NewCo/z': null,
+    })
+    expect(column.total).toBe(6) // the archived folder stays hidden
+  })
+
+  it('carries no project label outside the "all" scope', () => {
+    expect(run().groups.every((group) => group.projectLabel === null)).toBe(true)
   })
 })
 

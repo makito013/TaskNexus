@@ -42,7 +42,8 @@ function popTo(pathname) {
   })
 }
 
-const h1 = (name) => screen.findByRole('heading', { level: 1, name })
+// The whole shell mounts here; under the full suite's parallel load that can take more than the default second.
+const h1 = (name) => screen.findByRole('heading', { level: 1, name }, { timeout: 5000 })
 const TODOS = 'Projetos e agentes'
 const scopeSelect = () => screen.findByRole('combobox', { name: /^Projeto/ })
 async function pickScope(name) {

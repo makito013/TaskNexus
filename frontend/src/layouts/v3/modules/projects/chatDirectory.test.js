@@ -133,10 +133,10 @@ describe('buildChatDirectory — order', () => {
 })
 
 describe('buildChatDirectory — filters', () => {
-  const live = { 'Pessoal/a::claude': { status: 'running' } }
+  const running = { 'Pessoal/a::claude': { status: 'running' } }
 
   it('filters by state', () => {
-    const directory = build({ active: live, state: 'running' })
+    const directory = build({ active: running, state: 'running' })
     expect(directory.total).toBe(1)
     expect(workspaceNames(directory)).toEqual(['Pessoal'])
   })
@@ -147,10 +147,30 @@ describe('buildChatDirectory — filters', () => {
     expect(build({ active, state: 'all' }).total).toBe(6) // the archived ones are hidden
   })
 
-  it('filters by live: active = alive, saved = not alive', () => {
-    const active = { 'Pessoal/a::claude': { status: 'idle' } }
-    expect(build({ active, live: 'active' }).total).toBe(1)
-    expect(build({ active, live: 'saved' }).total).toBe(5)
+  it('filters by recency: only activity inside the last 12 or 24 hours, limits included', () => {
+    const now = 1_000_000
+    const updatedAtByKey = {
+      'Pessoal/a::claude': now - 12 * 3600,
+      'Pessoal/b::claude': now - 12 * 3600 - 1,
+      'Estudos/x::claude': now - 24 * 3600,
+      'Pessoal/lab::claude': now - 24 * 3600 - 1,
+    }
+    expect(build({ updatedAtByKey, now, recent: '12h' }).total).toBe(1)
+    expect(build({ updatedAtByKey, now, recent: '24h' }).total).toBe(3)
+    expect(build({ updatedAtByKey, now, recent: 'all' }).total).toBe(6)
+  })
+
+  it('leaves a row with no time out of any recency filter', () => {
+    const persisted = {
+      'Pessoal/a::claude': { display_name: 'Com horario', needs_attention: false },
+      'Pessoal/a::codex': { display_name: 'Sem horario', needs_attention: false },
+    }
+    const updatedAtByKey = { 'Pessoal/a::claude': 100 }
+    for (const recent of ['12h', '24h']) {
+      const directory = build({ persisted, updatedAtByKey, now: 100, recent })
+      const rows = directory.workspaces.flatMap((workspace) => workspace.groups).flatMap((group) => group.rows)
+      expect(rows.map((row) => row.title)).toEqual(['Com horario'])
+    }
   })
 
   it('searches ignoring case and accents, over title, agent, group and workspace', () => {
@@ -162,7 +182,7 @@ describe('buildChatDirectory — filters', () => {
     expect(build({ query: 'nada disso' }).total).toBe(0)
   })
 
-  it('counts the chips over the search and live filters but not over the state filter', () => {
+  it('counts the chips over the search and recency filters but not over the state filter', () => {
     const active = { 'Pessoal/a::claude': { status: 'running' } }
     const persisted = { ...persistedBase, 'Pessoal/b::claude': { display_name: 'Ação de rotina', needs_attention: true } }
     const all = build({ persisted, active })
@@ -183,7 +203,7 @@ describe('buildChatDirectory — filters', () => {
     const persisted = { ...persistedBase, 'Pessoal/a::claude': { display_name: 'Pix pago', needs_attention: true } }
     expect(build({ persisted }).overallWaiting).toBe(1)
     expect(build({ persisted, query: 'nada disso' }).overallWaiting).toBe(1)
-    expect(build({ persisted, state: 'running', live: 'active' }).overallWaiting).toBe(1)
+    expect(build({ persisted, state: 'running', recent: '12h', now: 100 }).overallWaiting).toBe(1)
   })
 })
 

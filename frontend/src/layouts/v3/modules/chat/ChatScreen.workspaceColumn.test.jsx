@@ -1,5 +1,5 @@
-// The chats panel beside the open chat: the chats of the project of the chat, as folders in an accordion, with the search
-// and chips of the other chat lists. Whichever screen the chat was opened from, the panel lists the same project.
+// The chats panel beside the open chat: folders in an accordion, with the search and chips of the other chat lists. Its
+// scope follows the Projetos screen the chat was opened from (`backTo`), else it is the project of the chat.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
@@ -70,36 +70,38 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// Reads the column state of a workspace out of the view context, to prove where the fold is kept.
+// Reads a column state out of the view context, to prove where the fold is kept.
 function ColumnProbe({ scope }) {
   const { getColumnState } = useProjectsView()
-  return <output data-testid="column-state">{JSON.stringify(getColumnState(scope))}</output>
+  return <output data-testid={`column-${scope}`}>{JSON.stringify(getColumnState(scope))}</output>
 }
+const stateOf = (scope) => JSON.parse(screen.getByTestId(`column-${scope}`).textContent)
 
-function tree({ activeKey, chats, spies }) {
+function tree({ activeKey, chats, spies, backTo = null }) {
   const value = { ...INERT_SESSIONS, chats, graceKeys: [], loaded: true, liveAvailable: true, ...spies }
   return (
     <IslandProvider value={() => {}}>
       <ProjectsViewProvider>
         <ProjectsSessionsContext.Provider value={value}>
           <ChatSessionHost activeKey={activeKey}>
-            <ChatScreen sessionKey={activeKey} />
+            <ChatScreen sessionKey={activeKey} backTo={backTo} />
           </ChatSessionHost>
           <ColumnProbe scope="Pessoal" />
+          <ColumnProbe scope="panel:Pessoal" />
         </ProjectsSessionsContext.Provider>
       </ProjectsViewProvider>
     </IslandProvider>
   )
 }
 
-async function renderScreen({ key = KEY, chats = CHATS } = {}) {
+async function renderScreen({ key = KEY, chats = CHATS, backTo = null } = {}) {
   installMatchMedia(1440)
   const spies = { goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() }
-  const view = render(tree({ activeKey: key, chats, spies }))
+  const view = render(tree({ activeKey: key, chats, spies, backTo }))
   await act(async () => {})
   act(() => lastSocket().open())
   act(() => lastSocket().receive(f('replay.complete', null, { last_seq: 0 })))
-  return { ...view, ...spies, rerenderWith: (nextKey) => view.rerender(tree({ activeKey: nextKey, chats, spies })) }
+  return { ...view, ...spies, rerenderWith: (nextKey) => view.rerender(tree({ activeKey: nextKey, chats, spies, backTo })) }
 }
 
 const list = () => document.querySelector('.v3-chat-list')
@@ -108,20 +110,28 @@ const has = (name) => linksOf().some((text) => text.includes(name))
 const toggle = (name) => within(list()).getByRole('button', { name: new RegExp(`^${name}`) })
 // The folder of the open chat has a heading and no button: it cannot fold.
 const folderHeading = (name) => within(list()).getByRole('heading', { name: new RegExp(`^${name}`) })
+// Arriving at a chat folds the other folders: open one to reach its rows.
+const expandFolder = (name) => {
+  expect(toggle(name).getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle(name))
+}
+const hoursAgo = (hours) => Date.now() / 1000 - hours * 3600
 
 describe('scope: a chat opened from a workspace, or by a link (CA20)', () => {
   it('lists the chats of the workspace of the chat, grouped by project, and none of another workspace', async () => {
     await renderScreen()
     expect(list().getAttribute('aria-label')).toBe('Chats do projeto')
     expect(folderHeading('tn-sandbox')).toBeTruthy()
-    expect(toggle('lab')).toBeTruthy()
     expect(has('Outro chat')).toBe(true)
+    expect(has('Chat do lab')).toBe(false)
+    expandFolder('lab')
     expect(has('Chat do lab')).toBe(true)
     expect(has('Chat de estudo')).toBe(false)
   })
 
-  it('opens another chat of the workspace in ONE click, without going through the workspace screen', async () => {
+  it('opens another chat of the workspace from its open folder, without going through the workspace screen', async () => {
     const { openChat, goTo } = await renderScreen()
+    expandFolder('lab')
     fireEvent.click(within(list()).getByRole('link', { name: /Chat do lab/ }))
     expect(openChat).toHaveBeenCalledWith(OTHER_PROJECT.session_key)
     expect(goTo).not.toHaveBeenCalled()
@@ -136,6 +146,7 @@ describe('scope: a chat opened from a workspace, or by a link (CA20)', () => {
 
   it('a key the list does not know shows the chats of its workspace, never every chat', async () => {
     await renderScreen({ key: `${PROJECT}::claude::fresh1`, chats: CHATS })
+    // no folder holds the unknown key, so the arrival folds nothing: every folder of its workspace is open
     expect(has('Chat de estudo')).toBe(false)
     expect(has('Outro chat')).toBe(true)
   })
@@ -148,8 +159,29 @@ describe('scope: a chat opened from a workspace, or by a link (CA20)', () => {
   })
 })
 
-describe('scope: whichever screen the chat was opened from (P-2)', () => {
-  it('lists the project of the chat only, never every chat, and names no workspace', async () => {
+describe('scope: the screen the chat was opened from (backTo)', () => {
+  it('"Todos" lists every chat of every project, each folder with its project name', async () => {
+    await renderScreen({ backTo: '/projects' })
+    expect(list().getAttribute('aria-label')).toBe('Chats de todos os projetos')
+    expect(toggle('xis').textContent).toContain('Estudos')
+    expandFolder('xis')
+    expect(has('Chat de estudo')).toBe(true)
+  })
+
+  it('the project of the chat lists that project', async () => {
+    await renderScreen({ backTo: '/projects/w/Pessoal' })
+    expect(list().getAttribute('aria-label')).toBe('Chats do projeto')
+    expect(within(list()).queryByRole('button', { name: /^xis/ })).toBeNull()
+  })
+
+  it.each(['/projects/w/Estudos', '/board'])('%s falls back to the project of the chat', async (backTo) => {
+    await renderScreen({ backTo })
+    expect(list().getAttribute('aria-label')).toBe('Chats do projeto')
+    expect(toggle('lab')).toBeTruthy()
+    expect(within(list()).queryByRole('button', { name: /^xis/ })).toBeNull()
+  })
+
+  it('with no origin it lists the project of the chat only, and names no workspace', async () => {
     await renderScreen()
     expect(list().getAttribute('aria-label')).toBe('Chats do projeto')
     expect(has('Chat de estudo')).toBe(false)
@@ -180,8 +212,9 @@ describe('registry that is not ready (CA22)', () => {
     expect(within(list()).queryByRole('search')).toBeNull()
 
     await act(async () => release(REGISTRY))
-    expect(has('Chat do lab')).toBe(true)
     expect(folderHeading('tn-sandbox')).toBe(before)
+    expandFolder('lab')
+    expect(has('Chat do lab')).toBe(true)
   })
 
   it('when it failed, lists the chats of the same project in the flat list of before', async () => {
@@ -205,6 +238,8 @@ describe('search and chips (the filter bar of the other lists)', () => {
     expect(has('Outro chat')).toBe(false)
     fireEvent.change(within(bar).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: '' } })
 
+    // without the search the folder is folded again, as it arrived
+    expandFolder('lab')
     const running = within(bar).getByRole('button', { name: /^Rodando/ })
     expect(running.textContent).toContain('1')
     fireEvent.click(running)
@@ -213,16 +248,15 @@ describe('search and chips (the filter bar of the other lists)', () => {
     expect(has('Outro chat')).toBe(false)
   })
 
-  it('"Ativas" and "Salvas" split the live chats from the saved ones', async () => {
-    await renderScreen({ chats: [OPEN, { ...SAME_PROJECT, live_status: null }] })
+  it('"Recente" narrows the list to the last 12 hours of activity, and a second press brings the rest back', async () => {
+    await renderScreen({ chats: [{ ...OPEN, updated_at: hoursAgo(30) }, { ...SAME_PROJECT, updated_at: hoursAgo(18) }] })
     const bar = within(list()).getByRole('search')
-    fireEvent.click(within(bar).getByRole('button', { name: 'Salvas' }))
-    expect(has('Outro chat')).toBe(true)
-    // The open chat is a live one here, yet it stays under "Salvas": the list always shows where you are.
-    expect(within(list()).getByRole('link', { name: /Revisar o deploy/ }).getAttribute('aria-current')).toBe('true')
-    fireEvent.click(within(bar).getByRole('button', { name: 'Ativas' }))
+    fireEvent.click(within(bar).getByRole('button', { name: 'Recente' }))
     expect(has('Outro chat')).toBe(false)
-    expect(has('Revisar o deploy')).toBe(true)
+    // The open chat is older than that, yet it stays: the list always shows where you are.
+    expect(within(list()).getByRole('link', { name: /Revisar o deploy/ }).getAttribute('aria-current')).toBe('true')
+    fireEvent.click(within(bar).getByRole('button', { name: 'Recente' }))
+    expect(has('Outro chat')).toBe(true)
   })
 
   it('says so, with "Limpar filtros", when nothing matches', async () => {
@@ -236,21 +270,45 @@ describe('search and chips (the filter bar of the other lists)', () => {
   })
 })
 
-describe('the fold is the one of the workspace column (CA21)', () => {
-  it('folding a project writes to columnState[workspace key].collapsed, and the filter survives a new chat', async () => {
-    const view = await renderScreen()
-    fireEvent.click(toggle('lab'))
-    expect(JSON.parse(screen.getByTestId('column-state').textContent).collapsed).toEqual(['Pessoal/lab'])
+describe('the folds of the panel are its own', () => {
+  it('arriving folds every folder but the open chat\'s, under the panel key and not the Projetos one', async () => {
+    await renderScreen()
+    expect(stateOf('panel:Pessoal').collapsed).toEqual(['Pessoal/lab'])
+    expect(stateOf('Pessoal').collapsed).toEqual([])
     expect(has('Chat do lab')).toBe(false)
+  })
+
+  it('a chat picked in the panel keeps the folds and the search; any other arrival folds again', async () => {
+    const view = await renderScreen()
+    expandFolder('lab')
+    fireEvent.click(within(list()).getByRole('link', { name: /Outro chat/ }))
+    view.rerenderWith(SAME_PROJECT.session_key)
+    await act(async () => {})
+    expect(toggle('lab').getAttribute('aria-expanded')).toBe('true')
+    expect(stateOf('panel:Pessoal').collapsed).toEqual([])
+
+    view.rerenderWith(KEY)
+    await act(async () => {})
+    expect(toggle('lab').getAttribute('aria-expanded')).toBe('false')
 
     fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'outro' } })
+    fireEvent.click(within(list()).getByRole('link', { name: /Outro chat/ }))
     view.rerenderWith(SAME_PROJECT.session_key)
     await act(async () => {})
     expect(within(list()).getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('outro')
-    expect(JSON.parse(screen.getByTestId('column-state').textContent)).toMatchObject({ query: 'outro', collapsed: ['Pessoal/lab'] })
   })
 
-  it('a fold the column of the workspace made is already folded here', async () => {
+  it('arriving under a search folds the folders it hides too, so clearing it does not bring them back open', async () => {
+    const view = await renderScreen()
+    expandFolder('lab')
+    fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'outro' } })
+    expect(within(list()).queryByRole('button', { name: /^lab/ })).toBeNull()
+    view.rerenderWith(SAME_PROJECT.session_key)
+    await act(async () => {})
+    expect(stateOf('panel:Pessoal').collapsed).toContain('Pessoal/lab')
+  })
+
+  it('a fold made in the Projetos column does not fold the panel', async () => {
     installMatchMedia(1440)
     function Seed() {
       const { setColumnState } = useProjectsView()
@@ -269,7 +327,8 @@ describe('the fold is the one of the workspace column (CA21)', () => {
       </IslandProvider>,
     )
     await act(async () => {})
+    expandFolder('lab')
     fireEvent.click(screen.getByRole('button', { name: 'seed' }))
-    expect(toggle('lab').getAttribute('aria-expanded')).toBe('false')
+    expect(toggle('lab').getAttribute('aria-expanded')).toBe('true')
   })
 })

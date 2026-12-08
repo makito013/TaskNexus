@@ -117,7 +117,8 @@ async function renderScreen({ width, key = KEY, chats = [META, META_OTHER, META_
               {withShell ? <ViewerShell activeSessionKey={k}><ViewerProbe />{screenTree}</ViewerShell> : screenTree}
               <ColumnProbe scope="Pessoal" />
               <ColumnProbe scope="@all-chats" />
-              <ColumnProbe scope="project:Solta/p" />
+              <ColumnProbe scope="panel:Pessoal" />
+              <ColumnProbe scope="panel:project:Solta/p" />
             </ProjectsSessionsContext.Provider>
           </ProjectsViewProvider>
         </ToastHost>
@@ -218,20 +219,26 @@ describe('a wide window: the button shows and hides the panel', () => {
     expect(screen.queryAllByRole('status').map((node) => node.textContent).filter(Boolean)).toEqual(before.filter(Boolean))
   })
 
-  it('lists the folders of the project as an accordion, and folding one reflects in /projects/w/X (the same entry)', async () => {
+  it('lists the folders of the project as an accordion whose folds are its own, not the ones of /projects/w/X', async () => {
     await renderScreen({ width: 1440 })
     const nav = lists()[0]
+    const collapsedOf = (scope) => JSON.parse(screen.getByTestId(`column-${scope}`).textContent).collapsed
     expect(within(nav).getByRole('heading', { name: /^tn-sandbox/ })).toBeTruthy()
+    // arriving folds every folder but the open chat's
+    expect(collapsedOf('panel:Pessoal')).toEqual(['Pessoal/lab'])
     fireEvent.click(within(nav).getByRole('button', { name: /^lab/ }))
-    expect(JSON.parse(screen.getByTestId('column-Pessoal').textContent).collapsed).toEqual(['Pessoal/lab'])
-    expect(JSON.parse(screen.getByTestId('column-@all-chats').textContent).collapsed).toEqual([])
+    expect(collapsedOf('panel:Pessoal')).toEqual([])
+    fireEvent.click(within(nav).getByRole('button', { name: /^lab/ }))
+    expect(collapsedOf('panel:Pessoal')).toEqual(['Pessoal/lab'])
+    expect(collapsedOf('Pessoal')).toEqual([])
+    expect(collapsedOf('@all-chats')).toEqual([])
   })
 
   it('a chat with no project keeps its folds apart from the ones of "Todos" (C42)', async () => {
     await renderScreen({ width: 1440, key: LOST.session_key, chats: [LOST, META, META_LAB] })
     // The only folder of this column is the open chat's own, so it cannot fold: the search is what writes the entry.
     fireEvent.change(within(lists()[0]).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'perd' } })
-    expect(JSON.parse(screen.getByTestId('column-project:Solta/p').textContent)).toMatchObject({ query: 'perd' })
+    expect(JSON.parse(screen.getByTestId('column-panel:project:Solta/p').textContent)).toMatchObject({ query: 'perd' })
     expect(JSON.parse(screen.getByTestId('column-@all-chats').textContent)).toMatchObject({ query: '', collapsed: [] })
     expect(JSON.parse(screen.getByTestId('column-Pessoal').textContent)).toMatchObject({ query: '', collapsed: [] })
   })

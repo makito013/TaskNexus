@@ -55,6 +55,36 @@ describe('Workspaces.css', () => {
     expect(source).toMatch(/\.v3-folders__sr\s*\{[^}]*position:\s*absolute/)
   })
 
+  it('clips nothing in a folder or its list, so the "⋯" menu of a chat opens over what is below it', () => {
+    const source = readFileSync(path.join(HERE, 'ChatFolderAccordion.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    for (const selector of ['folders', 'folders__folder', 'folders__list']) {
+      const rule = source.match(new RegExp(`\\.v3-${selector}\\s*\\{([^}]*)\\}`))
+      expect(rule, selector).not.toBeNull()
+      expect(rule[1], selector).not.toMatch(/overflow/)
+    }
+  })
+
+  it('goes red for the folder that hid its overflow (control)', () => {
+    const old = '.v3-folders__folder { position: relative; overflow: hidden; }'
+    expect(old.match(/\.v3-folders__folder\s*\{([^}]*)\}/)[1]).toMatch(/overflow/)
+  })
+
+  it('lists the chats of a folder flush and without lines: no inner guide, no separators, no indent', () => {
+    const source = readFileSync(path.join(HERE, 'ChatFolderAccordion.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const list = source.match(/\.v3-folders__list\s*\{([^}]*)\}/)
+    expect(list).not.toBeNull()
+    expect(list[1]).not.toMatch(/border/)
+    expect(list[1]).toMatch(/margin:\s*0\s*;/)
+    expect(source).not.toMatch(/\.v3-folders__list\s*>\s*li\s*\+\s*li/)
+  })
+
+  it('goes red for the boxed list with a guide line and separators (control)', () => {
+    const old = '.v3-folders__list { margin: 0 0 0 var(--v3-space-5); border-left: 1px solid var(--v3-line); } .v3-folders__list > li + li { border-top: 1px solid var(--v3-line); }'
+    const list = old.match(/\.v3-folders__list\s*\{([^}]*)\}/)
+    expect(list[1]).toMatch(/border/)
+    expect(old).toMatch(/\.v3-folders__list\s*>\s*li\s*\+\s*li/)
+  })
+
   it('goes red when the chat row has no colour (control)', () => {
     expect('.v3-ws-chat { display: grid; }').not.toMatch(/\.v3-ws-chat\s*\{[^}]*color:\s*var\(--v3-ink\)/)
   })

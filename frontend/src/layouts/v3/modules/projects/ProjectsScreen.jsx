@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import ScopeCombobox from '../../components/ScopeCombobox/ScopeCombobox.jsx'
+import ClearChatsDialog from '../chat/ClearChatsDialog.jsx'
+import EndChatDialog from '../chat/EndChatDialog.jsx'
 import NewChatDialog from '../chat/NewChatDialog.jsx'
+import { BULK_BUSY, useChatListActions } from '../chat/useChatListActions.js'
 import { useIslandReport } from '../../IslandContext.jsx'
 import { PROJECTS_HOME_PATH, workspacePath } from '../../modules.js'
 import { useProjectsView } from '../../ProjectsViewContext.jsx'
@@ -38,8 +41,9 @@ import './ProjectsScreen.css'
 import './Workspaces.css'
 
 // Projetos e agentes (Kan): the chats of a project (or of every project), and the dialogs that register projects and
-// folders (the only writes, all through useRegistryMutations): they are reached through "Gerenciar pastas"
-// (ManageProjectsDialog). The Board and Artefatos are modules of their own (modules/board, modules/artifacts).
+// folders (registry writes, all through useRegistryMutations): they are reached through "Gerenciar pastas"
+// (ManageProjectsDialog). The one other write is ending chats ("Encerrar" in a line's "⋯", "Limpar conversas" in a
+// folder's "⋯"), through useChatListActions of the chat module, after a confirmation dialog. The Board and Artefatos are modules of their own (modules/board, modules/artifacts).
 // The shell (AppV3) moves focus to the h1 when the module changes; this is the only h1, and it renders in every state.
 //
 // The ADDRESS is the scope (the route is the source of truth and is copied to the view context one way only,
@@ -55,7 +59,7 @@ import './Workspaces.css'
 //   onScopeSelect(value)  the shell navigates to the scope the selector chose (it saved it before)
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 const SCOPE_GONE_TEXT = 'O projeto que estava selecionado não existe mais. Mostrando todos.'
-const NO_CHAT_FILTERS = { q: '', state: 'all', live: 'all', folder: '' }
+const NO_CHAT_FILTERS = { q: '', state: 'all', recent: 'all', folder: '' }
 const NO_CHAT_COUNTS = { all: 0, needs_you: 0, running: 0, stopped: 0 }
 
 export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = null, onArrivalHandled, onScopeSelect }) {
@@ -103,7 +107,16 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     extraLive: projectsLive,
   })
   const mutations = useRegistryMutations({ onDone: refetch })
-  const { goTo, chats } = useProjectsSessions()
+  const { goTo, chats, refresh } = useProjectsSessions()
+  // Ending chats: one ("Encerrar" of a line: the row) or every chat of a folder ("Limpar conversas":
+  // { title, projectLabel, keys, failedCount }).
+  const [endTarget, setEndTarget] = useState(null)
+  const [clearing, setClearing] = useState(null)
+  const afterChatsEnded = useCallback(() => {
+    refresh?.()
+    refetch()
+  }, [refresh, refetch])
+  const chatActions = useChatListActions({ onChanged: afterChatsEnded })
   const newChatLauncher = useNewChatLauncher()
   // session_key -> updated_at of the chats (terminal sessions have no time at all).
   const updatedAtByKey = useMemo(
@@ -217,7 +230,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     () => (folderGone ? { ...savedFilters, folder: '' } : savedFilters),
     [savedFilters, folderGone],
   )
-  const chatsFiltering = chatsFilters.q.trim() !== '' || chatsFilters.state !== 'all' || chatsFilters.live !== 'all'
+  const chatsFiltering = chatsFilters.q.trim() !== '' || chatsFilters.state !== 'all' || chatsFilters.recent !== 'all'
     || chatsFilters.folder !== ''
   const clearFilters = () => {
     setChatsFilters(workspaceKey, NO_CHAT_FILTERS)
@@ -386,6 +399,24 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     () => (scoped && ready ? filterSessions(sessions, { workspaceKey, showArchived }) : []),
     [scoped, ready, sessions, workspaceKey, showArchived],
   )
+  // What "Limpar conversas" of a folder reads: every session of the scope the list can show, whatever the search, the
+  // chips, the recency and "Só quem espera você" say.
+  const clearableSessions = useMemo(
+    () => (ready ? filterSessions(sessions, { workspaceKey, showArchived }) : []),
+    [ready, sessions, workspaceKey, showArchived],
+  )
+  const confirmEndChat = async () => {
+    if (await chatActions.endChat(endTarget.key)) setEndTarget(null)
+  }
+  const confirmClearChats = async () => {
+    const failed = await chatActions.endChats(clearing.keys)
+    if (failed.length === 0) {
+      setClearing(null)
+      setAnnouncement(`Conversas da pasta ${clearing.title} encerradas.`)
+    } else {
+      setClearing((current) => ({ ...current, keys: failed, failedCount: failed.length }))
+    }
+  }
   // Where a new chat can start: the active folders of every active project, the ones with chats first (in the order of
   // the list, so the default is the most active one). Read over the sessions of every project with no filter, so the
   // choices do not move with the search, the chips or "Só quem espera você".
@@ -426,9 +457,9 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     routedMeta = projectCount === null ? sessionsText : `${plural(projectCount, 'pasta', 'pastas')} · ${sessionsText}`
   }
   const routedDot = routeWorkspace ? CLIENT_DOT[routeWorkspace.key] || '--v3-ink-faint' : (workspaceKey === NO_WORKSPACE_VALUE ? '--v3-ink-faint' : null)
-  // An archived project answers 409 to a new folder, so it does not offer the button; "Todos" has no single
-  // project to add one to (the "+" of "Gerenciar pastas" does it).
-  const canAddProject = scoped && ready && !routeMissing && !routeWorkspace?.archived
+  // An archived project answers 409 to a new folder, so it does not offer the button. Outside a single project
+  // ("Todos", "Sem projeto") the dialog opens with no project picked and asks for one.
+  const canAddProject = ready && !routeMissing && !routeWorkspace?.archived
   // "Se alguém espera em outro projeto": the amount of people and of projects, with "Todos" one click away.
   const waitingElsewhere = useMemo(() => {
     if (!scoped || !waitingByScope) return null
@@ -554,8 +585,8 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
                           onTextChange={(q) => setChatsFilters(workspaceKey, { q })}
                           state={chatsFilters.state}
                           onStateChange={(state) => setChatsFilters(workspaceKey, { state })}
-                          live={chatsFilters.live}
-                          onLiveChange={(live) => setChatsFilters(workspaceKey, { live })}
+                          recent={chatsFilters.recent}
+                          onRecentChange={(recent) => setChatsFilters(workspaceKey, { recent })}
                           counts={NO_CHAT_COUNTS}
                         />
                       )}
@@ -576,6 +607,9 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
                       onCollapsedChange={setCollapsedFolders}
                       announce={setAnnouncement}
                       onNewChatInFolder={canNewChat ? openNewChat : null}
+                      onEndChat={setEndTarget}
+                      allRows={clearableSessions}
+                      onClearFolder={(folder) => setClearing({ ...folder, failedCount: 0 })}
                       newChat={scoped && routeWorkspace && !routeWorkspace.archived
                         ? {
                           onNewChat: canNewChat ? openNewChat : undefined,
@@ -589,6 +623,26 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
             )}
           </div>
         </div>
+      )}
+
+      {endTarget && (
+        <EndChatDialog
+          busy={chatActions.busyKey === endTarget.key}
+          failed={chatActions.endError === endTarget.key}
+          onConfirm={confirmEndChat}
+          onClose={() => setEndTarget(null)}
+        />
+      )}
+      {clearing && (
+        <ClearChatsDialog
+          folderName={clearing.title}
+          projectName={clearing.projectLabel}
+          count={clearing.keys.length}
+          busy={chatActions.busyKey === BULK_BUSY}
+          failedCount={clearing.failedCount}
+          onConfirm={confirmClearChats}
+          onClose={() => setClearing(null)}
+        />
       )}
 
       {manage && registry && manageBoard && (

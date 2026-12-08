@@ -1,21 +1,22 @@
+// Each chip is a toggle: a press turns its filter on, a second press turns it off (back to 'all'). There is no "Todos"
+// chip: no chip pressed is "every chat".
 const STATE_CHIPS = [
-  { value: 'all', label: 'Todos' },
   { value: 'needs_you', label: 'Esperando você' },
   { value: 'running', label: 'Rodando' },
   { value: 'stopped', label: 'Parados' },
 ]
-const LIVE_CHIPS = [
-  { value: 'all', label: 'Todas' },
-  { value: 'active', label: 'Ativas' },
-  { value: 'saved', label: 'Salvas' },
-]
+// "Recente": the chats with activity (their last event: a message, a tool, a rename...) in this window. Terminal agents
+// carry no time, so it leaves them out.
+export const RECENT_CHIP_WINDOW = '12h'
 
-// The search box and the chips of a list of chats ("Todos os chats" and the Chats tab of a workspace share it).
-// Controlled: the screen owns the values (the address on one, the view context on the other).
+// The search box and the chips of a list of chats (Projetos and the chats panel share it).
+// Controlled: the screen owns the values (the view context).
 // text / onTextChange(text): the search box. state / onStateChange(value): 'all' | 'needs_you' | 'running' | 'stopped'.
-// live / onLiveChange(value): 'all' | 'active' | 'saved'. counts: { all, needs_you, running, stopped } shown on the
-// state chips. waitingChipRef: lets the screen move the focus to "Esperando você".
-export default function ChatFilterBar({ text, onTextChange, state, onStateChange, live, onLiveChange, counts, waitingChipRef }) {
+// recent / onRecentChange(value): 'all' | '12h' | '24h' ("Recente" toggles between 'all' and RECENT_CHIP_WINDOW).
+// counts: { all, needs_you, running, stopped } shown on the state chips. waitingChipRef: lets the screen move the focus to
+// "Esperando você".
+export default function ChatFilterBar({ text, onTextChange, state, onStateChange, recent = 'all', onRecentChange, counts, waitingChipRef }) {
+  const recentOn = recent !== 'all'
   return (
     <div className="v3-allchats__toolbar" role="search">
       <input
@@ -27,7 +28,7 @@ export default function ChatFilterBar({ text, onTextChange, state, onStateChange
         value={text}
         onChange={(event) => onTextChange(event.target.value)}
       />
-      <div className="v3-allchats__chips" role="group" aria-label="Estado">
+      <div className="v3-allchats__chips" role="group" aria-label="Filtros">
         {STATE_CHIPS.map((chip) => (
           <button
             key={chip.value}
@@ -35,25 +36,20 @@ export default function ChatFilterBar({ text, onTextChange, state, onStateChange
             type="button"
             className="v3-allchats__chip v3-type-body-sm"
             aria-pressed={state === chip.value}
-            onClick={() => onStateChange(chip.value)}
+            onClick={() => onStateChange(state === chip.value ? 'all' : chip.value)}
           >
             {chip.label}{' '}
             <span className="v3-allchats__chip-count v3-type-mono-sm">{counts[chip.value]}</span>
           </button>
         ))}
-      </div>
-      <div className="v3-allchats__chips" role="group" aria-label="Ativas ou salvas">
-        {LIVE_CHIPS.map((chip) => (
-          <button
-            key={chip.value}
-            type="button"
-            className="v3-allchats__chip v3-type-body-sm"
-            aria-pressed={live === chip.value}
-            onClick={() => onLiveChange(chip.value)}
-          >
-            {chip.label}
-          </button>
-        ))}
+        <button
+          type="button"
+          className="v3-allchats__chip v3-type-body-sm"
+          aria-pressed={recentOn}
+          onClick={() => onRecentChange(recentOn ? 'all' : RECENT_CHIP_WINDOW)}
+        >
+          Recente
+        </button>
       </div>
     </div>
   )

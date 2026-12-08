@@ -23,6 +23,21 @@ describe('ChatRowItem (format A)', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
+  it('with onEnd, puts a "⋯" menu BESIDE the link (never inside it) whose "Encerrar" hands the row over', () => {
+    const onEnd = vi.fn()
+    const openChat = vi.fn()
+    renderRow({ onEnd, openChat })
+    const button = screen.getByRole('button', { name: 'Ações do chat Pix pago' })
+    expect(screen.getByRole('link').contains(button)).toBe(false)
+    expect(button.closest('li')).toBe(screen.getByRole('link').closest('li'))
+    fireEvent.click(button)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Encerrar' }))
+    expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ key: 'Pessoal/alfa::claude::k1' }))
+    fireEvent.click(button)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Abrir' }))
+    expect(openChat).toHaveBeenCalledWith('Pessoal/alfa::claude::k1')
+  })
+
   it('hides the time from the accessibility tree and writes it in the name instead', () => {
     renderRow({ row: row({ updatedAt: Date.now() - 5 * 60 * 1000 }) })
     expect(document.querySelector('.v3-ws-chat__when').getAttribute('aria-hidden')).toBe('true')

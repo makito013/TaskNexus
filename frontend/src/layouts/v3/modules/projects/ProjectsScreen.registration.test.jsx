@@ -93,12 +93,21 @@ const openManage = () => {
 }
 
 describe('header buttons and the workspace dialog', () => {
-  it('"Todos" shows only "Gerenciar pastas" in the header (C32: no "Novo projeto" button, no "Adicionar pasta") once the registry is loaded', async () => {
+  it('"Todos" shows "Gerenciar pastas" and "Adicionar pasta" in the header (C32: no "Novo projeto" button) once the registry is loaded', async () => {
     await renderLoaded()
     expect(headerButton('Gerenciar pastas').className).toContain('v3-button--secondary')
+    expect(headerButton('Adicionar pasta').className).toContain('v3-button--secondary')
     expect(screen.queryByRole('button', { name: 'Novo projeto' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Adicionar pasta' })).toBeNull()
     expect(document.querySelector('.v3-button--module-kan')).toBeNull()
+  })
+
+  it('"Adicionar pasta" in "Todos" opens the folder dialog, where the project can be picked', async () => {
+    await renderLoaded()
+    fireEvent.click(headerButton('Adicionar pasta'))
+    const dialog = await screen.findByRole('dialog', { name: 'Adicionar pasta' })
+    const projectField = within(dialog).getByLabelText('Projeto')
+    expect(projectField.disabled).toBe(false)
+    expect(projectField.value).not.toBe('')
   })
 
   it('a project shows "Gerenciar pastas" and "Adicionar pasta" (both secondary) once the registry is loaded', async () => {

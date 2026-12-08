@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useState } from 'react
 import { DEFAULT_COLUMN_STATE, mergeColumnState } from './modules/projects/columnState.js'
 
 // What the Chats tab filters by when nothing was chosen. `folder` is the id of the one folder shown ('' = every folder).
-const DEFAULT_CHATS_FILTERS = Object.freeze({ q: '', state: 'all', live: 'all', folder: '' })
+const DEFAULT_CHATS_FILTERS = Object.freeze({ q: '', state: 'all', recent: 'all', folder: '' })
 
 // The view state of the Projetos screen that has to outlive the screen: the open
 // tab, the workspace filter and "Mostrar arquivados". Going to a chat ("Ver",
@@ -10,7 +10,7 @@ const DEFAULT_CHATS_FILTERS = Object.freeze({ q: '', state: 'all', live: 'all', 
 // only: nothing here is written to the address or to web storage.
 //
 // chatsFilters: the search / state / Ativas-Salvas of the Chats tab, one entry per workspace key
-// ('' = "Todos"): getChatsFilters(key) always answers a full { q, state, live, folder },
+// ('' = "Todos"): getChatsFilters(key) always answers a full { q, state, recent, folder },
 // setChatsFilters(key, patch) merges the patch into it.
 // onlyWaiting: "Só quem espera você", one boolean per workspace key: getOnlyWaiting(key), setOnlyWaiting(key, value).
 // None of the above may be born in a useState of the screen: the screen remounts when the person comes back from a chat

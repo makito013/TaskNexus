@@ -1,5 +1,5 @@
 // View model of the "Todos os chats" screen: every session row of every workspace, grouped workspace >
-// project, with the search / state / live filters applied. "Chat" is any session (a Claude chat or a terminal
+// project, with the search / state / recency filters applied. "Chat" is any session (a Claude chat or a terminal
 // agent), as in the Chats tab of a workspace. Pure: no React, no clock, no I/O.
 import { CLIENT_DOT, UNASSIGNED_NAME } from './workspaceSummaries.js'
 import { NO_WORKSPACE_VALUE } from './registryIndex.js'
@@ -24,23 +24,30 @@ function workspaceOfRow(row) {
 
 const countState = (placed, state) => placed.filter((entry) => entry.row.state === state).length
 
+// The recency filter: how far back "recent" goes, in seconds.
+export const RECENT_WINDOWS = Object.freeze({ '12h': 12 * 3600, '24h': 24 * 3600 })
+const isRecent = (updatedAt, now, span) => typeof updatedAt === 'number' && now - updatedAt <= span
+
 // rows: listSessions output already passed through filterSessions({ showArchived }) (archived ones stay hidden
 //   unless they need you, as in the workspace screen).
 // updatedAtByKey: session_key -> epoch seconds (only chats carry one).
-// query / state / live: the filters of chatDirectoryQuery ('all' = no filter).
+// query / state: the filters of chatDirectoryQuery ('all' = no filter).
+// recent: 'all' | '12h' | '24h' — only the chats with activity (`updatedAtByKey`) in the last 12 or 24 hours. A row with
+//   no time (a terminal agent) is out under a recency filter. `now` (epoch seconds) is given by the caller: this stays pure.
 // -> {
 //   workspaces: [{ key, name, dot, archived, outside, groups: ChatGroup[], waitingCount, total }],
 //   total: rows shown, overall / overallWaiting: rows (and those that need you) before any filter,
-//   counts: { all, needs_you, running, stopped }  // over the search and live filters, NOT the state filter,
+//   counts: { all, needs_you, running, stopped }  // over the search and recency filters, NOT the state filter,
 //                                                  // so the chip being pressed does not zero the others
 // }
 // folder: the id of ONE folder group ('' = every folder). It narrows the rows before `counts`, so the chips count what the
 //   chosen folder holds.
-// pinnedKey: a row that is listed whatever the search / state / live / folder filters say (the chat that is open: the
-//   list always shows where you are). It is never counted by `counts` unless it passes the search and live filters.
+// pinnedKey: a row that is listed whatever the search / state / recency / folder filters say (the chat that is open: the
+//   list always shows where you are). It is never counted by `counts` unless it passes the search and recency filters.
 export function buildChatDirectory({
-  rows, updatedAtByKey = {}, query = '', state = 'all', live = 'all', folder = '', pinnedKey = null,
+  rows, updatedAtByKey = {}, query = '', state = 'all', recent = 'all', now = 0, folder = '', pinnedKey = null,
 }) {
+  const span = RECENT_WINDOWS[recent] ?? null
   const needle = fold(query.trim())
   const placed = []
   const pinned = []
@@ -48,7 +55,7 @@ export function buildChatDirectory({
     const workspace = workspaceOfRow(row)
     const group = groupOfRow(row, workspace.outside ? NO_WORKSPACE_VALUE : workspace.key)
     const entry = { row, workspace, group }
-    let matches = !(live === 'active' && !row.live) && !(live === 'saved' && row.live) && (folder === '' || group.id === folder)
+    let matches = (span === null || isRecent(updatedAtByKey[row.key], now, span)) && (folder === '' || group.id === folder)
     if (matches && needle) {
       const haystack = fold(`${row.label} ${row.agentName} ${group.title} ${workspace.name}`)
       matches = haystack.includes(needle)

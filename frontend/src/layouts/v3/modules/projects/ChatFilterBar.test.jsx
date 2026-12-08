@@ -9,8 +9,8 @@ afterEach(cleanup)
 const COUNTS = { all: 9, needs_you: 2, running: 3, stopped: 4 }
 
 function setup(props = {}) {
-  const handlers = { onTextChange: vi.fn(), onStateChange: vi.fn(), onLiveChange: vi.fn() }
-  render(<ChatFilterBar text="" state="all" live="all" counts={COUNTS} {...handlers} {...props} />)
+  const handlers = { onTextChange: vi.fn(), onStateChange: vi.fn(), onRecentChange: vi.fn() }
+  render(<ChatFilterBar text="" state="all" recent="all" counts={COUNTS} {...handlers} {...props} />)
   return handlers
 }
 
@@ -24,41 +24,42 @@ describe('ChatFilterBar', () => {
   })
 
   it.each([
-    ['Todos', 'all', 9],
     ['Esperando você', 'needs_you', 2],
     ['Rodando', 'running', 3],
     ['Parados', 'stopped', 4],
-  ])('the "%s" state chip shows its count and reports "%s"', (label, value, count) => {
+  ])('the "%s" chip shows its count and turns its filter on ("%s")', (label, value, count) => {
     const { onStateChange } = setup()
-    const chip = within(screen.getByRole('group', { name: 'Estado' })).getByRole('button', { name: `${label} ${count}` })
-    fireEvent.click(chip)
+    fireEvent.click(within(screen.getByRole('group', { name: 'Filtros' })).getByRole('button', { name: `${label} ${count}` }))
     expect(onStateChange).toHaveBeenCalledWith(value)
   })
 
-  it.each(['all', 'needs_you', 'running', 'stopped'])('presses only the state chip of "%s"', (state) => {
-    setup({ state })
-    const chips = within(screen.getByRole('group', { name: 'Estado' })).getAllByRole('button')
+  it.each(['needs_you', 'running', 'stopped'])('a second press on the chip of "%s" turns it off ("all")', (state) => {
+    const { onStateChange } = setup({ state })
+    const chips = within(screen.getByRole('group', { name: 'Filtros' })).getAllByRole('button')
     const pressed = chips.filter((chip) => chip.getAttribute('aria-pressed') === 'true')
     expect(pressed).toHaveLength(1)
-    expect(chips.indexOf(pressed[0])).toBe(['all', 'needs_you', 'running', 'stopped'].indexOf(state))
+    fireEvent.click(pressed[0])
+    expect(onStateChange).toHaveBeenCalledWith('all')
   })
 
-  it.each([
-    ['Todas', 'all'],
-    ['Ativas', 'active'],
-    ['Salvas', 'saved'],
-  ])('the "%s" chip reports "%s"', (label, value) => {
-    const { onLiveChange } = setup()
-    fireEvent.click(within(screen.getByRole('group', { name: 'Ativas ou salvas' })).getByRole('button', { name: label }))
-    expect(onLiveChange).toHaveBeenCalledWith(value)
+  it('has no "Todos" chip and no chip pressed when nothing filters', () => {
+    setup()
+    const chips = within(screen.getByRole('group', { name: 'Filtros' })).getAllByRole('button')
+    expect(chips.map((chip) => chip.textContent.replace(/\s*\d+$/, ''))).toEqual(['Esperando você', 'Rodando', 'Parados', 'Recente'])
+    expect(chips.some((chip) => chip.getAttribute('aria-pressed') === 'true')).toBe(false)
   })
 
-  it.each(['all', 'active', 'saved'])('presses only the live chip of "%s"', (live) => {
-    setup({ live })
-    const chips = within(screen.getByRole('group', { name: 'Ativas ou salvas' })).getAllByRole('button')
-    const pressed = chips.filter((chip) => chip.getAttribute('aria-pressed') === 'true')
-    expect(pressed).toHaveLength(1)
-    expect(chips.indexOf(pressed[0])).toBe(['all', 'active', 'saved'].indexOf(live))
+  it('"Recente" turns the 12-hour window on, and off again', () => {
+    const { onRecentChange } = setup()
+    const recent = screen.getByRole('button', { name: 'Recente' })
+    expect(recent.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(recent)
+    expect(onRecentChange).toHaveBeenCalledWith('12h')
+    cleanup()
+    const again = setup({ recent: '12h' })
+    expect(screen.getByRole('button', { name: 'Recente' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Recente' }))
+    expect(again.onRecentChange).toHaveBeenCalledWith('all')
   })
 
   it('hands the "Esperando você" chip to waitingChipRef, and only that one', () => {

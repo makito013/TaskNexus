@@ -16,13 +16,13 @@ describe('ProjectsViewContext', () => {
 
   it('keeps the Chats filters per workspace, in memory, and merges a patch into them', () => {
     const { result } = renderHook(() => useProjectsView(), { wrapper: ProjectsViewProvider })
-    expect(result.current.getChatsFilters('Pessoal')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
+    expect(result.current.getChatsFilters('Pessoal')).toEqual({ q: '', state: 'all', recent: 'all', folder: '' })
     act(() => result.current.setChatsFilters('Pessoal', { q: 'pix' }))
     act(() => result.current.setChatsFilters('Pessoal', { state: 'needs_you' }))
     act(() => result.current.setChatsFilters('Pessoal', { folder: 'Pessoal/a' }))
-    expect(result.current.getChatsFilters('Pessoal')).toEqual({ q: 'pix', state: 'needs_you', live: 'all', folder: 'Pessoal/a' })
+    expect(result.current.getChatsFilters('Pessoal')).toEqual({ q: 'pix', state: 'needs_you', recent: 'all', folder: 'Pessoal/a' })
     // another workspace does not inherit them
-    expect(result.current.getChatsFilters('RD_Station')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
+    expect(result.current.getChatsFilters('RD_Station')).toEqual({ q: '', state: 'all', recent: 'all', folder: '' })
   })
 
   it('keeps "Só quem espera você" per workspace key, off by default, in memory', () => {
@@ -102,10 +102,10 @@ describe('ProjectsViewContext', () => {
       )
     }
     const { getByText } = render(<Host />)
-    act(() => latest.setChatsFilters('Pessoal', { live: 'saved' }))
+    act(() => latest.setChatsFilters('Pessoal', { recent: '24h' }))
     act(() => getByText('toggle').click())
     act(() => getByText('toggle').click())
-    expect(latest.getChatsFilters('Pessoal').live).toBe('saved')
+    expect(latest.getChatsFilters('Pessoal').recent).toBe('24h')
   })
 
   it('works without a provider, with state local to the caller', () => {

@@ -32,11 +32,12 @@
 }
 
 .v3-chat-list {
+  --v3-chat-list-pad: var(--v3-space-3);
   display: flex;
   flex-direction: column;
   gap: var(--v3-space-3);
   min-height: 0;
-  padding: var(--v3-space-3);
+  padding: var(--v3-chat-list-pad);
   overflow-y: auto;
   border: 1px solid var(--v3-line);
   border-radius: var(--v3-radius-2xl);
@@ -73,17 +74,34 @@
   flex: none;
   width: 100%;
 }
-/* The folders of the panel are the accordion that Projetos draws, in the narrow column: tighter paddings, the
-   "Esconder todos" button as wide as its text. */
+/* The folders of the panel are the flat accordion that Projetos draws, in the narrow column: the panel itself is the
+   sheet, the paddings are tighter and "Esconder todos" is as wide as its text. */
 .v3-chat-list .v3-folders {
+  --v3-folders-head-pad: var(--v3-space-2);
+  --v3-folders-gap: var(--v3-space-5);
   gap: var(--v3-space-2);
 }
-.v3-chat-list .v3-folders__toggle,
-.v3-chat-list .v3-folders__static {
-  padding: var(--v3-space-2) var(--v3-space-3);
+.v3-chat-list .v3-folders__sheet {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
 }
-.v3-chat-list .v3-folders__list {
-  margin-left: var(--v3-space-2);
+.v3-chat-list .v3-folders__list .v3-chat-row__link {
+  padding-left: var(--v3-folders-indent);
+}
+.v3-chat-list .v3-folders__list .v3-chat-row {
+  padding-right: var(--v3-space-1);
+}
+/* The open chat is a square band from edge to edge of the panel (it reaches over the panel padding). In the drawer the
+   list has no padding of its own and the sheet scrolls, so the band stops at the list. */
+.v3-chat-list .v3-folders__list .v3-chat-row--active {
+  margin-inline: calc(-1 * var(--v3-chat-list-pad));
+  padding-right: calc(var(--v3-space-1) + var(--v3-chat-list-pad));
+}
+.v3-chat-list .v3-folders__list .v3-chat-row--active .v3-chat-row__link {
+  /* Less the 2px of the bar, so the text stays lined up with the other chats. */
+  padding-left: calc(var(--v3-folders-indent) + var(--v3-chat-list-pad) - 2px);
 }
 .v3-chat-list .v3-folders__toggle-all {
   min-width: 0;
@@ -116,11 +134,23 @@
   color: var(--v3-ink);
   text-decoration: none;
 }
-.v3-chat-row__link:hover {
-  background-color: var(--v3-surface-2);
+/* Hover never fills the line: the title is underlined. */
+.v3-chat-row:not(.v3-chat-row--active) .v3-chat-row__link:hover .v3-chat-row__title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* The open chat: the whole line is tinted (the link AND its "⋯"), square, with a 2px bar on its left so the state does
+   not rest on colour alone (a border, which forced-colours mode keeps). */
+.v3-chat-row--active {
+  border-left: 2px solid var(--v3-kan);
+  border-radius: 0;
+  background-color: var(--v3-kan-tint);
 }
 .v3-chat-row--active .v3-chat-row__link {
-  background-color: var(--v3-kan-tint);
+  border-radius: 0;
+  color: var(--v3-kan-ink);
+}
+.v3-chat-row--active .v3-chat-menu__button {
   color: var(--v3-kan-ink);
 }
 .v3-chat-row__title {

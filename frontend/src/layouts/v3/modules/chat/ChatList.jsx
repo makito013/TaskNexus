@@ -180,7 +180,7 @@ export default function ChatList({
     const sections = groups.map((group) => ({
       id: group.id,
       title: group.title,
-      projectLabel: null,
+      projectLabel: group.projectLabel ?? null,
       rows: orderChats(group.chats, overrides),
       waitingCount: group.waitingCount ?? 0,
       newChat: null,
