@@ -300,12 +300,10 @@ describe('Workspaces home over the network', () => {
     '/api/sessions/persisted',
   ])
 
-  it('only sends GET requests to the six read endpoints, even toggling the view and opening the dialog', async () => {
+  it('only sends GET requests to the four read endpoints, even toggling the view and opening the dialog', async () => {
     const respond = {
       '/api/workspaces?include_archived=1': REGISTRY,
       '/api/agents': AGENTS,
-      '/api/cards': [],
-      '/api/board/columns': [],
       '/api/sessions/active': ACTIVE,
       '/api/sessions/persisted': PERSISTED,
     }
@@ -322,8 +320,8 @@ describe('Workspaces home over the network', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lista' }))
     fireEvent.click(screen.getByRole('button', { name: 'Cards' }))
     fireEvent.click(screen.getByRole('button', { name: 'Novo projeto' }))
-    // positive control: the six reads happened, so the assertion below means something
-    expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(6)
+    // positive control: the four reads happened, so the assertion below means something
+    expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(4)
     for (const [url, init] of fetchSpy.mock.calls) {
       expect(ALLOWED_URLS.has(url), `unexpected URL ${url}`).toBe(true)
       expect(init === undefined || init.method === undefined || init.method === 'GET', `non-GET to ${url}`).toBe(true)

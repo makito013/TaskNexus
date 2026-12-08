@@ -68,12 +68,12 @@ describe('useProjectsOverview', () => {
     document.title = ''
   })
 
-  it('loads the registry (archived included), agents, cards, columns and the live sources on mount', async () => {
+  it('loads the registry (archived included), agents and the live sources on mount, never the board', async () => {
     const { result } = await mount()
     expect(spies.workspaces).toHaveBeenCalledWith({ includeArchived: true })
     expect(spies.agents).toHaveBeenCalledTimes(1)
-    expect(spies.cards).toHaveBeenCalledTimes(1)
-    expect(spies.columns).toHaveBeenCalledTimes(1)
+    expect(spies.cards).not.toHaveBeenCalled()
+    expect(spies.columns).not.toHaveBeenCalled()
     expect(spies.active).toHaveBeenCalledTimes(1)
     expect(spies.persisted).toHaveBeenCalledTimes(1)
     expect(result.current.loading).toBe(false)
@@ -98,9 +98,9 @@ describe('useProjectsOverview', () => {
     await tick(3)
     expect(spies.active.mock.calls.length).toBeGreaterThanOrEqual(1 + 3)
     expect(spies.persisted.mock.calls.length).toBeGreaterThanOrEqual(1 + 3)
-    // The registry, agents and cards are not polled.
+    // The registry and agents are not polled.
     expect(spies.workspaces).toHaveBeenCalledTimes(1)
-    expect(spies.cards).toHaveBeenCalledTimes(1)
+    expect(spies.agents).toHaveBeenCalledTimes(1)
   })
 
   it('does not tick while the tab is hidden and ticks right away when it becomes visible', async () => {
@@ -275,24 +275,6 @@ describe('useProjectsOverview', () => {
     await act(async () => { await result.current.refetch() })
     expect(result.current.registry.projects).toHaveLength(1)
     expect(result.current.errors.workspaces).toBeInstanceOf(Error)
-  })
-
-  it('builds the board summary in the scope of the workspace key, and drops it when cards failed', async () => {
-    spies.cards.mockResolvedValue([
-      { id: 1, projeto_id: 'Pessoal/tn-sandbox', status: 'a_fazer', parent_id: null },
-      { id: 2, projeto_id: 'NewCo/x', status: 'a_fazer', parent_id: null },
-    ])
-    const { result, rerender } = renderHook((props) => useProjectsOverview(props), { initialProps: { workspaceKey: '' } })
-    await flush()
-    expect(result.current.boardSummary.total).toBe(2)
-    rerender({ workspaceKey: 'Pessoal' })
-    expect(result.current.boardSummary.total).toBe(1)
-
-    spies.cards.mockRejectedValue(new Error('down'))
-    await act(async () => { await result.current.refetch() })
-    // the previous cards stay, but a failure is reported
-    expect(result.current.errors.cards).toBeInstanceOf(Error)
-    expect(result.current.boardSummary).toBeNull()
   })
 
   it('unmount clears the timer and the listener: no call after it', async () => {

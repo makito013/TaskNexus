@@ -7,8 +7,11 @@ describe('ProjectsViewContext', () => {
   it('starts on the Chats tab with no workspace, archived hidden and nothing known', () => {
     const { result } = renderHook(() => useProjectsView(), { wrapper: ProjectsViewProvider })
     expect(result.current).toMatchObject({
-      tab: 'chats', workspaceKey: '', showArchived: false, unassignedKnown: null,
+      tab: 'chats', workspaceKey: '', showArchived: false,
     })
+    // the Board's own view state lives in BoardViewContext
+    expect(result.current).not.toHaveProperty('unassignedKnown')
+    expect(result.current).not.toHaveProperty('boardProject')
   })
 
   it('keeps the Chats filters per workspace, in memory, and merges a patch into them', () => {
@@ -106,10 +109,10 @@ describe('ProjectsViewContext', () => {
       )
     }
     const { getByText } = render(<Host />)
-    act(() => { latest.setTab('board'); latest.setWorkspaceKey('Pessoal'); latest.setShowArchived(true); latest.setUnassignedKnown(true) })
+    act(() => { latest.setTab('board'); latest.setWorkspaceKey('Pessoal'); latest.setShowArchived(true) })
     act(() => getByText('toggle').click())
     act(() => getByText('toggle').click())
-    expect(latest).toMatchObject({ tab: 'board', workspaceKey: 'Pessoal', showArchived: true, unassignedKnown: true })
+    expect(latest).toMatchObject({ tab: 'board', workspaceKey: 'Pessoal', showArchived: true })
   })
 
   it('does not write to web storage', () => {

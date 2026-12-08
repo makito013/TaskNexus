@@ -105,14 +105,12 @@ describe('chats column of a workspace', () => {
     await renderScreen()
     expect(screen.queryByRole('navigation', { name: 'Chats de Pessoal' })).toBeNull()
     expect(document.querySelector('.v3-wscol')).toBeNull()
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
+    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
   })
 
   it('stays across the tabs (it is not content of a tab)', async () => {
     await renderScreen()
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    expect(column()).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     expect(column()).toBeTruthy()
   })
@@ -144,7 +142,7 @@ describe('chats column of a workspace', () => {
     scroller.scrollTop = 123
     fireEvent.scroll(scroller)
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
 
     // to the home: the whole screen unmounts, the view context stays
@@ -199,8 +197,8 @@ describe('chats column of a workspace', () => {
     resizeViewport(false)
     expect(screen.queryByRole('navigation', { name: 'Chats de Pessoal' })).toBeNull()
     expect(document.querySelector('.v3-wscol')).toBeNull()
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
+    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
     fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
     expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
 
@@ -208,7 +206,7 @@ describe('chats column of a workspace', () => {
     expect(within(column()).getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('pix')
     expect(within(column()).getByRole('button', { name: 'alfa' }).getAttribute('aria-expanded')).toBe('false')
     expect(document.querySelector('.v3-wscol__scroll').scrollTop).toBe(90)
-    expect(screen.getAllByRole('tab')).toHaveLength(3)
+    expect(screen.getAllByRole('tab')).toHaveLength(2)
   })
 
   it('shows a load error in the column, not "Nenhum chat ainda", and "Tentar de novo" reads the chats again', async () => {

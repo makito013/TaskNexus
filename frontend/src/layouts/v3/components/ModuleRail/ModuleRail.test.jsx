@@ -55,15 +55,15 @@ describe('ModuleRail', () => {
       'Tarefas',
       'Finanças, em breve',
       'Projetos e agentes',
-      'Navegador, em breve',
+      'Board',
       'Mudar para tema escuro',
     ])
   })
 
   it('calls onSelect with the module id', () => {
     const { onSelect } = renderRail()
-    fireEvent.click(screen.getByRole('button', { name: 'Navegador, em breve' }))
-    expect(onSelect).toHaveBeenCalledWith('browser')
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+    expect(onSelect).toHaveBeenCalledWith('board')
   })
 
   it('theme toggle names the next theme', () => {
@@ -84,8 +84,8 @@ describe('ModuleRail', () => {
   it('uses decorative pets, with the sleeping state for modules without a screen', () => {
     renderRail()
     expect(document.querySelectorAll('.v3-rail svg[role="img"]')).toHaveLength(0)
-    expect(document.querySelectorAll('.v3-rail__item .v3-pet--sleeping')).toHaveLength(3)
-    expect(document.querySelectorAll('.v3-rail__item .v3-pet--idle')).toHaveLength(2)
+    expect(document.querySelectorAll('.v3-rail__item .v3-pet--sleeping')).toHaveLength(2)
+    expect(document.querySelectorAll('.v3-rail__item .v3-pet--idle')).toHaveLength(3)
   })
 
   it('has no V2 switch when the boot does not provide one', () => {

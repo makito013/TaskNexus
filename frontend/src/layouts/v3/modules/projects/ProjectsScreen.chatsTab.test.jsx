@@ -88,10 +88,10 @@ async function renderTab(workspaceKey, { data = {}, chats = CHATS } = {}) {
 const groupOf = (name) => screen.getByRole('region', { name })
 
 describe('Chats tab (level 2)', () => {
-  it('is the tab selected on entering a workspace, and the first of three (no Agentes, no Sessões: CA14)', async () => {
+  it('is the tab selected on entering a workspace, and the first of two (no Agentes, no Sessões: CA14)', async () => {
     await renderTab('Pessoal')
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Chats', 'Board', 'Artefatos'])
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Chats', 'Artefatos'])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[0].id)
     expect(screen.queryByRole('tab', { name: 'Agentes' })).toBeNull()
@@ -195,13 +195,13 @@ describe('Chats tab (level 2)', () => {
     const sessions = { ...INERT_SESSIONS, chats: CHATS }
     const { rerender } = render(<Tree workspaceKey="Pessoal" sessions={sessions} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    expect(seenView.tab).toBe('board')
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
+    expect(seenView.tab).toBe('artifacts')
 
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} show={false} />)
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
 
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} show={false} />)
     rerender(<Tree workspaceKey="Estudos" sessions={sessions} />)
@@ -342,58 +342,16 @@ describe('Chats tab: its own search and chips (CA15)', () => {
   })
 })
 
-// The Board tab is a lazy chunk: the first import in a cold run can take longer than the 1000 ms default.
-const LAZY_BOARD_TIMEOUT = 8000
-
-describe('Board tab: the summary lives in a dialog, not on top (CA16)', () => {
-  const summaryButton = () => screen.getByRole('button', { name: 'Resumo do board' })
-
-  it('keeps "Board · resumo" off the top of the Board tab: a quiet button opens it, and the Chats tab has none', async () => {
-    await renderTab('Pessoal')
-    expect(screen.queryByRole('button', { name: 'Resumo do board' })).toBeNull()
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    // nothing of the summary takes room on the page
-    expect(screen.queryByRole('region', { name: 'Board, resumo' })).toBeNull()
-    expect(screen.queryByRole('heading', { name: 'Board · resumo' })).toBeNull()
-    expect(summaryButton()).toBeTruthy()
-    await screen.findByRole('heading', { level: 2, name: 'Board' }, { timeout: LAZY_BOARD_TIMEOUT })
-    // the button is in the header, outside the tab panel and before it
-    expect(screen.getByRole('tabpanel').contains(summaryButton())).toBe(false)
-    fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
-    expect(screen.queryByRole('button', { name: 'Resumo do board' })).toBeNull()
-  })
-
-  it('opens a modal with the same summary (scope and counts, no "Abrir board"), closes with the button and with Escape, and gives the focus back', async () => {
-    await renderTab('Pessoal')
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    await screen.findByRole('heading', { level: 2, name: 'Board' }, { timeout: LAZY_BOARD_TIMEOUT })
-    const trigger = summaryButton()
-    trigger.focus()
-    fireEvent.click(trigger)
-    const dialog = await screen.findByRole('dialog', { name: 'Board · resumo' })
-    expect(within(dialog).getByRole('heading', { name: 'Board · resumo' })).toBeTruthy()
-    expect(within(dialog).getByText('Pessoal')).toBeTruthy()
-    expect(within(dialog).queryByRole('button', { name: 'Abrir board' })).toBeNull()
-
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Fechar' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(document.activeElement).toBe(summaryButton())
-
-    fireEvent.click(summaryButton())
-    await screen.findByRole('dialog', { name: 'Board · resumo' })
-    fireEvent.keyDown(document.activeElement, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(document.activeElement).toBe(summaryButton())
-  })
-})
-
+// The Board and its summary are a module of their own: modules/board/BoardScreen.test.jsx.
 describe('Chats tab without a route (compatibility)', () => {
   it('opens on the Chats tab by default', async () => {
     mockData()
     render(<Tree workspaceKey={undefined} sessions={{ ...INERT_SESSIONS, chats: CHATS }} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
     expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('false')
+    expect(screen.queryByRole('tab', { name: 'Board' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resumo do board' })).toBeNull()
   })
 
   it('shows every session by location in every scope and never an idle-projects line', async () => {
@@ -417,12 +375,10 @@ describe('Chats tab without a route (compatibility)', () => {
 })
 
 describe('Chats tab: nothing but reads', () => {
-  it('only sends GET requests to the six read endpoints with the tab open', async () => {
+  it('only sends GET requests to the four read endpoints with the tab open', async () => {
     const respond = {
       '/api/workspaces?include_archived=1': REGISTRY,
       '/api/agents': AGENTS,
-      '/api/cards': [],
-      '/api/board/columns': [],
       '/api/sessions/active': ACTIVE,
       '/api/sessions/persisted': PERSISTED,
     }
@@ -433,7 +389,7 @@ describe('Chats tab: nothing but reads', () => {
     render(<Tree workspaceKey="Pessoal" sessions={{ ...INERT_SESSIONS, chats: CHATS }} />)
     await screen.findByRole('region', { name: 'tn-sandbox' })
     fireEvent.click(within(groupOf('tn-sandbox')).getByRole('link'))
-    expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(6)
+    expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(4)
     for (const [url, init] of fetchSpy.mock.calls) {
       expect(url in respond, `unexpected URL ${url}`).toBe(true)
       expect(init === undefined || init.method === undefined || init.method === 'GET', `non-GET to ${url}`).toBe(true)

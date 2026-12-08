@@ -78,6 +78,8 @@ export default function CardDialog({
   const [failure, setFailure] = useState('')
   const [gone, setGone] = useState(false)
   const [titleError, setTitleError] = useState(false)
+  const [placeError, setPlaceError] = useState(false)
+  const placeRef = useRef(null)
   const [lightbox, setLightbox] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
@@ -121,6 +123,7 @@ export default function CardDialog({
     setForm((current) => ({ ...current, [target]: value }))
     setDirty((current) => (current.has(field) ? current : new Set(current).add(field)))
     if (field === 'titulo') setTitleError(false)
+    if (field === 'projeto') setPlaceError(false)
     if (failure && !gone) setFailure('')
   }
 
@@ -141,6 +144,12 @@ export default function CardDialog({
     if (!values.titulo.trim()) {
       setTitleError(true)
       titleRef.current?.focus()
+      return
+    }
+    // A new card is never sent without a place (an edited one keeps its own).
+    if (!isEdit && !values.projectKey) {
+      setPlaceError(true)
+      placeRef.current?.focus()
       return
     }
     // The title was touched or, when creating, always present: build from what is on screen.
@@ -286,6 +295,8 @@ export default function CardDialog({
           card={card}
           groups={groups}
           leaving={leaving}
+          placeError={placeError}
+          placeRef={placeRef}
           onChange={change}
           onPlaceGroup={(key) => change('projeto', key)}
         />

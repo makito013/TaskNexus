@@ -83,7 +83,7 @@ describe('ProjectsScreen over the network', () => {
     await tick()
     await tick()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))

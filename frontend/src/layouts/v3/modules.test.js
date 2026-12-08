@@ -10,10 +10,10 @@ import {
 
 describe('modules', () => {
   it('lists the five modules in rail order', () => {
-    expect(MODULES.map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects', 'browser'])
+    expect(MODULES.map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects', 'board'])
     expect(MODULES.map((module) => module.pet)).toEqual(['bit', 'tiq', 'fin', 'kan', 'navi'])
     expect(MODULES.map((module) => module.path)).toEqual([
-      '/home', '/tasks', '/finance', '/projects', '/browser',
+      '/home', '/tasks', '/finance', '/projects', '/board',
     ])
   })
 
@@ -25,8 +25,8 @@ describe('modules', () => {
     expect(moduleForPath('/dev/gallery')).toBeNull()
   })
 
-  it('only tasks and projects are ready, and tasks is the default module', () => {
-    expect(MODULES.filter((module) => module.ready).map((module) => module.id)).toEqual(['tasks', 'projects'])
+  it('only tasks, projects and board are ready, and tasks is the default module', () => {
+    expect(MODULES.filter((module) => module.ready).map((module) => module.id)).toEqual(['tasks', 'projects', 'board'])
     expect(DEFAULT_MODULE_ID).toBe('tasks')
     expect(moduleById(DEFAULT_MODULE_ID).ready).toBe(true)
   })
@@ -40,8 +40,8 @@ describe('modules', () => {
   })
 
   it('colleaguesOf excludes the active module and keeps rail order', () => {
-    expect(colleaguesOf('tasks').map((module) => module.id)).toEqual(['home', 'finance', 'projects', 'browser'])
-    expect(colleaguesOf('browser').map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects'])
+    expect(colleaguesOf('tasks').map((module) => module.id)).toEqual(['home', 'finance', 'projects', 'board'])
+    expect(colleaguesOf('board').map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects'])
   })
 
   it('names the five pets', () => {

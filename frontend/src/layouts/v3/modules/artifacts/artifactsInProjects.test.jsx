@@ -1,7 +1,6 @@
 // The Artefatos tab inside the Projetos screen: what the screen hands it (the registry, the header's workspace,
 // "Mostrar arquivados") and the "Sem workspace" option that an artifact alone can create (K12): the screen
-// ORs what the Board tab and the Artefatos tab report, and keeps a saved "Sem workspace" while the tab on
-// screen has not answered yet.
+// keeps a saved "Sem workspace" while the tab has not answered yet.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -138,19 +137,17 @@ describe('"Sem workspace" that only an artifact creates (K12)', () => {
     expect(workspaceOptions()).not.toContain('Sem projeto')
   })
 
-  it('a card alone still creates it (the answer of the Board tab is kept next to the artifacts one)', async () => {
+  it('a card alone no longer creates it: Projetos does not read the cards (the Board has its own option)', async () => {
     mockData({
       artifacts: [artifact(1, 'Pessoal/tn-sandbox', { title: 'Relatório Q3' })],
       cards: [{ id: 1, titulo: 'Stray card', projeto_id: 'NewCo/x', parent_id: null, status: 'a_fazer', questions: [], subcards: [], imagens: [] }],
     })
     await renderLoaded()
-    fireEvent.click(tab('Board'))
-    await screen.findByRole('region', { name: 'Board' })
-    await waitFor(() => expect(workspaceOptions()).toContain('Sem projeto'))
     fireEvent.click(tab('Artefatos'))
     await within(await gallery()).findByText('Relatório Q3')
-    // the artifacts answer is "nothing stray", the board's is "a stray card": the OR keeps the option
-    expect(workspaceOptions()).toContain('Sem projeto')
+    await waitFor(() => expect(screen.queryByRole('status', { name: /Carregando/ })).toBeNull())
+    expect(workspaceOptions()).not.toContain('Sem projeto')
+    expect(api.fetchCards).not.toHaveBeenCalled()
   })
 })
 

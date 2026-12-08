@@ -1,6 +1,6 @@
 // Read-only "Board · resumo": how many top-level cards sit in each column, in
 // the scope of the workspace filter. Pure, no React.
-import { resolveKey, scopeOf } from './registryIndex.js'
+import { resolveKey, scopeOf } from '../projects/registryIndex.js'
 
 /**
  * @returns {{ columns: { slug: string, label: string, count: number }[], other: number, total: number } | null}

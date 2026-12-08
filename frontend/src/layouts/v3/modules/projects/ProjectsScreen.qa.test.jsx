@@ -94,12 +94,12 @@ describe('Projetos e agentes: tabs', () => {
     vi.restoreAllMocks()
   })
 
-  it('exposes three tabs in a labelled tablist, Chats selected, the panel labelled by it', async () => {
+  it('exposes two tabs in a labelled tablist, Chats selected, the panel labelled by it', async () => {
     await renderLoaded()
     const tablist = screen.getByRole('tablist', { name: 'Seções' })
     const tabs = within(tablist).getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Chats', 'Board', 'Artefatos'])
-    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false'])
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Chats', 'Artefatos'])
+    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['true', 'false'])
     const panel = screen.getByRole('tabpanel')
     expect(panel.getAttribute('aria-labelledby')).toBe(tabs[0].id)
     expect(tabs[0].getAttribute('aria-controls')).toBe(panel.id)
@@ -108,22 +108,22 @@ describe('Projetos e agentes: tabs', () => {
   it('uses a roving tabindex: only the selected tab is a tab stop', async () => {
     await renderLoaded()
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1])
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1])
   })
 
   it('the roving tab stop returns to the selected tab when focus leaves the tablist', async () => {
     await renderLoaded()
     const tabs = screen.getAllByRole('tab')
-    const artifacts = tabs[2]
+    const artifacts = tabs[1]
     act(() => { tabs[0].focus() })
     fireEvent.keyDown(tabs[0], { key: 'End' })
     expect(document.activeElement).toBe(artifacts)
     // End selected Artefatos, so it is the tab stop, focused or not.
     expect(artifacts.getAttribute('aria-selected')).toBe('true')
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, 0])
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0])
 
     act(() => { artifacts.blur() })
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, 0])
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0])
     await screen.findByRole('heading', { name: 'Artefatos' })
   })
 
@@ -157,21 +157,16 @@ describe('Projetos e agentes: tabs', () => {
     expect(within(rowOf('Aprovar migração')).queryByText('arquivado')).toBeNull()
   })
 
-  it('arrows walk all three tabs and the selection follows the focus on every one of them', async () => {
+  it('arrows walk both tabs and the selection follows the focus on each of them', async () => {
     await renderLoaded()
-    const [chats, board, artifacts] = screen.getAllByRole('tab')
+    const [chats, artifacts] = screen.getAllByRole('tab')
     chats.focus()
 
     fireEvent.keyDown(chats, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(board)
-    expect(board.getAttribute('aria-selected')).toBe('true')
-    expect(chats.getAttribute('aria-selected')).toBe('false')
-    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(board.id)
-
-    fireEvent.keyDown(board, { key: 'ArrowRight' })
     expect(document.activeElement).toBe(artifacts)
     expect(artifacts.getAttribute('aria-selected')).toBe('true')
-    expect(board.getAttribute('aria-selected')).toBe('false')
+    expect(chats.getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(artifacts.id)
     fireEvent.keyDown(artifacts, { key: 'ArrowRight' })
     expect(document.activeElement).toBe(chats)
     expect(chats.getAttribute('aria-selected')).toBe('true')
@@ -179,23 +174,20 @@ describe('Projetos e agentes: tabs', () => {
     fireEvent.keyDown(chats, { key: 'ArrowLeft' })
     expect(document.activeElement).toBe(artifacts)
     expect(artifacts.getAttribute('aria-selected')).toBe('true')
-    fireEvent.keyDown(artifacts, { key: 'ArrowLeft' })
-    expect(document.activeElement).toBe(board)
-    expect(board.getAttribute('aria-selected')).toBe('true')
-    fireEvent.keyDown(board, { key: 'Home' })
+    fireEvent.keyDown(artifacts, { key: 'Home' })
     expect(document.activeElement).toBe(chats)
     expect(chats.getAttribute('aria-selected')).toBe('true')
     fireEvent.keyDown(chats, { key: 'End' })
     expect(document.activeElement).toBe(artifacts)
     expect(artifacts.getAttribute('aria-selected')).toBe('true')
-    // The lazy Board and Artefatos chunks settle before the test ends.
+    // The lazy Artefatos chunk settles before the test ends.
     await screen.findByRole('heading', { name: 'Artefatos' })
   })
 
-  it('Board and Artefatos are enabled: no aria-disabled, no note, and click, Enter and Space select them', async () => {
+  it('Artefatos is enabled: no aria-disabled, no note, and click, Enter and Space select it', async () => {
     await renderLoaded()
-    const [chats, board, artifacts] = screen.getAllByRole('tab')
-    for (const tab of [board, artifacts]) {
+    const [chats, artifacts] = screen.getAllByRole('tab')
+    for (const tab of [artifacts]) {
       expect(tab.getAttribute('aria-disabled')).toBeNull()
       expect(tab.getAttribute('aria-describedby')).toBeNull()
       expect(within(tab).queryByText('em breve')).toBeNull()
@@ -281,26 +273,6 @@ describe('Projetos e agentes: the "Esperando você" strip and "Gerenciar projeto
     expect(claude).toBeGreaterThan(0)
     expect(others).toBeGreaterThan(0)
     expect(screen.queryByText('Ainda não disponível para este agente')).toBeNull()
-  })
-
-  it('the board summary is a read-only modal behind a button of the Board tab, with no "Abrir board" (you are already there)', async () => {
-    await renderLoaded({ cards: [{ id: 1, projeto_id: 'Pessoal/tn-sandbox', status: 'a_fazer', parent_id: null }] })
-    expect(screen.queryByRole('button', { name: 'Resumo do board' })).toBeNull()
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    // the summary no longer sits on the page, only behind the button
-    expect(screen.queryByRole('region', { name: 'Board, resumo' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Resumo do board' }))
-    const summary = await screen.findByRole('dialog', { name: 'Board · resumo' })
-    expect(within(summary).getByRole('heading', { name: 'Board · resumo' })).toBeTruthy()
-    expect(within(summary).getByText('todos os projetos')).toBeTruthy()
-    expect(within(summary).queryByRole('button', { name: 'Abrir board' })).toBeNull()
-    expect(screen.queryByText(/Só leitura por enquanto/)).toBeNull()
-    expect(within(summary).getByText('A fazer')).toBeTruthy()
-    // the page behind the modal is inert in a browser; here the filter is still reachable, and the open dialog follows it
-    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'podesubir' } })
-    expect(within(summary).getByText('podesubir')).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')
-    await screen.findByRole('region', { name: 'Board' })
   })
 
   it('never renders a kan module button (contrast 4.23:1)', async () => {
@@ -418,7 +390,7 @@ describe('Projetos e agentes: island', () => {
     expect(lastReport().state).toBe('alert')
     expect(lastReport().actions.map((action) => action.label)).toEqual(['Ver quem espera'])
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'podesubir' } })
     expect(screen.queryByRole('region', { name: 'Esperando você' })).toBeNull()
 

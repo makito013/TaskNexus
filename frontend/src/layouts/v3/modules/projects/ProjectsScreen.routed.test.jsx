@@ -199,7 +199,7 @@ describe('the route decides the scope, one way (URL to context)', () => {
     rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
     expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('false')
   })
 
   it('keeps the chosen tab when the same workspace is reached again (back from a chat)', async () => {
@@ -208,13 +208,13 @@ describe('the route decides the scope, one way (URL to context)', () => {
     const reports = []
     const { rerender } = render(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    expect(seenView.tab).toBe('board')
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
+    expect(seenView.tab).toBe('artifacts')
 
     rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} show={false} />)
     rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
   })
 
   it('goes back to the entry tab when another workspace is entered', async () => {
@@ -223,7 +223,7 @@ describe('the route decides the scope, one way (URL to context)', () => {
     const reports = []
     const { rerender } = render(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
 
     rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} show={false} />)
     rerender(<Tree workspaceKey="Estudos" goTo={goTo} reports={reports} />)

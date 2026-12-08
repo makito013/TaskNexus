@@ -1,0 +1,114 @@
+/*
+ * Select-only combobox. The popup is `position: absolute` inside the component: nothing here declares
+ * transform, filter, will-change, contain or a fixed position (invariant of the v3 chain). Below 768 px the
+ * list lives in the bottom sheet of Dialog.
+ */
+.v3-scope-combobox {
+  --v3-scope-tint: var(--v3-kan-tint);
+  --v3-scope-ink: var(--v3-kan-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  min-width: 0;
+}
+.v3-scope-combobox--accent-navi {
+  --v3-scope-tint: var(--v3-navi-tint);
+  --v3-scope-ink: var(--v3-navi-ink);
+}
+.v3-scope-combobox__label {
+  color: var(--v3-ink-muted);
+}
+.v3-scope-combobox__anchor {
+  position: relative;
+  min-width: 0;
+}
+/* One width in every state, so loading never moves the header. */
+.v3-scope-combobox__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--v3-space-2);
+  width: 224px;
+  max-width: 100%;
+  min-height: var(--v3-control);
+  padding: 0 var(--v3-space-3);
+  border: 1px solid var(--v3-line-strong);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface);
+  color: var(--v3-ink);
+  cursor: pointer;
+}
+.v3-scope-combobox__trigger[aria-disabled="true"] {
+  border-style: dashed;
+  color: var(--v3-ink-muted);
+  cursor: not-allowed;
+}
+.v3-scope-combobox__value,
+.v3-scope-combobox__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v3-scope-combobox__list {
+  display: flex;
+  flex-direction: column;
+}
+.v3-scope-combobox__list--popup {
+  position: absolute;
+  top: calc(100% + var(--v3-space-1));
+  left: 0;
+  z-index: 20;
+  min-width: 100%;
+  width: max-content;
+  max-width: 360px;
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--v3-space-1);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface);
+  box-shadow: var(--v3-shadow-dialog);
+}
+.v3-scope-combobox__group + .v3-scope-combobox__group {
+  margin-top: var(--v3-space-1);
+  padding-top: var(--v3-space-1);
+  border-top: 1px solid var(--v3-line);
+}
+.v3-scope-combobox__option {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--v3-space-2);
+  min-height: var(--v3-control);
+  padding: 0 var(--v3-space-3);
+  border-radius: var(--v3-radius-lg);
+  color: var(--v3-ink);
+  cursor: pointer;
+}
+.v3-scope-combobox__option:hover {
+  background-color: var(--v3-surface-2);
+}
+.v3-scope-combobox__option--active,
+.v3-scope-combobox__option--active:hover {
+  background-color: var(--v3-scope-tint);
+  color: var(--v3-scope-ink);
+}
+.v3-scope-combobox__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--v3-space-1);
+  margin-left: auto;
+  white-space: nowrap;
+}
+.v3-scope-combobox__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--v3-fin);
+}
+.v3-scope-combobox__check {
+  margin-left: auto;
+}
+.v3-scope-combobox__badge + .v3-scope-combobox__check {
+  margin-left: 0;
+}

@@ -9,11 +9,6 @@ const DEFAULT_CHATS_FILTERS = Object.freeze({ q: '', state: 'all', live: 'all' }
 // "Citar") unmounts the screen; coming back finds these as they were. Memory
 // only: nothing here is written to the address or to web storage.
 //
-// unassignedKnown: whether anything lives outside a workspace, as last reported
-// by the Board tab (null = not known yet). The workspace filter needs it to keep
-// "Sem workspace" selected across the trip to the chat.
-// boardProject: the project refined on the Board tab, marked with the workspace it was chosen in
-// (it only counts while that workspace is still the filter).
 // chatsFilters: the search / state / Ativas-Salvas of the Chats tab, one entry per workspace key
 // ('' = the unrouted screen): getChatsFilters(key) always answers a full { q, state, live },
 // setChatsFilters(key, patch) merges the patch into it.
@@ -23,8 +18,6 @@ function useViewState() {
   const [tab, setTab] = useState('chats')
   const [workspaceKey, setWorkspaceKey] = useState('')
   const [showArchived, setShowArchived] = useState(false)
-  const [unassignedKnown, setUnassignedKnown] = useState(null)
-  const [boardProject, setBoardProject] = useState({ workspaceKey: '', projectKey: '' })
   const [chatsFilters, setChatsFiltersState] = useState({})
   const setChatsFilters = useCallback((key, patch) => {
     setChatsFiltersState((current) => ({ ...current, [key]: { ...DEFAULT_CHATS_FILTERS, ...current[key], ...patch } }))
@@ -37,13 +30,10 @@ function useViewState() {
   const getColumnState = useCallback((key) => columnState[key] ?? DEFAULT_COLUMN_STATE, [columnState])
   return useMemo(
     () => ({
-      tab, setTab, workspaceKey, setWorkspaceKey, showArchived, setShowArchived, unassignedKnown, setUnassignedKnown,
-      boardProject, setBoardProject, getChatsFilters, setChatsFilters, getColumnState, setColumnState,
+      tab, setTab, workspaceKey, setWorkspaceKey, showArchived, setShowArchived,
+      getChatsFilters, setChatsFilters, getColumnState, setColumnState,
     }),
-    [
-      tab, workspaceKey, showArchived, unassignedKnown, boardProject, getChatsFilters, setChatsFilters,
-      getColumnState, setColumnState,
-    ],
+    [tab, workspaceKey, showArchived, getChatsFilters, setChatsFilters, getColumnState, setColumnState],
   )
 }
 

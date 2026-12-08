@@ -5,6 +5,9 @@ import { BOARD_VIEW_STORAGE_KEY } from '../../../../utils/boardView.js'
 import { NO_WORKSPACE_VALUE } from '../projects/registryIndex.js'
 import BoardTab from './BoardTab.jsx'
 import { CARDS, COLUMNS, card, registry } from './boardFixtures.js'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
+
+installDialogElementStub()
 
 const index = registry()
 
@@ -334,15 +337,17 @@ describe('BoardTab: what the header needs to know and the focus request', () => 
     expect(onHasUnassigned).not.toHaveBeenCalled()
   })
 
-  it('moves the focus to the "Board" heading when asked and reports the request as served', async () => {
-    const onFocusServed = vi.fn()
-    setup({ focusRequest: 3, onFocusServed })
+  it('says when columns and cards are on screen, and opens "Novo card" on a new request only', async () => {
+    const onDataReady = vi.fn()
+    const { rerenderWith } = setup({ onDataReady, createRequest: 3 })
     await loaded()
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Board', level: 2 }))
-    expect(onFocusServed).toHaveBeenCalledWith(3)
+    await waitFor(() => expect(onDataReady).toHaveBeenLastCalledWith(true))
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull()
+    rerenderWith({ createRequest: 4 })
+    expect(screen.getByRole('dialog', { name: 'Novo card', hidden: true })).toBeTruthy()
   })
 
-  it('does not take the focus without a request', async () => {
+  it('does not take the focus on its own', async () => {
     setup()
     await loaded()
     expect(document.activeElement).toBe(document.body)

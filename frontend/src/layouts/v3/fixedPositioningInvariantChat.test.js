@@ -81,7 +81,6 @@ export const CHAT_CHAIN_SOURCES = [
   './modules/chat/useChatListActions.js',
   './modules/chat/useFirstMessages.js',
   './modules/chat/useProjectName.js',
-  './modules/chat/useWorkspaceRegistry.js',
   './modules/chat/useChatSession.js',
   './modules/chat/ChatSessionHost.jsx',
   './modules/chat/ApprovalSheet.jsx',

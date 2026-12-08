@@ -12,11 +12,14 @@ import {
   DEFAULT_MODULE_ID,
   MODULES,
   colleaguesOf,
+  legacyRedirectFor,
   moduleById,
   pushSessionKey,
   routeForPath,
 } from './modules.js'
 import { chatEntryOf } from './modules/chat/chatBackTarget.js'
+import { BoardViewProvider } from './BoardViewContext.jsx'
+import BoardScreen from './modules/board/BoardScreen.jsx'
 import ChatScreen from './modules/chat/ChatScreen.jsx'
 import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
 import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
@@ -75,8 +78,8 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   // After the redirect `path` is the replaced one (useRoute.replace updates it),
   // so nothing below reads a stale "/" or an unknown path.
   useEffect(() => {
-    if (!routed && !pendingPushKey) replace(moduleById(DEFAULT_MODULE_ID).path)
-  }, [routed, pendingPushKey, replace])
+    if (!routed && !pendingPushKey) replace(legacyRedirectFor(path) ?? moduleById(DEFAULT_MODULE_ID).path)
+  }, [routed, pendingPushKey, path, replace])
 
   const activeId = activeModule.id
 
@@ -98,9 +101,12 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
       const target = moduleById(moduleId)
       // From a chat or from a workspace, the module's own entry leads back to the module's screen
       // (for Projetos, the Workspaces home).
-      if (target && (target.id !== activeId || (route && route.view !== 'screen'))) navigate(target.path)
+      if (!target) return
+      // Already on the entry itself (the Board, whose only view is not 'screen'): no new history entry.
+      if (target.path === path && search === '') return
+      if (target.id !== activeId || (route && route.view !== 'screen')) navigate(target.path)
     },
-    [navigate, activeId, route],
+    [navigate, activeId, route, path, search],
   )
 
   // Move focus to the screen heading when the module changes, not on first load.
@@ -163,6 +169,10 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     // A key per workspace: each one starts with a clean screen state.
     screenKey = route.workspaceKey
     screenProps = { workspaceKey: route.workspaceKey }
+  } else if (route?.view === 'board') {
+    Screen = BoardScreen
+    screenKey = route.boardId
+    screenProps = { boardId: route.boardId }
   }
 
   return (
@@ -170,6 +180,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
       <ProjectsSessionsProvider navigate={navigate}>
         {/* The Projetos view state and the toasts outlive the screens: a trip to a chat and back keeps the tab. */}
         <ProjectsViewProvider>
+          <BoardViewProvider>
           <ToastHost>
             {pendingPushKey ? <PushLinkRedirect sessionKey={pendingPushKey} replace={replace} /> : null}
             {/* Above <main>: the open conversation's socket outlives the screen (CA38). Inert until a chat is opened. */}
@@ -202,6 +213,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
               </ViewerShell>
             </ChatSessionHost>
           </ToastHost>
+          </BoardViewProvider>
         </ProjectsViewProvider>
       </ProjectsSessionsProvider>
     </IslandProvider>

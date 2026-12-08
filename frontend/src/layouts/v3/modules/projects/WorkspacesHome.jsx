@@ -31,7 +31,7 @@ const lastActivityText = (lastActivity) => (lastActivity === null
 // workspace screen lists. The shell moves focus to the h1 when this screen is reached from the level 2 or
 // another module; it renders in every state, as the same node.
 export default function WorkspacesHome() {
-  const { showArchived, setShowArchived, unassignedKnown, setTab } = useProjectsView()
+  const { showArchived, setShowArchived, setTab } = useProjectsView()
   const { projectsLive, chats, goTo } = useProjectsSessions()
   const { registry, board, sessions, loading, errors, liveAvailable, refetch } = useProjectsOverview({
     extraLive: projectsLive,
@@ -60,10 +60,10 @@ export default function WorkspacesHome() {
         rows: sessions,
         updatedAtByKey,
         showArchived,
-        hasUnassigned: hasUnassignedPlaces(board) || unassignedKnown === true,
+        hasUnassigned: hasUnassignedPlaces(board),
       })
       : null),
-    [ready, board, sessions, updatedAtByKey, showArchived, unassignedKnown],
+    [ready, board, sessions, updatedAtByKey, showArchived],
   )
 
   const waitingTotal = board ? board.waiting.length : 0

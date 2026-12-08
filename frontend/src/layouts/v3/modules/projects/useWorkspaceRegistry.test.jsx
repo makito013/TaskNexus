@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import * as React from 'react'
-import { renderHook, waitFor, cleanup } from '@testing-library/react'
+import { act, renderHook, waitFor, cleanup } from '@testing-library/react'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { useWorkspaceRegistry } from './useWorkspaceRegistry.js'
 
@@ -18,7 +18,7 @@ describe('useWorkspaceRegistry', () => {
   it('starts loading, then hands out the index with the archived workspaces included', async () => {
     const fetchWorkspaces = vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(REGISTRY)
     const { result } = renderHook(() => useWorkspaceRegistry())
-    expect(result.current).toEqual({ status: 'loading', index: null })
+    expect(result.current).toEqual({ status: 'loading', index: null, refetch: expect.any(Function) })
     await waitFor(() => expect(result.current.status).toBe('ready'))
     expect(result.current.index.workspaceByKey.get('.w5').name).toBe('QA C4')
     expect(fetchWorkspaces).toHaveBeenCalledTimes(1)
@@ -70,5 +70,61 @@ describe('useWorkspaceRegistry', () => {
     rejectFirst(new Error('down'))
     await new Promise((done) => setTimeout(done, 0))
     expect(result.current.status).toBe('ready')
+  })
+})
+
+describe('useWorkspaceRegistry refetch', () => {
+  const next = { seeded: true, workspaces: [{ id: 6, key: '.w6', name: 'New', origin: 'v3', archived: false, projects: [] }] }
+
+  const ready = async () => {
+    const view = renderHook(() => useWorkspaceRegistry())
+    await waitFor(() => expect(view.result.current.status).toBe('ready'))
+    return view
+  }
+
+  it('keeps the index and the ready status while reading, and resolves with the new index in the state', async () => {
+    let answer
+    vi.spyOn(workspacesApi, 'fetchWorkspaces')
+      .mockResolvedValueOnce(REGISTRY)
+      .mockReturnValueOnce(new Promise((done) => { answer = done }))
+    const { result } = await ready()
+    let pending
+    await act(async () => { pending = result.current.refetch() })
+    expect(result.current.status).toBe('ready')
+    expect(result.current.index.workspaceByKey.has('.w5')).toBe(true)
+    await act(async () => { answer(next); await pending })
+    expect(result.current.index.workspaceByKey.has('.w6')).toBe(true)
+  })
+
+  it('a failed refetch keeps the old index and rejects', async () => {
+    vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValueOnce(REGISTRY).mockRejectedValueOnce(new Error('down'))
+    const { result } = await ready()
+    await act(async () => {
+      await expect(result.current.refetch()).rejects.toThrow('down')
+    })
+    expect(result.current.status).toBe('ready')
+    expect(result.current.index.workspaceByKey.has('.w5')).toBe(true)
+  })
+
+  it('after a failure, refetch goes back to loading and then recovers', async () => {
+    let answer
+    vi.spyOn(workspacesApi, 'fetchWorkspaces')
+      .mockRejectedValueOnce(new Error('down'))
+      .mockReturnValueOnce(new Promise((done) => { answer = done }))
+    const { result } = renderHook(() => useWorkspaceRegistry())
+    await waitFor(() => expect(result.current.status).toBe('failed'))
+    let pending
+    await act(async () => { pending = result.current.refetch() })
+    expect(result.current.status).toBe('loading')
+    await act(async () => { answer(REGISTRY); await pending })
+    expect(result.current.status).toBe('ready')
+  })
+
+  it('hands out the same object and the same refetch between renders', async () => {
+    vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(REGISTRY)
+    const { result, rerender } = await ready()
+    const before = result.current
+    rerender()
+    expect(result.current).toBe(before)
   })
 })

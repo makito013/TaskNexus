@@ -25,12 +25,6 @@ const SPEC_COPY = {
     pet: 'fin',
     name: 'Fin',
   },
-  '/browser': {
-    island: 'Ainda estou me preparando.',
-    panel: 'Ainda estou me preparando. Quando eu acordar, pesquiso, leio a página inteira e volto com resumo e links.',
-    pet: 'navi',
-    name: 'Navi',
-  },
 }
 
 describe('v3 shell QA', () => {
@@ -74,16 +68,16 @@ describe('v3 shell QA', () => {
       'Abrir Início com Bit',
       'Abrir Tarefas com Tiq',
       'Abrir Projetos com Kan',
-      'Abrir Navegador com Navi',
+      'Abrir Board com Navi',
     ])
   })
 
-  it('the three modules without a screen say "Em breve" as text in the rail', () => {
+  it('the two modules without a screen say "Em breve" as text in the rail', () => {
     window.history.replaceState({}, '', '/tasks')
     render(<AppV3 initialTheme="light" />)
     const rail = screen.getByRole('navigation', { name: 'Módulos' })
     const soon = rail.querySelectorAll('.v3-rail__soon')
-    expect(soon).toHaveLength(3)
+    expect(soon).toHaveLength(2)
     soon.forEach((node) => expect(node.textContent).toBe('Em breve'))
     expect(screen.getByRole('button', { name: 'Tarefas' }).querySelector('.v3-rail__soon')).toBeNull()
   })
@@ -100,7 +94,7 @@ describe('v3 shell QA', () => {
       'Tarefas',
       'Finanças, em breve',
       'Projetos e agentes',
-      'Navegador, em breve',
+      'Board',
       'Mudar para tema escuro',
     ])
     // the rail comes before the island and the screen in DOM order
@@ -113,7 +107,7 @@ describe('v3 shell QA', () => {
     const lengthBefore = window.history.length
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(screen.getByRole('button', { name: 'Finanças, em breve' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Navegador, em breve' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
     expect(window.history.length).toBe(lengthBefore + 2)
 
     window.history.back()

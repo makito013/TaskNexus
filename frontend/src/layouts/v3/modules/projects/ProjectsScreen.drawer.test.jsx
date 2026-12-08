@@ -150,8 +150,8 @@ describe.each([768, 1024, 1279])('workspace on a tablet (%i px)', (width) => {
   it('keeps the tabs working, and the column is not mounted while the drawer is closed', async () => {
     await renderScreen(width)
     expect(document.querySelectorAll('.v3-wscol')).toHaveLength(0)
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
+    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
     expect(chatsButton()).toBeTruthy()
   })
 })

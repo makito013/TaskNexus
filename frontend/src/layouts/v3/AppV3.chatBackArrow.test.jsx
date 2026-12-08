@@ -87,12 +87,22 @@ describe('the back arrow of the chat header (tablet and desktop)', () => {
     startAt('/projects/w/Pessoal')
     render(<AppV3 initialTheme="light" />)
     await screen.findByRole('heading', { level: 1, name: 'Pessoal' })
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     popTo(chatPathOf(OPEN))
     fireEvent.click(arrow(await chatHeader(), 'Pessoal'))
     expect(window.location.pathname).toBe('/projects/w/Pessoal')
     await screen.findByRole('heading', { level: 1, name: 'Pessoal' })
-    expect(screen.getByRole('tab', { name: 'Board' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('from the Board it leads back to /board', async () => {
+    startAt('/board')
+    render(<AppV3 initialTheme="light" />)
+    await screen.findByRole('heading', { level: 1, name: 'Board' })
+    popTo(chatPathOf(OPEN))
+    const back = (await chatHeader()).querySelector('[aria-label^="Voltar"]')
+    fireEvent.click(back)
+    expect(window.location.pathname).toBe('/board')
   })
 
   it('from the Workspaces home it leads back to the home', async () => {

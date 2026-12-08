@@ -504,50 +504,6 @@
   overflow-wrap: anywhere;
 }
 
-/* ---- board summary ---- */
-.v3-board-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.v3-board-summary__scope {
-  color: var(--v3-ink-muted);
-}
-.v3-board-summary__empty {
-  margin: 0;
-  color: var(--v3-ink-muted);
-}
-.v3-board-summary__row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-}
-.v3-board-summary__label {
-  width: 116px;
-}
-.v3-board-summary__bar {
-  flex: 1;
-  height: 8px;
-  overflow: hidden;
-  border: 1px solid var(--v3-line);
-  border-radius: var(--v3-radius-pill);
-  background-color: var(--v3-surface-2);
-}
-.v3-board-summary__bar i {
-  display: block;
-  height: 100%;
-  border-radius: var(--v3-radius-pill);
-  background-color: var(--v3-kan);
-}
-.v3-board-summary__value {
-  width: 24px;
-  text-align: right;
-}
-.v3-board-summary__note {
-  color: var(--v3-ink-muted);
-}
-
 /* ---- states ---- */
 .v3-state-box {
   display: flex;

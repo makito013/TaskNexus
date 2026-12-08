@@ -25,10 +25,12 @@ const WRITE_WORKSPACES_API = [
 
 // File name -> extra calls that file (and only it) may make.
 //   workspacesApi: registry writes (useRegistryMutations.js only)
-//   webStorage:    the per-browser Cards / Lista preference of the Workspaces screen (workspacesViewMode.js only)
+//   webStorage:    the per-browser Cards / Lista preference of the Workspaces screen (workspacesViewMode.js)
+//                  and the Projeto chosen per screen (projectScopeStorage.js), nowhere else
 const RULES_BY_FILE = {
   'useRegistryMutations.js': { workspacesApi: WRITE_WORKSPACES_API },
   'workspacesViewMode.js': { webStorage: true },
+  'projectScopeStorage.js': { webStorage: true },
 }
 
 const FORBIDDEN_IMPORTS = [
@@ -132,7 +134,7 @@ const SOURCE_FILES = readdirSync(HERE).filter((name) => /\.(js|jsx)$/.test(name)
 describe('read-only guard of modules/projects', () => {
   it('scans the real source files (positive control)', () => {
     expect(SOURCE_FILES).toEqual(expect.arrayContaining([
-      'agentBoard.js', 'registryIndex.js', 'boardSummary.js', 'useProjectsOverview.js', 'ProjectsScreen.jsx',
+      'agentBoard.js', 'registryIndex.js', 'useWorkspaceRegistry.js','useProjectsOverview.js', 'ProjectsScreen.jsx',
     ]))
   })
 
@@ -253,6 +255,13 @@ describe('scanProjectsModuleSource (fixtures prove the detector goes red)', () =
     // ...and even there, every other rule stays on
     expect(scan('api.ackSession(key)', 'workspacesViewMode.js')).not.toEqual([])
     expect(scan("await fetch('/x')", 'workspacesViewMode.js')).not.toEqual([])
+  })
+
+  it.each(['workspacesViewMode.js', 'projectScopeStorage.js'])('lets %s use web storage and nothing else', (file) => {
+    expect(scan("window.localStorage.setItem('x', '1')", file)).toEqual([])
+    expect(scan("await fetch('/x')", file)).not.toEqual([])
+    expect(scan('workspacesApi.createWorkspace(body)', file)).not.toEqual([])
+    expect(scan('api.moveCard(1)', file)).not.toEqual([])
   })
 
   it('allows the registry writes only inside useRegistryMutations.js', () => {

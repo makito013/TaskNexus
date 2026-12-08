@@ -51,19 +51,30 @@ export const MODULES = [
     comingSoonCopy: null,
   },
   {
-    id: 'browser',
+    id: 'board',
     pet: 'navi',
-    path: '/browser',
-    label: 'Navegador',
-    ariaLabel: 'Navegador, em breve',
-    ready: false,
-    islandMessage: 'Ainda estou me preparando.',
-    comingSoonCopy:
-      'Ainda estou me preparando. Quando eu acordar, pesquiso, leio a página inteira e volto com resumo e links.',
+    path: '/board',
+    label: 'Board',
+    ariaLabel: 'Board',
+    ready: true,
+    islandMessage: 'Pronto pra cuidar do seu board.',
+    comingSoonCopy: null,
   },
 ]
 
 export const DEFAULT_MODULE_ID = 'tasks'
+
+export const BOARD_PATH = '/board'
+// There is one board today. The segment after "/board/" is reserved for the board id.
+export const DEFAULT_BOARD_ID = 'default'
+// Addresses that moved: the shell replaces them.
+export const LEGACY_REDIRECTS = { '/browser': BOARD_PATH }
+
+const withoutTrailingSlash = (pathname) => (pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname)
+
+export function legacyRedirectFor(pathname) {
+  return LEGACY_REDIRECTS[withoutTrailingSlash(pathname)] ?? null
+}
 
 export function moduleById(id) {
   return MODULES.find((module) => module.id === id) || null
@@ -71,7 +82,7 @@ export function moduleById(id) {
 
 // Module that owns a pathname (a trailing slash is ignored), or null.
 export function moduleForPath(pathname) {
-  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  const normalized = withoutTrailingSlash(pathname)
   return MODULES.find((module) => module.path === normalized) || null
 }
 
@@ -94,7 +105,7 @@ export function workspacePath(workspaceKey) {
 // A workspace key the app could never have made is no route (nothing is requested for it): empty, too long,
 // or holding a separator, `?`, `#` or a control character, or exactly `.` / `..` (the key is ONE segment, so
 // `Projetos..antigos` is a legitimate name; same rule as isSafeSessionKey).
-function isSafeWorkspaceKey(key) {
+export function isSafeWorkspaceKey(key) {
   return key.length > 0
     && key.length <= MAX_WORKSPACE_KEY_LENGTH
     && !/[/\\?#]/.test(key)
@@ -103,7 +114,9 @@ function isSafeWorkspaceKey(key) {
     && !/[\u0000-\u001f\u007f]/.test(key)
 }
 
-// Route of a pathname: { moduleId, view: 'screen' | 'chat' | 'workspace', sessionKey, workspaceKey? } or null.
+// Route of a pathname: { moduleId, view: 'screen' | 'board' | 'chat' | 'workspace', sessionKey, workspaceKey?,
+// boardId? } or null.
+//   /board                                            -> the Board (the one board there is)
 //   /projects/chat/<encodeURIComponent(session_key)>  -> the chat of that session (module `projects`);
 //                                                        the key is decoded once; an empty or
 //                                                        malformed key is no route
@@ -123,6 +136,9 @@ export function routeForPath(pathname) {
     }
     // A key the app could never have made (a `..` segment, `?`, `#`...) is no route: nothing is requested for it.
     return isSafeSessionKey(sessionKey) ? { moduleId: 'projects', view: 'chat', sessionKey } : null
+  }
+  if (normalized === BOARD_PATH) {
+    return { moduleId: 'board', view: 'board', sessionKey: null, boardId: DEFAULT_BOARD_ID }
   }
   if (normalized === ALL_CHATS_PATH) {
     return { moduleId: 'projects', view: 'allChats', sessionKey: null }

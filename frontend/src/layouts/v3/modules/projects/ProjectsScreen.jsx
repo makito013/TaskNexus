@@ -16,7 +16,6 @@ import {
   hasUnassignedPlaces,
   projectsIslandMessage,
 } from './agentBoard.js'
-import BoardSummary from './BoardSummary.jsx'
 import { buildChatDirectory } from './chatDirectory.js'
 import ChatFilterBar from './ChatFilterBar.jsx'
 import ChatsTab from './ChatsTab.jsx'
@@ -39,16 +38,14 @@ import { buildWorkspaceChats, newChatProjects } from './workspaceChats.js'
 import { CLIENT_DOT } from './workspaceSummaries.js'
 import './ProjectsScreen.css'
 
-// The Board and Artefatos tabs are separate chunks: the board pulls in the
-// drag-and-drop library, which the other tabs, the chat and the V2-free shell
-// never need.
-const BoardTab = lazy(() => import('../board/BoardTab.jsx'))
+// The Artefatos tab is a separate chunk.
 const ArtifactsTab = lazy(() => import('../artifacts/ArtifactsTab.jsx'))
 
-// Projetos e agentes (Kan): the chats of the workspace (Chats tab), its Board and its Artefatos, and the
+// Projetos e agentes (Kan): the chats of the workspace (Chats tab) and its Artefatos, and the
 // dialogs that register workspaces and projects (the only writes, all through useRegistryMutations): they are
-// reached through "Gerenciar projetos" (ManageProjectsDialog), not through a tab. The Board and Artefatos
-// tabs live in modules/board and modules/artifacts and are loaded on demand. The shell (AppV3) moves focus to the h1 when the module changes;
+// reached through "Gerenciar projetos" (ManageProjectsDialog), not through a tab. The Artefatos
+// tab lives in modules/artifacts and is loaded on demand. The Board is a module of its own (modules/board).
+// The shell (AppV3) moves focus to the h1 when the module changes;
 // this is the only h1, and it renders in every state.
 //
 // Two ways to mount it. With `workspaceKey` (the production way: level 2 of Projetos, the route decides the
@@ -79,8 +76,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     setWorkspaceKey,
     showArchived: contextShowArchived,
     setShowArchived,
-    unassignedKnown,
-    setUnassignedKnown,
     getChatsFilters,
     setChatsFilters,
     getColumnState,
@@ -95,12 +90,12 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     if (!tabletWindow) setChatsDrawerOpen(false)
   }, [tabletWindow])
   // Entering a workspace other than the last visited opens on the entry tab, derived here so that the old
-  // tab (the Board, say) never mounts for a frame; the effect below writes the same to the context.
+  // tab never mounts for a frame; the effect below writes the same to the context.
   const entering = routed && contextWorkspaceKey !== routeKey
-  const tab = entering ? ENTRY_TAB : contextTab
+  // A 'board' left in the view state (the tab that moved to its own module) reads as Chats.
+  const tab = entering || contextTab === 'board' ? ENTRY_TAB : contextTab
   const workspaceKey = routed ? routeKey : contextWorkspaceKey
-  // What the Artefatos tab last said about artifacts outside every workspace (null = not known yet); the
-  // Board tab's answer lives in the view context above.
+  // What the Artefatos tab last said about artifacts outside every workspace (null = not known yet).
   const [artifactsUnassigned, setArtifactsUnassigned] = useState(null)
   const [onlyWaiting, setOnlyWaiting] = useState(false)
   const [waitingFocusRequest, setWaitingFocusRequest] = useState(0)
@@ -111,8 +106,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   // "Gerenciar projetos" (`manage`: { trigger } while that one is open), which stays where it was.
   const [dialog, setDialog] = useState(null)
   const [manage, setManage] = useState(null)
-  // "Board · resumo": { trigger } while its dialog is open.
-  const [summaryDialog, setSummaryDialog] = useState(null)
   const manageBodyRef = useRef(null)
   const [busyProjectId, setBusyProjectId] = useState(null)
   const [busyWorkspaceId, setBusyWorkspaceId] = useState(null)
@@ -121,8 +114,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   const h1Ref = useRef(null)
 
   const { projectsLive } = useProjectsSessions()
-  const { registry, board, sessions, boardSummary, loading, errors, liveAvailable, refetch } = useProjectsOverview({
-    workspaceKey,
+  const { registry, board, sessions, loading, errors, liveAvailable, refetch } = useProjectsOverview({
     extraLive: projectsLive,
   })
   const mutations = useRegistryMutations({ onDone: refetch })
@@ -154,13 +146,11 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   const totalFailure = !loading && !registry && Boolean(errors.workspaces)
   const ready = !loading && Boolean(registry && board)
 
-  // "Sem workspace" exists when a session, a card OR an artifact lives outside every workspace.
-  // The cards and the artifacts are only known once their tab has read them (null until then): while the
-  // tab on screen has not answered, a saved "Sem workspace" stays selectable instead of being thrown
-  // away before it can.
-  const pendingAnswer = tab === 'artifacts' ? artifactsUnassigned === null : unassignedKnown === null
-  const keepUnassigned = unassignedKnown === true
-    || artifactsUnassigned === true
+  // "Sem projeto" exists when a session OR an artifact lives outside every project.
+  // The artifacts are only known once their tab has read them (null until then): while it has not
+  // answered, a saved "Sem projeto" stays selectable instead of being thrown away before it can.
+  const pendingAnswer = tab === 'artifacts' && artifactsUnassigned === null
+  const keepUnassigned = artifactsUnassigned === true
     || (pendingAnswer && workspaceKey === NO_WORKSPACE_VALUE)
     || (routed && workspaceKey === NO_WORKSPACE_VALUE)
   const options = useMemo(
@@ -249,10 +239,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     setOnlyWaiting(false)
   }
 
-  let scopeLabel = 'todos os projetos'
-  if (workspaceKey === NO_WORKSPACE_VALUE) scopeLabel = 'Sem projeto'
-  else if (workspaceKey && registry) scopeLabel = registry.workspaceByKey.get(workspaceKey)?.name ?? workspaceKey
-
   // ---- registration ----------------------------------------------------------
   // Focus goes back to the button that opened a dialog; when that button is gone
   // (its row moved or was archived) it goes to the h1, or to the body of "Gerenciar projetos" while that one is
@@ -316,7 +302,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
   }, [restoreFocus])
 
   const showFilters = ready
-  const workspaceTab = tab === 'board' || tab === 'artifacts'
+  const workspaceTab = tab === 'artifacts'
 
   // ---- header of a routed workspace ----------------------------------------------
   // A key of the route that the registry does not know: its own state, no tabs and no filters.
@@ -399,11 +385,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
     <Button variant="secondary" onClick={(event) => setManage({ trigger: event.currentTarget })}>Gerenciar pastas</Button>
   )
 
-  // The summary is a dialog behind a quiet button of the Board tab's header: it no longer takes room on the page.
-  const summaryButton = tab === 'board' && ready && !routeMissing
-    ? <Button variant="text" onClick={(event) => setSummaryDialog({ trigger: event.currentTarget })}>Resumo do board</Button>
-    : null
-
   return (
     <div className="v3-screen v3-projects">
       {routed ? (
@@ -412,7 +393,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
             {showDrawerButton
               ? <Button variant="secondary" className="v3-projects__chats-button" onClick={() => setChatsDrawerOpen(true)}>Chats</Button>
               : null}
-            {summaryButton}
             {ready && !routeMissing ? manageButton : null}
             {canAddProject
               ? (
@@ -433,7 +413,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
           <ProjectTabs tab={tab} onSelect={setTab} />
           {ready && (
             <div className="v3-projects__actions">
-              {summaryButton}
               {manageButton}
               <Button variant="secondary" onClick={(event) => actions.onNewWorkspace(event.currentTarget)}>Novo projeto</Button>
               <Button
@@ -524,24 +503,13 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
                 )}
                 {workspaceTab && narrowWindow && <NarrowNotice />}
                 {workspaceTab && !narrowWindow && (
-                  <LazyBoundary key={tab} label={tab === 'board' ? 'Carregando o board…' : 'Carregando os artefatos…'}>
-                    {tab === 'board'
-                      ? (
-                        <BoardTab
-                          registry={registry}
-                          workspaceKey={workspaceKey}
-                          showArchived={showArchived}
-                          onHasUnassigned={setUnassignedKnown}
-                        />
-                      )
-                      : (
-                        <ArtifactsTab
-                          registry={registry}
-                          workspaceKey={workspaceKey}
-                          showArchived={showArchived}
-                          onHasUnassigned={setArtifactsUnassigned}
-                        />
-                      )}
+                  <LazyBoundary label="Carregando os artefatos…">
+                    <ArtifactsTab
+                      registry={registry}
+                      workspaceKey={workspaceKey}
+                      showArchived={showArchived}
+                      onHasUnassigned={setArtifactsUnassigned}
+                    />
                   </LazyBoundary>
                 )}
               </>
@@ -576,15 +544,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey }) {
           onClose={closeManage}
           returnFocusTo={returnFocusTo(manage.trigger)}
           bodyRef={manageBodyRef}
-        />
-      )}
-      {summaryDialog && (
-        <BoardSummary
-          summary={boardSummary}
-          scopeLabel={scopeLabel}
-          unavailable={Boolean(errors.cards)}
-          onClose={() => setSummaryDialog(null)}
-          returnFocusTo={returnFocusTo(summaryDialog.trigger)}
         />
       )}
       {newChatLauncher.open && routeWorkspace && (

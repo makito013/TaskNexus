@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { buildAgentBoard, listSessions } from './agentBoard.js'
-import { buildBoardSummary } from './boardSummary.js'
 import { buildRegistryIndex } from './registryIndex.js'
 
 // Same cadence as the V2 poll (TerminalContext), so an ack done there shows up
@@ -12,9 +11,7 @@ export const POLL_INTERVAL_MS = 7000
 const EMPTY_STATIC = {
   response: null,
   agents: [],
-  cards: [],
-  columns: [],
-  errors: { workspaces: null, agents: null, cards: null, columns: null },
+  errors: { workspaces: null, agents: null },
   loaded: false,
 }
 // Chat sessions the Projects screen adds to the V2 ones (see ProjectsSessionsProvider.projectsLive).
@@ -25,7 +22,7 @@ const EMPTY_LIVE = { active: null, persisted: null, activeError: null, persisted
 // acks, renames, resets, notifies or touches the document title (the V2 poll
 // does all of that; see readOnlyGuard.test.js).
 //   mount / refetch():  registry (archived included - the toggle filters on the
-//                       client), agents, cards, board columns
+//                       client), agents
 //   every 7 s:          /sessions/active + /sessions/persisted, paused while the
 //                       tab is hidden, immediate tick when it becomes visible
 // Each live source keeps its last known value when a tick fails; `active ===
@@ -42,18 +39,16 @@ function mergePersisted(base, extra) {
   return { ...(base ?? {}), ...extra }
 }
 
-export function useProjectsOverview({ workspaceKey = '', extraLive = NO_EXTRA_LIVE } = {}) {
+export function useProjectsOverview({ extraLive = NO_EXTRA_LIVE } = {}) {
   const [stat, setStat] = useState(EMPTY_STATIC)
   const [live, setLive] = useState(EMPTY_LIVE)
   const mountedRef = useRef(true)
   const liveInFlightRef = useRef(false)
 
   const loadStatic = useCallback(async () => {
-    const [workspaces, agents, cards, columns] = await Promise.allSettled([
+    const [workspaces, agents] = await Promise.allSettled([
       workspacesApi.fetchWorkspaces({ includeArchived: true }),
       api.fetchAgents(),
-      api.fetchCards(),
-      api.fetchBoardColumns(),
     ])
     if (!mountedRef.current) return
     const value = (result, previous) => (result.status === 'fulfilled' ? result.value : previous)
@@ -61,13 +56,9 @@ export function useProjectsOverview({ workspaceKey = '', extraLive = NO_EXTRA_LI
     setStat((previous) => ({
       response: value(workspaces, previous.response),
       agents: value(agents, previous.agents),
-      cards: value(cards, previous.cards),
-      columns: value(columns, previous.columns),
       errors: {
         workspaces: error(workspaces),
         agents: error(agents),
-        cards: error(cards),
-        columns: error(columns),
       },
       loaded: true,
     }))
@@ -144,18 +135,10 @@ export function useProjectsOverview({ workspaceKey = '', extraLive = NO_EXTRA_LI
       : []),
     [registry, stat.agents, live.active, live.persisted, extraLive],
   )
-  const boardSummary = useMemo(
-    () => (registry && !stat.errors.cards
-      ? buildBoardSummary({ cards: stat.cards, columns: stat.columns, registry, workspaceKey })
-      : null),
-    [registry, stat.cards, stat.columns, stat.errors.cards, workspaceKey],
-  )
-
   return {
     registry,
     board,
     sessions,
-    boardSummary,
     loading: !stat.loaded || !live.loaded,
     errors: {
       ...stat.errors,

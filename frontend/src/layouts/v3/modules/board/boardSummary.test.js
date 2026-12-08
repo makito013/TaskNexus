@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { buildBoardSummary } from './boardSummary.js'
-import { buildRegistryIndex } from './registryIndex.js'
+import { buildRegistryIndex } from '../projects/registryIndex.js'
 
 const registry = buildRegistryIndex({
   workspaces: [
