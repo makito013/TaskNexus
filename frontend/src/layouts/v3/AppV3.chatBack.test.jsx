@@ -78,7 +78,7 @@ describe('from a chat opened on the Chats tab of a workspace, back to that works
     startAt('/projects/w/Pessoal')
     render(<AppV3 initialTheme="light" />)
     await h1('Pessoal')
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tablist')).toBeNull()
 
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }))
     expect(window.location.pathname).toBe(CHAT_PATH)
@@ -91,7 +91,7 @@ describe('from a chat opened on the Chats tab of a workspace, back to that works
     expect(window.location.pathname).toBe('/projects/w/Pessoal')
     const heading = await h1('Pessoal')
     await waitFor(() => expect(document.activeElement).toBe(heading))
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tablist')).toBeNull()
   })
 
   it('"Workspaces" goes to the home and focuses its h1', async () => {
@@ -105,16 +105,16 @@ describe('from a chat opened on the Chats tab of a workspace, back to that works
     await waitFor(() => expect(document.activeElement).toBe(heading))
   })
 
-  it('a tab other than Chats is the tab the workspace comes back to', async () => {
-    startAt('/projects/w/Pessoal')
+  it('a chat reached from the Artefatos module still has the project of the chat in its path', async () => {
+    startAt('/artifacts')
     render(<AppV3 initialTheme="light" />)
-    await h1('Pessoal')
-    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
-    // The chat links live on the Chats tab, so the trip to the chat goes through the address (browser history).
+    await h1('Artefatos')
+    // The module has no chat links of its own here, so the trip to the chat goes through the address (browser history).
     popTo(CHAT_PATH)
-    fireEvent.click(await within(await pathOfChatHeader()).findByRole('link', { name: 'Pessoal' }))
+    const crumbs = await pathOfChatHeader()
+    fireEvent.click(await within(crumbs).findByRole('link', { name: 'Pessoal' }))
+    expect(window.location.pathname).toBe('/projects/w/Pessoal')
     await h1('Pessoal')
-    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
   })
 
   it('a chat opened by a link from nowhere (the address) still leads to the workspace that owns its project', async () => {
@@ -125,7 +125,7 @@ describe('from a chat opened on the Chats tab of a workspace, back to that works
     expect(window.location.pathname).toBe('/projects/w/Pessoal')
     const heading = await h1('Pessoal')
     await waitFor(() => expect(document.activeElement).toBe(heading))
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tablist')).toBeNull()
   })
 })
 

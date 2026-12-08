@@ -101,22 +101,41 @@ describe('AppV3: each module comes back as it was left', () => {
     expect(errors.mock.calls.some((call) => String(call[0]).includes('Maximum update depth'))).toBe(false)
   })
 
-  it('Projetos comes back on the same tab and the Artefatos filters as they were left', async () => {
+  it('Artefatos is the third module of the memory: Projetos, Board and Artefatos each come back as they were left (CA13, CA15)', async () => {
+    const errors = vi.spyOn(console, 'error')
     startAt('/projects/w/Pessoal')
     render(<AppV3 initialTheme="light" />)
     await h1('Pessoal')
-    fireEvent.click(await screen.findByRole('tab', { name: 'Artefatos' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Só quem espera você' }))
+
+    fireEvent.click(rail('Artefatos'))
+    await h1('Artefatos')
+    expect(window.location.pathname).toBe('/artifacts')
+    // the module opens with no filter, whatever Projetos was showing
+    expect(screen.getByRole('combobox', { name: /^Projeto/ }).textContent).toContain('Todos')
+    expect(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }).checked).toBe(false)
     const search = await screen.findByRole('searchbox', { name: 'Buscar artefatos' }, { timeout: 5000 })
     fireEvent.change(search, { target: { value: 'Q3' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }))
 
     fireEvent.click(rail('Board'))
     await h1('Board')
-    fireEvent.click(rail(PROJETOS))
-    await h1('Pessoal')
-    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }).checked).toBe(false)
+
+    const replace = vi.spyOn(window.history, 'replaceState')
+    fireEvent.click(rail('Artefatos'))
+    const heading = await h1('Artefatos')
+    expect(document.activeElement).toBe(heading)
     const searchAfter = await screen.findByRole('searchbox', { name: 'Buscar artefatos' }, { timeout: 5000 })
     expect(searchAfter).not.toBe(search)
     expect(searchAfter.value).toBe('Q3')
+    expect(screen.getByRole('checkbox', { name: 'Mostrar arquivados' }).checked).toBe(true)
+
+    fireEvent.click(rail(PROJETOS))
+    await h1('Pessoal')
+    expect((await screen.findByRole('checkbox', { name: 'Só quem espera você' })).checked).toBe(true)
+    expect(replace).not.toHaveBeenCalled()
+    expect(errors.mock.calls.some((call) => String(call[0]).includes('Maximum update depth'))).toBe(false)
   })
 
   it('clicking the module already on the remembered screen does nothing (no entry, no replace)', async () => {

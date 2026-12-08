@@ -21,6 +21,19 @@ describe('routeForPath — retired all-chats screen', () => {
   })
 })
 
+describe('routeForPath — Artefatos', () => {
+  it('resolves /artifacts (with or without a trailing slash) to the Artefatos screen', () => {
+    const artifacts = { moduleId: 'artifacts', view: 'artifacts', sessionKey: null }
+    expect(routeForPath('/artifacts')).toEqual(artifacts)
+    expect(routeForPath('/artifacts/')).toEqual(artifacts)
+  })
+
+  it('creates no sub-route and no legacy redirect', () => {
+    expect(routeForPath('/artifacts/abc')).toBeNull()
+    expect(legacyRedirectFor('/artifacts')).toBeNull()
+  })
+})
+
 describe('routeForPath — Todos', () => {
   it('resolves /projects (with or without a trailing slash) to the project screen scoped to every project', () => {
     const todos = { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }

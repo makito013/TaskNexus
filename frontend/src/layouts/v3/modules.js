@@ -60,6 +60,16 @@ export const MODULES = [
     islandMessage: 'Pronto pra cuidar do seu board.',
     comingSoonCopy: null,
   },
+  {
+    id: 'artifacts',
+    pet: 'arti',
+    path: '/artifacts',
+    label: 'Artefatos',
+    ariaLabel: 'Artefatos',
+    ready: true,
+    islandMessage: 'Pronto pra cuidar dos seus artefatos.',
+    comingSoonCopy: null,
+  },
 ]
 
 export const DEFAULT_MODULE_ID = 'tasks'
@@ -67,6 +77,8 @@ export const DEFAULT_MODULE_ID = 'tasks'
 export const BOARD_PATH = '/board'
 // There is one board today. The segment after "/board/" is reserved for the board id.
 export const DEFAULT_BOARD_ID = 'default'
+// The module of the files the agents generate. The segment after "/artifacts/" is reserved: there is no sub-route.
+export const ARTIFACTS_PATH = '/artifacts'
 // Addresses that moved: the shell replaces them (the query string is dropped: "Todos os chats" and its filters are now
 // "Todos" of Projetos, whose filters live in the view context).
 export const LEGACY_REDIRECTS = { '/browser': BOARD_PATH, '/projects/chats': '/projects' }
@@ -115,9 +127,10 @@ export function isSafeWorkspaceKey(key) {
     && !/[\u0000-\u001f\u007f]/.test(key)
 }
 
-// Route of a pathname: { moduleId, view: 'screen' | 'board' | 'chat' | 'workspace', sessionKey, workspaceKey?,
+// Route of a pathname: { moduleId, view: 'screen' | 'board' | 'artifacts' | 'chat' | 'workspace', sessionKey, workspaceKey?,
 // boardId? } or null.
 //   /board                                            -> the Board (the one board there is)
+//   /artifacts                                        -> the Artefatos module
 //   /projects/chat/<encodeURIComponent(session_key)>  -> the chat of that session (module `projects`);
 //                                                        the key is decoded once; an empty or
 //                                                        malformed key is no route
@@ -140,6 +153,9 @@ export function routeForPath(pathname) {
   }
   if (normalized === BOARD_PATH) {
     return { moduleId: 'board', view: 'board', sessionKey: null, boardId: DEFAULT_BOARD_ID }
+  }
+  if (normalized === ARTIFACTS_PATH) {
+    return { moduleId: 'artifacts', view: 'artifacts', sessionKey: null }
   }
   if (normalized === PROJECTS_HOME_PATH) {
     return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }

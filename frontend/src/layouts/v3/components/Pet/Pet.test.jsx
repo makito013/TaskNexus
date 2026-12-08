@@ -41,6 +41,15 @@ describe('Pet', () => {
     expect(svg.hasAttribute('aria-label')).toBe(false)
   })
 
+  it('draws the Arti with its sheet and ears from the arti tokens only, in the six-pet set', () => {
+    expect(PET_IDS).toEqual(['bit', 'tiq', 'fin', 'kan', 'navi', 'arti'])
+    expect(PET_NAMES.arti).toBe('Arti')
+    const { container } = render(<Pet pet="arti" decorative />)
+    const fills = [...container.querySelectorAll('svg > g path, svg > g rect, svg path, svg rect')].map((node) => node.getAttribute('fill'))
+    expect(fills).toEqual(expect.arrayContaining(['var(--v3-arti-deep)', 'var(--v3-arti)']))
+    expect(container.querySelectorAll('rect[fill="var(--v3-arti-deep)"]')).toHaveLength(2)
+  })
+
   it('maps front, side and nav sizes to 60, 40 and 34', () => {
     const sizes = ['front', 'side', 'nav'].map((size) => {
       const { container, unmount } = render(<Pet pet="bit" size={size} />)

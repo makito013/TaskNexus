@@ -18,7 +18,6 @@ const CHAT_FOLDERS_CHAIN_SOURCES = [
   './modules/projects/useNewChatLauncher.js',
   './modules/projects/chatDirectory.js',
   './modules/projects/Workspaces.css',
-  './modules/projects/WorkspaceChatColumn.jsx',
   './modules/projects/columnState.js',
   './modules/projects/ProjectsScreen.css',
 ]

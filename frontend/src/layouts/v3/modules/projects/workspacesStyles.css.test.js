@@ -81,17 +81,9 @@ describe('Workspaces.css', () => {
     expect(old).toMatch(/\.v3-ws-chat__when\s*\{[^}]*grid-column:\s*2/)
   })
 
-  it('lets the tab strip scroll inside itself on the phone, only there, with tabs that do not shrink', () => {
+  it('lets the filter select shrink on the phone, only there', () => {
     const css = readFileSync(path.join(HERE, 'ProjectsScreen.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-    const start = css.indexOf('@media (max-width: 767px)')
-    expect(start).toBeGreaterThan(-1)
-    const block = css.slice(start)
-    expect(block).toMatch(/\.v3-projects-tabs\s*\{[^}]*max-width:\s*100%/)
-    expect(block).toMatch(/\.v3-projects-tabs\s*\{[^}]*min-width:\s*0/)
-    expect(block).toMatch(/\.v3-projects-tabs\s*\{[^}]*overflow-x:\s*auto/)
-    expect(block).toMatch(/\.v3-projects-tab\s*\{[^}]*flex:\s*none/)
-    const outside = css.slice(0, start)
-    expect(outside).not.toMatch(/\.v3-projects-tabs\s*\{[^}]*overflow/)
+    expect(css).not.toMatch(/\.v3-projects-tabs?/)
     // the filter select (min-width 220px) must be allowed to shrink on a 320px phone
     // and that override comes after the base 220px rule, or the base wins
     const baseAt = css.indexOf('.v3-projects__select {')

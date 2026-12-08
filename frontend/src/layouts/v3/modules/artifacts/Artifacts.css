@@ -1,5 +1,5 @@
 /*
- * Aba Artefatos de Projetos. Only --v3-* tokens (the few structural measures come from tokens by calc, or
+ * Gallery of the Artefatos module. Only --v3-* tokens (the few structural measures come from tokens by calc, or
  * are the 290px card minimum of the agents grid). No transform, filter, will-change or contain, and nothing
  * here is `position: fixed`: the menu, the one leaf that is, has its own stylesheet
  * (fixedPositioningInvariantWorkspace.test.js scans this file). Skeletons are still: a --v3-line border
@@ -30,19 +30,6 @@
   min-width: 0;
 }
 
-/* the heading is for screen-reader navigation by title, not for the eye */
-.v3-artifacts__heading {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
 /* ---- the bar ---- */
 .v3-artifacts-controls {
   display: flex;
@@ -68,7 +55,7 @@
   font-family: var(--v3-font-sans);
 }
 .v3-artifacts-select--active {
-  border-color: var(--v3-kan);
+  border-color: var(--v3-arti);
   font-weight: 500;
 }
 .v3-artifacts-select:disabled {
@@ -101,16 +88,16 @@
   background-color: var(--v3-surface-2);
 }
 .v3-artifacts-type--active {
-  border-color: var(--v3-kan);
-  background-color: var(--v3-kan-tint);
-  color: var(--v3-kan-ink);
+  border-color: var(--v3-arti);
+  background-color: var(--v3-arti-tint);
+  color: var(--v3-arti-ink);
   font-weight: 500;
 }
 .v3-artifacts-type__dot {
   width: 8px;
   height: 8px;
   border-radius: var(--v3-radius-pill);
-  background-color: var(--v3-kan);
+  background-color: var(--v3-arti);
 }
 .v3-artifacts-type:focus-visible {
   outline: 2px solid var(--v3-ink);
@@ -208,7 +195,7 @@
   color: var(--v3-ink);
 }
 .v3-artifact-card--active {
-  border: 1.5px solid var(--v3-kan);
+  border: 1.5px solid var(--v3-arti);
   padding: calc(var(--v3-space-4) - 0.5px);
 }
 .v3-artifact-card--missing {
@@ -381,7 +368,7 @@
   flex: none;
   width: 20px;
   height: 20px;
-  accent-color: var(--v3-kan);
+  accent-color: var(--v3-arti);
 }
 .v3-import__text {
   display: flex;
