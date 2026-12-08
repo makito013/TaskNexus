@@ -38,6 +38,11 @@ function setup(props = {}) {
 }
 
 describe('ScopeCombobox', () => {
+  it('carries the accent of its module as a class (arti for Artefatos)', () => {
+    setup({ accent: 'arti' })
+    expect(document.querySelector('.v3-scope-combobox').className).toContain('v3-scope-combobox--accent-arti')
+  })
+
   it('is named by its label and value, closed', () => {
     const { trigger } = setup()
     expect(screen.getByRole('combobox', { name: 'Projeto Todos' })).toBe(trigger)

@@ -111,6 +111,7 @@ describe('the chat screen with the viewer', () => {
     expect(section().hasAttribute('data-list-collapsed')).toBe(true)
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(0)
     const open = within(header()).getByRole('button', { name: 'Chats' })
+    expect(open.getAttribute('aria-haspopup')).toBe('dialog')
     fireEvent.click(open)
     const dialog = await screen.findByRole('dialog', { name: 'Chats' })
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(1)
@@ -118,17 +119,20 @@ describe('the chat screen with the viewer', () => {
     expect(view.openChat).toHaveBeenCalledWith(OTHER)
     expect(screen.queryByRole('dialog', { name: 'Chats' })).toBeNull()
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(0)
-    // Closing the viewer brings the list back to the grid and the button away.
+    // Closing the viewer brings the list back to the grid: the button goes back to showing and hiding it.
     fireEvent.click(viewerButton())
     expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(1)
-    expect(within(header()).queryByRole('button', { name: 'Chats' })).toBeNull()
+    const toggle = within(header()).getByRole('button', { name: 'Chats' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.hasAttribute('aria-haspopup')).toBe(false)
   })
 
-  it('from 1300 the list stays beside the dock and there is no "Chats" button', async () => {
+  it('from 1300 the list stays beside the dock and "Chats" only shows and hides it (no drawer)', async () => {
     await renderScreen({ width: 1300 })
     fireEvent.click(viewerButton())
     expect(section().hasAttribute('data-list-collapsed')).toBe(false)
-    expect(within(header()).queryByRole('button', { name: 'Chats' })).toBeNull()
+    expect(document.querySelectorAll('.v3-chat-list')).toHaveLength(1)
+    expect(within(header()).getByRole('button', { name: 'Chats' }).hasAttribute('aria-haspopup')).toBe(false)
   })
 
   it('below 1280 the viewer is a drawer, and Esc inside it does not interrupt a running turn', async () => {

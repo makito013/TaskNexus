@@ -127,9 +127,10 @@ describe('Novo chat on a workspace', () => {
 
   it('puts the chats of the root in "Sem projeto", with no "+" on that group', async () => {
     await renderWorkspace('Pessoal')
-    const group = screen.getByRole('region', { name: 'Sem pasta' })
+    const group = screen.getByRole('region', { name: (accessible) => accessible.startsWith('Sem pasta') })
     expect(within(group).getByText('Conversa na raiz')).toBeTruthy()
-    expect(within(group).queryByRole('button')).toBeNull()
+    // its header is the fold button; there is no "Novo chat em ..." beside it
+    expect(within(group).queryByRole('button', { name: /^Novo chat/ })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Pessoal' })).toBeNull()
   })
 
@@ -232,7 +233,7 @@ describe('Novo chat where there is no project to use', () => {
   it('the root with a chat still gives no "Novo chat" (that chat is under "Sem projeto")', async () => {
     await renderWorkspace('Solo')
     expect(screen.queryByRole('button', { name: /Novo chat/ })).toBeNull()
-    expect(within(screen.getByRole('region', { name: 'Sem pasta' })).getByText('Conversa do Solo')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: (accessible) => accessible.startsWith('Sem pasta') })).getByText('Conversa do Solo')).toBeTruthy()
   })
 
   it('a workspace without any project asks for one', async () => {

@@ -75,12 +75,12 @@ const header = () => screen.getByRole('heading', { level: 1 }).closest('header')
 
 describe('the back arrow of the chat header', () => {
   it.each([768, 1024, 1440])('at %ipx it is the first control of the header and goes to the given screen', async (width) => {
-    const { goTo } = await renderScreen({ width, backTo: '/projects/chats?q=a' })
-    const button = within(header()).getByRole('button', { name: 'Voltar para Todos os chats' })
+    const { goTo } = await renderScreen({ width, backTo: '/projects?q=a' })
+    const button = within(header()).getByRole('button', { name: 'Voltar para Projetos' })
     expect(header().querySelector('.v3-chat-header__top').firstElementChild).toBe(button)
-    expect(button.getAttribute('title')).toBe('Voltar para Todos os chats')
+    expect(button.getAttribute('title')).toBe('Voltar para Projetos')
     fireEvent.click(button)
-    expect(goTo).toHaveBeenCalledWith('/projects/chats?q=a')
+    expect(goTo).toHaveBeenCalledWith('/projects?q=a')
   })
 
   it('without a known screen it names the workspace of the chat and leads to it', async () => {
@@ -90,18 +90,18 @@ describe('the back arrow of the chat header', () => {
   })
 
   it('the edge is 768: 767px has no arrow (the phone "Chats" button instead), 768px has the arrow', async () => {
-    await renderScreen({ width: 767, backTo: '/projects/chats' })
+    await renderScreen({ width: 767, backTo: '/projects' })
     expect(document.querySelector('.v3-chat-back-arrow')).toBeNull()
     expect(within(header()).getAllByRole('button', { name: 'Voltar para a lista de chats' })).toHaveLength(1)
     cleanup()
     resetSockets()
-    await renderScreen({ width: 768, backTo: '/projects/chats' })
+    await renderScreen({ width: 768, backTo: '/projects' })
     expect(document.querySelectorAll('.v3-chat-back-arrow')).toHaveLength(1)
     expect(within(header()).queryByRole('button', { name: 'Voltar para a lista de chats' })).toBeNull()
   })
 
   it('on a phone there is no arrow: only the "Chats" button that goes back to the list', async () => {
-    await renderScreen({ width: 400, backTo: '/projects/chats' })
+    await renderScreen({ width: 400, backTo: '/projects' })
     expect(within(header()).queryByRole('button', { name: /^Voltar para (?!a lista de chats)/ })).toBeNull()
     expect(within(header()).getAllByRole('button', { name: 'Voltar para a lista de chats' })).toHaveLength(1)
   })

@@ -1,20 +1,36 @@
 import { describe, it, expect } from 'vitest'
-import { moduleForPath, routeForPath } from './modules.js'
+import { legacyRedirectFor, moduleForPath, routeForPath } from './modules.js'
 
 const KEY = 'Pessoal/tn-sandbox::claude::k3x9q2'
 
-describe('routeForPath — all chats', () => {
-  it('resolves /projects/chats to the all chats view of Projetos', () => {
-    expect(routeForPath('/projects/chats')).toEqual({ moduleId: 'projects', view: 'allChats', sessionKey: null })
-  })
-
-  it('ignores a trailing slash', () => {
-    expect(routeForPath('/projects/chats/')).toEqual({ moduleId: 'projects', view: 'allChats', sessionKey: null })
-  })
-
-  it('does not match a longer segment, and leaves the chat route alone', () => {
+describe('routeForPath — retired all-chats screen', () => {
+  it('no longer resolves /projects/chats (it is only a redirect now)', () => {
+    expect(routeForPath('/projects/chats')).toBeNull()
+    expect(routeForPath('/projects/chats/')).toBeNull()
     expect(routeForPath('/projects/chatsx')).toBeNull()
+  })
+
+  it('redirects /projects/chats (with or without a trailing slash) to /projects', () => {
+    expect(legacyRedirectFor('/projects/chats')).toBe('/projects')
+    expect(legacyRedirectFor('/projects/chats/')).toBe('/projects')
+    expect(legacyRedirectFor('/projects')).toBeNull()
+  })
+
+  it('leaves the chat route alone', () => {
     expect(routeForPath('/projects/chat/abc')).toEqual({ moduleId: 'projects', view: 'chat', sessionKey: 'abc' })
+  })
+})
+
+describe('routeForPath — Artefatos', () => {
+  it('resolves /artifacts (with or without a trailing slash) to the Artefatos screen', () => {
+    const artifacts = { moduleId: 'artifacts', view: 'artifacts', sessionKey: null }
+    expect(routeForPath('/artifacts')).toEqual(artifacts)
+    expect(routeForPath('/artifacts/')).toEqual(artifacts)
+  })
+
+  it('creates no sub-route and no legacy redirect', () => {
+    expect(routeForPath('/artifacts/abc')).toBeNull()
+    expect(legacyRedirectFor('/artifacts')).toBeNull()
   })
 })
 

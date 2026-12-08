@@ -57,6 +57,7 @@ describe('v3 generated tokens', () => {
     expect(unthemed).toContain('--v3-island-name-fin: #f2b85c;')
     expect(unthemed).toContain('--v3-island-name-kan: #c4b5fd;')
     expect(unthemed).toContain('--v3-island-name-navi: #7fd6b4;')
+    expect(unthemed).toContain('--v3-island-name-arti: #f5a3cb;')
   })
 
   it('ground is #f3f4f1 in light and #0f1114 in dark', () => {
@@ -86,6 +87,17 @@ describe('v3 generated tokens', () => {
     expect(blockBody(committedCss, '.v3-type-eyebrow')).toContain('text-transform: uppercase;')
     expect(blockBody(committedCss, '.v3-type-title-lg')).toContain('letter-spacing: var(--v3-type-title-lg-tracking);')
     expect(blockBody(committedCss, '.v3-type-body')).not.toContain('letter-spacing')
+  })
+
+  it('keeps the two tokens.json copies identical and defines the arti family', () => {
+    const designSystem = JSON.parse(readFileSync(path.join(here, '../../../../../design/system/tokens.json'), 'utf8'))
+    expect(designSystem).toEqual(tokens)
+    const byName = Object.fromEntries(tokens.color.tokens.map((token) => [token.name, token.value]))
+    expect(byName.arti).toEqual({ light: '#d6458f', dark: '#d6458f' })
+    expect(byName['arti-deep']).toEqual({ light: '#8f1f5a', dark: '#8f1f5a' })
+    expect(byName['arti-tint']).toEqual({ light: '#fbe9f2', dark: '#3a1528' })
+    expect(byName['arti-ink']).toEqual({ light: '#8f1f5a', dark: '#f5a3cb' })
+    expect(byName['arti-on']).toEqual({ light: '#1f0412', dark: '#1f0412' })
   })
 
   it('fails with a hint to rerun the generator when tokens.css is edited by hand', () => {

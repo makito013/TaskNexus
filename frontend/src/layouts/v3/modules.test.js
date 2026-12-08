@@ -9,11 +9,11 @@ import {
 } from './modules.js'
 
 describe('modules', () => {
-  it('lists the five modules in rail order', () => {
-    expect(MODULES.map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects', 'board'])
-    expect(MODULES.map((module) => module.pet)).toEqual(['bit', 'tiq', 'fin', 'kan', 'navi'])
+  it('lists the six modules in rail order', () => {
+    expect(MODULES.map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects', 'board', 'artifacts'])
+    expect(MODULES.map((module) => module.pet)).toEqual(['bit', 'tiq', 'fin', 'kan', 'navi', 'arti'])
     expect(MODULES.map((module) => module.path)).toEqual([
-      '/home', '/tasks', '/finance', '/projects', '/board',
+      '/home', '/tasks', '/finance', '/projects', '/board', '/artifacts',
     ])
   })
 
@@ -25,8 +25,8 @@ describe('modules', () => {
     expect(moduleForPath('/dev/gallery')).toBeNull()
   })
 
-  it('only tasks, projects and board are ready, and tasks is the default module', () => {
-    expect(MODULES.filter((module) => module.ready).map((module) => module.id)).toEqual(['tasks', 'projects', 'board'])
+  it('only tasks, projects, board and artifacts are ready, and tasks is the default module', () => {
+    expect(MODULES.filter((module) => module.ready).map((module) => module.id)).toEqual(['tasks', 'projects', 'board', 'artifacts'])
     expect(DEFAULT_MODULE_ID).toBe('tasks')
     expect(moduleById(DEFAULT_MODULE_ID).ready).toBe(true)
   })
@@ -40,11 +40,11 @@ describe('modules', () => {
   })
 
   it('colleaguesOf excludes the active module and keeps rail order', () => {
-    expect(colleaguesOf('tasks').map((module) => module.id)).toEqual(['home', 'finance', 'projects', 'board'])
-    expect(colleaguesOf('board').map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects'])
+    expect(colleaguesOf('tasks').map((module) => module.id)).toEqual(['home', 'finance', 'projects', 'board', 'artifacts'])
+    expect(colleaguesOf('board').map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects', 'artifacts'])
   })
 
-  it('names the five pets', () => {
-    expect(PET_NAMES).toEqual({ bit: 'Bit', tiq: 'Tiq', fin: 'Fin', kan: 'Kan', navi: 'Navi' })
+  it('names the six pets', () => {
+    expect(PET_NAMES).toEqual({ bit: 'Bit', tiq: 'Tiq', fin: 'Fin', kan: 'Kan', navi: 'Navi', arti: 'Arti' })
   })
 })

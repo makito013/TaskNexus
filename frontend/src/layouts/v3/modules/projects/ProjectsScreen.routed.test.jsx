@@ -2,7 +2,7 @@
 // the workspace name, the actions, the select as a shortcut that navigates, the "not found" state and the
 // one-way URL -> context sync. Without the prop the screen is unchanged (the other test files).
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
@@ -103,7 +103,7 @@ describe('ProjectsScreen routed to a workspace', () => {
     openManage()
     expect(screen.getByRole('region', { name: 'Projeto Pessoal' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Projeto Estudos' })).toBeNull()
-    expect(screen.getByRole('tablist', { name: 'Seções' })).toBeTruthy()
+    expect(screen.queryByRole('tablist')).toBeNull()
   })
 
   it('goes back to the Workspaces with a plain click on the breadcrumb, not with a modified one', async () => {
@@ -195,45 +195,29 @@ describe('the route decides the scope, one way (URL to context)', () => {
     expect(seenView.workspaceKey).toBe('Pessoal')
   })
 
-  it('opens on the entry tab when entering a workspace, whatever tab the context had', async () => {
+  it.each(['board', 'artifacts'])('shows the chats whatever tab (%s) an older screen left in the view context', async (legacyTab) => {
     mockData()
     const goTo = vi.fn()
     const reports = []
     const { rerender } = render(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} show={false} />)
-    seenView.setTab('board')
+    act(() => seenView.setTab(legacyTab))
     rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('false')
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.getByRole('checkbox', { name: 'Só quem espera você' })).toBeTruthy()
   })
 
-  it('keeps the chosen tab when the same workspace is reached again (back from a chat)', async () => {
+  it('follows the route to another workspace when it is entered (back from a chat or from the selector)', async () => {
     mockData()
     const goTo = vi.fn()
     const reports = []
     const { rerender } = render(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
-    expect(seenView.tab).toBe('artifacts')
-
-    rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} show={false} />)
-    rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
-    await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
-  })
-
-  it('goes back to the entry tab when another workspace is entered', async () => {
-    mockData()
-    const goTo = vi.fn()
-    const reports = []
-    const { rerender } = render(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} />)
-    await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
 
     rerender(<Tree workspaceKey="Pessoal" goTo={goTo} reports={reports} show={false} />)
     rerender(<Tree workspaceKey="Estudos" goTo={goTo} reports={reports} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
-    expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tab')).toBeNull()
     expect(seenView.workspaceKey).toBe('Estudos')
   })
 })

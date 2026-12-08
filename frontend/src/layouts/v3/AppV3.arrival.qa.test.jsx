@@ -226,16 +226,12 @@ describe('AppV3 QA: saved Projetos scope on arrival', () => {
     expect(window.location.pathname).toBe('/projects')
   })
 
-  it('/projects/chats by URL still opens "Todos os chats" and the rail goes back to "Todos" without applying the saved scope', async () => {
+  it('/projects/chats by URL redirects to "Todos" without applying the saved scope', async () => {
     window.localStorage.setItem(SAVED_KEY, 'Estudos')
     startAt('/projects/chats')
     render(<AppV3 initialTheme="light" />)
-    await h1('Todos os chats')
-    const replace = vi.spyOn(window.history, 'replaceState')
-    fireEvent.click(railProjects())
     await h1(TODOS)
     expect(window.location.pathname).toBe('/projects')
-    expect(replace).not.toHaveBeenCalled()
   })
 })
 

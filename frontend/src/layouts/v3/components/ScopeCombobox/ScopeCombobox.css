@@ -15,6 +15,10 @@
   --v3-scope-tint: var(--v3-navi-tint);
   --v3-scope-ink: var(--v3-navi-ink);
 }
+.v3-scope-combobox--accent-arti {
+  --v3-scope-tint: var(--v3-arti-tint);
+  --v3-scope-ink: var(--v3-arti-ink);
+}
 .v3-scope-combobox--field {
   display: flex;
   flex-direction: column;

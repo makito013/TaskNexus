@@ -73,53 +73,21 @@
   flex: none;
   width: 100%;
 }
-/* Projects folded as headers over their rows (Phase 5); the workspace name sits above its first project. */
-.v3-chat-list__groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--v3-space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.v3-chat-list__group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--v3-space-1);
-}
-.v3-chat-list__workspace {
-  margin: var(--v3-space-1) 0 0;
-  color: var(--v3-ink-muted);
-  text-transform: none;
-  overflow-wrap: anywhere;
-}
-.v3-chat-list__group-toggle {
-  display: flex;
-  align-items: center;
+/* The folders of the panel are the accordion that Projetos draws, in the narrow column: tighter paddings, the
+   "Esconder todos" button as wide as its text. */
+.v3-chat-list .v3-folders {
   gap: var(--v3-space-2);
-  min-height: var(--v3-control-sm);
-  padding: 0;
-  border: 0;
-  background-color: transparent;
-  color: var(--v3-ink);
-  font: inherit;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
 }
-.v3-chat-list__caret {
-  flex: none;
-  width: 1ch;
-  color: var(--v3-ink-muted);
+.v3-chat-list .v3-folders__toggle,
+.v3-chat-list .v3-folders__static {
+  padding: var(--v3-space-2) var(--v3-space-3);
 }
-.v3-chat-list__group-title {
-  flex: 1 1 auto;
+.v3-chat-list .v3-folders__list {
+  margin-left: var(--v3-space-2);
+}
+.v3-chat-list .v3-folders__toggle-all {
   min-width: 0;
-  overflow-wrap: anywhere;
-}
-.v3-chat-list__group-count {
-  flex: none;
-  color: var(--v3-ink-muted);
+  margin-left: 0;
 }
 .v3-chat-list__skeleton {
   height: 64px;
@@ -1756,6 +1724,13 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* The chats panel is hidden by the "Chats" button (wide window only: ChatScreen writes the attribute in no other mode):
+   the grid has no column for the list, so the conversation takes its width. With the viewer docked the rule of the dock
+   block below keeps the dock column. */
+.v3-chat[data-panel-closed] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 @media (max-width: 767px) {
   .v3-chat {
     grid-template-columns: minmax(0, 1fr);
@@ -2837,6 +2812,11 @@
   grid-template-columns: var(--v3-sidebar) minmax(0, 1fr) var(--v3-viewer-dock-width);
 }
 .v3-chat[data-viewer-dock][data-list-collapsed] {
+  grid-template-columns: minmax(0, 1fr) var(--v3-viewer-dock-width);
+}
+
+/* Hidden chats panel beside the docked viewer: the conversation and the dock only (see `.v3-chat[data-panel-closed]`). */
+.v3-chat[data-viewer-dock][data-panel-closed] {
   grid-template-columns: minmax(0, 1fr) var(--v3-viewer-dock-width);
 }
 

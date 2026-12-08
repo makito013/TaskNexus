@@ -1,12 +1,8 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
-import LazyBoundary from '../../components/LazyBoundary/LazyBoundary.jsx'
-import NarrowNotice, { useNarrowWindow } from '../../components/NarrowNotice/NarrowNotice.jsx'
-import ChatDrawer from '../chat/ChatDrawer.jsx'
+import ScopeCombobox from '../../components/ScopeCombobox/ScopeCombobox.jsx'
 import NewChatDialog from '../chat/NewChatDialog.jsx'
-import { PHONE_QUERY } from '../chat/viewport.js'
 import { useIslandReport } from '../../IslandContext.jsx'
-import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { PROJECTS_HOME_PATH, workspacePath } from '../../modules.js'
 import { useProjectsView } from '../../ProjectsViewContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
@@ -21,7 +17,6 @@ import ChatsTab from './ChatsTab.jsx'
 import ManageProjectsDialog from './ManageProjectsDialog.jsx'
 import ProjectDialog from './ProjectDialog.jsx'
 import ProjectScopeSelect from './ProjectScopeSelect.jsx'
-import ProjectTabs, { TABPANEL_ID, tabId } from './ProjectTabs.jsx'
 import { LoadingState, PartialNotices, TotalFailure } from './ProjectsStates.jsx'
 import { describeRequestError } from './folderRules.js'
 import { countWaitingByScope, spokenScopeChoice } from './projectScopeOptions.js'
@@ -30,86 +25,64 @@ import { NO_WORKSPACE_VALUE } from './registryIndex.js'
 import { useProjectsOverview } from './useProjectsOverview.js'
 import { useRegistryMutations } from './useRegistryMutations.js'
 import WaitingStrip from './WaitingStrip.jsx'
-import WorkspaceChatColumn from './WorkspaceChatColumn.jsx'
 import WorkspaceDialog from './WorkspaceDialog.jsx'
 import WorkspaceFilter from './WorkspaceFilter.jsx'
 import WorkspaceHeader from './WorkspaceHeader.jsx'
 import { internalLinkHandler } from './internalLink.js'
 import { useNewChatLauncher } from './useNewChatLauncher.js'
 import { newChatWorkspaces } from './workspaceChats.js'
-import { buildChatDirectory } from './chatDirectory.js'
+import { buildChatDirectory, folderOptions } from './chatDirectory.js'
+import { columnKeyForScope } from './columnState.js'
 import { CLIENT_DOT } from './workspaceSummaries.js'
 import './ProjectsScreen.css'
 import './Workspaces.css'
 
-// The Artefatos tab is a separate chunk.
-const ArtifactsTab = lazy(() => import('../artifacts/ArtifactsTab.jsx'))
-
-// Projetos e agentes (Kan): the chats of a project (Chats tab) and its Artefatos, and the dialogs that register
-// projects and folders (the only writes, all through useRegistryMutations): they are reached through
-// "Gerenciar pastas" (ManageProjectsDialog), not through a tab. The Artefatos tab lives in modules/artifacts and is
-// loaded on demand. The Board is a module of its own (modules/board).
+// Projetos e agentes (Kan): the chats of a project (or of every project), and the dialogs that register projects and
+// folders (the only writes, all through useRegistryMutations): they are reached through "Gerenciar pastas"
+// (ManageProjectsDialog). The Board and Artefatos are modules of their own (modules/board, modules/artifacts).
 // The shell (AppV3) moves focus to the h1 when the module changes; this is the only h1, and it renders in every state.
 //
 // The ADDRESS is the scope (the route is the source of truth and is copied to the view context one way only,
 // URL -> context; every change of scope is a navigation): `workspaceKey` '' is "Todos" (/projects), '__none' is
 // "Sem projeto" and anything else is one project. A screen with no `workspaceKey` is "Todos".
 //   arrival          the one-shot intention of the shell, already checked against the address:
-//                    { kind: 'entry' | 'scope', to } or null. `entry` (the module was just opened, or the app booted on
-//                    /projects) applies the scope saved on this device once the registry is ready; `scope` (the
-//                    person picked a scope: this screen is the new one) puts the focus back on the selector.
-//   onArrivalHandled({ redirectTo }?)  tells the shell the intention is used up; `redirectTo` makes it `replace`
+//                    { kind: 'entry' | 'restore' | 'scope', to } or null. `entry` (the module was just opened, or the app
+//                    booted on /projects) applies the scope saved on this device once the registry is ready; `restore`
+//                    (the rail brought back the screen the module was left on) applies nothing and, if its project
+//                    is gone, sends the shell to "Todos" with `{ invalid: true }`; `scope` (the person picked a scope:
+//                    this screen is the new one) puts the focus back on the selector.
+//   onArrivalHandled({ redirectTo, invalid }?)  tells the shell the intention is used up; `redirectTo` makes it `replace`
 //   onScopeSelect(value)  the shell navigates to the scope the selector chose (it saved it before)
-// The tab a project opens on when entered from another one.
-const ENTRY_TAB = 'chats'
-
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 const SCOPE_GONE_TEXT = 'O projeto que estava selecionado não existe mais. Mostrando todos.'
-const NO_CHAT_FILTERS = { q: '', state: 'all', live: 'all' }
+const NO_CHAT_FILTERS = { q: '', state: 'all', live: 'all', folder: '' }
 const NO_CHAT_COUNTS = { all: 0, needs_you: 0, running: 0, stopped: 0 }
-// The persistent chats column only exists on a wide window: below it nothing is mounted (no hidden copy).
-const WIDE_WINDOW_QUERY = '(min-width: 1280px)'
-// On a tablet the same column is a side drawer opened by the "Chats" button of the header (768-1279 px). Below 768 px
-// there is neither the column nor the button. The tablet is what is neither wide nor a phone (not a query of its own),
-// so the three states are complementary on a fractional width too (zoom, Windows scaling): no gap, no overlap.
 
 export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = null, onArrivalHandled, onScopeSelect }) {
   const scoped = routeKey !== ''
-  // The tab, the last scope and "Mostrar arquivados" outlive the screen
+  // The last scope and "Mostrar arquivados" outlive the screen
   // (a trip to the chat and back finds them as they were).
   const {
-    tab: contextTab,
-    setTab,
     workspaceKey: contextWorkspaceKey,
     setWorkspaceKey,
     showArchived: contextShowArchived,
     setShowArchived,
     getChatsFilters,
     setChatsFilters,
+    getOnlyWaiting,
+    setOnlyWaiting: setOnlyWaitingFor,
     getColumnState,
     setColumnState,
   } = useProjectsView()
-  const wideWindow = useMediaQuery(WIDE_WINDOW_QUERY)
-  const phoneWindow = useMediaQuery(PHONE_QUERY)
-  const tabletWindow = !wideWindow && !phoneWindow
-  // The drawer with the chats column (tablet only). Local on purpose: it reopens closed on every visit.
-  const [chatsDrawerOpen, setChatsDrawerOpen] = useState(false)
-  useEffect(() => {
-    if (!tabletWindow) setChatsDrawerOpen(false)
-  }, [tabletWindow])
-  // Entering a scope other than the last visited opens on the entry tab, derived here so that the old
-  // tab never mounts for a frame; the effect below writes the same to the context.
+  // The screen has no tabs: whatever `tab` an older view state holds, it shows the chats.
   const entering = contextWorkspaceKey !== routeKey
-  // A 'board' left in the view state (the tab that moved to its own module) reads as Chats.
-  const tab = entering || contextTab === 'board' ? ENTRY_TAB : contextTab
   const workspaceKey = routeKey
-  // What the Artefatos tab last said about artifacts outside every workspace (null = not known yet).
-  const [artifactsUnassigned, setArtifactsUnassigned] = useState(null)
-  const [onlyWaiting, setOnlyWaiting] = useState(false)
+  // "Só quem espera você" lives in the view context, per scope: the screen remounts when the person comes back from a chat.
+  const onlyWaiting = getOnlyWaiting(routeKey)
+  const setOnlyWaiting = useCallback((value) => setOnlyWaitingFor(routeKey, value), [setOnlyWaitingFor, routeKey])
   // What the persistent role="status" region says: the scope choice, after a scope arrival (C10).
   const [announcement, setAnnouncement] = useState('')
   const [waitingFocusRequest, setWaitingFocusRequest] = useState(0)
-  const narrowWindow = useNarrowWindow()
   // The open registration dialog: { type: 'workspace', adoptKey?, name?, trigger } |
   // { type: 'project', mode: 'create' | 'edit' | 'register', ..., trigger }. It is
   // mounted only while open, so its form starts clean every time. It opens on top of
@@ -130,7 +103,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     extraLive: projectsLive,
   })
   const mutations = useRegistryMutations({ onDone: refetch })
-  const { goTo, chats, openChat } = useProjectsSessions()
+  const { goTo, chats } = useProjectsSessions()
   const newChatLauncher = useNewChatLauncher()
   // session_key -> updated_at of the chats (terminal sessions have no time at all).
   const updatedAtByKey = useMemo(
@@ -142,13 +115,11 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     document.title = 'Projetos · TaskNexus'
   }, [])
 
-  // The route is the truth; the context only follows it (URL -> context, never the other way). Both setters:
-  // writing only the key would let the derived tab fall back to the old tab of the context on the next render.
+  // The route is the truth; the context only follows it (URL -> context, never the other way).
   useEffect(() => {
     if (!entering) return
     setWorkspaceKey(routeKey)
-    setTab(ENTRY_TAB)
-  }, [entering, routeKey, setWorkspaceKey, setTab])
+  }, [entering, routeKey, setWorkspaceKey])
 
   // The project of the route as the registry knows it (null: "Todos", "Sem projeto", not registered, or not loaded
   // yet). An archived one is shown without asking for "Mostrar arquivados": the person navigated to it on purpose.
@@ -158,9 +129,9 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
   const totalFailure = !loading && !registry && Boolean(errors.workspaces)
   const ready = !loading && Boolean(registry && board)
 
-  // "Sem projeto" is an option when a session OR an artifact lives outside every project (it is also kept while it is
-  // the scope of the address). The artifacts are only known once their tab has read them (null until then).
-  const hasUnassigned = ready ? hasUnassignedPlaces(board) || artifactsUnassigned === true : null
+  // "Sem projeto" is an option when a session lives outside every project (it is also kept while it is the scope of
+  // the address).
+  const hasUnassigned = ready ? hasUnassignedPlaces(board) : null
   const waitingByScope = useMemo(() => (ready ? countWaitingByScope(sessions) : null), [ready, sessions])
   const registryStatus = totalFailure ? 'failed' : ready ? 'ready' : 'loading'
 
@@ -196,9 +167,8 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
       changeScope('')
       return
     }
-    setTab('chats')
     setWaitingFocusRequest((count) => count + 1)
-  }, [scoped, waitingHere, changeScope, setTab])
+  }, [scoped, waitingHere, changeScope])
   useEffect(() => {
     if (waitingFocusRequest > 0) document.getElementById('waiting')?.focus()
   }, [waitingFocusRequest])
@@ -234,14 +204,53 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
   }, [island.text, island.state, totalFailure, loading, waitingCount, refetch, showWaiting])
   useIslandReport('projects', islandContent)
 
-  // The search and chips of the Chats tab (per workspace, in the view context). While "Só quem espera você" empties
-  // the list they keep applying, so the bar stays for as long as one of them is on.
-  const chatsFilters = getChatsFilters(workspaceKey)
+  // The search, the chips and the Pasta of the chats (per scope, in the view context). While "Só quem espera você"
+  // empties the list they keep applying, so the bar stays for as long as one of them is on.
+  const savedFilters = getChatsFilters(workspaceKey)
+  // The folders to pick from: those of the rows on screen after "Mostrar arquivados" and "Só quem espera você", before the
+  // search, the chips and the folder itself, so the options do not move while the person types.
+  const folderChoices = useMemo(() => (ready ? folderOptions(visibleSessions) : []), [ready, visibleSessions])
+  // A saved folder that is not in the scope any more reads as "Todas as pastas": derived here, the context is not rewritten
+  // (the folder may come back with the next poll).
+  const folderGone = ready && savedFilters.folder !== '' && !folderChoices.some((choice) => choice.id === savedFilters.folder)
+  const chatsFilters = useMemo(
+    () => (folderGone ? { ...savedFilters, folder: '' } : savedFilters),
+    [savedFilters, folderGone],
+  )
   const chatsFiltering = chatsFilters.q.trim() !== '' || chatsFilters.state !== 'all' || chatsFilters.live !== 'all'
+    || chatsFilters.folder !== ''
   const clearFilters = () => {
     setChatsFilters(workspaceKey, NO_CHAT_FILTERS)
     setOnlyWaiting(false)
   }
+  // The sentence is for a folder that is not in the scope at all; one only hidden by "Só quem espera você" or by the
+  // archived ones is not "gone", so it stays silent. The folder spoken last is remembered and forgotten as soon as the
+  // saved one is found again, so each new fall is spoken once and the same fall is not repeated.
+  const scopeFolderIds = useMemo(
+    () => (ready
+      ? new Set(folderOptions(filterSessions(sessions, { workspaceKey, onlyWaiting: false, showArchived: true })).map((choice) => choice.id))
+      : null),
+    [ready, sessions, workspaceKey],
+  )
+  const folderMissing = Boolean(scopeFolderIds) && savedFilters.folder !== '' && !scopeFolderIds.has(savedFilters.folder)
+  const folderMissingSpokenRef = useRef('')
+  useEffect(() => {
+    if (!folderMissing) {
+      folderMissingSpokenRef.current = ''
+      return
+    }
+    if (folderMissingSpokenRef.current === savedFilters.folder) return
+    folderMissingSpokenRef.current = savedFilters.folder
+    setAnnouncement(`Pasta anterior não está neste projeto. Mostrando todas as pastas${routeWorkspace ? ` de ${routeWorkspace.name}` : ''}.`)
+  }, [folderMissing, savedFilters.folder, routeWorkspace])
+  const chooseFolder = (value) => {
+    setChatsFilters(workspaceKey, { folder: value })
+    const choice = folderChoices.find((entry) => entry.id === value)
+    setAnnouncement(choice ? `Mostrando chats da pasta ${choice.title}.` : 'Mostrando todas as pastas.')
+  }
+  const foldKey = columnKeyForScope(workspaceKey)
+  const collapsedFolders = getColumnState(foldKey).collapsed
+  const setCollapsedFolders = useCallback((next) => setColumnState(foldKey, { collapsed: next }), [setColumnState, foldKey])
 
   // ---- arrival (the shell's one-shot intention, see the header of this file) ----------
   // `entry`: apply the scope saved on this device, once, when the registry is ready. A saved project that exists
@@ -258,6 +267,13 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
       onArrivalHandled?.()
       return
     }
+    // `restore`: the screen the rail brings back. Nothing saved on the device is applied over it; a project that no
+    // longer exists degrades to "Todos" without an error (a direct link keeps showing "Projeto não encontrado").
+    if (arrival.kind === 'restore') {
+      const gone = workspaceKey !== '' && workspaceKey !== NO_WORKSPACE_VALUE && !routeWorkspace
+      onArrivalHandled?.(gone ? { invalid: true } : undefined)
+      return
+    }
     const saved = readProjectScope('projects')
     let redirectTo = null
     if (saved === NO_WORKSPACE_VALUE) {
@@ -269,7 +285,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     // A saved project that is gone (removed, archived and hidden, "Sem projeto" emptied) falls back to "Todos" aloud.
     if (saved && !redirectTo) setAnnouncement(SCOPE_GONE_TEXT)
     onArrivalHandled?.({ redirectTo })
-  }, [arrival, ready, registry, board, workspaceKey, contextShowArchived, onArrivalHandled])
+  }, [arrival, ready, registry, board, workspaceKey, routeWorkspace, contextShowArchived, onArrivalHandled])
 
   // ---- registration ----------------------------------------------------------
   // Focus goes back to the button that opened a dialog; when that button is gone
@@ -336,11 +352,36 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
   // Nothing registered and no chat at all: the very first start.
   const firstChat = ready && !scoped && registry.workspaces.length === 0 && sessions.length === 0
   const showFilters = ready
-  const workspaceTab = tab === 'artifacts'
 
   // ---- header ----------------------------------------------------------------------
   // A key of the route that the registry does not know: its own state, no tabs and no filters.
   const routeMissing = scoped && ready && workspaceKey !== NO_WORKSPACE_VALUE && !routeWorkspace
+  const folderFilter = ready && !routeMissing && !firstChat
+    ? (
+      <ScopeCombobox
+        label="Pasta"
+        value={chatsFilters.folder}
+        accent="kan"
+        groups={[{
+          id: 'folders',
+          label: 'Pastas',
+          kind: 'choice',
+          options: [
+            { value: '', text: 'Todas as pastas' },
+            ...folderChoices.map((choice) => {
+              const project = choice.projectLabel && !scoped ? ` · ${choice.projectLabel}` : ''
+              return {
+                value: choice.id,
+                text: `${choice.title}${project}`,
+                accessibleName: `${choice.title}${choice.projectLabel && !scoped ? `, ${choice.projectLabel}` : ''}, ${plural(choice.total, 'chat', 'chats')}`,
+              }
+            }),
+          ],
+        }]}
+        onChange={chooseFolder}
+      />
+    )
+    : null
   const scopeSessions = useMemo(
     () => (scoped && ready ? filterSessions(sessions, { workspaceKey, showArchived }) : []),
     [scoped, ready, sessions, workspaceKey, showArchived],
@@ -373,51 +414,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
   useEffect(() => {
     if (ready && !canNewChat) closeNewChat()
   }, [ready, canNewChat, closeNewChat])
-  // From the drawer the dialog opens over a screen that no longer has the drawer: it closes first, so cancelling does
-  // not uncover an open drawer. The focus returns to the "Chats" button (the "Novo chat" button leaves with the drawer).
-  const openNewChatFromDrawer = (projectRef) => {
-    setChatsDrawerOpen(false)
-    openNewChat(projectRef, document.querySelector('.v3-projects__chats-button'))
-  }
-  // The chats column of this workspace (wide window only). It reads the rows this screen already holds: the one
-  // overview poll feeds it, it has no hook of its own. Its search and chip live in the view context, per workspace.
-  // Only inside one project: in "Todos" the list itself already is every chat.
-  const chatsColumnAvailable = scoped && ready && !routeMissing
-  const showColumn = chatsColumnAvailable && wideWindow
-  // The same column inside the drawer: the button exists on a tablet, the column is mounted only while it is open.
-  const showDrawerButton = chatsColumnAvailable && tabletWindow
-  const showDrawerColumn = showDrawerButton && chatsDrawerOpen
-  const columnState = getColumnState(workspaceKey)
-  const columnDirectory = useMemo(
-    () => (showColumn || showDrawerColumn
-      ? buildChatDirectory({ rows: scopeSessions, updatedAtByKey, query: columnState.query, state: columnState.state })
-      : null),
-    [showColumn, showDrawerColumn, scopeSessions, updatedAtByKey, columnState.query, columnState.state],
-  )
-  // Choosing a chat (or "Todos os chats") from the drawer closes it, then navigates.
-  const closeChatsDrawer = () => setChatsDrawerOpen(false)
-  const openChatFromDrawer = (key) => {
-    closeChatsDrawer()
-    openChat(key)
-  }
-  const goFromDrawer = (path) => {
-    closeChatsDrawer()
-    goTo(path)
-  }
-  const chatsColumn = (props) => (
-    <WorkspaceChatColumn
-      key={workspaceKey}
-      workspaceKey={workspaceKey}
-      workspaceName={routedTitle}
-      directory={columnDirectory}
-      onNewChat={canNewChat ? openNewChat : undefined}
-      loadError={Boolean(errors.persisted)}
-      onRetry={refetch}
-      state={columnState}
-      onStateChange={(patch) => setColumnState(workspaceKey, patch)}
-      {...props}
-    />
-  )
   let routedTitle = 'Projetos e agentes'
   if (scoped) routedTitle = 'Projeto'
   if (routeMissing) routedTitle = 'Projeto não encontrado'
@@ -493,9 +489,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
             </>
           )}
         >
-          {showDrawerButton
-            ? <Button variant="secondary" className="v3-projects__chats-button" onClick={() => setChatsDrawerOpen(true)}>Chats</Button>
-            : null}
           {!scoped && canNewChat
             ? <Button variant="primary" onClick={(event) => openNewChat(null, event.currentTarget)}>Novo chat</Button>
             : null}
@@ -511,7 +504,6 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
             ? <Button variant="primary" onClick={(event) => openNewChat(null, event.currentTarget)}>Novo chat</Button>
             : null}
         </WorkspaceHeader>
-        {!routeMissing && <ProjectTabs tab={tab} onSelect={setTab} />}
       </header>
       <p role="status" className="v3-projects__sr-only">{announcement}</p>
 
@@ -529,103 +521,76 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
 
       {showFilters && !routeMissing && (
         <WorkspaceFilter
+          folderFilter={folderFilter}
           onlyWaiting={onlyWaiting}
           onOnlyWaitingChange={setOnlyWaiting}
           showArchived={contextShowArchived}
           onShowArchivedChange={setShowArchived}
-          showOnlyWaiting={!workspaceTab}
         />
       )}
 
       {!routeMissing && (
-        <div className={showColumn ? 'v3-projects__body v3-projects__body--column' : 'v3-projects__body'}>
-          {showColumn && chatsColumn({ openChat, onBackToAll: goTo })}
-        <div role="tabpanel" id={TABPANEL_ID} aria-labelledby={tabId(tab)} className="v3-projects__layout">
+        <div className="v3-projects__layout">
           <div className="v3-projects__main">
             {loading && <LoadingState />}
             {totalFailure && <TotalFailure error={errors.workspaces} onRetry={refetch} />}
             {ready && (
               <>
-                {!workspaceTab && <PartialNotices errors={errors} liveAvailable={liveAvailable} />}
-                {tab === 'chats' && (
-                  <>
-                    {filteredBoard.waiting.length > 0 && <WaitingStrip cards={filteredBoard.waiting} />}
-                    {firstChat
-                      ? (
-                        <FirstChatEmpty
-                          onNewChat={canNewChat ? (trigger) => openNewChat(null, trigger) : null}
-                          onNewProject={(trigger) => actions.onNewWorkspace(trigger)}
-                        />
-                      )
-                      : onlyWaiting && visibleSessions.length === 0
-                      ? (
-                        <>
-                          {chatsFiltering && (
-                            <ChatFilterBar
-                              text={chatsFilters.q}
-                              onTextChange={(q) => setChatsFilters(workspaceKey, { q })}
-                              state={chatsFilters.state}
-                              onStateChange={(state) => setChatsFilters(workspaceKey, { state })}
-                              live={chatsFilters.live}
-                              onLiveChange={(live) => setChatsFilters(workspaceKey, { live })}
-                              counts={NO_CHAT_COUNTS}
-                            />
-                          )}
-                          <FilterEmpty onClear={clearFilters} />
-                        </>
-                      )
-                      : (
-                        <ChatsTab
-                          rows={visibleSessions}
-                          registry={registry}
-                          workspaceKey={workspaceKey}
-                          updatedAtByKey={updatedAtByKey}
-                          showArchived={showArchived}
-                          showIdle={!onlyWaiting}
-                          filters={chatsFilters}
-                          onFiltersChange={(patch) => setChatsFilters(workspaceKey, patch)}
-                          newChat={scoped && routeWorkspace && !routeWorkspace.archived
-                            ? {
-                              onNewChat: canNewChat ? openNewChat : undefined,
-                              onAddProject: canAddProject ? (trigger) => actions.onAddProject(routeWorkspace, trigger) : undefined,
-                              onShowAll: () => changeScope(''),
-                            }
-                            : null}
+                <PartialNotices errors={errors} liveAvailable={liveAvailable} />
+                {filteredBoard.waiting.length > 0 && <WaitingStrip cards={filteredBoard.waiting} />}
+                {firstChat
+                  ? (
+                    <FirstChatEmpty
+                      onNewChat={canNewChat ? (trigger) => openNewChat(null, trigger) : null}
+                      onNewProject={(trigger) => actions.onNewWorkspace(trigger)}
+                    />
+                  )
+                  : onlyWaiting && visibleSessions.length === 0
+                  ? (
+                    <>
+                      {chatsFiltering && (
+                        <ChatFilterBar
+                          text={chatsFilters.q}
+                          onTextChange={(q) => setChatsFilters(workspaceKey, { q })}
+                          state={chatsFilters.state}
+                          onStateChange={(state) => setChatsFilters(workspaceKey, { state })}
+                          live={chatsFilters.live}
+                          onLiveChange={(live) => setChatsFilters(workspaceKey, { live })}
+                          counts={NO_CHAT_COUNTS}
                         />
                       )}
-                  </>
-                )}
-                {workspaceTab && narrowWindow && <NarrowNotice />}
-                {workspaceTab && !narrowWindow && (
-                  <LazyBoundary label="Carregando os artefatos…">
-                    <ArtifactsTab
+                      <FilterEmpty onClear={clearFilters} />
+                    </>
+                  )
+                  : (
+                    <ChatsTab
+                      rows={visibleSessions}
                       registry={registry}
                       workspaceKey={workspaceKey}
+                      updatedAtByKey={updatedAtByKey}
                       showArchived={showArchived}
-                      onHasUnassigned={setArtifactsUnassigned}
+                      showIdle={!onlyWaiting}
+                      filters={chatsFilters}
+                      onFiltersChange={(patch) => setChatsFilters(workspaceKey, patch)}
+                      collapsed={collapsedFolders}
+                      onCollapsedChange={setCollapsedFolders}
+                      announce={setAnnouncement}
+                      onNewChatInFolder={canNewChat ? openNewChat : null}
+                      newChat={scoped && routeWorkspace && !routeWorkspace.archived
+                        ? {
+                          onNewChat: canNewChat ? openNewChat : undefined,
+                          onAddProject: canAddProject ? (trigger) => actions.onAddProject(routeWorkspace, trigger) : undefined,
+                          onShowAll: () => changeScope(''),
+                        }
+                        : null}
                     />
-                  </LazyBoundary>
-                )}
+                  )}
               </>
             )}
           </div>
         </div>
-        </div>
       )}
 
-      {showDrawerButton && (
-        <ChatDrawer
-          open={chatsDrawerOpen}
-          onClose={closeChatsDrawer}
-          returnFocusTo={() => document.querySelector('.v3-projects__chats-button')}
-        >
-          {showDrawerColumn && chatsColumn({
-            openChat: openChatFromDrawer,
-            onBackToAll: goFromDrawer,
-            onNewChat: canNewChat ? openNewChatFromDrawer : undefined,
-          })}
-        </ChatDrawer>
-      )}
       {manage && registry && manageBoard && (
         <ManageProjectsDialog
           filtered={manageBoard}
