@@ -219,3 +219,15 @@ describe('ChatList without groups', () => {
     expect(screen.getAllByRole('link')).toHaveLength(2)
   })
 })
+
+describe('ChatList "Limpar conversas"', () => {
+  it('shows the button in the list header only when the screen offers it, and hands the press over', () => {
+    const onClearChats = vi.fn()
+    setup({ onClearChats })
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar conversas' }))
+    expect(onClearChats).toHaveBeenCalledTimes(1)
+    cleanup()
+    setup()
+    expect(screen.queryByRole('button', { name: 'Limpar conversas' })).toBeNull()
+  })
+})

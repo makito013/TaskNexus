@@ -27,6 +27,7 @@ const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 //   searching           a search is on: the button stays, aria-disabled, and says why
 //   summary             text for the left of the list header ("3 pastas, 7 chats")
 //   announce(text)      the host's role="status" region; the button speaks "Todas as pastas escondidas/abertas."
+//   headAction          optional node beside that button ("Limpar conversas" of one project)
 //   idPrefix            required: prefixes every id of the DOM (Projetos and the chat panel may be on the page together)
 export default function ChatFolderAccordion({
   sections,
@@ -39,6 +40,7 @@ export default function ChatFolderAccordion({
   searching = false,
   summary = null,
   announce = null,
+  headAction = null,
   idPrefix,
 }) {
   const frameRef = useRef(null)
@@ -71,11 +73,11 @@ export default function ChatFolderAccordion({
 
   return (
     <div className="v3-folders">
-      {(summary || foldState) && (
+      {(summary || foldState || headAction) && (
         <div className="v3-folders__head">
           {summary && <p className="v3-folders__summary v3-type-body-sm">{summary}</p>}
-          {foldState && (
-            <>
+          <div className="v3-folders__actions">
+            {foldState && (
               <button
                 type="button"
                 className="v3-folders__toggle-all v3-type-body-sm"
@@ -85,9 +87,10 @@ export default function ChatFolderAccordion({
               >
                 {toggleText}
               </button>
-              {foldState === 'disabled' && <span id={reasonId} className="v3-folders__reason v3-type-caption">{SEARCH_REASON}</span>}
-            </>
-          )}
+            )}
+            {headAction}
+          </div>
+          {foldState === 'disabled' && <span id={reasonId} className="v3-folders__reason v3-type-caption">{SEARCH_REASON}</span>}
         </div>
       )}
       {sections.map((section, index) => {

@@ -36,10 +36,15 @@
   margin: 0;
   color: var(--v3-ink-muted);
 }
+.v3-folders__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--v3-space-2);
+  margin-left: auto;
+}
 .v3-folders__toggle-all {
   min-width: 9rem;
   min-height: var(--v3-control);
-  margin-left: auto;
   padding: 0 var(--v3-space-4);
   border: 1px solid var(--v3-line-strong);
   border-radius: var(--v3-radius-lg);
@@ -58,18 +63,23 @@
 .v3-folders__toggle-all[aria-disabled="true"]:hover {
   background-color: var(--v3-surface);
 }
+/* "Limpar conversas": same shape as the button beside it, in the danger ink (it ends every chat of the project). */
+.v3-folders__clear {
+  color: var(--v3-danger-ink);
+}
 /* Read aloud (aria-describedby) and drawn small: why the button does nothing. */
 .v3-folders__reason {
   flex-basis: 100%;
   color: var(--v3-ink-muted);
 }
 
-/* One rectangle per folder: the header and the chats inside it. Between folders there is space, not a line. */
+/* One rectangle per folder: the header and the chats inside it. Between folders there is space, not a line.
+   Nothing clips the folder (no overflow): the "⋯" menu of a chat opens over the rows and folders below it. The rounded
+   corners are drawn by the header and the last row themselves instead. */
 .v3-folders__folder {
-  /* Positioned so the read-aloud-only text (.v3-folders__sr, absolute) stays clipped inside the folder instead of
+  /* Positioned so the read-aloud-only text (.v3-folders__sr, absolute) is placed inside the folder instead of
      stretching the document past the viewport. */
   position: relative;
-  overflow: hidden;
   border: 1px solid var(--v3-line);
   border-radius: var(--v3-radius-xl);
   background-color: var(--v3-surface);
@@ -81,7 +91,12 @@
   gap: var(--v3-space-2);
   min-height: var(--v3-control);
   padding-right: var(--v3-space-3);
+  border-radius: var(--v3-radius-xl) var(--v3-radius-xl) 0 0;
   background-color: var(--v3-surface-2);
+}
+/* A folded folder is its header alone: all four corners round. */
+.v3-folders__folder-head:last-child {
+  border-radius: var(--v3-radius-xl);
 }
 .v3-folders__heading {
   flex: 1 1 auto;
@@ -104,7 +119,15 @@
   text-align: left;
 }
 .v3-folders__toggle {
+  border-radius: inherit;
   cursor: pointer;
+}
+/* The hover of the header button stays inside the rounded corner(s) on its left. */
+.v3-folders__heading {
+  border-radius: var(--v3-radius-xl) 0 0 0;
+}
+.v3-folders__folder-head:last-child .v3-folders__heading {
+  border-radius: var(--v3-radius-xl) 0 0 var(--v3-radius-xl);
 }
 .v3-folders__toggle:hover {
   background-color: var(--v3-surface);
@@ -142,4 +165,11 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+/* The hover of the last chat follows the rounded bottom of the folder. */
+.v3-folders__list > li:last-child .v3-ws-chat {
+  border-radius: 0 0 0 var(--v3-radius-xl);
+}
+.v3-folders__list > li:last-child .v3-ws-chat:only-child {
+  border-radius: 0 0 var(--v3-radius-xl) var(--v3-radius-xl);
 }

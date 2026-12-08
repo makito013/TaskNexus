@@ -21,6 +21,7 @@ import ChatList, { CHAT_LIST_ID } from './ChatList.jsx'
 import { useChatPanelOpen } from './chatPanelStorage.js'
 import Composer from './Composer.jsx'
 import ConnectorsDialog from './ConnectorsDialog.jsx'
+import ClearChatsDialog from './ClearChatsDialog.jsx'
 import EndChatDialog from './EndChatDialog.jsx'
 import MessageList from './MessageList.jsx'
 import UsageLimitNotice from './UsageLimitNotice.jsx'
@@ -36,7 +37,7 @@ import { SubagentLinkContext } from './subagentLinks.js'
 import SubagentsPanel, { SubagentsAnnouncer, SubagentsButton, SubagentsWorking } from './SubagentsPanel.jsx'
 import SwitchEngineDialog from './SwitchEngineDialog.jsx'
 import { useChatCommands } from './useChatCommands.js'
-import { useChatListActions } from './useChatListActions.js'
+import { BULK_BUSY, useChatListActions } from './useChatListActions.js'
 import { useFirstMessages } from './useFirstMessages.js'
 import { resolveProjectName } from './useProjectName.js'
 import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
@@ -217,6 +218,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const [agentsStatus, setAgentsStatus] = useState('loading')
   const [agentsAttempt, setAgentsAttempt] = useState(0)
   const [endTarget, setEndTarget] = useState(null)
+  // "Limpar conversas" open: { failedCount } (0 until a try left some chats behind).
+  const [clearing, setClearing] = useState(null)
   const [modelOpen, setModelOpen] = useState(false)
   // null | { requestId, baseline, target }: a permission-mode change the server has not answered yet. `modeRefusal`
   // counts the refusals (the button shakes once per one) and `modeFailed` shows the sentence.
@@ -483,6 +486,15 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     if (registry.status === 'loading') return singleProjectColumn({ chats, projectRef, projectName: projectName || projectRef })
     return null
   }, [registryIndex, registry.status, chats, liveByKey, agents, scope, column.query, column.state, columnLive, showArchived, sessionKey, projectRef, projectName])
+  // "Limpar conversas" of the panel: every chat of the project of the chat (this one included), whatever the search
+  // and the chips show. Only for a registered project (not a folder outside every project).
+  const clearKeys = useMemo(() => {
+    if (!registryIndex || scope.kind !== 'workspace' || !place.workspace) return []
+    const all = groupChatsByProject({
+      chats, liveByKey, registryIndex, agents, scope, filters: { q: '', state: 'all', live: 'all' }, showArchived, activeKey: sessionKey,
+    })
+    return all.groups.flatMap((group) => group.chats).map((chat) => chat.session_key)
+  }, [registryIndex, scope, place.workspace, chats, liveByKey, agents, showArchived, sessionKey])
   const projectChats = useMemo(
     () => (listModel ? listModel.groups.flatMap((group) => group.chats) : chats.filter((chat) => chat.project_ref === projectRef)),
     [listModel, chats, projectRef],
@@ -675,6 +687,18 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     if (key === sessionKey) goTo('/projects')
   }
 
+  // The open chat is one of them: once it is gone the screen leaves for Projetos, as "Encerrar" of this chat does.
+  const confirmClear = async () => {
+    const keys = clearKeys
+    const failed = await actions.endChats(keys)
+    if (failed.length > 0) {
+      setClearing({ failedCount: failed.length })
+      return
+    }
+    setClearing(null)
+    if (keys.includes(sessionKey)) goTo('/projects')
+  }
+
   const openNewChat = () => {
     newChatSeqRef.current += 1
     activeNewChatRef.current = newChatSeqRef.current
@@ -755,6 +779,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       onOpen={onOpenFromList}
       onNewChat={openNewChat}
       onEnd={(chat) => setEndTarget(chat)}
+      onClearChats={clearKeys.length > 0 ? () => setClearing({ failedCount: 0 }) : null}
       onRetry={refresh}
       onLeave={phone ? () => goTo(place.path) : undefined}
       leaveLabel={place.workspace ? `Voltar para ${place.workspace.name}` : undefined}
@@ -1017,6 +1042,16 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
           failed={actions.endError === endTarget.session_key}
           onConfirm={confirmEnd}
           onClose={() => setEndTarget(null)}
+        />
+      ) : null}
+      {clearing && place.workspace ? (
+        <ClearChatsDialog
+          projectName={place.workspace.name}
+          count={clearKeys.length}
+          busy={actions.busyKey === BULK_BUSY}
+          failedCount={clearing.failedCount}
+          onConfirm={confirmClear}
+          onClose={() => setClearing(null)}
         />
       ) : null}
     </section>

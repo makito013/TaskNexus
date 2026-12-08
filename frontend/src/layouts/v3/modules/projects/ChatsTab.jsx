@@ -27,6 +27,8 @@ const NO_IDS = new Set()
 // `newChat` is only given inside one project that is not archived, and holds what an empty project offers:
 // { onNewChat(projectRef | null, trigger) | undefined, onAddProject(trigger) | undefined, onShowAll() | undefined }.
 // `onNewChat` is undefined when the project has no folder to start one in.
+// `onEndChat(row)`: each line gets a "⋯" menu with "Encerrar" (the screen confirms and ends). `onClearChats()`: given only
+// inside one project with chats, the "Limpar conversas" button of the list header (the screen confirms and ends them all).
 export default function ChatsTab({
   rows,
   registry,
@@ -41,6 +43,8 @@ export default function ChatsTab({
   collapsed,
   onCollapsedChange,
   announce = null,
+  onEndChat = null,
+  onClearChats = null,
 }) {
   const { openChat } = useProjectsSessions()
   const directory = useMemo(
@@ -89,7 +93,12 @@ export default function ChatsTab({
           sections={sections}
           collapsed={collapsed}
           onCollapsedChange={onCollapsedChange}
-          renderRow={(row) => <ChatRowItem key={row.key} row={row} openChat={openChat} />}
+          renderRow={(row) => <ChatRowItem key={row.key} row={row} openChat={openChat} onEnd={onEndChat} />}
+          headAction={onClearChats && (
+            <button type="button" className="v3-folders__toggle-all v3-folders__clear v3-type-body-sm" onClick={onClearChats}>
+              Limpar conversas
+            </button>
+          )}
           forcedOpen={forcedOpen}
           foldable={sections.length > 1}
           toggleAll

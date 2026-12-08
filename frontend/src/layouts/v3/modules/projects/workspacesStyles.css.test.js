@@ -55,6 +55,20 @@ describe('Workspaces.css', () => {
     expect(source).toMatch(/\.v3-folders__sr\s*\{[^}]*position:\s*absolute/)
   })
 
+  it('clips nothing in a folder or its list, so the "⋯" menu of a chat opens over what is below it', () => {
+    const source = readFileSync(path.join(HERE, 'ChatFolderAccordion.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    for (const selector of ['folders', 'folders__folder', 'folders__list']) {
+      const rule = source.match(new RegExp(`\\.v3-${selector}\\s*\\{([^}]*)\\}`))
+      expect(rule, selector).not.toBeNull()
+      expect(rule[1], selector).not.toMatch(/overflow/)
+    }
+  })
+
+  it('goes red for the folder that hid its overflow (control)', () => {
+    const old = '.v3-folders__folder { position: relative; overflow: hidden; }'
+    expect(old.match(/\.v3-folders__folder\s*\{([^}]*)\}/)[1]).toMatch(/overflow/)
+  })
+
   it('lists the chats of a folder flush and without lines: no inner guide, no separators, no indent', () => {
     const source = readFileSync(path.join(HERE, 'ChatFolderAccordion.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
     const list = source.match(/\.v3-folders__list\s*\{([^}]*)\}/)

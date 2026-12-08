@@ -6,6 +6,9 @@ import { chatApi } from '../../../../services/chatApi.js'
 // refreshes the provider so the list shows the new state at once).
 //   renameChat(key, name) -> true | false     (false = the server refused; `renameError` says so)
 //   endChat(key)          -> true | false     ("terminate": a 404 is already a success)
+//   endChats(keys)        -> keys that failed   (every key in turn; `busyKey` is BULK_BUSY meanwhile)
+export const BULK_BUSY = '*'
+
 export function useChatListActions({ onChanged } = {}) {
   const [busyKey, setBusyKey] = useState(null)
   const [renameError, setRenameError] = useState(null)
@@ -41,7 +44,28 @@ export function useChatListActions({ onChanged } = {}) {
     }
   }, [onChanged])
 
+  // "Limpar conversas": end every key, one after the other (the server locks per session), and refresh once at the
+  // end. Resolves to the keys that could not be ended ([] = all gone).
+  const endChats = useCallback(async (sessionKeys) => {
+    setBusyKey(BULK_BUSY)
+    setEndError(null)
+    const failed = []
+    try {
+      for (const sessionKey of sessionKeys) {
+        try {
+          await chatApi.terminateSession(sessionKey)
+        } catch {
+          failed.push(sessionKey)
+        }
+      }
+      if (failed.length < sessionKeys.length) onChanged?.()
+      return failed
+    } finally {
+      setBusyKey(null)
+    }
+  }, [onChanged])
+
   const clearRenameError = useCallback(() => setRenameError(null), [])
 
-  return { busyKey, renameError, endError, renameChat, endChat, clearRenameError }
+  return { busyKey, renameError, endError, renameChat, endChat, endChats, clearRenameError }
 }
