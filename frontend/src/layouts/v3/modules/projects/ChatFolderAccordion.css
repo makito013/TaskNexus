@@ -66,6 +66,9 @@
 
 /* One rectangle per folder: the header and the chats inside it. Between folders there is space, not a line. */
 .v3-folders__folder {
+  /* Positioned so the read-aloud-only text (.v3-folders__sr, absolute) stays clipped inside the folder instead of
+     stretching the document past the viewport. */
+  position: relative;
   overflow: hidden;
   border: 1px solid var(--v3-line);
   border-radius: var(--v3-radius-xl);

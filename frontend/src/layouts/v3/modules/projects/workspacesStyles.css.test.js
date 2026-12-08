@@ -47,6 +47,14 @@ describe('Workspaces.css', () => {
     expect(source.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/position:\s*fixed|transform:|transition:|animation:/)
   })
 
+  it('positions each folder so its read-aloud-only text cannot stretch the document past the viewport', () => {
+    const source = readFileSync(path.join(HERE, 'ChatFolderAccordion.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const folder = source.match(/\.v3-folders__folder\s*\{([^}]*)\}/)
+    expect(folder).not.toBeNull()
+    expect(folder[1]).toMatch(/position:\s*relative/)
+    expect(source).toMatch(/\.v3-folders__sr\s*\{[^}]*position:\s*absolute/)
+  })
+
   it('goes red when the chat row has no colour (control)', () => {
     expect('.v3-ws-chat { display: grid; }').not.toMatch(/\.v3-ws-chat\s*\{[^}]*color:\s*var\(--v3-ink\)/)
   })
