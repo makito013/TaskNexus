@@ -65,6 +65,7 @@ export const CHAT_CHAIN_SOURCES = [
   './modules/chat/SwitchEngineDialog.jsx',
   './modules/chat/NewChatDialog.jsx',
   './modules/chat/ClearChatsDialog.jsx',
+  './modules/chat/panelArrival.js',
   './modules/chat/EndChatDialog.jsx',
   './modules/chat/UsageReport.jsx',
   './modules/chat/UsageLimitNotice.jsx',

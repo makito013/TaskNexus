@@ -10,7 +10,7 @@ import { NO_WORKSPACE_VALUE } from './registryIndex.js'
 import { idleProjectsOf } from './workspaceChats.js'
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
-const NO_FILTERS = { q: '', state: 'all', live: 'all', folder: '' }
+const NO_FILTERS = { q: '', state: 'all', recent: 'all', folder: '' }
 const NO_IDS = new Set()
 
 // The Chats list of Projetos: every session of the scope (Claude chats and terminal agents) as folders with their chats
@@ -18,7 +18,7 @@ const NO_IDS = new Set()
 // conversation (or the terminal view): a plain click opens it in the app, a modified click is left to the browser.
 // `rows` are the session rows already filtered by the screen ("Só quem espera você", "Mostrar arquivados");
 // `showIdle` is off while a filter hides chats (the folders it hides would look like folders without one).
-// `filters` ({ q, state, live, folder }) and `onFiltersChange(patch)` give the list its own search and chips; they live in
+// `filters` ({ q, state, recent, folder }) and `onFiltersChange(patch)` give the list its own search and chips; they live in
 // the view context, per scope. `folder` is the id of the one folder shown, already checked by the screen. Without
 // `onFiltersChange` there is no bar.
 // `collapsed` / `onCollapsedChange(next)`: the folded folders, in the view context under columnKeyForScope(workspaceKey).
@@ -27,8 +27,10 @@ const NO_IDS = new Set()
 // `newChat` is only given inside one project that is not archived, and holds what an empty project offers:
 // { onNewChat(projectRef | null, trigger) | undefined, onAddProject(trigger) | undefined, onShowAll() | undefined }.
 // `onNewChat` is undefined when the project has no folder to start one in.
-// `onEndChat(row)`: each line gets a "⋯" menu with "Encerrar" (the screen confirms and ends). `onClearChats()`: given only
-// inside one project with chats, the "Limpar conversas" button of the list header (the screen confirms and ends them all).
+// `onEndChat(row)`: each line gets a "⋯" menu with "Encerrar" (the screen confirms and ends).
+// `onClearFolder({ title, projectLabel, keys })`: each folder header gets a "⋯" with "Limpar conversas"; `keys` are every
+// chat of that folder in `allRows` (the scope with "Mostrar arquivados" only: no search, chip, recency or "Só quem espera
+// você"), so what a filter hides is cleared too. The screen confirms and ends them.
 export default function ChatsTab({
   rows,
   registry,
@@ -44,21 +46,36 @@ export default function ChatsTab({
   onCollapsedChange,
   announce = null,
   onEndChat = null,
-  onClearChats = null,
+  onClearFolder = null,
+  allRows = null,
 }) {
   const { openChat } = useProjectsSessions()
   const directory = useMemo(
-    () => buildChatDirectory({ rows, updatedAtByKey, query: filters.q, state: filters.state, live: filters.live, folder: filters.folder }),
+    () => buildChatDirectory({
+      rows, updatedAtByKey, query: filters.q, state: filters.state, recent: filters.recent, now: Date.now() / 1000, folder: filters.folder,
+    }),
     [rows, updatedAtByKey, filters],
   )
+  // Every chat of each folder, whatever the filters show ("Limpar conversas" clears what they hide too).
+  const keysByFolder = useMemo(() => {
+    if (!onClearFolder) return null
+    const all = buildChatDirectory({ rows: allRows ?? rows, updatedAtByKey })
+    return new Map(folderSections(all, { withProjectLabel: false }).map((section) => [section.id, section.rows.map((row) => row.key)]))
+  }, [onClearFolder, allRows, rows, updatedAtByKey])
   const sections = useMemo(
-    () => folderSections(directory, { withProjectLabel: workspaceKey === '' }).map((section) => ({
-      ...section,
-      newChat: onNewChatInFolder && section.kind === 'project' && !section.project.archived && !section.workspaceArchived
-        ? { name: section.title, onClick: (event) => onNewChatInFolder(section.project.key, event.currentTarget) }
-        : null,
-    })),
-    [directory, workspaceKey, onNewChatInFolder],
+    () => folderSections(directory, { withProjectLabel: workspaceKey === '' }).map((section) => {
+      const keys = keysByFolder?.get(section.id) ?? []
+      return {
+        ...section,
+        newChat: onNewChatInFolder && section.kind === 'project' && !section.project.archived && !section.workspaceArchived
+          ? { name: section.title, onClick: (event) => onNewChatInFolder(section.project.key, event.currentTarget) }
+          : null,
+        onClearChats: onClearFolder && keys.length > 0
+          ? () => onClearFolder({ title: section.title, projectLabel: section.projectLabel ?? null, keys })
+          : null,
+      }
+    }),
+    [directory, workspaceKey, onNewChatInFolder, onClearFolder, keysByFolder],
   )
   const idleProjects = useMemo(
     () => idleProjectsOf({ registry, workspaceKey, groups: sections, showArchived }),
@@ -66,7 +83,7 @@ export default function ChatsTab({
   )
   const onNewChat = newChat?.onNewChat
   const searching = filters.q.trim() !== ''
-  const filtering = searching || filters.state !== 'all' || filters.live !== 'all' || filters.folder !== ''
+  const filtering = searching || filters.state !== 'all' || filters.recent !== 'all' || filters.folder !== ''
   const total = directory.total
   const filteredOut = filtering && rows.length > 0 && total === 0
   // A search opens every folder it found something in (the fold is not written: it is back when the search is cleared).
@@ -81,8 +98,8 @@ export default function ChatsTab({
           onTextChange={(q) => onFiltersChange({ q })}
           state={filters.state}
           onStateChange={(state) => onFiltersChange({ state })}
-          live={filters.live}
-          onLiveChange={(live) => onFiltersChange({ live })}
+          recent={filters.recent}
+          onRecentChange={(recent) => onFiltersChange({ recent })}
           counts={directory.counts}
         />
       )}
@@ -94,11 +111,6 @@ export default function ChatsTab({
           collapsed={collapsed}
           onCollapsedChange={onCollapsedChange}
           renderRow={(row) => <ChatRowItem key={row.key} row={row} openChat={openChat} onEnd={onEndChat} />}
-          headAction={onClearChats && (
-            <button type="button" className="v3-folders__toggle-all v3-folders__clear v3-type-body-sm" onClick={onClearChats}>
-              Limpar conversas
-            </button>
-          )}
           forcedOpen={forcedOpen}
           foldable={sections.length > 1}
           toggleAll

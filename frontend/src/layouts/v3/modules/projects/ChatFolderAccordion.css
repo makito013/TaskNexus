@@ -36,15 +36,10 @@
   margin: 0;
   color: var(--v3-ink-muted);
 }
-.v3-folders__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--v3-space-2);
-  margin-left: auto;
-}
 .v3-folders__toggle-all {
   min-width: 9rem;
   min-height: var(--v3-control);
+  margin-left: auto;
   padding: 0 var(--v3-space-4);
   border: 1px solid var(--v3-line-strong);
   border-radius: var(--v3-radius-lg);
@@ -63,9 +58,9 @@
 .v3-folders__toggle-all[aria-disabled="true"]:hover {
   background-color: var(--v3-surface);
 }
-/* "Limpar conversas": same shape as the button beside it, in the danger ink (it ends every chat of the project). */
-.v3-folders__clear {
-  color: var(--v3-danger-ink);
+/* The "⋯" of a folder header ("Limpar conversas") sits after the "+", inside the header's right padding. */
+.v3-folders__menu {
+  flex: none;
 }
 /* Read aloud (aria-describedby) and drawn small: why the button does nothing. */
 .v3-folders__reason {

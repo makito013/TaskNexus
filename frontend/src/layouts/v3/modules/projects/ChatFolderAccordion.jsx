@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { applyFoldAll, foldAllState, toggleCollapsed } from './columnState.js'
+import ActionMenu from '../chat/ActionMenu.jsx'
 import { PlusButton } from './NewChatPlus.jsx'
 import './ChatFolderAccordion.css'
 
@@ -15,7 +16,8 @@ const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 
 // The one list of "a folder with its chats inside" that Projetos ("Todos" and a project) and the chat panel share.
 // Presentation only: no request, no storage, no route; the host owns every value and writes every change.
-//   sections            [{ id, title, projectLabel | null, rows, waitingCount, newChat: { name, onClick(event) } | null }]
+//   sections            [{ id, title, projectLabel | null, rows, waitingCount, newChat: { name, onClick(event) } | null,
+//                         onClearChats() | null }]  `onClearChats`: a "⋯" after the "+" with "Limpar conversas" (the host confirms)
 //                       (folderSections of chatDirectory.js gives all but `newChat`); `rows` are what `renderRow` draws
 //   collapsed           the ids that are folded
 //   onCollapsedChange(next)  the new list of folded ids; never called for a folder that is forced open
@@ -27,7 +29,6 @@ const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 //   searching           a search is on: the button stays, aria-disabled, and says why
 //   summary             text for the left of the list header ("3 pastas, 7 chats")
 //   announce(text)      the host's role="status" region; the button speaks "Todas as pastas escondidas/abertas."
-//   headAction          optional node beside that button ("Limpar conversas" of one project)
 //   idPrefix            required: prefixes every id of the DOM (Projetos and the chat panel may be on the page together)
 export default function ChatFolderAccordion({
   sections,
@@ -40,7 +41,6 @@ export default function ChatFolderAccordion({
   searching = false,
   summary = null,
   announce = null,
-  headAction = null,
   idPrefix,
 }) {
   const frameRef = useRef(null)
@@ -73,11 +73,11 @@ export default function ChatFolderAccordion({
 
   return (
     <div className="v3-folders">
-      {(summary || foldState || headAction) && (
+      {(summary || foldState) && (
         <div className="v3-folders__head">
           {summary && <p className="v3-folders__summary v3-type-body-sm">{summary}</p>}
-          <div className="v3-folders__actions">
-            {foldState && (
+          {foldState && (
+            <>
               <button
                 type="button"
                 className="v3-folders__toggle-all v3-type-body-sm"
@@ -87,10 +87,9 @@ export default function ChatFolderAccordion({
               >
                 {toggleText}
               </button>
-            )}
-            {headAction}
-          </div>
-          {foldState === 'disabled' && <span id={reasonId} className="v3-folders__reason v3-type-caption">{SEARCH_REASON}</span>}
+              {foldState === 'disabled' && <span id={reasonId} className="v3-folders__reason v3-type-caption">{SEARCH_REASON}</span>}
+            </>
+          )}
         </div>
       )}
       {sections.map((section, index) => {
@@ -147,6 +146,13 @@ export default function ChatFolderAccordion({
                   : <div className="v3-folders__static">{body}</div>}
               </h2>
               {section.newChat && <PlusButton name={section.newChat.name} onClick={section.newChat.onClick} />}
+              {section.onClearChats && (
+                <ActionMenu
+                  className="v3-folders__menu"
+                  label={`Ações da pasta ${section.title}${section.projectLabel ? ` (${section.projectLabel})` : ''}`}
+                  items={[{ id: 'clear', label: 'Limpar conversas', tone: 'danger', onSelect: section.onClearChats }]}
+                />
+              )}
             </div>
             {open && (
               <ul id={listId} className="v3-folders__list" aria-labelledby={headingId}>

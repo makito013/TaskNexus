@@ -1,4 +1,4 @@
-// Ending chats from Projetos: "Encerrar" in the "⋯" of a line, and "Limpar conversas" of one project. Both confirm in a
+// Ending chats from Projetos: "Encerrar" in the "⋯" of a line, and "Limpar conversas" in the "⋯" of a folder. Both confirm in a
 // dialog first and go through useChatListActions (the one writer of terminateSession).
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react'
@@ -71,32 +71,37 @@ describe('Projetos: ending chats', () => {
     expect(refresh).toHaveBeenCalled()
   })
 
-  it('"Limpar conversas" of a project ends every chat of that project, even the ones the search hides, and no other', async () => {
+  it('"Limpar conversas" of a folder ends every chat of that folder, even the ones the search hides, and no other', async () => {
     const { terminate } = mount('Pessoal')
     await ready()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Pix' } })
     await waitFor(() => expect(screen.queryByText('Boleto')).toBeNull())
-    fireEvent.click(screen.getByRole('button', { name: 'Limpar conversas' }))
-    const dialog = screen.getByRole('dialog', { name: 'Limpar as conversas de Pessoal?' })
-    expect(within(dialog).getByText(/Encerra 3 chats deste projeto/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Ações da pasta alfa' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Limpar conversas' }))
+    const dialog = screen.getByRole('dialog', { name: 'Limpar as conversas de alfa?' })
+    expect(within(dialog).getByText(/Encerra 2 chats desta pasta/)).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Limpar conversas' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(terminate.mock.calls.map(([key]) => key).sort()).toEqual([
-      'Pessoal/alfa::claude::k1', 'Pessoal/alfa::claude::k2', 'Pessoal/beta::claude::k3',
-    ])
+    expect(terminate.mock.calls.map(([key]) => key).sort()).toEqual(['Pessoal/alfa::claude::k1', 'Pessoal/alfa::claude::k2'])
   })
 
-  it('offers no "Limpar conversas" in "Todos", but still the "⋯" of each line', async () => {
-    mount('')
+  it('offers it in "Todos" too, naming the project of the folder', async () => {
+    const { terminate } = mount('')
     await ready()
     expect(screen.queryByRole('button', { name: 'Limpar conversas' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Ações do chat Relatório' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Ações da pasta gama (Trabalho)' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Limpar conversas' }))
+    const dialog = screen.getByRole('dialog', { name: 'Limpar as conversas de gama (Trabalho)?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Limpar conversas' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(terminate.mock.calls.map(([key]) => key)).toEqual(['Trabalho/gama::claude::k4'])
   })
 
   it('cancelling ends nothing', async () => {
     const { terminate } = mount('Pessoal')
     await ready()
-    fireEvent.click(screen.getByRole('button', { name: 'Limpar conversas' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ações da pasta alfa' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Limpar conversas' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }))
     expect(terminate).not.toHaveBeenCalled()
   })

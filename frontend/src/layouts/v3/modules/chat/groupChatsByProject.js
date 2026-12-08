@@ -5,20 +5,22 @@ import { buildChatDirectory } from '../projects/chatDirectory.js'
 // The model of the chats panel of the open chat. Pure: no React, no I/O.
 //
 // It does NOT own any filter or grouping rule: the rows come from the same `listSessions` the Projetos screen reads,
-// and the search / state / Ativas-Salvas filters, the grouping (folder inside project, "Sem projeto" last) and the order
+// and the search / state / recency filters, the grouping (folder inside project, "Sem projeto" last) and the order
 // are those of `buildChatDirectory`. This file only picks the scope, then hands each group back with the RAW chats of the
 // API (`GET /api/chat/sessions`), which is what `ChatList` draws.
 //
 // scope: where the list comes from (see chatColumnScope)
-//   { kind: 'workspace', workspaceKey } | { kind: 'project', projectRef }
+//   { kind: 'all' } | { kind: 'workspace', workspaceKey } | { kind: 'project', projectRef }
 // -> { groups: [{ id, title, kind, project, waitingCount, chats }], counts, total, overall, others }
 //   project: the registry project of a folder group (null for "Sem pasta" and the like)
+//   projectLabel: with the 'all' scope, the project the folder belongs to (two folders may share a name); else null
 //   waitingCount: the chats of the group that need you (state of the directory, before the open chat's live override)
-//   total: the chats shown; overall: the chats of the scope before search / state / Ativas-Salvas
+//   total: the chats shown; overall: the chats of the scope before search / state / recency
 //   others: the chats shown besides the open one. The open chat is listed whatever the filters say (and so is its
-//   group, expanded); `counts` do not include it unless it passes the search and Ativas-Salvas filters.
+//   group, expanded); `counts` do not include it unless it passes the search and recency filters.
 
 const inScope = (scope) => (row) => {
+  if (scope.kind === 'all') return true
   if (scope.kind === 'workspace') return row.scope === scope.workspaceKey
   return row.projectKey === scope.projectRef
 }
@@ -39,7 +41,8 @@ export function groupChatsByProject({
     updatedAtByKey: updatedAtOf(chats),
     query: filters.q,
     state: filters.state,
-    live: filters.live,
+    recent: filters.recent ?? 'all',
+    now: filters.now ?? Date.now() / 1000,
     pinnedKey: activeKey,
   })
 
@@ -49,6 +52,7 @@ export function groupChatsByProject({
     title: group.title,
     kind: group.kind,
     project: group.project ?? null,
+    projectLabel: scope.kind === 'all' && !workspace.outside ? workspace.name : null,
     waitingCount: group.rows.filter((row) => row.state === 'needs_you').length,
     chats: group.rows.map((row) => byKey.get(row.key)).filter(Boolean),
   })))

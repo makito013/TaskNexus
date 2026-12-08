@@ -5,16 +5,18 @@ const TITLE_ID = 'dlg-clear-chats-title'
 
 const chatsWord = (count) => (count === 1 ? '1 chat' : `${count} chats`)
 
-// "Limpar conversas": ends every chat of one project. The focus starts on Cancelar (ending is the destructive choice).
+// "Limpar conversas" of a folder: ends every chat of it. The focus starts on Cancelar (ending is the destructive choice).
 // The caller owns the requests; `failedCount` > 0 says how many could not be ended (the rest are already gone).
-//   projectName   the project, named in the title
-//   count         how many chats will be ended (every chat of the project, whatever the search and the filters show)
-export default function ClearChatsDialog({ projectName, count, busy = false, failedCount = 0, onConfirm, onClose }) {
+//   folderName    the folder, named in the title
+//   projectName   its project, when the list mixes projects ("Todos": two folders may share a name); null otherwise
+//   count         how many chats will be ended (every chat of the folder, whatever the search and the filters show)
+export default function ClearChatsDialog({ folderName, projectName = null, count, busy = false, failedCount = 0, onConfirm, onClose }) {
+  const where = projectName ? `${folderName} (${projectName})` : folderName
   return (
     <Dialog
       open
       size="narrow"
-      title={`Limpar as conversas de ${projectName}?`}
+      title={`Limpar as conversas de ${where}?`}
       titleId={TITLE_ID}
       onClose={onClose}
       footer={(
@@ -35,7 +37,7 @@ export default function ClearChatsDialog({ projectName, count, busy = false, fai
       )}
     >
       <p className="v3-type-body-sm">
-        {`Encerra ${chatsWord(count)} deste projeto, mesmo os que a busca ou os filtros escondem. O histórico some da lista.`}
+        {`Encerra ${chatsWord(count)} desta pasta, mesmo os que a busca ou os filtros escondem. O histórico some da lista.`}
       </p>
     </Dialog>
   )

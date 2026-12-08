@@ -4,18 +4,20 @@ const STATE_CHIPS = [
   { value: 'running', label: 'Rodando' },
   { value: 'stopped', label: 'Parados' },
 ]
-const LIVE_CHIPS = [
-  { value: 'all', label: 'Todas' },
-  { value: 'active', label: 'Ativas' },
-  { value: 'saved', label: 'Salvas' },
+// Activity in the last N hours (the chat's last event: a message, a tool, a rename...). Terminal agents carry no time,
+// so a recency chip leaves them out.
+const RECENT_CHIPS = [
+  { value: 'all', label: 'Qualquer hora' },
+  { value: '12h', label: '12 h' },
+  { value: '24h', label: '24 h' },
 ]
 
 // The search box and the chips of a list of chats ("Todos os chats" and the Chats tab of a workspace share it).
 // Controlled: the screen owns the values (the address on one, the view context on the other).
 // text / onTextChange(text): the search box. state / onStateChange(value): 'all' | 'needs_you' | 'running' | 'stopped'.
-// live / onLiveChange(value): 'all' | 'active' | 'saved'. counts: { all, needs_you, running, stopped } shown on the
+// recent / onRecentChange(value): 'all' | '12h' | '24h'. counts: { all, needs_you, running, stopped } shown on the
 // state chips. waitingChipRef: lets the screen move the focus to "Esperando você".
-export default function ChatFilterBar({ text, onTextChange, state, onStateChange, live, onLiveChange, counts, waitingChipRef }) {
+export default function ChatFilterBar({ text, onTextChange, state, onStateChange, recent = 'all', onRecentChange, counts, waitingChipRef }) {
   return (
     <div className="v3-allchats__toolbar" role="search">
       <input
@@ -42,14 +44,14 @@ export default function ChatFilterBar({ text, onTextChange, state, onStateChange
           </button>
         ))}
       </div>
-      <div className="v3-allchats__chips" role="group" aria-label="Ativas ou salvas">
-        {LIVE_CHIPS.map((chip) => (
+      <div className="v3-allchats__chips" role="group" aria-label="Atividade recente">
+        {RECENT_CHIPS.map((chip) => (
           <button
             key={chip.value}
             type="button"
             className="v3-allchats__chip v3-type-body-sm"
-            aria-pressed={live === chip.value}
-            onClick={() => onLiveChange(chip.value)}
+            aria-pressed={recent === chip.value}
+            onClick={() => onRecentChange(chip.value)}
           >
             {chip.label}
           </button>

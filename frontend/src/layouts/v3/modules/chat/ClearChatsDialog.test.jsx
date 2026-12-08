@@ -7,14 +7,19 @@ installDialogElementStub()
 afterEach(cleanup)
 
 const open = (props = {}) => render(
-  <ClearChatsDialog projectName="Pessoal" count={3} onConfirm={vi.fn()} onClose={vi.fn()} {...props} />,
+  <ClearChatsDialog folderName="alfa" count={3} onConfirm={vi.fn()} onClose={vi.fn()} {...props} />,
 )
 
 describe('ClearChatsDialog', () => {
-  it('names the project and the exact count, and says the search and filters do not narrow it', () => {
+  it('names the folder and the exact count, and says the search and filters do not narrow it', () => {
     open()
-    expect(screen.getByRole('dialog', { name: 'Limpar as conversas de Pessoal?' })).toBeTruthy()
-    expect(screen.getByText(/Encerra 3 chats deste projeto, mesmo os que a busca ou os filtros escondem/)).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Limpar as conversas de alfa?' })).toBeTruthy()
+    expect(screen.getByText(/Encerra 3 chats desta pasta, mesmo os que a busca ou os filtros escondem/)).toBeTruthy()
+  })
+
+  it('names the project too when the list mixes projects (two folders may share a name)', () => {
+    open({ projectName: 'Pessoal' })
+    expect(screen.getByRole('dialog', { name: 'Limpar as conversas de alfa (Pessoal)?' })).toBeTruthy()
   })
 
   it('confirms through "Limpar conversas" and refuses a second press while busy', () => {

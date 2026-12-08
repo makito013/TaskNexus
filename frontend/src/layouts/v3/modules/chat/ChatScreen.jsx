@@ -8,7 +8,9 @@ import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { parseSessionKey } from '../projects/agentBoard.js'
 import { agentInitials } from '../projects/AgentCard.jsx'
 import ChatFilterBar from '../projects/ChatFilterBar.jsx'
-import { columnKeyForScope } from '../projects/columnState.js'
+import { routeForPath } from '../../modules.js'
+import { NO_WORKSPACE_VALUE } from '../projects/registryIndex.js'
+import { consumePickedInPanel, markPickedInPanel } from './panelArrival.js'
 import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, chatStateOf, chatTitle, islandFor, orderSubagents } from './chatLabels.js'
 import { resolveChatPlace } from './chatPlace.js'
 import { chatColumnScope, groupChatsByProject, singleProjectColumn } from './groupChatsByProject.js'
@@ -21,7 +23,6 @@ import ChatList, { CHAT_LIST_ID } from './ChatList.jsx'
 import { useChatPanelOpen } from './chatPanelStorage.js'
 import Composer from './Composer.jsx'
 import ConnectorsDialog from './ConnectorsDialog.jsx'
-import ClearChatsDialog from './ClearChatsDialog.jsx'
 import EndChatDialog from './EndChatDialog.jsx'
 import MessageList from './MessageList.jsx'
 import UsageLimitNotice from './UsageLimitNotice.jsx'
@@ -37,7 +38,7 @@ import { SubagentLinkContext } from './subagentLinks.js'
 import SubagentsPanel, { SubagentsAnnouncer, SubagentsButton, SubagentsWorking } from './SubagentsPanel.jsx'
 import SwitchEngineDialog from './SwitchEngineDialog.jsx'
 import { useChatCommands } from './useChatCommands.js'
-import { BULK_BUSY, useChatListActions } from './useChatListActions.js'
+import { useChatListActions } from './useChatListActions.js'
 import { useFirstMessages } from './useFirstMessages.js'
 import { resolveProjectName } from './useProjectName.js'
 import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
@@ -139,12 +140,24 @@ function InTerminal() {
 
 const hasOwn = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key)
 
-// Where the panel's search, chips and folds are kept in the view context: the project's own entry (shared with the chats
-// column of the project screen, so folding a folder there folds it here), or one per folder when no project owns the chat.
-// Never `columnKeyForScope('')` from here: that is the key of "Todos" in Projetos (C42).
-const columnKeyOf = (scope) => (
-  scope.kind === 'workspace' ? columnKeyForScope(scope.workspaceKey) : `project:${scope.projectRef}`
-)
+// Where the panel's search, chips and folds are kept in the view context: entries of its own ("panel:"), never the ones of
+// Projetos, so folding everything on arrival does not fold the Projetos screen too (C42 kept: no shared "Todos" key).
+const columnKeyOf = (scope) => {
+  if (scope.kind === 'all') return 'panel:@all'
+  return scope.kind === 'workspace' ? `panel:${scope.workspaceKey}` : `panel:project:${scope.projectRef}`
+}
+
+// The scope of the panel: the Projetos screen the chat was opened from (`backTo`), when the chat belongs to it; else the
+// project of the chat (chatColumnScope). Needs the registry: while it loads, the chat's project.
+function panelScopeOf({ backTo, place, projectRef }) {
+  const own = chatColumnScope({ place, projectRef })
+  if (place.status !== 'ready' || !backTo) return own
+  const from = routeForPath(backTo.split('?')[0])
+  if (from?.view !== 'workspace') return own
+  if (from.workspaceKey === '') return { kind: 'all' }
+  const chatWorkspace = place.workspace ? place.workspace.key : NO_WORKSPACE_VALUE
+  return from.workspaceKey === chatWorkspace ? { kind: 'workspace', workspaceKey: from.workspaceKey } : own
+}
 
 // Which motor shows this key (CA46, CA47; a key is never both). Only ONE of the two views is ever mounted:
 //   'terminal'  an agent that is not Claude (codex, agy, the plain terminal), a Claude conversation the user sent
@@ -218,8 +231,6 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const [agentsStatus, setAgentsStatus] = useState('loading')
   const [agentsAttempt, setAgentsAttempt] = useState(0)
   const [endTarget, setEndTarget] = useState(null)
-  // "Limpar conversas" open: { failedCount } (0 until a try left some chats behind).
-  const [clearing, setClearing] = useState(null)
   const [modelOpen, setModelOpen] = useState(false)
   // null | { requestId, baseline, target }: a permission-mode change the server has not answered yet. `modeRefusal`
   // counts the refusals (the button shakes once per one) and `modeFailed` shows the sentence.
@@ -456,19 +467,19 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     else if (target instanceof Element && target.isConnected) target.focus()
   }, [agentsView, focusPendingCard])
 
-  // The chats panel. It lists the project of the chat, whichever screen the chat was opened from, in folders (an
-  // accordion). The search, the chips and the folds live in the view context under the same key as the chats column of
-  // the project screen.
+  // The chats panel, in folders (an accordion). It lists the scope of the Projetos screen the chat was opened from
+  // ("Todos": every chat; a project: its chats), or the project of the chat when it was opened from anywhere else. The
+  // search, the chips and the folds live in the view context under the panel's own keys (not Projetos').
   // The registry decides how much can be placed: loading -> the project of the chat as ONE group (the id it will
   // have later, so nothing moves when the rest arrives); failed -> the flat list of the project, as before.
   const { getColumnState, setColumnState, showArchived } = useProjectsView()
   const scope = useMemo(
-    () => chatColumnScope({ place, projectRef }),
-    [place, projectRef],
+    () => panelScopeOf({ backTo, place, projectRef }),
+    [backTo, place, projectRef],
   )
   const columnKey = columnKeyOf(scope)
   const column = getColumnState(columnKey)
-  const columnLive = column.live ?? 'all'
+  const columnRecent = column.recent ?? 'all'
   const registryIndex = registry.status === 'ready' ? registry.index : null
   const listModel = useMemo(() => {
     if (registryIndex) {
@@ -478,23 +489,25 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
         registryIndex,
         agents,
         scope,
-        filters: { q: column.query, state: column.state, live: columnLive },
+        filters: { q: column.query, state: column.state, recent: columnRecent },
         showArchived,
         activeKey: sessionKey,
       })
     }
     if (registry.status === 'loading') return singleProjectColumn({ chats, projectRef, projectName: projectName || projectRef })
     return null
-  }, [registryIndex, registry.status, chats, liveByKey, agents, scope, column.query, column.state, columnLive, showArchived, sessionKey, projectRef, projectName])
-  // "Limpar conversas" of the panel: every chat of the project of the chat (this one included), whatever the search
-  // and the chips show. Only for a registered project (not a folder outside every project).
-  const clearKeys = useMemo(() => {
-    if (!registryIndex || scope.kind !== 'workspace' || !place.workspace) return []
-    const all = groupChatsByProject({
-      chats, liveByKey, registryIndex, agents, scope, filters: { q: '', state: 'all', live: 'all' }, showArchived, activeKey: sessionKey,
-    })
-    return all.groups.flatMap((group) => group.chats).map((chat) => chat.session_key)
-  }, [registryIndex, scope, place.workspace, chats, liveByKey, agents, showArchived, sessionKey])
+  }, [registryIndex, registry.status, chats, liveByKey, agents, scope, column.query, column.state, columnRecent, showArchived, sessionKey, projectRef, projectName])
+  // Arriving at a chat (from Projetos, a link, the Board...) folds every folder of the panel but the open chat's; a chat
+  // picked in the panel keeps the folds as they are (the folder opened to reach it stays open). Once, when the full
+  // model is ready.
+  const arrivalHandledRef = useRef(false)
+  useEffect(() => {
+    if (arrivalHandledRef.current || !registryIndex || !listModel) return
+    arrivalHandledRef.current = true
+    if (consumePickedInPanel(sessionKey)) return
+    const own = listModel.groups.find((group) => group.chats.some((chat) => chat.session_key === sessionKey))?.id
+    setColumnState(columnKey, { collapsed: listModel.groups.map((group) => group.id).filter((id) => id !== own) })
+  }, [registryIndex, listModel, sessionKey, columnKey, setColumnState])
   const projectChats = useMemo(
     () => (listModel ? listModel.groups.flatMap((group) => group.chats) : chats.filter((chat) => chat.project_ref === projectRef)),
     [listModel, chats, projectRef],
@@ -687,19 +700,6 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     if (key === sessionKey) goTo('/projects')
   }
 
-  // The open chat is one of them: it is ended LAST (its socket stays up while the others go), and once it is gone the
-  // screen leaves for Projetos, as "Encerrar" of this chat does.
-  const confirmClear = async () => {
-    const keys = [...clearKeys.filter((key) => key !== sessionKey), ...clearKeys.filter((key) => key === sessionKey)]
-    const failed = await actions.endChats(keys)
-    if (failed.length > 0) {
-      setClearing({ failedCount: failed.length })
-      return
-    }
-    setClearing(null)
-    if (keys.includes(sessionKey)) goTo('/projects')
-  }
-
   const openNewChat = () => {
     newChatSeqRef.current += 1
     activeNewChatRef.current = newChatSeqRef.current
@@ -727,7 +727,10 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const onOpenFromList = (key) => {
     setDrawerOpen(false)
     if (phone && key === sessionKey) setView('chat')
-    else openChat(key)
+    else {
+      markPickedInPanel(key)
+      openChat(key)
+    }
   }
 
   // Where "back" leads and the path of the header; the bar of the states that have no header.
@@ -744,7 +747,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     />
   )
 
-  const filtering = column.query.trim() !== '' || column.state !== 'all' || columnLive !== 'all'
+  const filtering = column.query.trim() !== '' || column.state !== 'all' || columnRecent !== 'all'
   const listToolbar = listModel?.counts ? (
     <div className="v3-chat-list__filters">
       <ChatFilterBar
@@ -752,8 +755,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
         onTextChange={(query) => setColumnState(columnKey, { query })}
         state={column.state}
         onStateChange={(next) => setColumnState(columnKey, { state: next })}
-        live={columnLive}
-        onLiveChange={(live) => setColumnState(columnKey, { live })}
+        recent={columnRecent}
+        onRecentChange={(recent) => setColumnState(columnKey, { recent })}
         counts={listModel.counts}
       />
     </div>
@@ -767,9 +770,9 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       searching={column.query.trim() !== ''}
       filtering={filtering}
       othersEmpty={listModel?.others === 0}
-      onClearFilters={() => setColumnState(columnKey, { query: '', state: 'all', live: 'all' })}
-      listLabel={scope.kind === 'workspace' ? 'Chats do projeto' : 'Chats da pasta'}
-      emptyText={scope.kind === 'workspace' ? 'Nenhum chat neste projeto ainda.' : undefined}
+      onClearFilters={() => setColumnState(columnKey, { query: '', state: 'all', recent: 'all' })}
+      listLabel={scope.kind === 'all' ? 'Chats de todos os projetos' : scope.kind === 'workspace' ? 'Chats do projeto' : 'Chats da pasta'}
+      emptyText={scope.kind === 'all' ? 'Nenhum chat ainda.' : scope.kind === 'workspace' ? 'Nenhum chat neste projeto ainda.' : undefined}
       chats={projectChats}
       activeKey={sessionKey}
       overrides={overrides}
@@ -780,7 +783,6 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       onOpen={onOpenFromList}
       onNewChat={openNewChat}
       onEnd={(chat) => setEndTarget(chat)}
-      onClearChats={clearKeys.length > 0 ? () => setClearing({ failedCount: 0 }) : null}
       onRetry={refresh}
       onLeave={phone ? () => goTo(place.path) : undefined}
       leaveLabel={place.workspace ? `Voltar para ${place.workspace.name}` : undefined}
@@ -1043,16 +1045,6 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
           failed={actions.endError === endTarget.session_key}
           onConfirm={confirmEnd}
           onClose={() => setEndTarget(null)}
-        />
-      ) : null}
-      {clearing && place.workspace ? (
-        <ClearChatsDialog
-          projectName={place.workspace.name}
-          count={clearKeys.length}
-          busy={actions.busyKey === BULK_BUSY}
-          failedCount={clearing.failedCount}
-          onConfirm={confirmClear}
-          onClose={() => setClearing(null)}
         />
       ) : null}
     </section>

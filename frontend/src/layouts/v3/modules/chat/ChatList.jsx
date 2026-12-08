@@ -49,7 +49,6 @@ function PlusIcon() {
 //                   decides the loading / failure states). `collapsed` is the ids folded and `onCollapsedChange(next)`
 //                   gives the new list: the state belongs to the screen. The folder of the open chat never folds (its
 //                   header does nothing and no fold is written), and neither does any folder while `searching`.
-//   onClearChats    with `groups`: the "Limpar conversas" button of the list header (the screen confirms and ends them)
 //   toolbar         a node under the head (the search and chips of the screen)
 //   searching       the search text is not empty: every folder stays open and "Esconder todos" waits
 //   filtering       a filter is on: an empty list says "no chat for these filters" with `onClearFilters`
@@ -67,7 +66,6 @@ export default function ChatList({
   onOpen,
   onNewChat,
   onEnd,
-  onClearChats = null,
   onRetry,
   onLeave,
   leaveLabel = 'Voltar para Projetos',
@@ -182,7 +180,7 @@ export default function ChatList({
     const sections = groups.map((group) => ({
       id: group.id,
       title: group.title,
-      projectLabel: null,
+      projectLabel: group.projectLabel ?? null,
       rows: orderChats(group.chats, overrides),
       waitingCount: group.waitingCount ?? 0,
       newChat: null,
@@ -202,11 +200,6 @@ export default function ChatList({
         searching={searching}
         announce={setAnnouncement}
         idPrefix="chat-panel"
-        headAction={onClearChats && (
-          <button type="button" className="v3-folders__toggle-all v3-folders__clear v3-type-body-sm" onClick={onClearChats}>
-            Limpar conversas
-          </button>
-        )}
       />
       <p role="status" className="v3-chat-sr-only">{announcement}</p>
       {filtering && othersEmpty ? (
