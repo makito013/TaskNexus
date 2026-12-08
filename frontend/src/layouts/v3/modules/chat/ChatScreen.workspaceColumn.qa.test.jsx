@@ -1,4 +1,4 @@
-// QA of the chats panel: where its search, chips and folds are kept (the project's entry, never the one of "Todos"), the
+// QA of the chats panel: where its search, chips and folds are kept (its own "panel:" entries, never Projetos' ones), the
 // first-message lookup cost with a big list (R1), and the row actions on a grouped and filtered row.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
@@ -77,7 +77,9 @@ function tree({ activeKey, chats, extra }) {
           </ChatSessionHost>
           <Probe scope="Pessoal" />
           <Probe scope="@all-chats" />
-          <Probe scope="project:Solta/p" />
+          <Probe scope="panel:Pessoal" />
+          <Probe scope="panel:project:Solta/p" />
+          <Probe scope="panel:project:Pessoal/tn-sandbox" />
         </ProjectsSessionsContext.Provider>
       </ProjectsViewProvider>
     </IslandProvider>
@@ -92,27 +94,37 @@ async function renderScreen({ chats, key = KEY, extra: sessions = {} }) {
   return { ...view, ...extra, rerenderWith: (nextKey) => view.rerender(tree({ activeKey: nextKey, chats, extra })) }
 }
 const list = () => document.querySelector('.v3-chat-list')
+const stateOf = (scope) => JSON.parse(screen.getByTestId(`state-${scope}`).textContent)
+// Arriving at a chat folds the other folders: open one to reach its rows.
+const expandFolder = (name) => {
+  const header = within(list()).getByRole('button', { name: new RegExp(`^${name}`) })
+  if (header.getAttribute('aria-expanded') === 'false') fireEvent.click(header)
+}
+const hoursAgo = (hours) => Date.now() / 1000 - hours * 3600
 
-describe('the panel keeps the column state of its project, never the one of "Todos"', () => {
-  it('a search typed in the panel is written under the project key and never under @all-chats', async () => {
+describe('the panel never writes @all-chats nor the Projetos key', () => {
+  it('a search typed in the panel is written under the panel key only', async () => {
     await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE] })
     fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'lab' } })
-    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent).query).toBe('lab')
-    expect(JSON.parse(screen.getByTestId('state-@all-chats').textContent).query).toBe('')
+    expect(stateOf('panel:Pessoal').query).toBe('lab')
+    expect(stateOf('Pessoal').query).toBe('')
+    expect(stateOf('@all-chats').query).toBe('')
   })
 
-  it('a fold made in the panel is written under the project key, shared with /projects/w/X, and not under @all-chats', async () => {
+  it('the folds of the panel, from arrival on, are written under the panel key only', async () => {
     await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE] })
-    fireEvent.click(within(list()).getByRole('button', { name: /^lab/ }))
-    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent).collapsed).toEqual(['Pessoal/lab'])
-    expect(JSON.parse(screen.getByTestId('state-@all-chats').textContent).collapsed).toEqual([])
+    expect(stateOf('panel:Pessoal').collapsed).toEqual(['Pessoal/lab'])
+    expandFolder('lab')
+    expect(stateOf('panel:Pessoal').collapsed).toEqual([])
+    expect(stateOf('Pessoal').collapsed).toEqual([])
+    expect(stateOf('@all-chats').collapsed).toEqual([])
   })
 
   it('a chat with no project keeps its state under its own key and leaves the one of "Todos" alone (C42)', async () => {
     const lost = chat('Solta/p', 'lost01', 'Perdido')
     await renderScreen({ key: lost.session_key, chats: [lost, OPEN, OTHER_PROJECT] })
     fireEvent.change(within(list()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'perd' } })
-    expect(JSON.parse(screen.getByTestId('state-project:Solta/p').textContent).query).toBe('perd')
+    expect(JSON.parse(screen.getByTestId('state-panel:project:Solta/p').textContent).query).toBe('perd')
     expect(JSON.parse(screen.getByTestId('state-@all-chats').textContent)).toMatchObject({ query: '', collapsed: [] })
     expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent)).toMatchObject({ query: '', collapsed: [] })
   })
@@ -173,14 +185,15 @@ describe('the open chat stays listed under every filter (CA21)', () => {
   it('a state chip that does not fit the open chat keeps it, highlighted, and filters the others', async () => {
     await renderScreen({ chats: [OPEN, OTHER_PROJECT, OTHER_WORKSPACE] })
     fireEvent.click(chip('Rodando'))
+    expandFolder('lab')
     expectOpenListed()
     expect(within(list()).getByRole('link', { name: /Chat do lab/ })).toBeTruthy()
     expect(within(list()).queryByRole('link', { name: /Chat de estudo/ })).toBeNull()
   })
 
-  it('Ativas keeps the open chat and says there is no other one; "Limpar filtros" brings the rest back', async () => {
-    await renderScreen({ chats: [{ ...OPEN, live_status: null }, { ...SIBLING, live_status: null }] })
-    fireEvent.click(chip('Ativas'))
+  it('"12 h" keeps an old open chat and says there is no other one; "Limpar filtros" brings the rest back', async () => {
+    await renderScreen({ chats: [{ ...OPEN, updated_at: hoursAgo(30) }, { ...SIBLING, updated_at: hoursAgo(30) }] })
+    fireEvent.click(chip('12 h'))
     expectOpenListed()
     expect(within(list()).queryByRole('link', { name: /Outro chat/ })).toBeNull()
     expect(within(list()).getByText('Nenhum outro chat para esses filtros.')).toBeTruthy()
@@ -189,9 +202,9 @@ describe('the open chat stays listed under every filter (CA21)', () => {
     expect(within(list()).queryByText('Nenhum outro chat para esses filtros.')).toBeNull()
   })
 
-  it('Salvas keeps the open chat too, even when it is a live one', async () => {
-    await renderScreen({ chats: [{ ...OPEN, live_status: 'running' }, { ...SIBLING, live_status: null }] })
-    fireEvent.click(chip('Salvas'))
+  it('"24 h" keeps the open chat too, even when it is older than that', async () => {
+    await renderScreen({ chats: [{ ...OPEN, updated_at: hoursAgo(30) }, { ...SIBLING, updated_at: hoursAgo(18) }] })
+    fireEvent.click(chip('24 h'))
     expectOpenListed()
     expect(within(list()).getByRole('link', { name: /Outro chat/ })).toBeTruthy()
   })
@@ -204,39 +217,43 @@ describe('the open chat stays listed under every filter (CA21)', () => {
 })
 
 describe('folds and the open chat\'s folder', () => {
-  it('a click on the header of the open chat\'s folder writes no fold, so it is not folded once another chat opens', async () => {
+  it('a click on the header of the open chat\'s folder writes no fold, so it is not folded once another chat is picked', async () => {
     const view = await renderScreen({ chats: [OPEN, SIBLING, OTHER_PROJECT] })
     expect(within(list()).queryByRole('button', { name: /^tn-sandbox/ })).toBeNull()
     fireEvent.click(within(list()).getByRole('heading', { name: /^tn-sandbox/ }))
-    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent).collapsed).toEqual([])
+    expect(stateOf('panel:Pessoal').collapsed).toEqual(['Pessoal/lab'])
+    expandFolder('lab')
+    fireEvent.click(within(list()).getByRole('link', { name: /Chat do lab/ }))
     view.rerenderWith(OTHER_PROJECT.session_key)
     await act(async () => {})
     expect(within(list()).getByRole('button', { name: /^tn-sandbox/ }).getAttribute('aria-expanded')).toBe('true')
     expect(within(list()).getByRole('link', { name: /Revisar o deploy/ })).toBeTruthy()
   })
 
-  it('the Ativas / Salvas choice survives switching to another chat of the column', async () => {
+  it('the recency choice survives switching to another chat of the column', async () => {
     const chats = [OPEN, OTHER_PROJECT]
     const view = await renderScreen({ chats })
-    fireEvent.click(within(list()).getByRole('button', { name: /^Ativas/ }))
-    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent).live).toBe('active')
+    fireEvent.click(within(list()).getByRole('button', { name: '24 h' }))
+    expect(stateOf('panel:Pessoal').recent).toBe('24h')
     view.rerenderWith(OTHER_PROJECT.session_key)
     await act(async () => {})
-    expect(within(list()).getByRole('button', { name: /^Ativas/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(list()).getByRole('button', { name: '24 h' }).getAttribute('aria-pressed')).toBe('true')
   })
 })
 
 describe('the fold key when the registry arrives late', () => {
   // While the registry loads the column is ONE group (the open chat's, which never folds) and has no filter bar, so
-  // nothing can be written under the provisional "project:<ref>" key: there is no state to migrate to the workspace key.
-  it('writes nothing under a provisional key while loading, and the workspace entry is untouched once it arrives', async () => {
+  // nothing can be written under the provisional "panel:project:<ref>" key: there is no state to migrate.
+  it('writes nothing under a provisional key while loading, and folds the other folders once it arrives', async () => {
     let resolveRegistry
     workspacesApi.fetchWorkspaces.mockReturnValue(new Promise((resolve) => { resolveRegistry = resolve }))
     await renderScreen({ chats: [OPEN, OTHER_PROJECT] })
     expect(within(list()).queryByRole('searchbox', { name: 'Buscar chat' })).toBeNull()
     fireEvent.click(within(list()).getByRole('heading', { name: /^tn-sandbox/ }))
     await act(async () => { resolveRegistry(REGISTRY) })
-    expect(JSON.parse(screen.getByTestId('state-Pessoal').textContent)).toMatchObject({ query: '', collapsed: [] })
+    expect(stateOf('panel:project:Pessoal/tn-sandbox')).toMatchObject({ query: '', collapsed: [] })
+    expect(stateOf('panel:Pessoal')).toMatchObject({ query: '', collapsed: ['Pessoal/lab'] })
+    expect(stateOf('Pessoal')).toMatchObject({ query: '', collapsed: [] })
     expect(within(list()).getByRole('heading', { name: /^tn-sandbox/ })).toBeTruthy()
     expect(within(list()).queryByRole('button', { name: /^tn-sandbox/ })).toBeNull()
   })

@@ -1,6 +1,6 @@
 // Keyboard, ARIA and state coverage of the Projetos e agentes screen.
 // The Agentes and Sessões tabs are gone: what they showed lives in the Chats tab (the "Esperando você" strip,
-// one link per session, Ativas/Salvas) and in "Gerenciar projetos" (the workspaces with their projects, agent
+// one link per session, the recency chips) and in "Gerenciar projetos" (the workspaces with their projects, agent
 // cards and buckets). Tests that looked at those blocks open the dialog first (`manage: true`).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, within, cleanup } from '@testing-library/react'
@@ -8,6 +8,7 @@ import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { IslandProvider } from '../../IslandContext.jsx'
+import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import ProjectsScreen from './ProjectsScreen.jsx'
 import ProjectsScreenHost from '../../testHelpers/ProjectsScreenHost.jsx'
 import { chooseScope, scopeCombobox, scopeValue } from '../../../../test/scopeCombobox.js'
@@ -70,12 +71,15 @@ function mockData({ active = ACTIVE, persisted = PERSISTED, registry = REGISTRY,
 }
 
 // `manage`: also open "Gerenciar projetos" (the workspaces, projects, agent cards and buckets are there).
-async function renderLoaded({ manage = false, ...options } = {}) {
+// `chats`: the Claude chats of the sessions provider, which carry the time the recency chips read.
+async function renderLoaded({ manage = false, chats = [], ...options } = {}) {
   mockData(options)
   const reports = []
   const utils = render(
     <IslandProvider value={(report) => reports.push(report)}>
-      <ProjectsScreenHost />
+      <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, chats }}>
+        <ProjectsScreenHost />
+      </ProjectsSessionsContext.Provider>
     </IslandProvider>,
   )
   const trigger = await screen.findByRole('button', { name: 'Gerenciar pastas' })
@@ -132,23 +136,30 @@ describe('Projetos e agentes: no tabs', () => {
     expect(within(rowOf('Aprovar migração')).queryByText('arquivado')).toBeNull()
   })
 
-  it('the Chats tab splits the live sessions from the saved ones with Ativas and Salvas, and has no side summary', async () => {
-    await renderLoaded()
+  it('the Chats tab narrows the sessions by recent activity with "12 h" and "24 h", and has no side summary', async () => {
+    const hoursAgo = (hours) => Math.floor(Date.now() / 1000) - hours * 3600
+    await renderLoaded({
+      chats: [
+        { session_key: 'Pessoal/lab-voz::claude', updated_at: hoursAgo(1) },
+        { session_key: 'NewCo/api::claude', updated_at: hoursAgo(18) },
+        { session_key: 'Pessoal/tn-sandbox::claude', updated_at: hoursAgo(30) },
+      ],
+    })
     const list = within(document.querySelector('.v3-ws-chats'))
     // every session, terminals included
     for (const title of ['Aprovar migração', 'bash', 'Refatorar webhooks', 'Explorar voz', 'Mapear API']) {
       expect(list.getByText(title)).toBeTruthy()
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Ativas' }))
-    expect(list.getByText('Aprovar migração')).toBeTruthy()
-    expect(list.getByText('bash')).toBeTruthy()
-    expect(list.getByText('Refatorar webhooks')).toBeTruthy()
-    expect(list.queryByText('Explorar voz')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '12 h' }))
+    expect(list.getByText('Explorar voz')).toBeTruthy()
     expect(list.queryByText('Mapear API')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Salvas' }))
+    expect(list.queryByText('Aprovar migração')).toBeNull()
+    expect(list.queryByText('bash')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '24 h' }))
     expect(list.getByText('Explorar voz')).toBeTruthy()
     expect(list.getByText('Mapear API')).toBeTruthy()
     expect(list.queryByText('Aprovar migração')).toBeNull()
+    expect(list.queryByText('Refatorar webhooks')).toBeNull()
     // the folders say where the session lives, also when the folder is not registered (its project beside the name) or there
     // is no project (the location is the name)
     const startsWith = (text) => (accessible) => accessible.startsWith(text)
@@ -157,9 +168,9 @@ describe('Projetos e agentes: no tabs', () => {
     expect(screen.queryByRole('complementary', { name: 'Resumo' })).toBeNull()
   })
 
-  it('the Chats tab says no chat matches when Ativas leaves none, and "Limpar filtros" brings them back', async () => {
+  it('the Chats tab says no chat matches when "12 h" leaves none, and "Limpar filtros" brings them back', async () => {
     await renderLoaded({ active: {}, persisted: { 'Pessoal/tn-sandbox::claude': saved() } })
-    fireEvent.click(screen.getByRole('button', { name: 'Ativas' }))
+    fireEvent.click(screen.getByRole('button', { name: '12 h' }))
     expect(screen.getByRole('heading', { name: 'Nenhum chat neste filtro' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     expect(screen.queryByRole('heading', { name: 'Nenhum chat neste filtro' })).toBeNull()

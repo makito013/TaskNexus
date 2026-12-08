@@ -149,6 +149,8 @@ describe('the back arrow of the chat header (tablet and desktop)', () => {
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }))
     await chatHeader()
     const list = document.querySelector('.v3-chat-list')
+    // arriving at the chat folds the other folders
+    fireEvent.click(await within(list).findByRole('button', { name: /^lab/, expanded: false }))
     fireEvent.click(within(list).getByRole('link', { name: /Chat do lab/ }))
     expect(window.location.pathname).toBe(chatPathOf(SIBLING))
     fireEvent.click(arrow(await chatHeader('Chat do lab'), 'Projetos'))

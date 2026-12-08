@@ -1,6 +1,5 @@
-// Phase 5 with the real routes: the list beside an open chat is the workspace of the chat, whatever screen it was
-// opened from (a workspace, the "Todos" scope of Projetos, a direct link or a push link). The "all chats" origin is
-// gone with the retired "Todos os chats" screen: the list never widens to every chat.
+// With the real routes: the list beside an open chat follows the Projetos scope it was opened from ("Todos": every
+// chat; a workspace: that workspace). A direct link or a push link shows the workspace of the chat.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
 import { api } from '../../services/api.js'
@@ -45,6 +44,10 @@ const chatList = async () => {
   return document.querySelector('.v3-chat-list')
 }
 const linkTexts = (list) => within(list).getAllByRole('link').map((link) => link.textContent)
+// Arriving at a chat folds the other folders: open one to reach its rows.
+const expandFolder = async (list, name) => {
+  fireEvent.click(await within(list).findByRole('button', { name: new RegExp(`^${name}`), expanded: false }))
+}
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -78,25 +81,28 @@ describe('the origin of an open chat decides the list beside it', () => {
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }))
     const list = await chatList()
     expect(list.getAttribute('aria-label')).toBe('Chats do projeto')
+    await expandFolder(list, 'lab')
     expect(linkTexts(list).some((text) => text.includes('Chat do lab'))).toBe(true)
-    expect(linkTexts(list).some((text) => text.includes('Chat de estudo'))).toBe(false)
+    expect(within(list).queryByRole('button', { name: /^xis/ })).toBeNull()
   })
 
-  it('a chat opened from "Todos" shows the workspace of the chat, and keeps that after a click in the list itself', async () => {
+  it('a chat opened from "Todos" shows every chat, and keeps that after a click in the list itself', async () => {
     startAt('/projects')
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }))
     let list = await chatList()
-    expect(list.getAttribute('aria-label')).toBe('Chats do projeto')
-    expect(linkTexts(list).some((text) => text.includes('Chat do lab'))).toBe(true)
-    expect(linkTexts(list).some((text) => text.includes('Chat de estudo'))).toBe(false)
+    expect(list.getAttribute('aria-label')).toBe('Chats de todos os projetos')
+    await expandFolder(list, 'xis')
+    await expandFolder(list, 'lab')
+    expect(linkTexts(list).some((text) => text.includes('Chat de estudo'))).toBe(true)
 
     fireEvent.click(within(list).getByRole('link', { name: /Chat do lab/ }))
     await screen.findByRole('heading', { level: 1, name: 'Chat do lab' })
     expect(window.location.pathname).toBe(chatPathOf(SIBLING))
     list = document.querySelector('.v3-chat-list')
-    expect(list.getAttribute('aria-label')).toBe('Chats do projeto')
-    expect(linkTexts(list).some((text) => text.includes('Chat de estudo'))).toBe(false)
+    expect(list.getAttribute('aria-label')).toBe('Chats de todos os projetos')
+    // picked in the panel: the folder opened before stays open
+    expect(linkTexts(list).some((text) => text.includes('Chat de estudo'))).toBe(true)
   })
 
   it('a direct link shows the workspace of the chat', async () => {

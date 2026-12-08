@@ -9,8 +9,8 @@ afterEach(cleanup)
 const COUNTS = { all: 9, needs_you: 2, running: 3, stopped: 4 }
 
 function setup(props = {}) {
-  const handlers = { onTextChange: vi.fn(), onStateChange: vi.fn(), onLiveChange: vi.fn() }
-  render(<ChatFilterBar text="" state="all" live="all" counts={COUNTS} {...handlers} {...props} />)
+  const handlers = { onTextChange: vi.fn(), onStateChange: vi.fn(), onRecentChange: vi.fn() }
+  render(<ChatFilterBar text="" state="all" recent="all"counts={COUNTS} {...handlers} {...props} />)
   return handlers
 }
 
@@ -44,21 +44,21 @@ describe('ChatFilterBar', () => {
   })
 
   it.each([
-    ['Todas', 'all'],
-    ['Ativas', 'active'],
-    ['Salvas', 'saved'],
+    ['Qualquer hora', 'all'],
+    ['12 h', '12h'],
+    ['24 h', '24h'],
   ])('the "%s" chip reports "%s"', (label, value) => {
-    const { onLiveChange } = setup()
-    fireEvent.click(within(screen.getByRole('group', { name: 'Ativas ou salvas' })).getByRole('button', { name: label }))
-    expect(onLiveChange).toHaveBeenCalledWith(value)
+    const { onRecentChange } = setup()
+    fireEvent.click(within(screen.getByRole('group', { name: 'Atividade recente' })).getByRole('button', { name: label }))
+    expect(onRecentChange).toHaveBeenCalledWith(value)
   })
 
-  it.each(['all', 'active', 'saved'])('presses only the live chip of "%s"', (live) => {
-    setup({ live })
-    const chips = within(screen.getByRole('group', { name: 'Ativas ou salvas' })).getAllByRole('button')
+  it.each(['all', '12h', '24h'])('presses only the recency chip of "%s"', (recent) => {
+    setup({ recent })
+    const chips = within(screen.getByRole('group', { name: 'Atividade recente' })).getAllByRole('button')
     const pressed = chips.filter((chip) => chip.getAttribute('aria-pressed') === 'true')
     expect(pressed).toHaveLength(1)
-    expect(chips.indexOf(pressed[0])).toBe(['all', 'active', 'saved'].indexOf(live))
+    expect(chips.indexOf(pressed[0])).toBe(['all', '12h', '24h'].indexOf(recent))
   })
 
   it('hands the "Esperando você" chip to waitingChipRef, and only that one', () => {

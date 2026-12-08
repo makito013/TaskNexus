@@ -91,7 +91,7 @@ describe('ProjectsScreen over the network', () => {
     await screen.findByRole('heading', { level: 1, name: 'Pessoal' })
     await screen.findByRole('button', { name: 'Gerenciar pastas' })
     // the chips and the search of the Chats tab are reads of what is already there
-    fireEvent.click(screen.getByRole('button', { name: 'Ativas' }))
+    fireEvent.click(screen.getByRole('button', { name: '12 h' }))
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'aprovar' } })
     fireEvent.click(screen.getByRole('button', { name: 'Gerenciar pastas' }))
     for (const button of screen.getAllByRole('button', { name: 'Abrir sessão' })) fireEvent.click(button)

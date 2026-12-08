@@ -254,19 +254,21 @@ describe('Chats tab (level 2)', () => {
 describe('Chats tab: its own search and chips (CA15)', () => {
   const pressed = (name) => screen.getByRole('button', { name }).getAttribute('aria-pressed')
 
-  it('"Ativas" keeps the live chats and "Salvas" the saved ones; terminals stay in the list', async () => {
-    await renderTab('Pessoal')
-    fireEvent.click(screen.getByRole('button', { name: 'Ativas' }))
-    expect(pressed('Ativas')).toBe('true')
-    // the Codex terminal is live; the Claude chat is only saved
-    expect(screen.getByText('Ajustar zsh')).toBeTruthy()
-    expect(screen.queryByText('Aprovar migração')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Salvas' }))
+  it('"12 h" and "24 h" keep the chats with recent activity; a terminal, which has no time, only shows at "Qualquer hora"', async () => {
+    const chats = [...CHATS, { session_key: 'Pessoal::claude', updated_at: Math.floor(Date.now() / 1000) - 18 * 3600 }]
+    await renderTab('Pessoal', { chats })
+    fireEvent.click(screen.getByRole('button', { name: '12 h' }))
+    expect(pressed('12 h')).toBe('true')
+    expect(screen.getByText('Aprovar migração')).toBeTruthy()
+    expect(screen.queryByText('Conversa na raiz')).toBeNull()
     expect(screen.queryByText('Ajustar zsh')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '24 h' }))
     expect(screen.getByText('Aprovar migração')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Todas' }))
+    expect(screen.getByText('Conversa na raiz')).toBeTruthy()
+    expect(screen.queryByText('Ajustar zsh')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Qualquer hora' }))
     expect(screen.getByText('Ajustar zsh')).toBeTruthy()
-    expect(screen.getByText('Aprovar migração')).toBeTruthy()
+    expect(screen.getByText('Conversa na raiz')).toBeTruthy()
   })
 
   it('the state chips filter and count the chats; the chip being pressed does not zero the others', async () => {
@@ -311,13 +313,13 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     const { rerender } = render(<Tree workspaceKey="Pessoal" sessions={sessions} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'zsh' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Ativas' }))
+    fireEvent.click(screen.getByRole('button', { name: '24 h' }))
 
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} show={false} />)
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
     expect(screen.getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('zsh')
-    expect(pressed('Ativas')).toBe('true')
+    expect(pressed('24 h')).toBe('true')
 
     rerender(<Tree workspaceKey="Pessoal" sessions={sessions} show={false} />)
     rerender(<Tree workspaceKey="Estudos" sessions={sessions} />)
@@ -338,16 +340,16 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     expect(screen.getByRole('button', { name: /^Rodando/ }).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Todos 0' }))
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: '' } })
-    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
+    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', recent: 'all', folder: '' })
   })
 
   it('"Limpar filtros" of the waiting-only empty state clears the search and chips of the workspace too', async () => {
     await renderTab('Estudos')
-    act(() => seenView.setChatsFilters('Estudos', { q: 'zzzz', live: 'saved' }))
+    act(() => seenView.setChatsFilters('Estudos', { q: 'zzzz', recent: '24h' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
     fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     expect(screen.getByRole('checkbox', { name: 'Só quem espera você' }).checked).toBe(false)
-    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
+    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', recent: 'all', folder: '' })
     expect(screen.getByRole('heading', { level: 2, name: 'Este projeto ainda não tem chats' })).toBeTruthy()
   })
 

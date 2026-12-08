@@ -498,16 +498,21 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     return null
   }, [registryIndex, registry.status, chats, liveByKey, agents, scope, column.query, column.state, columnRecent, showArchived, sessionKey, projectRef, projectName])
   // Arriving at a chat (from Projetos, a link, the Board...) folds every folder of the panel but the open chat's; a chat
-  // picked in the panel keeps the folds as they are (the folder opened to reach it stays open). Once, when the full
-  // model is ready.
+  // picked in the panel keeps the folds as they are (the folder opened to reach it stays open). Once, when the registry
+  // and the chats are both in and the open chat is listed. Every folder of the scope folds, also the ones a filter hides
+  // now (they must not come back open when the filter is cleared). A key never listed folds nothing.
   const arrivalHandledRef = useRef(false)
   useEffect(() => {
-    if (arrivalHandledRef.current || !registryIndex || !listModel) return
+    if (arrivalHandledRef.current || !registryIndex || !loaded) return
+    const everyFolder = groupChatsByProject({
+      chats, liveByKey, registryIndex, agents, scope, filters: { q: '', state: 'all', recent: 'all' }, showArchived, activeKey: sessionKey,
+    }).groups
+    const own = everyFolder.find((group) => group.chats.some((chat) => chat.session_key === sessionKey))?.id
+    if (own === undefined) return
     arrivalHandledRef.current = true
     if (consumePickedInPanel(sessionKey)) return
-    const own = listModel.groups.find((group) => group.chats.some((chat) => chat.session_key === sessionKey))?.id
-    setColumnState(columnKey, { collapsed: listModel.groups.map((group) => group.id).filter((id) => id !== own) })
-  }, [registryIndex, listModel, sessionKey, columnKey, setColumnState])
+    setColumnState(columnKey, { collapsed: everyFolder.map((group) => group.id).filter((id) => id !== own) })
+  }, [registryIndex, loaded, chats, liveByKey, agents, scope, showArchived, sessionKey, columnKey, setColumnState])
   const projectChats = useMemo(
     () => (listModel ? listModel.groups.flatMap((group) => group.chats) : chats.filter((chat) => chat.project_ref === projectRef)),
     [listModel, chats, projectRef],
