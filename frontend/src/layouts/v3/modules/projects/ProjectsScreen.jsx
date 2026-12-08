@@ -457,9 +457,9 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     routedMeta = projectCount === null ? sessionsText : `${plural(projectCount, 'pasta', 'pastas')} · ${sessionsText}`
   }
   const routedDot = routeWorkspace ? CLIENT_DOT[routeWorkspace.key] || '--v3-ink-faint' : (workspaceKey === NO_WORKSPACE_VALUE ? '--v3-ink-faint' : null)
-  // An archived project answers 409 to a new folder, so it does not offer the button; "Todos" has no single
-  // project to add one to (the "+" of "Gerenciar pastas" does it).
-  const canAddProject = scoped && ready && !routeMissing && !routeWorkspace?.archived
+  // An archived project answers 409 to a new folder, so it does not offer the button. Outside a single project
+  // ("Todos", "Sem projeto") the dialog opens with no project picked and asks for one.
+  const canAddProject = ready && !routeMissing && !routeWorkspace?.archived
   // "Se alguém espera em outro projeto": the amount of people and of projects, with "Todos" one click away.
   const waitingElsewhere = useMemo(() => {
     if (!scoped || !waitingByScope) return null
