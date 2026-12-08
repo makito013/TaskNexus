@@ -225,9 +225,11 @@ describe('Projetos e agentes: tabs', () => {
     expect(list.getByText('Explorar voz')).toBeTruthy()
     expect(list.getByText('Mapear API')).toBeTruthy()
     expect(list.queryByText('Aprovar migração')).toBeNull()
-    // the groups say where the session lives, also when the folder is not registered or there is no workspace
-    expect(screen.getByRole('region', { name: 'Pessoal › lab-voz (não cadastrada)' })).toBeTruthy()
-    expect(screen.getByRole('region', { name: 'Sem projeto › NewCo/api' })).toBeTruthy()
+    // the folders say where the session lives, also when the folder is not registered (its project beside the name) or there
+    // is no project (the location is the name)
+    const startsWith = (text) => (accessible) => accessible.startsWith(text)
+    expect(screen.getByRole('region', { name: startsWith('lab-voz (não cadastrada),') })).toBeTruthy()
+    expect(screen.getByRole('region', { name: startsWith('Sem projeto › NewCo/api') })).toBeTruthy()
     expect(screen.queryByRole('complementary', { name: 'Resumo' })).toBeNull()
   })
 

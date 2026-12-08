@@ -1,5 +1,5 @@
 // Phase 7: the arrow "‹" in the chat header leads to the LAST SCREEN THAT IS NOT A CHAT the user came from
-// ("Todos os chats", a workspace with its tab, the "Todos" scope of Projetos). Switching chat from the list beside the chat does
+// (a workspace with its tab, the "Todos" scope of Projetos). Switching chat from the list beside the chat does
 // not change it; a direct link falls back to the workspace of the chat. Nothing is mocked but the network.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
@@ -71,16 +71,16 @@ afterEach(() => {
 })
 
 describe('the back arrow of the chat header (tablet and desktop)', () => {
-  it('from "Todos os chats" it leads back to "Todos os chats"', async () => {
-    startAt('/projects/chats')
+  it('from a chat opened on the "Todos" list it leads back to "Todos"', async () => {
+    startAt('/projects')
     render(<AppV3 initialTheme="light" />)
     // The first render of the whole shell is the slowest of the file: give it room when the suite runs in parallel.
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }, { timeout: 5000 }))
-    const button = arrow(await chatHeader(), 'Todos os chats')
-    expect(button.getAttribute('title')).toBe('Voltar para Todos os chats')
+    const button = arrow(await chatHeader(), 'Projetos')
+    expect(button.getAttribute('title')).toBe('Voltar para Projetos')
     fireEvent.click(button)
-    expect(window.location.pathname).toBe('/projects/chats')
-    await screen.findByRole('heading', { level: 1, name: 'Todos os chats' })
+    expect(window.location.pathname).toBe('/projects')
+    await screen.findByRole('heading', { level: 1, name: 'Projetos e agentes' })
   })
 
   it('from a workspace tab it leads back to that workspace on the same tab', async () => {
@@ -116,15 +116,15 @@ describe('the back arrow of the chat header (tablet and desktop)', () => {
   })
 
   it('switching chat from the list beside the chat keeps the destination (it never walks back chat by chat)', async () => {
-    startAt('/projects/chats')
+    startAt('/projects')
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }))
     await chatHeader()
     const list = document.querySelector('.v3-chat-list')
     fireEvent.click(within(list).getByRole('link', { name: /Chat do lab/ }))
     expect(window.location.pathname).toBe(chatPathOf(SIBLING))
-    fireEvent.click(arrow(await chatHeader('Chat do lab'), 'Todos os chats'))
-    expect(window.location.pathname).toBe('/projects/chats')
+    fireEvent.click(arrow(await chatHeader('Chat do lab'), 'Projetos'))
+    expect(window.location.pathname).toBe('/projects')
   })
 
   it('a direct link falls back to the workspace of the chat', async () => {

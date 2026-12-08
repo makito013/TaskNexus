@@ -67,8 +67,9 @@ export const DEFAULT_MODULE_ID = 'tasks'
 export const BOARD_PATH = '/board'
 // There is one board today. The segment after "/board/" is reserved for the board id.
 export const DEFAULT_BOARD_ID = 'default'
-// Addresses that moved: the shell replaces them.
-export const LEGACY_REDIRECTS = { '/browser': BOARD_PATH }
+// Addresses that moved: the shell replaces them (the query string is dropped: "Todos os chats" and its filters are now
+// "Todos" of Projetos, whose filters live in the view context).
+export const LEGACY_REDIRECTS = { '/browser': BOARD_PATH, '/projects/chats': '/projects' }
 
 const withoutTrailingSlash = (pathname) => (pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname)
 
@@ -90,8 +91,6 @@ const CHAT_PREFIX = '/projects/chat/'
 const WORKSPACE_PREFIX = '/projects/w/'
 export const PROJECTS_HOME_PATH = '/projects'
 export const UNASSIGNED_PATH = '/projects/unassigned'
-// The "Todos os chats" screen. Its filters live in the query string, which useRoute keeps apart from the path.
-export const ALL_CHATS_PATH = '/projects/chats'
 // Scope value of "outside every workspace" (registryIndex.js NO_WORKSPACE_VALUE), spelled here so that the
 // route table does not import the Projetos module.
 const NO_WORKSPACE_KEY = '__none'
@@ -124,7 +123,6 @@ export function isSafeWorkspaceKey(key) {
 //                                                        malformed key is no route
 //   /projects/w/<encodeURIComponent(workspace key)>   -> the screen of that workspace (level 2 of Projetos)
 //   /projects                                         -> "Todos": the same screen with every project (workspaceKey '')
-//   /projects/chats                                   -> "Todos os chats", every chat of every workspace
 //   /projects/unassigned                              -> the same screen scoped to "outside every workspace"
 //   anything else                                     -> moduleForPath (a module's own screen)
 export function routeForPath(pathname) {
@@ -145,9 +143,6 @@ export function routeForPath(pathname) {
   }
   if (normalized === PROJECTS_HOME_PATH) {
     return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }
-  }
-  if (normalized === ALL_CHATS_PATH) {
-    return { moduleId: 'projects', view: 'allChats', sessionKey: null }
   }
   if (normalized === UNASSIGNED_PATH) {
     return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: NO_WORKSPACE_KEY }

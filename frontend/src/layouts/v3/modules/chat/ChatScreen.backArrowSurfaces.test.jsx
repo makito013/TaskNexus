@@ -44,8 +44,8 @@ const AGENTS = [
   { id: 'claude', nome: 'Claude', ia: 'claude' },
   { id: 'codex', nome: 'Codex', ia: 'codex' },
 ]
-const BACK_TO = '/projects/chats?q=a'
-const ARROW = 'Voltar para Todos os chats'
+const BACK_TO = '/projects?q=a'
+const ARROW = 'Voltar para Projetos'
 const LIST_BACK = 'Voltar para a lista de chats'
 
 function installMatchMedia(width) {

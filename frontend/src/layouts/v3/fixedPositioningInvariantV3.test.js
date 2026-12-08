@@ -37,6 +37,8 @@ const V3_CHAIN_SOURCES = [
   './components/ComingSoon/ComingSoon.css',
   './components/ComingSoon/ComingSoon.jsx',
   './IslandContext.jsx',
+  './modules/projects/ChatFolderAccordion.jsx',
+  './modules/projects/ChatFolderAccordion.css',
   './theme/prose.css',
   './modules/tasks/TasksScreen.jsx',
   './modules/tasks/TasksScreen.css',

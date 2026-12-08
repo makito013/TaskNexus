@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import Button from '../../components/Button/Button.jsx'
-import { ALL_CHATS_PATH } from '../../modules.js'
+import { PROJECTS_HOME_PATH } from '../../modules.js'
 import ChatRowItem from './ChatRowItem.jsx'
 import { toggleCollapsed } from './columnState.js'
 import { internalLinkHandler } from './internalLink.js'
@@ -55,8 +55,8 @@ export default function WorkspaceChatColumn({
 
   return (
     <nav className="v3-wscol" aria-label={`Chats de ${workspaceName}`}>
-      <a href={ALL_CHATS_PATH} className="v3-wscol__back v3-type-body-sm" onClick={internalLinkHandler(onBackToAll, ALL_CHATS_PATH)}>
-        ← Todos os chats
+      <a href={PROJECTS_HOME_PATH} className="v3-wscol__back v3-type-body-sm" onClick={internalLinkHandler(onBackToAll, PROJECTS_HOME_PATH)}>
+        ← Todos
       </a>
       <div className="v3-wscol__head">
         <p className="v3-wscol__name v3-type-title-sm">{workspaceName}</p>

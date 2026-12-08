@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 import { DEFAULT_COLUMN_STATE, mergeColumnState } from './modules/projects/columnState.js'
 
-// What the Chats tab filters by when nothing was chosen (the same words as the "Todos os chats" address).
-const DEFAULT_CHATS_FILTERS = Object.freeze({ q: '', state: 'all', live: 'all' })
+// What the Chats tab filters by when nothing was chosen. `folder` is the id of the one folder shown ('' = every folder).
+const DEFAULT_CHATS_FILTERS = Object.freeze({ q: '', state: 'all', live: 'all', folder: '' })
 
 // The view state of the Projetos screen that has to outlive the screen: the open
 // tab, the workspace filter and "Mostrar arquivados". Going to a chat ("Ver",
@@ -10,8 +10,11 @@ const DEFAULT_CHATS_FILTERS = Object.freeze({ q: '', state: 'all', live: 'all' }
 // only: nothing here is written to the address or to web storage.
 //
 // chatsFilters: the search / state / Ativas-Salvas of the Chats tab, one entry per workspace key
-// ('' = the unrouted screen): getChatsFilters(key) always answers a full { q, state, live },
+// ('' = "Todos"): getChatsFilters(key) always answers a full { q, state, live, folder },
 // setChatsFilters(key, patch) merges the patch into it.
+// onlyWaiting: "Só quem espera você", one boolean per workspace key: getOnlyWaiting(key), setOnlyWaiting(key, value).
+// None of the above may be born in a useState of the screen: the screen remounts when the person comes back from a chat
+// with "‹", and finds them here as they were.
 // columnState: what the chats column of a workspace remembers ({ query, state, collapsed, scrollTop }), one entry
 // per workspace key: getColumnState(key) always answers a full one, setColumnState(key, patch) merges the patch.
 function useViewState() {
@@ -23,6 +26,11 @@ function useViewState() {
     setChatsFiltersState((current) => ({ ...current, [key]: { ...DEFAULT_CHATS_FILTERS, ...current[key], ...patch } }))
   }, [])
   const getChatsFilters = useCallback((key) => chatsFilters[key] ?? DEFAULT_CHATS_FILTERS, [chatsFilters])
+  const [onlyWaitingByKey, setOnlyWaitingMap] = useState({})
+  const setOnlyWaiting = useCallback((key, value) => {
+    setOnlyWaitingMap((current) => (Boolean(current[key]) === Boolean(value) ? current : { ...current, [key]: Boolean(value) }))
+  }, [])
+  const getOnlyWaiting = useCallback((key) => onlyWaitingByKey[key] === true, [onlyWaitingByKey])
   const [columnState, setColumnStateMap] = useState({})
   const setColumnState = useCallback((key, patch) => {
     setColumnStateMap((current) => ({ ...current, [key]: mergeColumnState(current[key], patch) }))
@@ -31,9 +39,11 @@ function useViewState() {
   return useMemo(
     () => ({
       tab, setTab, workspaceKey, setWorkspaceKey, showArchived, setShowArchived,
-      getChatsFilters, setChatsFilters, getColumnState, setColumnState,
+      getChatsFilters, setChatsFilters, getOnlyWaiting, setOnlyWaiting, getColumnState, setColumnState,
     }),
-    [tab, workspaceKey, showArchived, getChatsFilters, setChatsFilters, getColumnState, setColumnState],
+    [
+      tab, workspaceKey, showArchived, getChatsFilters, setChatsFilters, getOnlyWaiting, setOnlyWaiting, getColumnState, setColumnState,
+    ],
   )
 }
 

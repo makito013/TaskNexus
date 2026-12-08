@@ -117,7 +117,7 @@ describe('AppV3: Projetos level 1 and level 2', () => {
     expect(await h1('Pessoal')).toBeTruthy()
     expect(document.activeElement).toBe(document.body)
     expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
-    expect(await screen.findByRole('region', { name: 'tn-sandbox' })).toBeTruthy()
+    expect(await screen.findByRole('region', { name: /^tn-sandbox/ })).toBeTruthy()
   })
 
   it('/projects/unassigned is the "Sem workspace" scope', async () => {
@@ -163,43 +163,21 @@ describe('AppV3: Projetos level 1 and level 2', () => {
     expect(await h1(TODOS)).toBeTruthy()
   })
 
-  it('/projects/chats is the "Todos os chats" screen, filtered by the address', async () => {
+  it('/projects/chats (the retired "Todos os chats" screen) redirects to /projects, dropping its query string', async () => {
     startAt('/projects/chats?state=needs_you')
     render(<AppV3 initialTheme="light" />)
-    expect(await h1('Todos os chats')).toBeTruthy()
-    expect(window.location.pathname).toBe('/projects/chats')
-    expect(await screen.findByRole('link', { name: /Aprovar/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Esperando você/ }).getAttribute('aria-pressed')).toBe('true')
-  })
-
-  it('a query on the address is no reason to leave for /tasks, and typing keeps the screen (D1)', async () => {
-    startAt('/projects/chats')
-    render(<AppV3 initialTheme="light" />)
-    await h1('Todos os chats')
-    const box = await screen.findByRole('searchbox', { name: 'Buscar chat' })
-    fireEvent.change(box, { target: { value: 'aprov' } })
-    expect(window.location.pathname + window.location.search).toBe('/projects/chats?q=aprov')
-    expect(screen.getByRole('heading', { level: 1, name: 'Todos os chats' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: /Aprovar/ })).toBeTruthy()
-  })
-
-  it('the browser Back button restores the filter of the list (CA01)', async () => {
-    startAt('/projects/chats')
-    render(<AppV3 initialTheme="light" />)
-    await h1('Todos os chats')
-    fireEvent.click(await screen.findByRole('button', { name: /Esperando você/ }))
-    expect(window.location.search).toBe('?state=needs_you')
-    popTo('/projects/chats')
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Todos/ }).getAttribute('aria-pressed')).toBe('true'))
-  })
-
-  it('the rail "Projetos" button goes from the list to "Todos"', async () => {
-    startAt('/projects/chats')
-    render(<AppV3 initialTheme="light" />)
-    await h1('Todos os chats')
-    fireEvent.click(screen.getByRole('button', { name: 'Projetos e agentes' }))
-    expect(window.location.pathname).toBe('/projects')
     expect(await h1(TODOS)).toBeTruthy()
+    expect(window.location.pathname).toBe('/projects')
+    expect(window.location.search).toBe('')
+    expect(await screen.findByRole('link', { name: /Aprovar/ })).toBeTruthy()
+  })
+
+  it('the redirect from /projects/chats replaces the history entry (Back does not return to the retired address)', async () => {
+    startAt('/projects/chats')
+    const replace = vi.spyOn(window.history, 'replaceState')
+    render(<AppV3 initialTheme="light" />)
+    await h1(TODOS)
+    expect(replace.mock.calls.some((call) => String(call[2]).startsWith('/projects') && !String(call[2]).includes('chats'))).toBe(true)
   })
 
   it('does not move the focus on the first load of "Todos"', async () => {

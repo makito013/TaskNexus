@@ -122,11 +122,11 @@ describe('WorkspaceChatColumn', () => {
     expect(openChat).toHaveBeenCalledWith('Pessoal/a::claude')
   })
 
-  it('"← Todos os chats" is a real link to the global list and calls onBackToAll on a plain click', () => {
+  it('"← Todos" is a real link to the Todos scope and calls onBackToAll on a plain click', () => {
     const onBackToAll = vi.fn()
     render(<Harness extra={{ onBackToAll }} />)
-    const back = within(column()).getByRole('link', { name: /Todos os chats/ })
-    expect(back.getAttribute('href')).toBe('/projects/chats')
+    const back = within(column()).getByRole('link', { name: /← Todos/ })
+    expect(back.getAttribute('href')).toBe('/projects')
     fireEvent.click(back)
     expect(onBackToAll).toHaveBeenCalledTimes(1)
   })

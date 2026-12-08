@@ -2,6 +2,7 @@ import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import LazyBoundary from '../../components/LazyBoundary/LazyBoundary.jsx'
 import NarrowNotice, { useNarrowWindow } from '../../components/NarrowNotice/NarrowNotice.jsx'
+import ScopeCombobox from '../../components/ScopeCombobox/ScopeCombobox.jsx'
 import ChatDrawer from '../chat/ChatDrawer.jsx'
 import NewChatDialog from '../chat/NewChatDialog.jsx'
 import { PHONE_QUERY } from '../chat/viewport.js'
@@ -37,7 +38,8 @@ import WorkspaceHeader from './WorkspaceHeader.jsx'
 import { internalLinkHandler } from './internalLink.js'
 import { useNewChatLauncher } from './useNewChatLauncher.js'
 import { newChatWorkspaces } from './workspaceChats.js'
-import { buildChatDirectory } from './chatDirectory.js'
+import { buildChatDirectory, folderOptions } from './chatDirectory.js'
+import { columnKeyForScope } from './columnState.js'
 import { CLIENT_DOT } from './workspaceSummaries.js'
 import './ProjectsScreen.css'
 import './Workspaces.css'
@@ -65,7 +67,7 @@ const ENTRY_TAB = 'chats'
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 const SCOPE_GONE_TEXT = 'O projeto que estava selecionado não existe mais. Mostrando todos.'
-const NO_CHAT_FILTERS = { q: '', state: 'all', live: 'all' }
+const NO_CHAT_FILTERS = { q: '', state: 'all', live: 'all', folder: '' }
 const NO_CHAT_COUNTS = { all: 0, needs_you: 0, running: 0, stopped: 0 }
 // The persistent chats column only exists on a wide window: below it nothing is mounted (no hidden copy).
 const WIDE_WINDOW_QUERY = '(min-width: 1280px)'
@@ -86,6 +88,8 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     setShowArchived,
     getChatsFilters,
     setChatsFilters,
+    getOnlyWaiting,
+    setOnlyWaiting: setOnlyWaitingFor,
     getColumnState,
     setColumnState,
   } = useProjectsView()
@@ -105,7 +109,9 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
   const workspaceKey = routeKey
   // What the Artefatos tab last said about artifacts outside every workspace (null = not known yet).
   const [artifactsUnassigned, setArtifactsUnassigned] = useState(null)
-  const [onlyWaiting, setOnlyWaiting] = useState(false)
+  // "Só quem espera você" lives in the view context, per scope: the screen remounts when the person comes back from a chat.
+  const onlyWaiting = getOnlyWaiting(routeKey)
+  const setOnlyWaiting = useCallback((value) => setOnlyWaitingFor(routeKey, value), [setOnlyWaitingFor, routeKey])
   // What the persistent role="status" region says: the scope choice, after a scope arrival (C10).
   const [announcement, setAnnouncement] = useState('')
   const [waitingFocusRequest, setWaitingFocusRequest] = useState(0)
@@ -234,14 +240,54 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
   }, [island.text, island.state, totalFailure, loading, waitingCount, refetch, showWaiting])
   useIslandReport('projects', islandContent)
 
-  // The search and chips of the Chats tab (per workspace, in the view context). While "Só quem espera você" empties
-  // the list they keep applying, so the bar stays for as long as one of them is on.
-  const chatsFilters = getChatsFilters(workspaceKey)
+  // The search, the chips and the Pasta of the Chats tab (per scope, in the view context). While "Só quem espera você"
+  // empties the list they keep applying, so the bar stays for as long as one of them is on.
+  const chatsTab = tab === 'chats'
+  const savedFilters = getChatsFilters(workspaceKey)
+  // The folders to pick from: those of the rows on screen after "Mostrar arquivados" and "Só quem espera você", before the
+  // search, the chips and the folder itself, so the options do not move while the person types.
+  const folderChoices = useMemo(() => (ready && chatsTab ? folderOptions(visibleSessions) : []), [ready, chatsTab, visibleSessions])
+  // A saved folder that is not in the scope any more reads as "Todas as pastas": derived here, the context is not rewritten
+  // (the folder may come back with the next poll).
+  const folderGone = ready && chatsTab && savedFilters.folder !== '' && !folderChoices.some((choice) => choice.id === savedFilters.folder)
+  const chatsFilters = useMemo(
+    () => (folderGone ? { ...savedFilters, folder: '' } : savedFilters),
+    [savedFilters, folderGone],
+  )
   const chatsFiltering = chatsFilters.q.trim() !== '' || chatsFilters.state !== 'all' || chatsFilters.live !== 'all'
+    || chatsFilters.folder !== ''
   const clearFilters = () => {
     setChatsFilters(workspaceKey, NO_CHAT_FILTERS)
     setOnlyWaiting(false)
   }
+  // The sentence is for a folder that is not in the scope at all; one only hidden by "Só quem espera você" or by the
+  // archived ones is not "gone", so it stays silent. The folder spoken last is remembered and forgotten as soon as the
+  // saved one is found again, so each new fall is spoken once and the same fall is not repeated.
+  const scopeFolderIds = useMemo(
+    () => (ready && chatsTab
+      ? new Set(folderOptions(filterSessions(sessions, { workspaceKey, onlyWaiting: false, showArchived: true })).map((choice) => choice.id))
+      : null),
+    [ready, chatsTab, sessions, workspaceKey],
+  )
+  const folderMissing = Boolean(scopeFolderIds) && savedFilters.folder !== '' && !scopeFolderIds.has(savedFilters.folder)
+  const folderMissingSpokenRef = useRef('')
+  useEffect(() => {
+    if (!folderMissing) {
+      folderMissingSpokenRef.current = ''
+      return
+    }
+    if (folderMissingSpokenRef.current === savedFilters.folder) return
+    folderMissingSpokenRef.current = savedFilters.folder
+    setAnnouncement(`Pasta anterior não está neste projeto. Mostrando todas as pastas${routeWorkspace ? ` de ${routeWorkspace.name}` : ''}.`)
+  }, [folderMissing, savedFilters.folder, routeWorkspace])
+  const chooseFolder = (value) => {
+    setChatsFilters(workspaceKey, { folder: value })
+    const choice = folderChoices.find((entry) => entry.id === value)
+    setAnnouncement(choice ? `Mostrando chats da pasta ${choice.title}.` : 'Mostrando todas as pastas.')
+  }
+  const foldKey = columnKeyForScope(workspaceKey)
+  const collapsedFolders = getColumnState(foldKey).collapsed
+  const setCollapsedFolders = useCallback((next) => setColumnState(foldKey, { collapsed: next }), [setColumnState, foldKey])
 
   // ---- arrival (the shell's one-shot intention, see the header of this file) ----------
   // `entry`: apply the scope saved on this device, once, when the registry is ready. A saved project that exists
@@ -341,6 +387,32 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
   // ---- header ----------------------------------------------------------------------
   // A key of the route that the registry does not know: its own state, no tabs and no filters.
   const routeMissing = scoped && ready && workspaceKey !== NO_WORKSPACE_VALUE && !routeWorkspace
+  const folderFilter = ready && chatsTab && !routeMissing && !firstChat
+    ? (
+      <ScopeCombobox
+        label="Pasta"
+        value={chatsFilters.folder}
+        accent="kan"
+        groups={[{
+          id: 'folders',
+          label: 'Pastas',
+          kind: 'choice',
+          options: [
+            { value: '', text: 'Todas as pastas' },
+            ...folderChoices.map((choice) => {
+              const project = choice.projectLabel && !scoped ? ` · ${choice.projectLabel}` : ''
+              return {
+                value: choice.id,
+                text: `${choice.title}${project}`,
+                accessibleName: `${choice.title}${choice.projectLabel && !scoped ? `, ${choice.projectLabel}` : ''}, ${plural(choice.total, 'chat', 'chats')}`,
+              }
+            }),
+          ],
+        }]}
+        onChange={chooseFolder}
+      />
+    )
+    : null
   const scopeSessions = useMemo(
     () => (scoped && ready ? filterSessions(sessions, { workspaceKey, showArchived }) : []),
     [scoped, ready, sessions, workspaceKey, showArchived],
@@ -381,8 +453,9 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
   }
   // The chats column of this workspace (wide window only). It reads the rows this screen already holds: the one
   // overview poll feeds it, it has no hook of its own. Its search and chip live in the view context, per workspace.
-  // Only inside one project: in "Todos" the list itself already is every chat.
-  const chatsColumnAvailable = scoped && ready && !routeMissing
+  // Only inside one project, and only beside another tab: on the Chats tab the list itself is every chat of the scope
+  // (the column would repeat it). It leaves with the Artefatos tab (Fase 4).
+  const chatsColumnAvailable = scoped && ready && !routeMissing && !chatsTab
   const showColumn = chatsColumnAvailable && wideWindow
   // The same column inside the drawer: the button exists on a tablet, the column is mounted only while it is open.
   const showDrawerButton = chatsColumnAvailable && tabletWindow
@@ -529,6 +602,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
 
       {showFilters && !routeMissing && (
         <WorkspaceFilter
+          folderFilter={folderFilter}
           onlyWaiting={onlyWaiting}
           onOnlyWaitingChange={setOnlyWaiting}
           showArchived={contextShowArchived}
@@ -584,6 +658,10 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
                           showIdle={!onlyWaiting}
                           filters={chatsFilters}
                           onFiltersChange={(patch) => setChatsFilters(workspaceKey, patch)}
+                          collapsed={collapsedFolders}
+                          onCollapsedChange={setCollapsedFolders}
+                          announce={setAnnouncement}
+                          onNewChatInFolder={canNewChat ? openNewChat : null}
                           newChat={scoped && routeWorkspace && !routeWorkspace.archived
                             ? {
                               onNewChat: canNewChat ? openNewChat : undefined,

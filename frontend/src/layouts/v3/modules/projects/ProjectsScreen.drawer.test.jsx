@@ -66,7 +66,8 @@ function mockData() {
   vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue(PERSISTED)
 }
 
-async function renderScreen(width = 1024, { persistedFails = false } = {}) {
+// The column and the drawer button sit beside the Artefatos tab only (ADR-11): on the Chats tab the list is the column.
+async function renderScreen(width = 1024, { persistedFails = false, tab = 'artifacts' } = {}) {
   stubViewport(width)
   mockData()
   if (persistedFails) api.fetchPersistedSessions.mockRejectedValue(new Error('down'))
@@ -81,6 +82,7 @@ async function renderScreen(width = 1024, { persistedFails = false } = {}) {
     </IslandProvider>,
   )
   await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
+  if (tab === 'artifacts') fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
   return { ...utils, sessions }
 }
 
@@ -125,11 +127,11 @@ describe.each([768, 1024, 1279])('workspace on a tablet (%i px)', (width) => {
     expect(drawer()).toBeNull()
   })
 
-  it('"← Todos os chats" in the drawer goes to the list of every chat', async () => {
+  it('"← Todos" in the drawer goes to the Todos scope of Projetos', async () => {
     const { sessions } = await renderScreen(width)
     fireEvent.click(chatsButton())
-    fireEvent.click(within(drawer()).getByRole('link', { name: /Todos os chats/ }))
-    expect(sessions.goTo).toHaveBeenCalledWith('/projects/chats')
+    fireEvent.click(within(drawer()).getByRole('link', { name: /← Todos/ }))
+    expect(sessions.goTo).toHaveBeenCalledWith('/projects')
     expect(drawer()).toBeNull()
   })
 

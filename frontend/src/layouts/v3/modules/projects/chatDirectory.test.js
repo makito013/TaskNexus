@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { filterSessions, listSessions } from './agentBoard.js'
-import { buildChatDirectory } from './chatDirectory.js'
+import { buildChatDirectory, folderOptions, folderSections } from './chatDirectory.js'
 import { NO_WORKSPACE_VALUE, buildRegistryIndex } from './registryIndex.js'
 
 const folder = (path) => [{ id: 1, path, is_primary: true, position: 0, exists: true }]
@@ -199,5 +199,73 @@ describe('buildChatDirectory — archived', () => {
   it('shows archived ones with showArchived and flags the workspace', () => {
     const directory = build({ showArchived: true })
     expect(workspaceOf(directory, 'Velho')).toMatchObject({ archived: true })
+  })
+})
+
+describe('buildChatDirectory — folder filter', () => {
+  it('keeps only the chosen folder and reflects it in the counts', () => {
+    const directory = build({ folder: 'Pessoal/a' })
+    expect(directory.total).toBe(1)
+    expect(directory.counts.all).toBe(1)
+    expect(workspaceOf(directory, 'Pessoal').groups.map((group) => group.id)).toEqual(['Pessoal/a'])
+    expect(directory.overall).toBe(6)
+  })
+
+  it('shows nothing for a folder that no row has, and everything for an empty folder id', () => {
+    expect(build({ folder: 'nowhere' }).total).toBe(0)
+    expect(build({ folder: '' }).total).toBe(6)
+  })
+
+  it('combines with the search, which then looks only inside the folder', () => {
+    expect(build({ folder: 'Pessoal/a', query: 'acao' }).total).toBe(0)
+    expect(build({ folder: 'Pessoal/b', query: 'acao' }).total).toBe(1)
+  })
+
+  it('lists the pinned row whatever the folder says', () => {
+    const directory = build({ folder: 'Pessoal/a', pinnedKey: 'Estudos/x::claude' })
+    expect(directory.total).toBe(2)
+  })
+})
+
+describe('folderSections', () => {
+  it('flattens workspace > folder into folders, in the order of the directory', () => {
+    const sections = folderSections(build(), { withProjectLabel: true })
+    expect(sections.map((section) => section.id)).toEqual(
+      build().workspaces.flatMap((workspace) => workspace.groups.map((group) => group.id)),
+    )
+    const alfa = sections.find((section) => section.id === 'Pessoal/a')
+    expect(alfa).toMatchObject({
+      title: 'alfa', projectLabel: 'Pessoal', kind: 'project', workspaceKey: 'Pessoal', workspaceArchived: false, waitingCount: 0,
+    })
+    expect(alfa.rows.map((row) => row.title)).toEqual(['Pix pago'])
+  })
+
+  it('leaves the project label out unless asked and counts who waits in the folder', () => {
+    const persisted = { ...persistedBase, 'Pessoal/a::claude': { display_name: 'Pix pago', needs_attention: true } }
+    const sections = folderSections(build({ persisted }))
+    const alfa = sections.find((section) => section.id === 'Pessoal/a')
+    expect(alfa.projectLabel).toBeNull()
+    expect(alfa.waitingCount).toBe(1)
+  })
+})
+
+describe('folderOptions', () => {
+  const rowsOf = ({ showArchived = false, persisted = persistedBase } = {}) =>
+    filterSessions(listSessions({ registry, agents, active: {}, persisted }), { showArchived })
+
+  it('has one option per folder with a chat, with its project and how many chats', () => {
+    const options = folderOptions(rowsOf())
+    const alfa = options.find((option) => option.id === 'Pessoal/a')
+    expect(alfa).toEqual({ id: 'Pessoal/a', title: 'alfa', projectLabel: 'Pessoal', total: 1 })
+    expect(options.every((option) => option.total > 0)).toBe(true)
+  })
+
+  it('respects "Mostrar arquivados"', () => {
+    expect(folderOptions(rowsOf()).some((option) => option.id === 'Pessoal/old')).toBe(false)
+    expect(folderOptions(rowsOf({ showArchived: true })).some((option) => option.id === 'Pessoal/old')).toBe(true)
+  })
+
+  it('does not depend on a search, a state chip or a folder (it takes rows, not filters)', () => {
+    expect(folderOptions(rowsOf()).length).toBe(folderSections(build()).length)
   })
 })

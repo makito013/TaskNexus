@@ -79,11 +79,13 @@ function Tree({ sessions, show = true, workspaceKey = 'Pessoal' }) {
   )
 }
 
-async function renderScreen(props = {}) {
+// The column sits beside the Artefatos tab only (ADR-11): on the Chats tab the list is the column.
+async function renderScreen({ tab = 'artifacts', ...props } = {}) {
   mockData()
   const sessions = { ...INERT_SESSIONS, chats: [], openChat: vi.fn(), goTo: vi.fn() }
   const utils = render(<Tree sessions={sessions} {...props} />)
   await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
+  if (tab === 'artifacts') fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
   return { ...utils, sessions }
 }
 
@@ -98,6 +100,16 @@ describe('chats column of a workspace', () => {
     expect(within(nav).queryByText('Estudo avulso')).toBeNull()
     expect(screen.getByRole('tabpanel').contains(nav)).toBe(false)
     expect(nav.parentElement).toBe(screen.getByRole('tabpanel').parentElement)
+  })
+
+  it('is not mounted on the Chats tab: the list is the column (ADR-11)', async () => {
+    await renderScreen({ tab: 'chats' })
+    expect(screen.queryByRole('navigation', { name: 'Chats de Pessoal' })).toBeNull()
+    expect(document.querySelector('.v3-projects__body--column')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
+    expect(column()).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
+    expect(screen.queryByRole('navigation', { name: 'Chats de Pessoal' })).toBeNull()
   })
 
   it('is not mounted below 1280 px, and the tabs still work (CA19)', async () => {
@@ -121,10 +133,10 @@ describe('chats column of a workspace', () => {
     expect(sessions.openChat).toHaveBeenCalledWith('Pessoal/alfa::claude')
   })
 
-  it('goes back to "Todos os chats" through its link', async () => {
+  it('goes back to "Todos" through its link', async () => {
     const { sessions } = await renderScreen()
-    fireEvent.click(within(column()).getByRole('link', { name: /Todos os chats/ }))
-    expect(sessions.goTo).toHaveBeenCalledWith('/projects/chats')
+    fireEvent.click(within(column()).getByRole('link', { name: /← Todos/ }))
+    expect(sessions.goTo).toHaveBeenCalledWith('/projects')
   })
 
   it('"+ Novo chat" of the column opens the new-chat dialog of this workspace', async () => {
@@ -142,8 +154,10 @@ describe('chats column of a workspace', () => {
     scroller.scrollTop = 123
     fireEvent.scroll(scroller)
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
+    // the column leaves with the Artefatos tab and its state waits in the view context
     fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
+    expect(screen.queryByRole('navigation', { name: 'Chats de Pessoal' })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
 
     // to the home: the whole screen unmounts, the view context stays
     rerender(<Tree sessions={sessions} show={false} />)
@@ -163,6 +177,7 @@ describe('chats column of a workspace', () => {
     const sessions = { ...INERT_SESSIONS, chats: [], openChat: vi.fn(), goTo: vi.fn() }
     render(<Tree sessions={sessions} />)
     await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     fireEvent.change(within(column()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'pix' } })
     fireEvent.click(within(column()).getByRole('button', { name: /Esperando você/ }))
     fireEvent.click(within(column()).getByRole('button', { name: 'alfa' }))
@@ -201,6 +216,7 @@ describe('chats column of a workspace', () => {
     expect(screen.getByRole('tab', { name: 'Artefatos' }).getAttribute('aria-selected')).toBe('true')
     fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
     expect(screen.getByRole('tab', { name: 'Chats' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
 
     resizeViewport(true)
     expect(within(column()).getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('pix')
@@ -215,6 +231,7 @@ describe('chats column of a workspace', () => {
     const sessions = { ...INERT_SESSIONS, chats: [], openChat: vi.fn(), goTo: vi.fn() }
     render(<Tree sessions={sessions} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     expect(within(column()).getByText('Não consegui ler os chats agora.')).toBeTruthy()
     expect(within(column()).queryByText('Nenhum chat ainda')).toBeNull()
     fireEvent.click(within(column()).getByRole('button', { name: 'Tentar de novo' }))
@@ -240,7 +257,7 @@ describe('chats column of a workspace', () => {
     expect(within(dialog).getByRole('combobox', { name: 'Pasta' }).value).toBe('Pessoal/beta')
   })
 
-  it('with the column, the Chats tab and an open terminal session, queries are unambiguous and the list is not duplicated', async () => {
+  it('with an open terminal session, each chat is listed once: in the list on the Chats tab, in the column beside Artefatos', async () => {
     mockData()
     const shellKey = 'Pessoal/alfa::terminal::q1w2e3'
     api.fetchActiveSessions.mockResolvedValue({ [shellKey]: { status: 'idle', connected: true, needs_attention: false, display_name: null } })
@@ -250,11 +267,16 @@ describe('chats column of a workspace', () => {
     render(<Tree sessions={sessions} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
 
+    // the Chats tab is the list: no column beside it (ADR-11), each chat once
+    expect(screen.queryByRole('navigation', { name: 'Chats de Pessoal' })).toBeNull()
     const panel = screen.getByRole('tabpanel')
-    // each chat once in the column and once in the tab, never twice in either
+    for (const name of ['Pix pago', 'Beta antigo', 'bash']) {
+      expect(within(panel).getAllByRole('link', { name: new RegExp(name) })).toHaveLength(1)
+    }
+    // beside the other tab the column lists each chat once
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     for (const name of ['Pix pago', 'Beta antigo', 'bash']) {
       expect(within(column()).getAllByRole('link', { name: new RegExp(name) })).toHaveLength(1)
-      expect(within(panel).getAllByRole('link', { name: new RegExp(name) })).toHaveLength(1)
     }
     // a terminal row opens through the column like any other
     fireEvent.click(within(column()).getByRole('link', { name: /bash/ }))
@@ -266,10 +288,15 @@ describe('chats column of a workspace', () => {
     const { rerender, sessions } = await renderScreen()
     fireEvent.change(within(column()).getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'pix' } })
     rerender(<Tree sessions={sessions} workspaceKey="Estudos" />)
+    // entering a scope opens its Chats tab: the column waits for Artefatos
+    await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     const other = await screen.findByRole('navigation', { name: 'Chats de Estudos' })
     expect(within(other).getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('')
     expect(within(other).getByText('Estudo avulso')).toBeTruthy()
     rerender(<Tree sessions={sessions} workspaceKey="Pessoal" />)
+    await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
+    fireEvent.click(screen.getByRole('tab', { name: 'Artefatos' }))
     const back = await screen.findByRole('navigation', { name: 'Chats de Pessoal' })
     expect(within(back).getByRole('searchbox', { name: 'Buscar chat' }).value).toBe('pix')
   })

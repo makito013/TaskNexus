@@ -38,29 +38,39 @@ describe('Workspaces.css', () => {
     expect(phone).toMatch(/\.v3-ws-chat\s*\{[^}]*min-height:\s*var\(--v3-control\)/)
   })
 
+  it('keeps the folder accordion on the V3 tokens, with the strict rules, and without anything that moves it', () => {
+    const sheet = path.join(HERE, 'ChatFolderAccordion.css')
+    expect(existsSync(sheet)).toBe(true)
+    const source = readFileSync(sheet, 'utf8')
+    expect(source).toContain('.v3-folders__folder')
+    expect(scanStyle(source, { strict: true })).toEqual([])
+    expect(source.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/position:\s*fixed|transform:|transition:|animation:/)
+  })
+
   it('goes red when the chat row has no colour (control)', () => {
     expect('.v3-ws-chat { display: grid; }').not.toMatch(/\.v3-ws-chat\s*\{[^}]*color:\s*var\(--v3-ink\)/)
   })
 
-  it('puts the chat title on its own full-width line on the phone, so a long state chip cannot squeeze it', () => {
+  it('puts the chat title, then "agent · state", then the time each on a full-width line on the phone, so a long state chip cannot squeeze the title', () => {
     const css = readFileSync(SHEET, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
     const phone = css.slice(css.indexOf('@media (max-width: 767px)'))
     const desktop = css.slice(0, css.indexOf('@media (max-width: 767px)'))
     expect(phone).toMatch(/\.v3-ws-chat__title\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
     expect(phone).toMatch(/\.v3-ws-chat__title\s*\{[^}]*min-width:\s*0/)
-    expect(phone).toMatch(/\.v3-ws-chat__state\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
+    expect(phone).toMatch(/\.v3-ws-chat__meta\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
+    expect(phone).toMatch(/\.v3-ws-chat__when\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
     expect(phone).toMatch(/\.v3-ws-chat__state\s*>\s*\*\s*\{[^}]*white-space:\s*normal/)
-    // the state never goes back to a shared column next to the title
-    expect(phone).not.toMatch(/\.v3-ws-chat__state\s*\{[^}]*grid-column:\s*2/)
-    // none of it leaks to tablet and desktop
-    expect(desktop).not.toMatch(/\.v3-ws-chat__title\s*\{[^}]*grid-column/)
+    // on tablet and desktop the time sits at the right of the title, and none of the phone rules leaks there
+    expect(desktop).toMatch(/\.v3-ws-chat__when\s*\{[^}]*grid-column:\s*2/)
+    expect(desktop).not.toMatch(/\.v3-ws-chat__title\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
+    expect(desktop).not.toMatch(/\.v3-ws-chat__meta\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
     expect(desktop).not.toMatch(/\.v3-ws-chat__state/)
   })
 
-  it('goes red for the first-round fold, where the state shared the title line (control)', () => {
-    const old = '@media (max-width: 767px) { .v3-ws-chat__state { grid-column: 2; grid-row: 1; } }'
-    expect(old).not.toMatch(/\.v3-ws-chat__title\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
-    expect(old).toMatch(/\.v3-ws-chat__state\s*\{[^}]*grid-column:\s*2/)
+  it('goes red for a fold where the time shares the title line on the phone (control)', () => {
+    const old = '@media (max-width: 767px) { .v3-ws-chat__when { grid-column: 2; grid-row: 1; } }'
+    expect(old).not.toMatch(/\.v3-ws-chat__when\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
+    expect(old).toMatch(/\.v3-ws-chat__when\s*\{[^}]*grid-column:\s*2/)
   })
 
   it('lets the tab strip scroll inside itself on the phone, only there, with tabs that do not shrink', () => {

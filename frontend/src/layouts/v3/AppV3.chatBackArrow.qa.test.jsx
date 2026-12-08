@@ -66,12 +66,12 @@ afterEach(() => {
 })
 
 describe('QA: back arrow destinations', () => {
-  it('"Todos os chats" with filters comes back with the same query string', async () => {
-    startAt('/projects/chats?q=deploy')
+  it('"Todos" comes back with the same query string', async () => {
+    startAt('/projects?q=deploy')
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }, { timeout: 5000 }))
-    fireEvent.click(within(await chatHeader()).getByRole('button', { name: 'Voltar para Todos os chats' }))
-    expect(window.location.pathname + window.location.search).toBe('/projects/chats?q=deploy')
+    fireEvent.click(within(await chatHeader()).getByRole('button', { name: 'Voltar para Projetos' }))
+    expect(window.location.pathname + window.location.search).toBe('/projects?q=deploy')
   })
 
   it('from another module (Tarefas) it leads back to that module, labelled with its name', async () => {
@@ -83,33 +83,32 @@ describe('QA: back arrow destinations', () => {
     expect(window.location.pathname).toBe('/tasks')
   })
 
-  it('the destination follows the LAST non-chat screen: all chats -> workspace -> chat leads to the workspace', async () => {
-    startAt('/projects/chats')
+  it('the destination follows the LAST non-chat screen: Todos -> workspace -> chat leads to the workspace', async () => {
+    startAt('/projects')
     render(<AppV3 initialTheme="light" />)
-    await screen.findByRole('heading', { level: 1, name: 'Todos os chats' })
+    await screen.findByRole('heading', { level: 1, name: 'Projetos e agentes' })
     popTo('/projects/w/Pessoal')
     await screen.findByRole('heading', { level: 1, name: 'Pessoal' })
     popTo(chatPathOf(OPEN))
     expect(within(await chatHeader()).getByRole('button', { name: 'Voltar para Pessoal' })).toBeTruthy()
   })
 
-  it('after "Todos os chats", a push path (/?session=) leaves neither the arrow nor the list on "Todos os chats"', async () => {
-    startAt('/projects/chats')
+  it('after "Todos", a push path (/?session=) leaves no arrow pointing at "Projetos"', async () => {
+    startAt('/projects')
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }, { timeout: 5000 }))
     await chatHeader()
-    expect(document.querySelector('.v3-chat-list').getAttribute('aria-label')).toBe('Todos os chats')
     popTo(`/?session=${encodeURIComponent(OPEN.session_key)}`)
     popTo(chatPathOf(OPEN))
     const header = await chatHeader()
     // "/" is no screen: the shell replaces it with the default module (Tarefas), the last screen that is not a chat.
     expect(within(header).getByRole('button', { name: 'Voltar para Tarefas' })).toBeTruthy()
-    expect(within(header).queryByRole('button', { name: 'Voltar para Todos os chats' })).toBeNull()
+    expect(within(header).queryByRole('button', { name: 'Voltar para Projetos' })).toBeNull()
     expect(document.querySelector('.v3-chat-list').getAttribute('aria-label')).toBe('Chats do projeto')
   })
 
   it('going back and entering another chat never makes the arrow point at a chat', async () => {
-    startAt('/projects/chats')
+    startAt('/projects')
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(await screen.findByRole('link', { name: /Revisar o deploy/ }, { timeout: 5000 }))
     const header = await chatHeader()

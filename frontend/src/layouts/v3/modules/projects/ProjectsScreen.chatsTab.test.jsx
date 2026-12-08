@@ -85,7 +85,10 @@ async function renderTab(workspaceKey, { data = {}, chats = CHATS } = {}) {
   return { ...utils, openChat, sessions }
 }
 
-const groupOf = (name) => screen.getByRole('region', { name })
+// A folder is a region named by its header: "{folder}, {project}, {N} chats, {N} esperando você" (the part after the folder
+// name changes with the data, so the folder is found by the start of the name).
+const nameOf = (folder) => (accessible) => accessible === folder || accessible.startsWith(`${folder},`)
+const groupOf = (name) => screen.getByRole('region', { name: nameOf(name) })
 
 describe('Chats tab (level 2)', () => {
   it('is the tab selected on entering a workspace, and the first of two (no Agentes, no Sessões: CA14)', async () => {
@@ -101,7 +104,7 @@ describe('Chats tab (level 2)', () => {
   it('groups the chats by project with a heading and a count each', async () => {
     await renderTab('Pessoal')
     const sandbox = groupOf('tn-sandbox')
-    expect(within(sandbox).getByRole('heading', { level: 2, name: 'tn-sandbox' })).toBeTruthy()
+    expect(within(sandbox).getByRole('heading', { level: 2, name: nameOf('tn-sandbox') })).toBeTruthy()
     expect(within(sandbox).getByText('1 chat')).toBeTruthy()
     expect(groupOf('dotfiles')).toBeTruthy()
     expect(groupOf('Sem pasta')).toBeTruthy()
@@ -117,19 +120,24 @@ describe('Chats tab (level 2)', () => {
     expect(within(chat).getByText('Claude')).toBeTruthy()
     expect(within(chat).getByText('precisa de você · retomável')).toBeTruthy()
     expect(within(chat).getByText('há 5 min')).toBeTruthy()
+    // the whole line is the link, and its name has every visible word: "{title}, {agent}, {state}, {time}" (2.5.3)
+    expect(chat.getAttribute('aria-label')).toBe('Aprovar migração, Claude, precisa de você · retomável, há 5 min')
 
     const terminal = within(groupOf('dotfiles')).getByRole('link')
     expect(within(terminal).getByText('Codex')).toBeTruthy()
     expect(within(terminal).getByText('rodando')).toBeTruthy()
     expect(within(terminal).getByText('—').getAttribute('aria-hidden')).toBe('true')
-    expect(within(terminal).getByText('sem horário')).toBeTruthy()
+    expect(terminal.getAttribute('aria-label')).toBe('Ajustar zsh, Codex, rodando, sem horário')
+    // the line has neither the folder, nor the project, nor a menu
+    expect(within(chat).queryByText('tn-sandbox')).toBeNull()
+    expect(within(chat).queryByText('Pessoal')).toBeNull()
+    expect(within(groupOf('tn-sandbox')).queryByRole('button', { name: /mais ações|⋯/i })).toBeNull()
   })
 
   it('puts the group that needs you first, and "Sem projeto" after every project', async () => {
     await renderTab('Pessoal')
     // the groups of the list, not the "Esperando você" strip that sits above it
-    const headings = within(document.querySelector('.v3-ws-chats')).getAllByRole('heading', { level: 2 })
-      .map((heading) => heading.textContent)
+    const headings = [...document.querySelectorAll('.v3-ws-chats .v3-folders__name')].map((node) => node.textContent)
     expect(headings[0]).toBe('tn-sandbox')
     expect(headings.indexOf('tn-sandbox')).toBeLessThan(headings.indexOf('dotfiles'))
     expect(headings.at(-1)).toBe('Sem pasta')
@@ -164,7 +172,7 @@ describe('Chats tab (level 2)', () => {
 
   it('renders project names and titles as text, never as HTML', async () => {
     await renderTab('Pessoal')
-    const group = screen.getByRole('region', { name: '<b>x</b> \u202Eabc' })
+    const group = groupOf('<b>x</b> ' + String.fromCharCode(0x202e) + 'abc')
     expect(within(group).getByText('Título <i>html</i>')).toBeTruthy()
     // the only <b> is the title of the row itself
     expect([...group.querySelectorAll('b')].map((node) => node.textContent)).toEqual(['Título <i>html</i>'])
@@ -320,7 +328,7 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     expect(screen.getByRole('button', { name: /^Rodando/ }).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Todos 0' }))
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: '' } })
-    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all' })
+    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
   })
 
   it('"Limpar filtros" of the waiting-only empty state clears the search and chips of the workspace too', async () => {
@@ -329,7 +337,7 @@ describe('Chats tab: its own search and chips (CA15)', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Só quem espera você' }))
     fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     expect(screen.getByRole('checkbox', { name: 'Só quem espera você' }).checked).toBe(false)
-    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all' })
+    expect(seenView.getChatsFilters('Estudos')).toEqual({ q: '', state: 'all', live: 'all', folder: '' })
     expect(screen.getByRole('heading', { level: 2, name: 'Este projeto ainda não tem chats' })).toBeTruthy()
   })
 
@@ -343,7 +351,7 @@ describe('Chats tab: its own search and chips (CA15)', () => {
 })
 
 // The Board and its summary are a module of their own: modules/board/BoardScreen.test.jsx.
-describe('Chats tab without a route (compatibility)', () => {
+describe('Chats tab in "Todos" (no project in the address)', () => {
   it('opens on the Chats tab by default', async () => {
     mockData()
     render(<Tree workspaceKey={undefined} sessions={{ ...INERT_SESSIONS, chats: CHATS }} />)
@@ -354,13 +362,17 @@ describe('Chats tab without a route (compatibility)', () => {
     expect(screen.queryByRole('button', { name: 'Resumo do board' })).toBeNull()
   })
 
-  it('shows every session by location in every scope and never an idle-projects line', async () => {
+  it('shows every folder of every project, with its project beside the name, and never an idle-folders line', async () => {
     mockData()
     render(<Tree workspaceKey={undefined} sessions={{ ...INERT_SESSIONS, chats: CHATS }} />)
     await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
     fireEvent.click(screen.getByRole('tab', { name: 'Chats' }))
-    expect(groupOf('Pessoal › tn-sandbox')).toBeTruthy()
-    expect(groupOf('Sem projeto › NewCo/api')).toBeTruthy()
+    const sandbox = groupOf('tn-sandbox')
+    expect(sandbox.querySelector('.v3-folders__project').textContent).toBe('· Pessoal')
+    expect(within(sandbox).getByRole('button', { name: /^tn-sandbox,\s?Pessoal,\s?1 chat,\s?1 esperando você$/ })).toBeTruthy()
+    // a folder outside every project already carries its location: no project label
+    const outside = groupOf('Sem projeto › NewCo/api')
+    expect(outside.querySelector('.v3-folders__project')).toBeNull()
     expect(screen.queryByText(/Pastas sem chat/)).toBeNull()
   })
 
@@ -388,7 +400,7 @@ describe('Chats tab: nothing but reads', () => {
       return { ok: true, status: 200, json: async () => respond[url] }
     })
     render(<Tree workspaceKey="Pessoal" sessions={{ ...INERT_SESSIONS, chats: CHATS }} />)
-    await screen.findByRole('region', { name: 'tn-sandbox' })
+    await screen.findByRole('region', { name: nameOf('tn-sandbox') })
     fireEvent.click(within(groupOf('tn-sandbox')).getByRole('link'))
     expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(4)
     for (const [url, init] of fetchSpy.mock.calls) {

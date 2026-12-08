@@ -8,7 +8,7 @@ import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { parseSessionKey } from '../projects/agentBoard.js'
 import { agentInitials } from '../projects/AgentCard.jsx'
 import ChatFilterBar from '../projects/ChatFilterBar.jsx'
-import { toggleCollapsed } from '../projects/columnState.js'
+import { ALL_SCOPE_COLUMN_KEY, columnKeyForScope, toggleCollapsed } from '../projects/columnState.js'
 import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, chatStateOf, chatTitle, islandFor, orderSubagents } from './chatLabels.js'
 import { resolveChatPlace } from './chatPlace.js'
 import { chatColumnScope, groupChatsByProject, singleProjectColumn } from './groupChatsByProject.js'
@@ -138,11 +138,11 @@ function InTerminal() {
 const hasOwn = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key)
 
 // Where the list's search, chips and folds are kept in the view context: the workspace's own entry (shared with the
-// chats column of the workspace screen), one for "Todos os chats", one per project when no workspace owns it.
-const ALL_CHATS_COLUMN_KEY = '@all-chats'
+// chats column of the workspace screen), one for the "Todos" scope (shared with the Projetos screen on "Todos"), one per
+// project when no workspace owns it.
 const columnKeyOf = (scope) => {
-  if (scope.kind === 'workspace') return scope.workspaceKey
-  return scope.kind === 'all' ? ALL_CHATS_COLUMN_KEY : `project:${scope.projectRef}`
+  if (scope.kind === 'workspace') return columnKeyForScope(scope.workspaceKey)
+  return scope.kind === 'all' ? ALL_SCOPE_COLUMN_KEY : `project:${scope.projectRef}`
 }
 
 // Which motor shows this key (CA46, CA47; a key is never both). Only ONE of the two views is ever mounted:

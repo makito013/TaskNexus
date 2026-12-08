@@ -144,16 +144,18 @@ export function buildWorkspaceChats({ rows, registry, workspaceKey, updatedAtByK
   for (const group of groups) group.rows.sort(compareChatRows)
   groups.sort(compareGroups)
 
-  // A project of the workspace with no session at all (the tab offers "Projetos sem chat" for it).
-  let idleProjects = []
-  if (!anywhere && workspaceKey !== NO_WORKSPACE_VALUE && registry) {
-    const withChats = new Set(groups.filter((group) => group.kind === 'project').map((group) => group.id))
-    const workspace = registry.workspaceByKey.get(workspaceKey)
-    idleProjects = (workspace ? workspace.projects : [])
-      .filter((project) => (showArchived || !project.archived) && !isRootProject(project) && !withChats.has(project.key))
-  }
+  return { groups, idleProjects: idleProjectsOf({ registry, workspaceKey, groups, showArchived }), total: rows.length }
+}
 
-  return { groups, idleProjects, total: rows.length }
+// The folders of a project with no chat at all (the Chats tab offers "Pastas sem chat" for them). None in "Todos" and in
+// "Sem projeto", which have no single project to list them from.
+// groups: any list of groups ({ id, kind }) of the chats on screen; a folder that has a `project` group is not idle.
+export function idleProjectsOf({ registry, workspaceKey, groups, showArchived = false }) {
+  if (workspaceKey === '' || workspaceKey === NO_WORKSPACE_VALUE || !registry) return []
+  const withChats = new Set(groups.filter((group) => group.kind === 'project').map((group) => group.id))
+  const workspace = registry.workspaceByKey.get(workspaceKey)
+  return (workspace ? workspace.projects : [])
+    .filter((project) => (showArchived || !project.archived) && !isRootProject(project) && !withChats.has(project.key))
 }
 
 // The projects a new chat can be started in, as the dialog's select wants them ([{ ref, name }]): the ones of
