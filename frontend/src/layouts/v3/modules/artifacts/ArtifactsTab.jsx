@@ -21,6 +21,7 @@ import { useChatSessionContext } from '../chat/ChatSessionHost.jsx'
 import { localizeViewerMessage, useViewerShell, useViewportWidth } from '../viewer/ViewerShell.jsx'
 import ViewerSurface from '../viewer/ViewerSurface.jsx'
 import { DEFAULT_DOCK_WIDTH, SURFACE_ARTIFACTS, resolveViewerMode } from '../viewer/viewerLayout.js'
+import { useArtifactsView } from '../../ArtifactsViewContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import ArtifactGallery from './ArtifactGallery.jsx'
 import ArtifactMenu from './ArtifactMenu.jsx'
@@ -101,10 +102,12 @@ function useArtifactsViewerLayout(rootRef) {
 // import. Nothing here deletes a file.
 //   registry         the registry index of the screen
 //   workspaceKey     the header's workspace ('' = all, '__none' = outside any)
+//   stateKey         where the filters are remembered (ArtifactsViewContext): one record per key. Projetos passes the
+//                    workspace it is showing, so each project keeps its own; alone, the tab has the one record 'tab'
 //   showArchived     the header's "Mostrar arquivados"
 //   onHasUnassigned  true/false once an UNFILTERED read says whether an artifact lives outside every
 //                    workspace (the header's filter needs that option, or it would be unreachable)
-export default function ArtifactsTab({ registry, workspaceKey = '', showArchived = false, onHasUnassigned }) {
+export default function ArtifactsTab({ registry, workspaceKey = '', stateKey = 'tab', showArchived = false, onHasUnassigned }) {
   const viewer = useViewer()
   const shell = useViewerShell()
   const toast = useToast()
@@ -115,10 +118,9 @@ export default function ArtifactsTab({ registry, workspaceKey = '', showArchived
   const lastOpenedRef = useRef(null)
   const restoreFocusRef = useRef(null)
 
-  const [refinement, setRefinement] = useState({ workspaceKey: '', projectKey: ALL_PROJECTS })
-  const [tipo, setTipo] = useState('todos')
-  const [query, setQuery] = useState('')
-  const [order, setOrder] = useState('recentes')
+  // The refinement, the type chip, the search and the order live in the shell (ArtifactsViewContext): the screen
+  // remounts on a trip to a chat or to another module and finds them as they were.
+  const { refinement, setRefinement, tipo, setTipo, query, setQuery, order, setOrder } = useArtifactsView(stateKey)
   const [menu, setMenu] = useState(null)
   const [renaming, setRenaming] = useState(null)
   const [importing, setImporting] = useState(false)

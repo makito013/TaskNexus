@@ -57,10 +57,12 @@ const ArtifactsTab = lazy(() => import('../artifacts/ArtifactsTab.jsx'))
 // URL -> context; every change of scope is a navigation): `workspaceKey` '' is "Todos" (/projects), '__none' is
 // "Sem projeto" and anything else is one project. A screen with no `workspaceKey` is "Todos".
 //   arrival          the one-shot intention of the shell, already checked against the address:
-//                    { kind: 'entry' | 'scope', to } or null. `entry` (the module was just opened, or the app booted on
-//                    /projects) applies the scope saved on this device once the registry is ready; `scope` (the
-//                    person picked a scope: this screen is the new one) puts the focus back on the selector.
-//   onArrivalHandled({ redirectTo }?)  tells the shell the intention is used up; `redirectTo` makes it `replace`
+//                    { kind: 'entry' | 'restore' | 'scope', to } or null. `entry` (the module was just opened, or the app
+//                    booted on /projects) applies the scope saved on this device once the registry is ready; `restore`
+//                    (the rail brought back the screen the module was left on) applies nothing and, if its project
+//                    is gone, sends the shell to "Todos" with `{ invalid: true }`; `scope` (the person picked a scope:
+//                    this screen is the new one) puts the focus back on the selector.
+//   onArrivalHandled({ redirectTo, invalid }?)  tells the shell the intention is used up; `redirectTo` makes it `replace`
 //   onScopeSelect(value)  the shell navigates to the scope the selector chose (it saved it before)
 // The tab a project opens on when entered from another one.
 const ENTRY_TAB = 'chats'
@@ -304,6 +306,13 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
       onArrivalHandled?.()
       return
     }
+    // `restore`: the screen the rail brings back. Nothing saved on the device is applied over it; a project that no
+    // longer exists degrades to "Todos" without an error (a direct link keeps showing "Projeto não encontrado").
+    if (arrival.kind === 'restore') {
+      const gone = workspaceKey !== '' && workspaceKey !== NO_WORKSPACE_VALUE && !routeWorkspace
+      onArrivalHandled?.(gone ? { invalid: true } : undefined)
+      return
+    }
     const saved = readProjectScope('projects')
     let redirectTo = null
     if (saved === NO_WORKSPACE_VALUE) {
@@ -315,7 +324,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     // A saved project that is gone (removed, archived and hidden, "Sem projeto" emptied) falls back to "Todos" aloud.
     if (saved && !redirectTo) setAnnouncement(SCOPE_GONE_TEXT)
     onArrivalHandled?.({ redirectTo })
-  }, [arrival, ready, registry, board, workspaceKey, contextShowArchived, onArrivalHandled])
+  }, [arrival, ready, registry, board, workspaceKey, routeWorkspace, contextShowArchived, onArrivalHandled])
 
   // ---- registration ----------------------------------------------------------
   // Focus goes back to the button that opened a dialog; when that button is gone
@@ -679,6 +688,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
                     <ArtifactsTab
                       registry={registry}
                       workspaceKey={workspaceKey}
+                      stateKey={workspaceKey}
                       showArchived={showArchived}
                       onHasUnassigned={setArtifactsUnassigned}
                     />

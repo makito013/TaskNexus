@@ -32,7 +32,7 @@ const SCANNED_FOLDERS = [
   'components/LazyBoundary',
   'components/NarrowNotice',
 ]
-const SCANNED_FILES = ['components/Dialog/modalStack.js', 'ProjectsViewContext.jsx', 'BoardViewContext.jsx']
+const SCANNED_FILES = ['components/Dialog/modalStack.js', 'ProjectsViewContext.jsx', 'BoardViewContext.jsx', 'ArtifactsViewContext.jsx']
 // Folders that must exist already in this phase (the others arrive with their phase).
 const REQUIRED_FOLDERS = ['modules/board', 'modules/artifacts', 'modules/viewer', 'components/Toast', 'components/LazyBoundary', 'components/NarrowNotice']
 
