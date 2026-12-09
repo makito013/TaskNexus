@@ -39,7 +39,8 @@ from .engine import (
 from .errors import ChatCommandError
 from .hub import SessionHub
 from .normalizer import (
-    SUBAGENT_TASK_TYPES, TERMINAL_TASK_STATUSES, ChatEvent, Normalizer, NormalizerState, orphan_subagent_end,
+    SHELL_TASK_TYPE, SUBAGENT_TASK_TYPES, TERMINAL_TASK_STATUSES, ChatEvent, Normalizer, NormalizerState,
+    orphan_subagent_end,
 )
 
 logger = logging.getLogger(__name__)
@@ -124,6 +125,9 @@ class TurnState:
     interrupting: bool = False  # "Interrupt" was asked and the turn has not ended yet
     queue: deque = field(default_factory=deque)  # of QueuedMessage, at most MAX_QUEUED
     background_tasks: set = field(default_factory=set)  # task ids alive in the background
+    # Shells the CLI still runs (card 339). Apart from the sub-agents: a shell sends nothing while it runs, so it
+    # is never given up for silence.
+    background_shells: set = field(default_factory=set)
 
     @property
     def busy(self) -> bool:
@@ -241,7 +245,10 @@ class ChatRuntime:
     @property
     def idle(self) -> bool:
         """Nobody reading, no turn, nothing waiting, nothing to approve: safe to evict (ADR-39, SA10)."""
-        return not self.hub.readers and not self.turn.busy and not self.pending and not self.turn.background_tasks
+        return (
+            not self.hub.readers and not self.turn.busy and not self.pending
+            and not self.turn.background_tasks and not self.turn.background_shells
+        )
 
     @property
     def pid(self) -> int | None:
@@ -254,6 +261,7 @@ class ChatRuntime:
             "queued": len(self.turn.queue),
             "pending_permissions": len(self.pending),
             "background_tasks": len(self.turn.background_tasks),
+            "background_shells": len(self.turn.background_shells),
         }
 
     # -- commands (the only way in) -------------------------------------------------------------
@@ -600,6 +608,7 @@ class ChatRuntime:
         self.alive = False
         self.turn.active = self.turn.injected = self.turn.interrupting = False  # a dead process runs no turn
         self.turn.background_tasks.clear()  # nor any task in the background
+        self.turn.background_shells.clear()
         self._task_signal_at.clear()
         self.agent_tool_parent.clear()
         self._progress_sent_at.clear()
@@ -667,7 +676,9 @@ class ChatRuntime:
     async def _handle_message(self, message: EngineMessage) -> None:
         self.last_activity = self._last_process_message = self.clock()
         self._note_injected_turn(message)
-        if message.kind == "task" and self._track_background_task(message.data):
+        if message.kind == "task" and (
+            self._track_background_task(message.data) | self._track_background_shell(message.data)
+        ):
             await self._emit_state()
         self._note_background_signal(message)
         if message.kind == "init":
@@ -714,6 +725,20 @@ class ChatRuntime:
         if data.get("status") in TERMINAL_TASK_STATUSES and task_id in tasks:
             tasks.discard(task_id)
             self._task_signal_at.pop(task_id, None)
+            return True
+        return False
+
+    def _track_background_shell(self, data: dict) -> bool:
+        """A shell (card 339) enters on its start and leaves on its FIRST terminal signal, `task_updated` or
+        `task_notification`. True when the set changed."""
+        task_id, shells = data.get("task_id"), self.turn.background_shells
+        if data.get("event") == "started" and data.get("task_type") == SHELL_TASK_TYPE and task_id:
+            if task_id in shells:
+                return False
+            shells.add(task_id)
+            return True
+        if data.get("status") in TERMINAL_TASK_STATUSES and task_id in shells:
+            shells.discard(task_id)
             return True
         return False
 
