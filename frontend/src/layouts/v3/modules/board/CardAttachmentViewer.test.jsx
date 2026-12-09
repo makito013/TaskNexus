@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { api } from '../../../../services/api.js'
 import { installDialogElementStub, resetDialogElementStubState } from '../../../../test/dialogElementStub.js'
+import { warmViewerPanelChunk } from '../../../../test/warmLazyTabChunks.js'
 import { clearViewerContentCache } from '../../../../hooks/useViewerContent.js'
 import { topModal } from '../../components/Dialog/modalStack.js'
 import { contentBody, createHarness, jsonResponse, probe } from '../viewer/viewerTestKit.jsx'
@@ -35,6 +36,7 @@ async function mountBoard({ attachments = ATTACHMENTS, extraRoutes = [] } = {}) 
   await screen.findByRole('dialog', { name: 'Card 1' })
 }
 
+beforeAll(() => warmViewerPanelChunk())
 beforeEach(() => {
   localStorage.clear()
   resetDialogElementStubState()

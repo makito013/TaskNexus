@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { BoardViewProvider } from '../../BoardViewContext.jsx'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
+import { warmBoardChunk } from '../../../../test/warmLazyTabChunks.js'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { resetProjectScopeMemoryForTests, writeProjectScope } from '../projects/projectScopeStorage.js'
@@ -18,6 +19,7 @@ const reset = () => {
   localStorage.clear()
   resetProjectScopeMemoryForTests()
 }
+beforeAll(() => warmBoardChunk())
 beforeEach(() => {
   reset()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -32,7 +34,7 @@ afterEach(() => {
 })
 
 const registryAnswers = (response = REGISTRY) => vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(response)
-// The first render pays for the lazy chunk of the board.
+// The lazy chunk of the board is warmed in the beforeAll above; the longer timeout is only slack for a loaded machine.
 const loaded = () => screen.findByRole('region', { name: 'Board' }, { timeout: 5000 })
 const button = (name) => screen.getByRole('button', { name })
 const ready = async () => {

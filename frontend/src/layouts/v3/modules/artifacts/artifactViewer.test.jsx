@@ -1,8 +1,9 @@
 // The viewer panel of the Artefatos tab: where it is drawn at each width, what it shows, how its tabs
 // follow the list and survive a reload, and where a link inside an artifact goes (PA-17, PA-18, PA-19, PA-23).
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
+import { warmViewerPanelChunk } from '../../../../test/warmLazyTabChunks.js'
 import { clearViewerContentCache } from '../../../../hooks/useViewerContent.js'
 import { ARTIFACT_TABS_KEY } from '../../../../hooks/useArtifactTabsStorage.js'
 import { contentBody, jsonResponse, probe } from '../viewer/viewerTestKit.jsx'
@@ -10,8 +11,8 @@ import { ARTIFACTS, artifact } from './artifactFixtures.js'
 import { createArtifactsKit } from './artifactTestKit.jsx'
 
 installDialogElementStub()
-// The panel is a lazy chunk: the first test to draw it pays for the cold import, which a loaded machine can
-// stretch past the default second.
+// The panel is a lazy chunk, warmed in the beforeAll below so no test pays for its cold import. The longer findBy
+// timeout is only slack for a loaded machine.
 configure({ asyncUtilTimeout: 5000 })
 
 const { backend, renderTab } = createArtifactsKit({ vi, render })
@@ -20,6 +21,7 @@ const OTHER = artifact(20, 'Pessoal/tn-sandbox', { title: 'Other doc', path: 'do
 const LIST = [...ARTIFACTS, OTHER]
 const LINKS = '[next](other.md) [gone](missing.md) [out](../../x.md) [root](/plan.md) [site](https://example.com)'
 
+beforeAll(() => warmViewerPanelChunk())
 beforeEach(() => {
   clearViewerContentCache()
   window.sessionStorage.clear()
