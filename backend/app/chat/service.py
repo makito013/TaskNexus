@@ -441,6 +441,8 @@ class ChatService:
             "queued": len(runtime.turn.queue) if runtime else 0,
             # Sub-agents still running in the background (S6): they do not make the turn busy.
             "background_tasks": len(runtime.turn.background_tasks) if runtime else 0,
+            # Shells still running in the background (card 339): apart from the sub-agents.
+            "background_shells": len(runtime.turn.background_shells) if runtime else 0,
             "model": row["model"], "permission_mode": row["permission_mode"], "cwd": row["cwd"],
             "add_dirs": row["add_dirs"], "pending_permissions": pending, "status": row["status"],
             "last_error": public_last_error(row["last_error"]), "last_seq": row["last_seq"],
@@ -474,8 +476,10 @@ class ChatService:
         if runtime.pending:
             return "awaiting_permission"
         # Card 334: sub-agents still running in the background keep the conversation active in the lists, even
-        # after the main agent's turn ended (`session.state` keeps `turn` and `background_tasks` apart).
-        return "running" if runtime.turn_running or runtime.turn.background_tasks else "idle"
+        # after the main agent's turn ended (`session.state` keeps `turn` and `background_tasks` apart). Card 339: so
+        # do the shells still running in the background.
+        busy = runtime.turn_running or runtime.turn.background_tasks or runtime.turn.background_shells
+        return "running" if busy else "idle"
 
     async def active_snapshot(self) -> dict:
         meta = await self.store.get_all_meta()

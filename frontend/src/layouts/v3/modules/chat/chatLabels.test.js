@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  backgroundWorkText,
   chatStateOf,
   subagentsWorkingText,
   chatTitle,
@@ -238,5 +239,27 @@ describe('sub-agents working (card 334)', () => {
       .toEqual({ message: 'Claude tem 2 subagentes trabalhando…', state: 'thinking' })
     expect(islandFor({ agentName: 'Claude', pendingCount: 0, running: true, subagentsWorking: 2 }).message)
       .toBe('Claude está trabalhando. Aviso quando terminar.')
+  })
+})
+
+describe('shells running in the background (card 339)', () => {
+  it('says what works in the background: sub-agents, shells or both', () => {
+    expect(backgroundWorkText(1, 0)).toBe('1 subagente trabalhando…')
+    expect(backgroundWorkText(0, 1)).toBe('1 shell rodando…')
+    expect(backgroundWorkText(0, 2)).toBe('2 shells rodando…')
+    expect(backgroundWorkText(1, 1)).toBe('1 subagente e 1 shell rodando…')
+    expect(backgroundWorkText(2, 3)).toBe('2 subagentes e 3 shells rodando…')
+  })
+
+  it('keeps a row "Rodando" while only a shell runs, and says so', () => {
+    expect(chatStateOf({ live_status: 'idle' }, { running: true, shellsWorking: 1, attentionSeen: true }))
+      .toMatchObject({ state: 'running', label: 'Rodando', detail: '1 shell rodando…' })
+    expect(chatStateOf({ live_status: 'idle' }, { running: true, subagentsWorking: 1, shellsWorking: 1, attentionSeen: true }).detail)
+      .toBe('1 subagente e 1 shell rodando…')
+  })
+
+  it('the island says a shell is still running', () => {
+    expect(islandFor({ agentName: 'Claude', pendingCount: 0, running: false, shellsWorking: 1 }))
+      .toEqual({ message: 'Claude tem 1 shell rodando…', state: 'thinking' })
   })
 })

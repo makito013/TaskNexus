@@ -100,7 +100,7 @@ def test_a_non_terminal_update_changes_nothing():
 def test_tasks_that_are_not_sub_agents_are_ignored_from_start_to_end():
     n = Normalizer()
 
-    assert _started(n, task_id="b1", task_type="local_bash") == []
+    assert _started(n, task_id="b1", task_type="local_monitor") == []
     assert n.feed(task_message("progress", "b1", tool_use_id=P)) == []
     assert n.feed(task_message("notification", "b1", tool_use_id=P, status="completed")) == []
 

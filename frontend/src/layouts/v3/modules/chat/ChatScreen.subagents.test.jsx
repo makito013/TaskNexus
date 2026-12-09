@@ -285,3 +285,42 @@ describe('the "working" line over the composer (card 334)', () => {
     expect(workingLine()).toBeNull()
   })
 })
+
+describe('a shell running in the background (card 339)', () => {
+  const turnEnded = (seq) => f('turn.ended', seq, { subtype: 'success', is_error: false, terminal_reason: 'end_turn' })
+  const shellStarted = (seq) => f('shell.started', seq, { task_id: 'b1', tool_use_id: 'toolu_bash', description: 'Sleep 20 seconds' })
+  const shellEnded = (seq) => f('shell.ended', seq, { task_id: 'b1', status: 'completed' })
+  const backgroundStarted = (seq) => f('subagent.started', seq, {
+    parent_tool_use_id: P, task_id: 'a1', description: 'Varrer os logs', task_type: 'local_agent', subagent_type: 'Explore', background: true,
+  })
+  const header = () => screen.getByRole('heading', { level: 1 }).closest('header')
+  const line = () => document.querySelector('.v3-chat-working')
+
+  it('keeps the chat "Rodando" after the turn and says "1 shell rodando…" in a line that opens nothing', async () => {
+    await ready(userMessage(1), shellStarted(2), turnEnded(3))
+    expect(within(header()).getByText('Rodando')).toBeTruthy()
+    expect(line().textContent).toBe('1 shell rodando…')
+    expect(within(line()).queryByRole('button')).toBeNull()
+    expect(composer().disabled).toBe(false)
+  })
+
+  it('goes back to "Parado" when the shell ends', async () => {
+    await ready(userMessage(1), shellStarted(2), turnEnded(3))
+    play(shellEnded(4))
+    expect(line()).toBeNull()
+    expect(within(header()).getByText('Parado')).toBeTruthy()
+  })
+
+  it('with a sub-agent too, the line is the button of the list and names both', async () => {
+    await ready(userMessage(1), spawn(2), backgroundStarted(3), shellStarted(4), turnEnded(5))
+    const button = within(line()).getByRole('button')
+    expect(button.textContent).toBe('1 subagente e 1 shell rodando…')
+    expect(button.getAttribute('aria-controls')).toBeTruthy()
+  })
+
+  it('does not stick when the server says there is no process', async () => {
+    await ready(userMessage(1), shellStarted(2), turnEnded(3))
+    play({ type: 'session.state', session_key: KEY, process: 'stopped', turn: 'idle', queued: 0, background_tasks: 0, background_shells: 0 })
+    expect(line()).toBeNull()
+  })
+})

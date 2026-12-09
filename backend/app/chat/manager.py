@@ -10,7 +10,7 @@ from typing import Awaitable, Callable
 
 from .config import DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_PROCESSES, DEFAULT_PENDING_TTL
 from .engine import SpawnFailed
-from .normalizer import orphan_subagent_end
+from .normalizer import orphan_shell_end, orphan_subagent_end
 from .runtime import ChatRuntime
 from .store import ChatStore
 
@@ -194,6 +194,10 @@ class ChatManager:
                 try:
                     for open_subagent in await store.open_subagents(session["session_key"]):
                         end = orphan_subagent_end(open_subagent["parent_tool_use_id"], open_subagent["task_id"])
+                        await store.append_event(session["session_key"], end.kind, end.payload)
+                    # So did its background shells (card 339).
+                    for task_id in await store.open_shells(session["session_key"]):
+                        end = orphan_shell_end(task_id)
                         await store.append_event(session["session_key"], end.kind, end.payload)
                 except Exception:  # noqa: BLE001
                     logger.exception("chat %s: could not end the sub-agents left running", session["session_key"])

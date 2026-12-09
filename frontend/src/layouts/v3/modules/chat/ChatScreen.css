@@ -947,6 +947,13 @@
 .v3-chat-working__open:hover {
   text-decoration: underline;
 }
+/* Only shells in the background (card 339): the same words, but nothing to open. */
+.v3-chat-working__text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--v3-type-body-sm-size);
+  font-weight: 500;
+}
 
 /* The line over the composer while a usage limit is hit (UsageLimitNotice): which limit and when it resets. */
 .v3-chat-limit {

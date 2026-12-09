@@ -39,7 +39,8 @@ from .engine import (
 from .errors import ChatCommandError
 from .hub import SessionHub
 from .normalizer import (
-    SUBAGENT_TASK_TYPES, TERMINAL_TASK_STATUSES, ChatEvent, Normalizer, NormalizerState, orphan_subagent_end,
+    SUBAGENT_TASK_TYPES, TERMINAL_TASK_STATUSES, ChatEvent, Normalizer, NormalizerState, orphan_shell_end,
+    orphan_subagent_end,
 )
 
 logger = logging.getLogger(__name__)
@@ -124,6 +125,9 @@ class TurnState:
     interrupting: bool = False  # "Interrupt" was asked and the turn has not ended yet
     queue: deque = field(default_factory=deque)  # of QueuedMessage, at most MAX_QUEUED
     background_tasks: set = field(default_factory=set)  # task ids alive in the background
+    # Shells the CLI still runs (card 339). Apart from the sub-agents: a shell sends nothing while it runs, so it
+    # is never given up for silence.
+    background_shells: set = field(default_factory=set)
 
     @property
     def busy(self) -> bool:
@@ -241,7 +245,10 @@ class ChatRuntime:
     @property
     def idle(self) -> bool:
         """Nobody reading, no turn, nothing waiting, nothing to approve: safe to evict (ADR-39, SA10)."""
-        return not self.hub.readers and not self.turn.busy and not self.pending and not self.turn.background_tasks
+        return (
+            not self.hub.readers and not self.turn.busy and not self.pending
+            and not self.turn.background_tasks and not self.turn.background_shells
+        )
 
     @property
     def pid(self) -> int | None:
@@ -254,6 +261,7 @@ class ChatRuntime:
             "queued": len(self.turn.queue),
             "pending_permissions": len(self.pending),
             "background_tasks": len(self.turn.background_tasks),
+            "background_shells": len(self.turn.background_shells),
         }
 
     # -- commands (the only way in) -------------------------------------------------------------
@@ -581,6 +589,9 @@ class ChatRuntime:
             for open_subagent in await self.store.open_subagents(self.session_key):
                 end = orphan_subagent_end(open_subagent["parent_tool_use_id"], open_subagent["task_id"])
                 await self.hub.publish(end.kind, end.payload)
+            for task_id in await self.store.open_shells(self.session_key):
+                end = orphan_shell_end(task_id)
+                await self.hub.publish(end.kind, end.payload)
         except Exception:  # noqa: BLE001 - a log that cannot be tidied is not a conversation that cannot start
             logger.exception("chat %s: could not end the sub-agents of an earlier process", self.session_key)
 
@@ -600,6 +611,7 @@ class ChatRuntime:
         self.alive = False
         self.turn.active = self.turn.injected = self.turn.interrupting = False  # a dead process runs no turn
         self.turn.background_tasks.clear()  # nor any task in the background
+        self.turn.background_shells.clear()
         self._task_signal_at.clear()
         self.agent_tool_parent.clear()
         self._progress_sent_at.clear()
@@ -679,6 +691,8 @@ class ChatRuntime:
                 return
         for event in self.normalizer.feed(message):
             await self._handle_event(event)
+        if message.kind == "task" and self._sync_background_shells():
+            await self._emit_state()
         if message.kind == "init":
             # The process may only be asked from the owner task (ADR-39): leave it a note.
             slash_commands = [name for name in message.data.get("slash_commands") or [] if isinstance(name, str)]
@@ -716,6 +730,15 @@ class ChatRuntime:
             self._task_signal_at.pop(task_id, None)
             return True
         return False
+
+    def _sync_background_shells(self) -> bool:
+        """The shells still running (card 339) are the ones the normalizer has open: one rule for the log and for
+        the live state, so neither can keep a shell the other ended. True when the set changed."""
+        open_shells = set(self.normalizer.state.shells)
+        if open_shells == self.turn.background_shells:
+            return False
+        self.turn.background_shells = open_shells
+        return True
 
     def _note_background_signal(self, message: EngineMessage) -> None:
         """Any raw message of a background sub-agent restarts its silence clock, the throttled progress and

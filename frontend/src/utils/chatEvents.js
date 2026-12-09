@@ -81,6 +81,8 @@ export function createChatState() {
     pendingCount: 0,
     queue: [],
     subagents: { order: [], byId: {} },
+    // Card 339: the shells the agent left running in the background, task id -> 'running' | 'ended'.
+    shells: {},
     turn: { running: false, startedAt: null, tool: null, interrupting: false },
     banner: null,
     closedReason: null,
@@ -374,6 +376,28 @@ function stopSubagents(state, event, everything) {
   return next
 }
 
+// -- background shells (card 339) ------------------------------------------------------------------
+
+export function runningShellCount(state) {
+  return Object.values(state.shells ?? {}).filter((status) => status === 'running').length
+}
+
+function onShellStarted(state, event) {
+  if (!event.task_id || state.shells[event.task_id]) return state
+  return { ...state, shells: { ...state.shells, [event.task_id]: 'running' } }
+}
+
+function onShellEnded(state, event) {
+  if (state.shells[event.task_id] !== 'running') return state
+  return { ...state, shells: { ...state.shells, [event.task_id]: 'ended' } }
+}
+
+// The process is gone (closed, or a new one started): no shell of it runs on.
+function endShells(state) {
+  if (runningShellCount(state) === 0) return state
+  return { ...state, shells: Object.fromEntries(Object.keys(state.shells).map((id) => [id, 'ended'])) }
+}
+
 // -- handlers ----------------------------------------------------------------------------------
 
 // A new process: whatever sub-agent an earlier one still had running died with it (a backend killed without closing
@@ -382,7 +406,7 @@ function stopSubagents(state, event, everything) {
 function onSessionStarted(state, event) {
   const banner = state.banner && FAILED_BANNER_KINDS.has(state.banner.kind) ? null : state.banner
   return {
-    ...stopSubagents(state, event, true),
+    ...endShells(stopSubagents(state, event, true)),
     banner,
     closedReason: null,
     model: event.model || state.model,
@@ -757,7 +781,7 @@ function onStatus(state, event) {
       return failPendingSends({ ...state, banner: { kind: 'engine_unavailable', detail: event.detail ?? null } }, event.code)
     case 'closed':
       return {
-        ...stopSubagents(discardQueueLocally(state, 'closed'), event, true),
+        ...endShells(stopSubagents(discardQueueLocally(state, 'closed'), event, true)),
         closedReason: event.reason ?? null,
         turn: { running: false, startedAt: null, tool: null, interrupting: false },
       }
@@ -896,6 +920,8 @@ const HANDLERS = {
   'subagent.progress': onSubagentProgress,
   'subagent.truncated': onSubagentTruncated,
   'subagent.ended': onSubagentEnded,
+  'shell.started': onShellStarted,
+  'shell.ended': onShellEnded,
   'system.notice': onSystemNotice,
   'permission.request': onPermissionRequest,
   'permission.resolved': onPermissionResolved,

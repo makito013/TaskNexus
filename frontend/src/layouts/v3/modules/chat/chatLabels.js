@@ -82,8 +82,9 @@ export function chatTitle(session, firstMessage = '') {
 export const STATE_ORDER = ['needs_you', 'running', 'stopped', 'resumable', 'failed']
 
 // State of one chat row (R-LISTA, priority order of the table). `overrides` comes from the open
-// conversation, which knows more than the poll: { pendingCount, running, tool, subagentsWorking, attentionSeen }.
-// `subagentsWorking`: sub-agents still running while the main agent is not (card 334): the row says so.
+// conversation, which knows more than the poll: { pendingCount, running, tool, subagentsWorking, shellsWorking,
+// attentionSeen }. `subagentsWorking` / `shellsWorking`: sub-agents (card 334) and background shells (card 339)
+// still running while the main agent is not: the row says so.
 // Returns { state, label, accent, className, detail }.
 export function chatStateOf(session, overrides = {}) {
   const pending = overrides.pendingCount ?? session?.pending_permissions ?? 0
@@ -105,7 +106,9 @@ export function chatStateOf(session, overrides = {}) {
       className: '',
       detail: overrides.tool
         ? `Usando ${overrides.tool}`
-        : overrides.subagentsWorking > 0 ? subagentsWorkingText(overrides.subagentsWorking) : 'Respondendo…',
+        : overrides.subagentsWorking > 0 || overrides.shellsWorking > 0
+          ? backgroundWorkText(overrides.subagentsWorking ?? 0, overrides.shellsWorking ?? 0)
+          : 'Respondendo…',
     }
   }
   if (session?.status === 'failed' && !session?.live_status) {
@@ -218,13 +221,15 @@ export function reasonForbidsSession(reason) {
 // Island phrase and pet state of the chat route (Designer 3.1).
 // `subagentsWorking`: sub-agents still running after the turn (card 334); no "Aviso quando terminar": the end of
 // the turn was already notified and nothing notifies the end of a sub-agent.
-export function islandFor({ agentName, pendingCount, running, subagentsWorking = 0, failed, notFound }) {
+export function islandFor({ agentName, pendingCount, running, subagentsWorking = 0, shellsWorking = 0, failed, notFound }) {
   const name = agentName || 'O agente'
   if (notFound) return { message: 'Essa conversa não foi encontrada.', state: 'alert' }
   if (failed) return { message: 'Esse chat não abriu. Veja o aviso.', state: 'alert' }
   if (pendingCount > 0) return { message: `${name} está esperando você.`, state: 'alert' }
   if (running) return { message: `${name} está trabalhando. Aviso quando terminar.`, state: 'thinking' }
-  if (subagentsWorking > 0) return { message: `${name} tem ${subagentsWorkingText(subagentsWorking)}`, state: 'thinking' }
+  if (subagentsWorking > 0 || shellsWorking > 0) {
+    return { message: `${name} tem ${backgroundWorkText(subagentsWorking, shellsWorking)}`, state: 'thinking' }
+  }
   return { message: `Chat aberto com ${name}.`, state: 'idle' }
 }
 
@@ -369,6 +374,15 @@ export function subagentsSummary(entries) {
 // agent's turn is over.
 export function subagentsWorkingText(count) {
   return count === 1 ? '1 subagente trabalhando…' : `${count} subagentes trabalhando…`
+}
+
+// What still works in the background after the turn: sub-agents (card 334), shells (card 339) or both.
+export function backgroundWorkText(subagents, shells) {
+  if (!shells) return subagentsWorkingText(subagents)
+  const shellPart = shells === 1 ? '1 shell' : `${shells} shells`
+  if (!subagents) return `${shellPart} rodando…`
+  const subagentPart = subagents === 1 ? '1 subagente' : `${subagents} subagentes`
+  return `${subagentPart} e ${shellPart} rodando…`
 }
 
 export function subagentsButtonLabel(total, running) {
