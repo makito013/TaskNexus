@@ -96,6 +96,17 @@ def test_the_empty_allowlist_mechanism_and_the_strict_net_land_where_proved_in_t
     assert options.setting_sources == ["user", "project", "local"]
 
 
+def test_one_message_larger_than_the_sdk_default_1mb_buffer_does_not_kill_the_reader():
+    """A tool result with an image or a long file is a single JSON line of several MB; at the
+    SDK's 1 MB default the reader dies with "JSON message exceeded maximum buffer size"."""
+    from app.chat.sdk_engine import MAX_MESSAGE_BYTES
+
+    options = AgentSdkEngine._build_options(sdk, _spec(), CALLBACKS, lambda line: None)
+
+    assert options.max_buffer_size == MAX_MESSAGE_BYTES
+    assert MAX_MESSAGE_BYTES >= 32 * 1024 * 1024
+
+
 def _hook_options(spec=None, **callback_kwargs):
     callbacks = EngineCallbacks(can_use_tool=CALLBACKS.can_use_tool, on_stop=CALLBACKS.on_stop, **callback_kwargs)
     return AgentSdkEngine._build_options(sdk, spec or _spec(), callbacks, lambda line: None)

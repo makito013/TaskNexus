@@ -36,6 +36,10 @@ logger = logging.getLogger(__name__)
 
 CLOSE_TIMEOUT_SECONDS = 10.0
 _STDERR_KEEP = 20
+# Largest single JSON line the SDK reader accepts. Its 1 MB default is too small: one tool result
+# carrying an image (base64) or a long file is several MB, and past the limit the reader dies with
+# "JSON message exceeded maximum buffer size", ending the conversation.
+MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 _RESUME_REFUSED_MARK = "No conversation found"
 EDIT_HOOK_MATCHER = "|".join(sorted(permissions.EDIT_GATED_TOOLS))
 MODE_GATE_HOOK_MATCHER = "|".join(sorted(permissions.ACCEPT_EDITS_ASK_TOOLS | permissions.ALWAYS_ASK_TOOLS))
@@ -445,6 +449,7 @@ class AgentSdkEngine:
                 ],
             },
             stderr=on_stderr,
+            max_buffer_size=MAX_MESSAGE_BYTES,
         )
         if spec.resume:
             kwargs["resume"] = spec.resume
