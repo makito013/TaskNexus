@@ -1998,12 +1998,14 @@
 
 /* Compact, narrow window: the tablet. (The docked viewer's version is at the end of the file.) */
 @media (min-width: 768px) and (max-width: 1023px) {
+  /* The controls (the mode and "Subagentes", icons here) share strip 1 with the actions: on strip 2 they read as a
+     row of buttons apart from the others. */
   .v3-chat .v3-chat-header {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
-      "trail trail actions"
-      "avatar title controls";
+      "trail trail controls actions"
+      "avatar title title title";
     align-items: center;
     gap: var(--v3-space-2);
   }
@@ -2857,10 +2859,10 @@
  * (635px while a turn runs) and would push the actions out of the panel below that. */
 .v3-chat[data-viewer-dock] .v3-chat-header {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   grid-template-areas:
-    "trail trail actions"
-    "avatar title controls";
+    "trail trail controls actions"
+    "avatar title title title";
   align-items: center;
   gap: var(--v3-space-2);
 }

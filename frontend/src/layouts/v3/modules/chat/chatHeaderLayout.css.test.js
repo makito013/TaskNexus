@@ -164,11 +164,11 @@ describe('the compact header is the same in the tablet and beside the docked vie
     expect(declarations('.v3-chat .v3-chat-header .v3-chat-crumb__workspace .v3-chat-crumb__name', tablet)['max-width']).toBe('var(--chat-crumb-compact-max)')
   })
 
-  it('arranges the strips as a grid whose second row is avatar, title and controls', () => {
+  it('arranges the strips as a grid: the controls (the mode icon included) on the first row beside the actions', () => {
     const tablet = mediaBody('(min-width: 768px) and (max-width: 1023px)')
     const header = declarations('.v3-chat .v3-chat-header', tablet)
     expect(header.display).toBe('grid')
-    expect(header['grid-template-areas'].replace(/\s+/g, ' ')).toBe('"trail trail actions" "avatar title controls"')
+    expect(header['grid-template-areas'].replace(/\s+/g, ' ')).toBe('"trail trail controls actions" "avatar title title title"')
   })
 })
 
@@ -182,7 +182,7 @@ describe('beside the docked viewer every state uses the compact header (RNF05)',
   it('the entry rule is the dock attribute alone: no list condition, no :has()', () => {
     const header = declarations(ENTRY, docked)
     expect(header.display).toBe('grid')
-    expect(header['grid-template-areas'].replace(/\s+/g, ' ')).toBe('"trail trail actions" "avatar title controls"')
+    expect(header['grid-template-areas'].replace(/\s+/g, ' ')).toBe('"trail trail controls actions" "avatar title title title"')
     expect(docked).not.toMatch(/:has\(|data-list-collapsed|v3-chat-list/)
   })
 
