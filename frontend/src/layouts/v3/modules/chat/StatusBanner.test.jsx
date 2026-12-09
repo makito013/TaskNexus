@@ -18,7 +18,19 @@ describe('history_import_failed banner', () => {
   it('offers no action when the screen cannot open the terminal', () => {
     expect(describeBanner(banner, { canOpenTerminal: false }).actions).toEqual([])
     render(<StatusBanner banner={banner} connection={{ state: 'open' }} onAction={vi.fn()} />)
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Ver no terminal' })).toBeNull()
+  })
+
+  it('has a "Fechar aviso" button that asks the screen to dismiss it, with or without the terminal', () => {
+    const onAction = vi.fn()
+    render(<StatusBanner banner={banner} connection={{ state: 'open' }} onAction={onAction} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar aviso' }))
+    expect(onAction).toHaveBeenCalledWith('dismiss')
+  })
+
+  it('the failures that block the chat have no close button', () => {
+    render(<StatusBanner banner={{ kind: 'resume_failed' }} connection={{ state: 'open' }} onAction={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Fechar aviso' })).toBeNull()
   })
 
   it('keeps the label of the other banners', () => {

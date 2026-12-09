@@ -450,6 +450,30 @@
   flex-wrap: wrap;
   gap: var(--v3-space-2);
 }
+/* "Fechar aviso" of the banners that are only a note: the last item, at the right (44px below 1280, with the other
+   touch targets of the chat). */
+.v3-chat-banner__close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--v3-control-sm);
+  height: var(--v3-control-sm);
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--v3-radius-sm);
+  background-color: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.v3-chat-banner__close:hover {
+  background-color: var(--v3-surface-2);
+}
+.v3-chat-banner__close:focus-visible {
+  outline: 2px solid var(--v3-ink);
+  outline-offset: 2px;
+}
 .v3-chat-action-error {
   margin: var(--v3-space-2) var(--v3-space-4) 0;
 }
@@ -1689,6 +1713,10 @@
   /* Touch targets: 44px for everything the finger meets in the chat (the 36px ones are mouse sizes). */
   .v3-chat .v3-button--sm {
     min-height: var(--v3-control);
+  }
+  .v3-chat-banner .v3-chat-banner__close {
+    width: var(--v3-control);
+    height: var(--v3-control);
   }
   .v3-chat-header__chips .v3-chat-model-chip {
     height: var(--v3-control);
