@@ -438,6 +438,23 @@ class ChatStore:
                 running.pop(row["parent"], None)
         return [{"parent_tool_use_id": parent, "task_id": task_id} for parent, task_id in running.items()]
 
+    async def open_shells(self, session_key: str) -> list[str]:
+        """The background shells the log still has running (card 339): a `shell.started` with no `shell.ended` for
+        the same task after it. Their task ids, in start order."""
+        async with self._conn.execute(
+            "SELECT kind, json_extract(payload, '$.task_id') AS task_id FROM chat_events "
+            "WHERE session_key = ? AND kind IN ('shell.started', 'shell.ended') ORDER BY seq",
+            (session_key,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        running: dict[str, None] = {}
+        for row in rows:
+            if row["kind"] == "shell.started" and row["task_id"]:
+                running[row["task_id"]] = None
+            else:
+                running.pop(row["task_id"], None)
+        return list(running)
+
     async def has_event_kind(self, session_key: str, kinds: tuple[str, ...]) -> bool:
         marks = ", ".join("?" for _ in kinds)
         async with self._conn.execute(

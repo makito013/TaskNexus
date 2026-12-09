@@ -83,6 +83,33 @@ async def test_a_shell_is_not_a_background_sub_agent(db):
         assert runtime.turn.background_tasks == set()
 
 
+async def test_a_repeated_start_of_an_ended_shell_does_not_run_it_again(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        process.push(_shell())
+        process.push(task_message("notification", "b1", tool_use_id=P, status="completed"))
+        process.push(_shell())
+        process.push(result_message())
+        await _until_logged(rig, "turn.ended")
+
+        assert runtime.turn.background_shells == set()
+        assert ChatService._live_status(runtime) == "idle"
+
+
+async def test_an_end_with_an_unknown_status_ends_the_shell_for_the_runtime_too(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        process.push(_shell())
+        process.push(task_message("notification", "b1", tool_use_id=P, status=None))
+        await _until_logged(rig, "shell.ended")
+        process.push(result_message())
+        await _until_logged(rig, "turn.ended")
+
+        assert runtime.turn.background_shells == set()
+
+
 async def test_closing_ends_open_shells_and_clears_the_set(db):
     async with Rig(db) as rig:
         runtime = await rig.start()

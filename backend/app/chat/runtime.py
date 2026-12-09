@@ -39,7 +39,7 @@ from .engine import (
 from .errors import ChatCommandError
 from .hub import SessionHub
 from .normalizer import (
-    SHELL_TASK_TYPE, SUBAGENT_TASK_TYPES, TERMINAL_TASK_STATUSES, ChatEvent, Normalizer, NormalizerState,
+    SUBAGENT_TASK_TYPES, TERMINAL_TASK_STATUSES, ChatEvent, Normalizer, NormalizerState, orphan_shell_end,
     orphan_subagent_end,
 )
 
@@ -589,6 +589,9 @@ class ChatRuntime:
             for open_subagent in await self.store.open_subagents(self.session_key):
                 end = orphan_subagent_end(open_subagent["parent_tool_use_id"], open_subagent["task_id"])
                 await self.hub.publish(end.kind, end.payload)
+            for task_id in await self.store.open_shells(self.session_key):
+                end = orphan_shell_end(task_id)
+                await self.hub.publish(end.kind, end.payload)
         except Exception:  # noqa: BLE001 - a log that cannot be tidied is not a conversation that cannot start
             logger.exception("chat %s: could not end the sub-agents of an earlier process", self.session_key)
 
@@ -676,9 +679,7 @@ class ChatRuntime:
     async def _handle_message(self, message: EngineMessage) -> None:
         self.last_activity = self._last_process_message = self.clock()
         self._note_injected_turn(message)
-        if message.kind == "task" and (
-            self._track_background_task(message.data) | self._track_background_shell(message.data)
-        ):
+        if message.kind == "task" and self._track_background_task(message.data):
             await self._emit_state()
         self._note_background_signal(message)
         if message.kind == "init":
@@ -690,6 +691,8 @@ class ChatRuntime:
                 return
         for event in self.normalizer.feed(message):
             await self._handle_event(event)
+        if message.kind == "task" and self._sync_background_shells():
+            await self._emit_state()
         if message.kind == "init":
             # The process may only be asked from the owner task (ADR-39): leave it a note.
             slash_commands = [name for name in message.data.get("slash_commands") or [] if isinstance(name, str)]
@@ -728,19 +731,14 @@ class ChatRuntime:
             return True
         return False
 
-    def _track_background_shell(self, data: dict) -> bool:
-        """A shell (card 339) enters on its start and leaves on its FIRST terminal signal, `task_updated` or
-        `task_notification`. True when the set changed."""
-        task_id, shells = data.get("task_id"), self.turn.background_shells
-        if data.get("event") == "started" and data.get("task_type") == SHELL_TASK_TYPE and task_id:
-            if task_id in shells:
-                return False
-            shells.add(task_id)
-            return True
-        if data.get("status") in TERMINAL_TASK_STATUSES and task_id in shells:
-            shells.discard(task_id)
-            return True
-        return False
+    def _sync_background_shells(self) -> bool:
+        """The shells still running (card 339) are the ones the normalizer has open: one rule for the log and for
+        the live state, so neither can keep a shell the other ended. True when the set changed."""
+        open_shells = set(self.normalizer.state.shells)
+        if open_shells == self.turn.background_shells:
+            return False
+        self.turn.background_shells = open_shells
+        return True
 
     def _note_background_signal(self, message: EngineMessage) -> None:
         """Any raw message of a background sub-agent restarts its silence clock, the throttled progress and
