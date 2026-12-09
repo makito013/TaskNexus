@@ -918,6 +918,8 @@ const HANDLERS = {
   'local.connection_lost': onConnectionLost,
   'local.refusal_returned': onRefusalReturned,
   'local.interrupt': (state) => ({ ...state, turn: { ...state.turn, interrupting: true } }),
+  // The user closed a banner that offers it ("Fechar aviso"). The kind guards against closing a newer banner.
+  'local.banner_dismissed': (state, event) => (state.banner?.kind === event.kind ? { ...state, banner: null } : state),
 }
 
 export function reduceChat(state, event) {

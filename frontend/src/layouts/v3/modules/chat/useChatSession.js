@@ -205,6 +205,11 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
     socketRef.current?.retryNow()
   }, [])
 
+  // "Fechar aviso": local only, the server is not told (the banner it reported changes nothing it does).
+  const dismissBanner = useCallback((kind) => {
+    dispatch({ type: 'local.banner_dismissed', kind })
+  }, [])
+
   const setDraft = useCallback((text) => {
     const value = String(text ?? '')
     if (value === '') draftsRef.current.delete(sessionKey)
@@ -257,7 +262,8 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
       open,
       reset,
       retryNow,
+      dismissBanner,
     }),
-    [sessionKey, state, connection, decisions, actionError, draft, setDraft, queueDraft, send, interrupt, setModel, setPermissionMode, cancelRequest, decide, open, reset, retryNow],
+    [sessionKey, state, connection, decisions, actionError, draft, setDraft, queueDraft, send, interrupt, setModel, setPermissionMode, cancelRequest, decide, open, reset, retryNow, dismissBanner],
   )
 }

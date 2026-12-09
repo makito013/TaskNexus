@@ -660,6 +660,15 @@ describe('ChatScreen status banners (R-REC)', () => {
     expect(composer().getAttribute('aria-disabled')).toBeNull()
   })
 
+  it('the failed history import note closes with its "Fechar aviso" button and stays closed', async () => {
+    await ready()
+    play(f('history.import_failed', 1, { reason: 'timeout' }))
+    fireEvent.click(within(screen.getByRole('note')).getByRole('button', { name: 'Fechar aviso' }))
+    expect(screen.queryByRole('note')).toBeNull()
+    play(turnStart(2, 'depois'))
+    expect(screen.queryByRole('note')).toBeNull()
+  })
+
   it('the island says the chat did not open when it failed', async () => {
     const view = await ready()
     play(f('status', 1, { code: 'spawn_failed', reason: 'cli_not_found' }))

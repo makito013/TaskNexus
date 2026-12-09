@@ -665,6 +665,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     else if (id === 'retry_now') session.retryNow()
     else if (id === 'connectors') setConnectors({ origin: 'banner' })
     else if (id === 'open_terminal') setSwitchDialog({ key: sessionKey, direction: 'pty' })
+    else if (id === 'dismiss' && state.banner) session.dismissBanner(state.banner.kind)
   }
 
   const onUiCommand = (name) => {

@@ -73,6 +73,8 @@ export function describeBanner(banner, { canOpenConnectors = false, canOpenTermi
         title: 'Não foi possível importar o histórico',
         text: 'Ele continua disponível no terminal.',
         actions: canOpenTerminal ? [{ id: 'open_terminal', label: 'Ver no terminal' }] : [],
+        // Only a note: the chat works without the history, so the user may close it (card 338).
+        dismissible: true,
       }
     default:
       return null
@@ -119,6 +121,14 @@ export function describeConnection(connection) {
 
 const ROLE = { danger: 'alert', fin: 'status', tiq: 'note' }
 
+function CloseIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">
+      <path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 function Banner({ spec, id, onAction }) {
   return (
     <div id={id} className={`v3-chat-banner v3-chat-banner--${spec.tone}`} role={ROLE[spec.tone]}>
@@ -145,6 +155,17 @@ function Banner({ spec, id, onAction }) {
             </Button>
           ))}
         </div>
+      ) : null}
+      {spec.dismissible ? (
+        <button
+          type="button"
+          className="v3-chat-banner__close"
+          aria-label="Fechar aviso"
+          title="Fechar aviso"
+          onClick={() => onAction('dismiss')}
+        >
+          <CloseIcon />
+        </button>
       ) : null}
     </div>
   )

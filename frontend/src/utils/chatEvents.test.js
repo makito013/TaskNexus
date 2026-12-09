@@ -262,6 +262,12 @@ describe('history events', () => {
     const state = fold([ev('history.import_failed', { reason: 'timeout' })])
     expect(state.banner).toEqual({ kind: 'history_import_failed', reason: 'timeout' })
   })
+
+  it('a dismissed import banner goes away; a dismiss of another kind leaves the banner alone', () => {
+    const failed = fold([ev('history.import_failed', { reason: 'timeout' })])
+    expect(reduceChat(failed, { type: 'local.banner_dismissed', kind: 'history_import_failed' }).banner).toBeNull()
+    expect(reduceChat(failed, { type: 'local.banner_dismissed', kind: 'resume_failed' }).banner).toEqual(failed.banner)
+  })
 })
 
 describe('model and mode vocabulary', () => {
