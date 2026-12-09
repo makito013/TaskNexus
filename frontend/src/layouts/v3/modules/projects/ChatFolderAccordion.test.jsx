@@ -136,3 +136,19 @@ describe('ChatFolderAccordion', () => {
     })
   })
 })
+
+describe('a long folder name', () => {
+  it('keeps the caret as the first child of the header and every text part together beside it', () => {
+    setup({ sections: [section('uma-pasta-com-um-nome-muito-longo-que-quebra-de-linha', { projectLabel: 'Pessoal', waitingCount: 1 })], foldable: true })
+    const header = screen.getByRole('button', { expanded: true })
+    const [caret, text, ...rest] = header.children
+    expect(rest).toHaveLength(0)
+    expect(caret.className).toBe('v3-folders__caret')
+    expect(text.className).toBe('v3-folders__head-text')
+    for (const part of ['v3-folders__name', 'v3-folders__project', 'v3-folders__count', 'v3-folders__waiting']) {
+      expect(text.querySelector(`.${part}`)).not.toBeNull()
+    }
+    // The accessible name is the same as before the grouping.
+    expect(header.textContent).toBe('▾uma-pasta-com-um-nome-muito-longo-que-quebra-de-linha, · Pessoal, 2 chats, 1 esperando você')
+  })
+})

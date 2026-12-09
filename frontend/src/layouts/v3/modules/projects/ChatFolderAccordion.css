@@ -113,9 +113,8 @@
 .v3-folders__toggle,
 .v3-folders__static {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--v3-space-1) var(--v3-space-3);
+  gap: var(--v3-folders-caret-gap);
   width: 100%;
   min-height: var(--v3-control);
   padding: var(--v3-space-2) var(--v3-folders-head-pad);
@@ -142,8 +141,16 @@
 .v3-folders__caret {
   flex: none;
   width: var(--v3-folders-caret);
-  margin-right: calc(var(--v3-folders-caret-gap) - var(--v3-space-3));
   color: var(--v3-ink-muted);
+}
+/* The name, the project, the count and "N esperando você": the only part that wraps, beside the caret. */
+.v3-folders__head-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--v3-space-1) var(--v3-space-3);
+  min-width: 0;
 }
 /* Scoped twice so the weight wins over .v3-type-body, which tokens.css loads later with the same specificity. */
 .v3-folders .v3-folders__name {

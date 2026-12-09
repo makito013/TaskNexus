@@ -105,24 +105,27 @@ export default function ChatFolderAccordion({
               <>
                 {/* The caret keeps its room in a folder that cannot fold, so the name never shifts. */}
                 <span className="v3-folders__caret" aria-hidden="true">{canFold ? (open ? '▾' : '▸') : ''}</span>
-                <span className="v3-folders__name v3-type-body">{section.title}</span>
-                {section.projectLabel && (
-                  <>
-                    <span className="v3-folders__sr">, </span>
-                    <span className="v3-folders__project v3-type-body-sm"><span aria-hidden="true">· </span>{section.projectLabel}</span>
-                  </>
-                )}
-                <span className="v3-folders__sr">, </span>
-                <span className="v3-folders__count v3-type-mono-sm">{plural(section.rows.length, 'chat', 'chats')}</span>
-                {section.waitingCount > 0 && (
-                  <>
-                    <span className="v3-folders__sr">, </span>
-                    <span className="v3-folders__waiting v3-type-mono-sm">
-                      <i className="v3-folders__dot" aria-hidden="true" />
-                      {section.waitingCount} esperando você
-                    </span>
-                  </>
-                )}
+                {/* Only the text wraps: a long name goes on under itself, and the caret stays on its first line. */}
+                <span className="v3-folders__head-text">
+                  <span className="v3-folders__name v3-type-body">{section.title}</span>
+                  {section.projectLabel && (
+                    <>
+                      <span className="v3-folders__sr">, </span>
+                      <span className="v3-folders__project v3-type-body-sm"><span aria-hidden="true">· </span>{section.projectLabel}</span>
+                    </>
+                  )}
+                  <span className="v3-folders__sr">, </span>
+                  <span className="v3-folders__count v3-type-mono-sm">{plural(section.rows.length, 'chat', 'chats')}</span>
+                  {section.waitingCount > 0 && (
+                    <>
+                      <span className="v3-folders__sr">, </span>
+                      <span className="v3-folders__waiting v3-type-mono-sm">
+                        <i className="v3-folders__dot" aria-hidden="true" />
+                        {section.waitingCount} esperando você
+                      </span>
+                    </>
+                  )}
+                </span>
               </>
             )
             return (
