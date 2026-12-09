@@ -1,7 +1,8 @@
 // QA additions for the Board module: edges of the saved project, storage failures, the required destination,
 // the old addresses and the single poll.
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { warmBoardChunk } from '../../../../test/warmLazyTabChunks.js'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
@@ -12,6 +13,8 @@ import BoardScreen from './BoardScreen.jsx'
 import { CARDS, COLUMNS } from './boardFixtures.js'
 
 installDialogElementStub()
+// The board is a lazy chunk: warm it so the first test does not pay for the cold import on a loaded machine.
+beforeAll(() => warmBoardChunk())
 
 const KEY = 'tasknexus.v3.projectScope.board.default'
 const workspace = (id, key, name, extra = {}) => ({ id, key, name, origin: 'v3', archived: false, projects: [], ...extra })

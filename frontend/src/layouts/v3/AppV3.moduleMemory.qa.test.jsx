@@ -7,7 +7,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { api } from '../../services/api.js'
 import { chatApi } from '../../services/chatApi.js'
 import { workspacesApi } from '../../services/workspacesApi.js'
-import { warmArtifactsChunk } from '../../test/warmLazyTabChunks.js'
+import { warmArtifactsChunk, warmBoardChunk } from '../../test/warmLazyTabChunks.js'
 import AppV3 from './AppV3.jsx'
 import { ARTIFACTS, REGISTRY_RESPONSE } from './modules/artifacts/artifactFixtures.js'
 
@@ -38,7 +38,8 @@ const rail = (name) => screen.getByRole('button', { name })
 const PROJETOS = 'Projetos e agentes'
 const TODOS = 'Projetos e agentes'
 
-beforeAll(() => warmArtifactsChunk())
+// Both lazy modules this file opens are warmed, so no test pays for a cold import on a loaded machine.
+beforeAll(() => Promise.all([warmArtifactsChunk(), warmBoardChunk()]))
 
 beforeEach(() => {
   window.localStorage.clear()
