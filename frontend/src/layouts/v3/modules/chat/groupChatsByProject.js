@@ -26,6 +26,7 @@ const inScope = (scope) => (row) => {
 }
 
 const updatedAtOf = (chats) => Object.fromEntries(chats.map((chat) => [chat.session_key, chat.updated_at]))
+const createdAtOf = (chats) => Object.fromEntries(chats.map((chat) => [chat.session_key, chat.created_at]))
 
 export function groupChatsByProject({
   chats, liveByKey, registryIndex, agents, scope, filters, showArchived, activeKey = null,
@@ -39,6 +40,7 @@ export function groupChatsByProject({
   const directory = buildChatDirectory({
     rows: open ? [...rows, open] : rows,
     updatedAtByKey: updatedAtOf(chats),
+    createdAtByKey: createdAtOf(chats),
     query: filters.q,
     state: filters.state,
     recent: filters.recent ?? 'all',

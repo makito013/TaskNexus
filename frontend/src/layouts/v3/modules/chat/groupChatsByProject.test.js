@@ -214,3 +214,20 @@ describe('chatColumnScope: where the list comes from', () => {
     }
   })
 })
+
+describe('groupChatsByProject: a fixed order', () => {
+  const chats = [
+    chat('Pessoal/a', 'old', { created_at: 10, updated_at: 900 }),
+    chat('Pessoal/a', 'new', { created_at: 50, updated_at: 100 }),
+    chat('Pessoal/a', 'mid', { created_at: 30, updated_at: 100, needs_attention: true }),
+  ]
+  it('lists the chats of a folder by creation time, newest first, as the API gives it', () => {
+    expect(names(run({ chats }).groups[0])).toEqual(['Chat new', 'Chat mid', 'Chat old'])
+  })
+
+  it('does not move a chat when it gets a message or starts running', () => {
+    const busy = chats.map((entry) => (entry.display_name === 'Chat old' ? { ...entry, updated_at: 99999 } : entry))
+    const liveByKey = { 'Pessoal/a::claude::new': { status: 'running' } }
+    expect(names(run({ chats: busy, liveByKey }).groups[0])).toEqual(['Chat new', 'Chat mid', 'Chat old'])
+  })
+})

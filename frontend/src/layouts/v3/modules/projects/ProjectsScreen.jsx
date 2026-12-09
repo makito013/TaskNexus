@@ -123,6 +123,11 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     () => Object.fromEntries((chats ?? []).map((chat) => [chat.session_key, chat.updated_at])),
     [chats],
   )
+  // session_key -> created_at of the chats: the fixed order of the lists.
+  const createdAtByKey = useMemo(
+    () => Object.fromEntries((chats ?? []).map((chat) => [chat.session_key, chat.created_at])),
+    [chats],
+  )
 
   useEffect(() => {
     document.title = 'Projetos · TaskNexus'
@@ -599,6 +604,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
                       registry={registry}
                       workspaceKey={workspaceKey}
                       updatedAtByKey={updatedAtByKey}
+                      createdAtByKey={createdAtByKey}
                       showArchived={showArchived}
                       showIdle={!onlyWaiting}
                       filters={chatsFilters}

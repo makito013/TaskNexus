@@ -139,7 +139,7 @@ describe('Projetos "Todos": new chat', () => {
   it('"Sem projeto", the unregistered folder and "Sem workspace" have no "+" (CA11)', async () => {
     await renderScreen()
     const plusNames = screen.getAllByRole('button', { name: /^Novo chat em / }).map((button) => button.getAttribute('aria-label'))
-    expect(plusNames).toEqual(['Novo chat em alfa', 'Novo chat em xis'])
+    expect([...plusNames].sort()).toEqual(['Novo chat em alfa', 'Novo chat em xis'])
     const root = screen.getByRole('heading', { level: 2, name: /Sem pasta/ }).closest('section')
     expect(within(root).queryByRole('button', { name: /Novo chat/ })).toBeNull()
   })

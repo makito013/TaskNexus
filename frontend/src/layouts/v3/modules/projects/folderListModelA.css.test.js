@@ -54,6 +54,13 @@ describe('folder list, model A (flat accordion)', () => {
     expect(PANEL).toMatch(/\.v3-chat-row--active\s*\{[^}]*border-left:\s*2px solid var\(--v3-kan\)[^}]*background-color:\s*var\(--v3-kan-tint\)/)
   })
 
+  it('keeps the caret beside a long folder name: only the text beside it wraps, never the header itself', () => {
+    const header = rulesMatching(FOLDERS, /^\s*\.v3-folders__toggle,\s*\.v3-folders__static\s*$/)
+    expect(header).toHaveLength(1)
+    expect(header[0].body).not.toMatch(/flex-wrap:\s*wrap/)
+    expect(FOLDERS).toMatch(/\.v3-folders__head-text\s*\{[^}]*flex-wrap:\s*wrap[^}]*min-width:\s*0/)
+  })
+
   it('goes red for a hover that fills the background (control)', () => {
     expect(fillsBackground('background-color: var(--v3-surface-2);')).toBe(true)
     expect(fillsBackground('background-color: transparent;')).toBe(false)

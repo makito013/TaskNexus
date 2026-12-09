@@ -13,6 +13,7 @@ const timeOf = (updatedAtByKey, key) => {
 
 // Newest first; a row without a time (terminal sessions carry none) goes after the ones that have one.
 const byNewest = (a, b) => (b ?? -Infinity) - (a ?? -Infinity)
+const byKey = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
 // A workspace's own folder is often registered as a project of the same key ("RD_Station" inside
 // "RD_Station"). It is the root, not a project: it never gets a button or an option for a new chat, and its
@@ -57,7 +58,7 @@ function groupOfRowAnywhere(row) {
 /**
  * @typedef {{
  *  key: string, title: string, agentName: string, agentKind: string | null, state: string,
- *  item: object, updatedAt: number | null,
+ *  item: object, updatedAt: number | null, createdAt: number | null,
  * }} ChatRow
  * @typedef {{
  *  id: string, kind: 'project' | 'root' | 'unregistered' | 'outside', project: object | null,
@@ -66,7 +67,7 @@ function groupOfRowAnywhere(row) {
  */
 
 // The ChatRow of a session row (what a list line shows).
-export function toChatRow(row, updatedAtByKey) {
+export function toChatRow(row, updatedAtByKey, createdAtByKey = {}) {
   return {
     key: row.key,
     title: row.label,
@@ -75,13 +76,21 @@ export function toChatRow(row, updatedAtByKey) {
     state: row.state,
     item: row,
     updatedAt: timeOf(updatedAtByKey, row.key),
+    createdAt: timeOf(createdAtByKey, row.key),
   }
 }
 
-// Rows of a group: best state first, then the newest.
-export const compareChatRows = (a, b) => stateRank(a.state) - stateRank(b.state) || byNewest(a.updatedAt, b.updatedAt)
+// A FIXED order, so a list never reshuffles under the reader as chats run, wait or receive messages (the state and the
+// activity change all the time; the creation time and the names do not).
+// Rows of a group: the newest chat created first; terminal sessions (no creation time) after them by title.
+export const compareChatRows = (a, b) => byNewest(a.createdAt, b.createdAt)
+  || COLLATOR.compare(a.title, b.title) || byKey(a.key, b.key)
 
-// Groups (of rows) and workspaces: the best state of their rows first, then the most recent, then by title.
+// Groups and workspaces: by name. Each side is { title: string }.
+export const compareByName = (a, b) => COLLATOR.compare(a.title, b.title)
+
+// The activity order, only where a DEFAULT is picked and nothing is listed under the reader (the "Novo chat" dialog
+// opens on the most active project and folder): the best state of the rows first, then the most recent, then by title.
 // Each side is { rows: ChatRow[], title: string }.
 export function compareByActivity(a, b) {
   const bestRank = (side) => Math.min(...side.rows.map((row) => stateRank(row.state)))
@@ -96,8 +105,9 @@ export function compareByActivity(a, b) {
 const COMBINING_MARKS = new RegExp('[\\u0300-\\u036f]', 'g')
 export const fold = (text) => String(text ?? '').normalize('NFD').replace(COMBINING_MARKS, '').toLowerCase()
 
-// Groups of a list: "Sem projeto" goes after the project groups; the others follow the activity order.
-export const compareGroups = (a, b) => (a.kind === 'root') - (b.kind === 'root') || compareByActivity(a, b)
+// Groups of a list: "Sem projeto" goes after the project groups; the others by name, then by id (two folders may share
+// a name across projects in "Todos").
+export const compareGroups = (a, b) => (a.kind === 'root') - (b.kind === 'root') || compareByName(a, b) || byKey(a.id, b.id)
 
 // The search / state / Ativas-Salvas filters of the Chats tab, over session rows (the rows of ONE workspace, or of
 // every scope when `workspaceKey` is '').
@@ -125,9 +135,11 @@ export function applyChatFilters(rows, workspaceKey, { q = '', state = 'all', li
 //           "Mostrar arquivados" apply here as in the Sessões tab)
 // registry: the registry index (only for the projects that have no chat yet)
 // workspaceKey: '' (every scope), NO_WORKSPACE_VALUE or the key of a workspace
-// updatedAtByKey: session_key -> updated_at (epoch seconds), only chats have one
+// updatedAtByKey / createdAtByKey: session_key -> updated_at / created_at (epoch seconds), only chats have them
 // -> { groups: ChatGroup[], idleProjects: RegistryProject[], total: number }
-export function buildWorkspaceChats({ rows, registry, workspaceKey, updatedAtByKey = {}, showArchived = false }) {
+export function buildWorkspaceChats({
+  rows, registry, workspaceKey, updatedAtByKey = {}, createdAtByKey = {}, showArchived = false,
+}) {
   const anywhere = workspaceKey === ''
   const byId = new Map()
   for (const row of rows) {
@@ -137,7 +149,7 @@ export function buildWorkspaceChats({ rows, registry, workspaceKey, updatedAtByK
       group = { ...spec, rows: [] }
       byId.set(spec.id, group)
     }
-    group.rows.push(toChatRow(row, updatedAtByKey))
+    group.rows.push(toChatRow(row, updatedAtByKey, createdAtByKey))
   }
 
   const groups = [...byId.values()]
@@ -180,9 +192,20 @@ export function newChatProjects(workspace, groups) {
 // nothing can start a chat there.
 export function newChatWorkspaces(registry, directory) {
   if (!registry) return []
-  const groupsByWorkspace = new Map(directory.workspaces.map((workspace) => [workspace.key, workspace.groups]))
+  // The lists keep a fixed order; the dialog puts the most active project and folder first, so its default is one.
+  const byActivity = directory.workspaces
+    .map((workspace) => ({
+      ...workspace,
+      groups: [...workspace.groups]
+        .sort((a, b) => (a.kind === 'root') - (b.kind === 'root') || compareByActivity(a, b)),
+    }))
+    .sort((a, b) => a.outside - b.outside || compareByActivity(
+      { rows: a.groups.flatMap((group) => group.rows), title: a.name },
+      { rows: b.groups.flatMap((group) => group.rows), title: b.name },
+    ))
+  const groupsByWorkspace = new Map(byActivity.map((workspace) => [workspace.key, workspace.groups]))
   const known = registry.workspaces.filter((workspace) => !workspace.archived)
-  const withChats = directory.workspaces
+  const withChats = byActivity
     .map((entry) => known.find((workspace) => workspace.key === entry.key))
     .filter(Boolean)
   const seen = new Set(withChats.map((workspace) => workspace.key))

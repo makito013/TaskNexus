@@ -146,12 +146,11 @@ describe('Chats tab (level 2)', () => {
     expect(within(groupOf('tn-sandbox')).queryByRole('button', { name: /mais ações|⋯/i })).toBeNull()
   })
 
-  it('puts the group that needs you first, and "Sem projeto" after every project', async () => {
+  it('lists the folders in a fixed order, by name (the one that needs you does not jump up), and "Sem pasta" last', async () => {
     await renderTab('Pessoal')
     // the groups of the list, not the "Esperando você" strip that sits above it
     const headings = [...document.querySelectorAll('.v3-ws-chats .v3-folders__name')].map((node) => node.textContent)
-    expect(headings[0]).toBe('tn-sandbox')
-    expect(headings.indexOf('tn-sandbox')).toBeLessThan(headings.indexOf('dotfiles'))
+    expect(headings.indexOf('dotfiles')).toBeLessThan(headings.indexOf('tn-sandbox'))
     expect(headings.at(-1)).toBe('Sem pasta')
   })
 
