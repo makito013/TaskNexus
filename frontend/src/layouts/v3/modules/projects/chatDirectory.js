@@ -3,7 +3,7 @@
 // agent), as in the Chats tab of a workspace. Pure: no React, no clock, no I/O.
 import { CLIENT_DOT, UNASSIGNED_NAME } from './workspaceSummaries.js'
 import { NO_WORKSPACE_VALUE } from './registryIndex.js'
-import { compareByActivity, compareChatRows, compareGroups, fold, groupOfRow, toChatRow } from './workspaceChats.js'
+import { compareByName, compareChatRows, compareGroups, fold, groupOfRow, toChatRow } from './workspaceChats.js'
 
 const FAINT_DOT = '--v3-ink-faint'
 
@@ -31,6 +31,7 @@ const isRecent = (updatedAt, now, span) => typeof updatedAt === 'number' && now 
 // rows: listSessions output already passed through filterSessions({ showArchived }) (archived ones stay hidden
 //   unless they need you, as in the workspace screen).
 // updatedAtByKey: session_key -> epoch seconds (only chats carry one).
+// createdAtByKey: session_key -> creation time, epoch seconds (only chats carry one): the fixed order of the rows.
 // query / state: the filters of chatDirectoryQuery ('all' = no filter).
 // recent: 'all' | '12h' | '24h' (the "Recente" chip uses '24h') — only the chats with activity (`updatedAtByKey`) in the last 12 or 24 hours. A row with
 //   no time (a terminal agent) is out under a recency filter. `now` (epoch seconds) is given by the caller: this stays pure.
@@ -45,7 +46,7 @@ const isRecent = (updatedAt, now, span) => typeof updatedAt === 'number' && now 
 // pinnedKey: a row that is listed whatever the search / state / recency / folder filters say (the chat that is open: the
 //   list always shows where you are). It is never counted by `counts` unless it passes the search and recency filters.
 export function buildChatDirectory({
-  rows, updatedAtByKey = {}, query = '', state = 'all', recent = 'all', now = 0, folder = '', pinnedKey = null,
+  rows, updatedAtByKey = {}, createdAtByKey = {}, query = '', state = 'all', recent = 'all', now = 0, folder = '', pinnedKey = null,
 }) {
   const span = RECENT_WINDOWS[recent] ?? null
   const needle = fold(query.trim())
@@ -85,7 +86,7 @@ export function buildChatDirectory({
       target = { ...group, rows: [] }
       bucket.groups.set(group.id, target)
     }
-    target.rows.push(toChatRow(entry.row, updatedAtByKey))
+    target.rows.push(toChatRow(entry.row, updatedAtByKey, createdAtByKey))
   }
 
   const workspaces = [...workspacesByKey.values()].map((bucket) => {
@@ -105,9 +106,9 @@ export function buildChatDirectory({
       rows: all,
     }
   })
-  // compareByActivity breaks ties on `title`; a workspace carries its name there.
+  // A fixed order: by name ("Sem projeto", outside every workspace, last), then by key.
   workspaces.sort((a, b) => a.outside - b.outside
-    || compareByActivity({ rows: a.rows, title: a.name }, { rows: b.rows, title: b.name }))
+    || compareByName({ title: a.name }, { title: b.name }) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
 
   return {
     workspaces: workspaces.map(({ rows: ignored, ...workspace }) => workspace),

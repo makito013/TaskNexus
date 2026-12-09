@@ -36,6 +36,7 @@ export default function ChatsTab({
   registry,
   workspaceKey,
   updatedAtByKey,
+  createdAtByKey,
   showArchived,
   showIdle = true,
   newChat = null,
@@ -52,16 +53,16 @@ export default function ChatsTab({
   const { openChat } = useProjectsSessions()
   const directory = useMemo(
     () => buildChatDirectory({
-      rows, updatedAtByKey, query: filters.q, state: filters.state, recent: filters.recent, now: Date.now() / 1000, folder: filters.folder,
+      rows, updatedAtByKey, createdAtByKey, query: filters.q, state: filters.state, recent: filters.recent, now: Date.now() / 1000, folder: filters.folder,
     }),
-    [rows, updatedAtByKey, filters],
+    [rows, updatedAtByKey, createdAtByKey, filters],
   )
   // Every chat of each folder, whatever the filters show ("Limpar conversas" clears what they hide too).
   const keysByFolder = useMemo(() => {
     if (!onClearFolder) return null
-    const all = buildChatDirectory({ rows: allRows ?? rows, updatedAtByKey })
+    const all = buildChatDirectory({ rows: allRows ?? rows, updatedAtByKey, createdAtByKey })
     return new Map(folderSections(all, { withProjectLabel: false }).map((section) => [section.id, section.rows.map((row) => row.key)]))
-  }, [onClearFolder, allRows, rows, updatedAtByKey])
+  }, [onClearFolder, allRows, rows, updatedAtByKey, createdAtByKey])
   const sections = useMemo(
     () => folderSections(directory, { withProjectLabel: workspaceKey === '' }).map((section) => {
       const keys = keysByFolder?.get(section.id) ?? []

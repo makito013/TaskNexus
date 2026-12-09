@@ -98,7 +98,7 @@ describe('Projetos "Todos" new chat (QA edge cases)', () => {
     fireEvent.click(screen.getByText('qa-show-archived'))
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: /velho/ })).toBeTruthy())
     const plusNames = screen.getAllByRole('button', { name: /^Novo chat em / }).map((button) => button.getAttribute('aria-label'))
-    expect(plusNames).toEqual(['Novo chat em alfa', 'Novo chat em xis'])
+    expect([...plusNames].sort()).toEqual(['Novo chat em alfa', 'Novo chat em xis'])
     fireEvent.click(screen.getByRole('button', { name: 'Novo chat' }))
     await waitForAgents()
     expect(projectChoices()).toEqual(['Pessoal', 'Estudos', 'Sem projeto'])

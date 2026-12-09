@@ -68,31 +68,28 @@ describe('buildWorkspaceChats', () => {
     expect(idleProjects).toEqual([])
   })
 
-  it('orders the groups by the best state first, then the newest chat, then the name', () => {
-    const waiting = { ...persisted, 'Pessoal/b::claude': { display_name: 'Beta chat', needs_attention: true } }
-    const first = build({ overridePersisted: waiting })
-    expect(first.groups[0].id).toBe('Pessoal/b')
-
-    const times = build({ updatedAtByKey: { 'Pessoal/a::claude': 100, 'Pessoal/lab::claude': 900 } })
-    const ids = times.groups.map((group) => group.id)
-    expect(ids.indexOf('Pessoal/lab')).toBeLessThan(ids.indexOf('Pessoal/a'))
-    // no times at all: by name (pt-BR collation), "alfa" before "beta" before "lab (não cadastrada)"
+  it('orders the groups by name, "Sem projeto" last, whatever their state or activity', () => {
+    // by name (pt-BR collation): "alfa" before "beta" before "lab (não cadastrada)"
     const names = build().groups.map((group) => group.title)
     expect(names.indexOf('alfa')).toBeLessThan(names.indexOf('beta'))
     expect(names.indexOf('beta')).toBeLessThan(names.indexOf('lab (não cadastrada)'))
+    const ids = build().groups.map((group) => group.id)
+    // a group that waits for you, or that just had activity, stays where it was
+    const waiting = { ...persisted, 'Pessoal/b::claude': { display_name: 'Beta chat', needs_attention: true } }
+    expect(build({ overridePersisted: waiting }).groups.map((group) => group.id)).toEqual(ids)
+    expect(build({ updatedAtByKey: { 'Pessoal/a::claude': 100, 'Pessoal/lab::claude': 900 } }).groups.map((group) => group.id)).toEqual(ids)
   })
 
-  it('orders the rows by state, then newest first, terminal sessions (no time) last in their state', () => {
-    const updatedAtByKey = { 'Pessoal/b::claude': 500 }
-    const { groups } = build({ updatedAtByKey })
+  it('orders the rows in a fixed order: the newest chat created first, sessions with no creation time after them', () => {
+    const { groups } = build({ updatedAtByKey: { 'Pessoal/b::claude': 500 } })
     const beta = groups.find((group) => group.id === 'Pessoal/b')
     expect(beta.rows.map((row) => row.key)).toEqual(['Pessoal/b::claude', 'Pessoal/b::codex'])
     expect(beta.rows[0].updatedAt).toBe(500)
     expect(beta.rows[1].updatedAt).toBeNull()
-
+    // the terminal waiting for you does not jump above the chat
     const waiting = { ...persisted, 'Pessoal/b::codex': { display_name: 'Beta terminal', needs_attention: true } }
-    const second = build({ updatedAtByKey, overridePersisted: waiting }).groups.find((group) => group.id === 'Pessoal/b')
-    expect(second.rows.map((row) => row.key)).toEqual(['Pessoal/b::codex', 'Pessoal/b::claude'])
+    const second = build({ overridePersisted: waiting }).groups.find((group) => group.id === 'Pessoal/b')
+    expect(second.rows.map((row) => row.key)).toEqual(['Pessoal/b::claude', 'Pessoal/b::codex'])
   })
 
   it('carries the row fields the tab shows', () => {

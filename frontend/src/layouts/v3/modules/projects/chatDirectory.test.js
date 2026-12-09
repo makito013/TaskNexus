@@ -119,16 +119,30 @@ describe('buildChatDirectory — order', () => {
     expect(titles[titles.length - 1]).toBe('Sem pasta')
   })
 
-  it('orders the rows of a group by state, then recency, a row without time last', () => {
+  it('orders the rows of a group in a fixed order: newest created first, a row without creation time last', () => {
     const persisted = {
       'Pessoal/a::claude': { display_name: 'Velho', needs_attention: false },
       'Pessoal/a::codex': { display_name: 'Sem horario', needs_attention: false },
       'Pessoal/a::claude::2': { display_name: 'Novo', needs_attention: false },
       'Pessoal/a::claude::3': { display_name: 'Espera', needs_attention: true },
     }
-    const updatedAtByKey = { 'Pessoal/a::claude': 10, 'Pessoal/a::claude::2': 99, 'Pessoal/a::claude::3': 1 }
-    const group = workspaceOf(build({ persisted, updatedAtByKey }), 'Pessoal').groups[0]
-    expect(group.rows.map((row) => row.title)).toEqual(['Espera', 'Novo', 'Velho', 'Sem horario'])
+    const createdAtByKey = { 'Pessoal/a::claude': 10, 'Pessoal/a::claude::2': 99, 'Pessoal/a::claude::3': 50 }
+    const titles = (options) => workspaceOf(build({ persisted, createdAtByKey, ...options }), 'Pessoal').groups[0]
+      .rows.map((row) => row.title)
+    expect(titles()).toEqual(['Novo', 'Espera', 'Velho', 'Sem horario'])
+    // Activity and state never move a row: the oldest chat gets a message and another one starts running.
+    const busy = titles({
+      updatedAtByKey: { 'Pessoal/a::claude': 9999 },
+      active: { 'Pessoal/a::claude::2': { status: 'running' } },
+    })
+    expect(busy).toEqual(['Novo', 'Espera', 'Velho', 'Sem horario'])
+  })
+
+  it('orders the folders and the projects by name, whatever their activity', () => {
+    const quiet = build()
+    const busy = build({ updatedAtByKey: Object.fromEntries(Object.keys(persistedBase).map((key, index) => [key, 1000 - index])) })
+    const order = (directory) => directory.workspaces.map((workspace) => [workspace.name, workspace.groups.map((group) => group.id)])
+    expect(order(busy)).toEqual(order(quiet))
   })
 })
 
