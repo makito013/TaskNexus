@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { api } from '../../../../services/api.js'
+import { runningShellCount } from '../../../../utils/chatEvents.js'
 import { useIslandReport } from '../../IslandContext.jsx'
 import { useProjectsView } from '../../ProjectsViewContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
@@ -416,7 +417,9 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     () => (processStopped ? 0 : subagentEntries.filter((entry) => entry.status === 'running').length),
     [subagentEntries, processStopped],
   )
-  const active = running || subagentsWorking > 0
+  // Card 339: the shells the agent left running in the background keep it active the same way.
+  const shellsWorking = processStopped ? 0 : runningShellCount(state)
+  const active = running || subagentsWorking > 0 || shellsWorking > 0
   const detailEntry = agentsView.level === 'detail' ? state.subagents.byId[agentsView.id] ?? null : null
   const agentsLevel = agentsView.level === 'detail' && !detailEntry ? 'closed' : agentsView.level
   const openSubagent = useCallback((id, from) => {
@@ -524,10 +527,11 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
         running: active,
         tool: running ? state.turn.tool : null,
         subagentsWorking: running ? 0 : subagentsWorking,
+        shellsWorking: running ? 0 : shellsWorking,
         attentionSeen: true,
       },
     }),
-    [sessionKey, state.pendingCount, active, running, state.turn.tool, subagentsWorking],
+    [sessionKey, state.pendingCount, active, running, state.turn.tool, subagentsWorking, shellsWorking],
   )
   const knownFirstMessages = useFirstMessages(projectChats, sessionKey)
   const fallbackTitles = useMemo(
@@ -540,8 +544,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     : chatStateOf(meta ?? {}, overrides[sessionKey])
 
   const island = useMemo(
-    () => islandFor({ agentName, pendingCount: state.pendingCount, running, subagentsWorking, failed: Boolean(failureBanner), notFound: notFound && ptyLookup === 'none' }),
-    [agentName, state.pendingCount, running, subagentsWorking, failureBanner, notFound, ptyLookup],
+    () => islandFor({ agentName, pendingCount: state.pendingCount, running, subagentsWorking, shellsWorking, failed: Boolean(failureBanner), notFound: notFound && ptyLookup === 'none' }),
+    [agentName, state.pendingCount, running, subagentsWorking, shellsWorking, failureBanner, notFound, ptyLookup],
   )
   useIslandReport('projects', island)
 
@@ -974,7 +978,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               />
             ) : null}
             <UsageLimitNotice limit={state.usageLimit} />
-            <SubagentsWorking count={subagentsWorking} expanded={agentsLevel !== 'closed'} onOpen={toggleSubagents} />
+            <SubagentsWorking count={subagentsWorking} shells={shellsWorking} expanded={agentsLevel !== 'closed'} onOpen={toggleSubagents} />
             <PendingStrip count={state.pendingCount} firstKind={pending[0]?.kind} onView={viewPending} />
             <Composer
               ref={composerRef}

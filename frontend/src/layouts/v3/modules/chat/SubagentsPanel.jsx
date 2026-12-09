@@ -1,13 +1,13 @@
 import { forwardRef, useEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import {
+  backgroundWorkText,
   subagentDescription,
   subagentEndAnnouncement,
   subagentMetaText,
   subagentStateText,
   subagentsButtonLabel,
   subagentsSummary,
-  subagentsWorkingText,
 } from './chatLabels.js'
 
 // The sub-agents of the conversation (fatia 4, read only): the entry button of the header and the folding strip
@@ -66,20 +66,27 @@ export const SubagentsButton = forwardRef(function SubagentsButton({ entries, ex
 // finished its turn looks stopped while its sub-agents still work. The composer stays free; the line opens and
 // closes the list, like the header's button. No live region: the end of each sub-agent is already announced once
 // (SubagentsAnnouncer).
-export function SubagentsWorking({ count, expanded, onOpen }) {
-  if (!count) return null
+// Card 339: `shells` running in the background join the line; with no sub-agent there is no list to open, so the
+// line is plain text.
+export function SubagentsWorking({ count, shells = 0, expanded, onOpen }) {
+  if (!count && !shells) return null
+  const text = backgroundWorkText(count ?? 0, shells)
   return (
     <div className="v3-chat-working">
       <span className="v3-chat-working__dot" aria-hidden="true" />
-      <button
-        type="button"
-        className="v3-chat-working__open"
-        aria-expanded={expanded}
-        aria-controls={SUBAGENTS_PANEL_ID}
-        onClick={onOpen}
-      >
-        {subagentsWorkingText(count)}
-      </button>
+      {count ? (
+        <button
+          type="button"
+          className="v3-chat-working__open"
+          aria-expanded={expanded}
+          aria-controls={SUBAGENTS_PANEL_ID}
+          onClick={onOpen}
+        >
+          {text}
+        </button>
+      ) : (
+        <span className="v3-chat-working__text">{text}</span>
+      )}
     </div>
   )
 }
