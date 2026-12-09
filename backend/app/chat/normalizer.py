@@ -45,9 +45,11 @@ class ChatEvent:
 SUBAGENT_MAX_EVENTS = 200
 SUBAGENT_TOOL_RESULT_MAX_BYTES = 16 * 1024
 SUBAGENT_SUMMARY_MAX_BYTES = 2 * 1024
-# The `task_type` of the sub-agents of the Agent/Task tool on the real CLI (probe H-C). Other tasks
-# (background shells, monitors, workflows) are not sub-agents and are left out of the chat.
+# The `task_type` of the sub-agents of the Agent/Task tool on the real CLI (probe H-C). Other tasks are not
+# sub-agents: the shells are logged on their own (`shell.*`, card 339); monitors and workflows are left out.
 SUBAGENT_TASK_TYPES = frozenset({"local_agent"})
+# A Bash command the CLI runs as a task (`run_in_background`, probe of card 339): it sends no message while it runs.
+SHELL_TASK_TYPE = "local_bash"
 TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
 # The end the runtime writes for a background sub-agent it gave up on (no message of its own for too long):
 # how it really ended is not known, so it is neither "completed" nor "failed".
@@ -103,6 +105,10 @@ class NormalizerState:
     # A terminal `task_updated` waits here for the notification that follows it with the summary
     # and the usage (observed order on the real CLI); any other message releases it as is.
     pending_ends: dict = field(default_factory=dict)  # task_id -> subagent.ended payload
+    # Shells of this process still running (task_id -> tool_use_id) and the ones already ended: the first terminal
+    # signal ends a shell (`task_updated` or `task_notification`, whichever comes first); the other is dropped.
+    shells: dict = field(default_factory=dict)
+    ended_shells: set = field(default_factory=set)
 
 
 def truncate_utf8(text: str, limit: int) -> tuple[str, bool]:
@@ -178,6 +184,8 @@ class Normalizer:
         for task_id, task in self.state.tasks.items():
             if task_id not in self.state.ended_tasks and task_id not in self.state.unresponsive_tasks:
                 events.append(self._ended(task_id, self._ended_payload(task, {"task_id": task_id, "status": "stopped"})))
+        for task_id in list(self.state.shells):
+            events.append(self._shell_ended(task_id, "stopped"))
         return events
 
     def give_up_task(self, task_id: str) -> ChatEvent | None:
@@ -370,6 +378,8 @@ class Normalizer:
 
     def _task_started(self, data: dict) -> list[ChatEvent]:
         task_id, parent = data.get("task_id"), data.get("tool_use_id")
+        if data.get("task_type") == SHELL_TASK_TYPE:
+            return self._shell_started(data)
         if data.get("task_type") not in SUBAGENT_TASK_TYPES or not task_id or not parent:
             return []
         if task_id in self.state.tasks:
@@ -408,6 +418,10 @@ class Normalizer:
         }, persist=False)]
 
     def _task_updated(self, data: dict) -> list[ChatEvent]:
+        if data.get("task_id") in self.state.shells:
+            if data.get("status") not in TERMINAL_TASK_STATUSES:
+                return []
+            return [self._shell_ended(data["task_id"], subagent_status(data.get("status")))]
         task = self._live_task(data)
         if task is None or data.get("status") not in TERMINAL_TASK_STATUSES:
             return []
@@ -415,11 +429,30 @@ class Normalizer:
         return []
 
     def _task_notification(self, data: dict) -> list[ChatEvent]:
+        if data.get("task_id") in self.state.shells:
+            return [self._shell_ended(data["task_id"], subagent_status(data.get("status")))]
         task = self._live_task(data)
         if task is None:
             return []
         self.state.pending_ends.pop(data["task_id"], None)
         return [self._ended(data["task_id"], self._ended_payload(task, data))]
+
+    def _shell_started(self, data: dict) -> list[ChatEvent]:
+        task_id = data.get("task_id")
+        if not task_id or task_id in self.state.shells or task_id in self.state.ended_shells:
+            return []
+        self.state.shells[task_id] = data.get("tool_use_id")
+        return [ChatEvent("shell.started", {
+            "task_id": task_id,
+            "tool_use_id": data.get("tool_use_id"),
+            "description": data.get("description") or "",
+        })]
+
+    def _shell_ended(self, task_id: str, status: str) -> ChatEvent:
+        """The one `shell.ended` of a shell: it leaves the open ones, so a later signal finds nothing."""
+        self.state.shells.pop(task_id, None)
+        self.state.ended_shells.add(task_id)
+        return ChatEvent("shell.ended", {"task_id": task_id, "status": status})
 
     def _ended_payload(self, task: SubagentTask, data: dict) -> dict:
         summary, _ = truncate_utf8(str(data.get("summary") or ""), SUBAGENT_SUMMARY_MAX_BYTES)
