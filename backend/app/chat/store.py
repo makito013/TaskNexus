@@ -34,8 +34,11 @@ MAX_EVENTS_PAGE = 1000
 _SESSION_UPDATABLE = frozenset({
     "project_ref", "agent_id", "cli_path", "cli_version", "cwd", "add_dirs",
     "model", "permission_mode", "status", "last_error", "origin",
-    "runtime_owner_pid",
+    "runtime_owner_pid", "automation_run_id", "unattended_policy",
 })
+# Columns added after the first release of `chat_sessions` (added by `ALTER TABLE` on an older database):
+# the automation run that opened the chat, and its unattended policy while the run is active (ADR-AUT-01).
+_SESSION_ADDED_COLUMNS = (("automation_run_id", "TEXT"), ("unattended_policy", "TEXT"))
 _PERMISSION_FINAL_STATUSES = frozenset({"allowed", "denied", "expired", "cancelled"})
 _AGENT_SETTINGS_FIELDS = frozenset({"mcp_allowlist", "known_connectors", "connectors_probed_at"})
 
@@ -56,6 +59,8 @@ _SCHEMA = (
         last_seq           INTEGER NOT NULL DEFAULT 0,
         origin             TEXT NOT NULL DEFAULT 'chat',
         runtime_owner_pid  INTEGER,
+        automation_run_id  TEXT,
+        unattended_policy  TEXT,
         created_at         REAL NOT NULL,
         updated_at         REAL NOT NULL
     )
@@ -157,6 +162,7 @@ def _session_from_row(row: aiosqlite.Row) -> dict:
     data = dict(row)
     data["add_dirs"] = json.loads(data["add_dirs"])
     data["last_error"] = json.loads(data["last_error"]) if data["last_error"] else None
+    data["unattended_policy"] = json.loads(data["unattended_policy"]) if data.get("unattended_policy") else None
     return data
 
 
@@ -204,6 +210,7 @@ class ChatStore:
         await self._conn.execute("PRAGMA busy_timeout=5000")
         for statement in _SCHEMA:
             await self._conn.execute(statement)
+        await self._add_missing_session_columns()
         now = time.time()
         for position, (name, description, handling) in enumerate(_SEED_COMMANDS):
             await self._conn.execute(
@@ -217,6 +224,14 @@ class ChatStore:
                 (value, display_name, position, now),
             )
         await self._conn.commit()
+
+    async def _add_missing_session_columns(self) -> None:
+        """Idempotent migration of an older `chat_sessions` (same pattern as CardStore/AgentStore)."""
+        async with self._conn.execute("PRAGMA table_info(chat_sessions)") as cursor:
+            present = {row["name"] async for row in cursor}
+        for name, kind in _SESSION_ADDED_COLUMNS:
+            if name not in present:
+                await self._conn.execute(f"ALTER TABLE chat_sessions ADD COLUMN {name} {kind}")
 
     @contextlib.asynccontextmanager
     async def _write(self):
@@ -297,6 +312,8 @@ class ChatStore:
             "last_error": json.dumps(row["last_error"]) if row.get("last_error") else None,
             "origin": row.get("origin", "chat"),
             "runtime_owner_pid": row.get("runtime_owner_pid"),
+            "automation_run_id": row.get("automation_run_id"),
+            "unattended_policy": json.dumps(row["unattended_policy"]) if row.get("unattended_policy") else None,
             "created_at": row.get("created_at", now),
             "updated_at": row.get("updated_at", now),
         }
@@ -338,6 +355,8 @@ class ChatStore:
             values["add_dirs"] = json.dumps(values["add_dirs"] or [])
         if "last_error" in values:
             values["last_error"] = json.dumps(values["last_error"]) if values["last_error"] else None
+        if "unattended_policy" in values:
+            values["unattended_policy"] = json.dumps(values["unattended_policy"]) if values["unattended_policy"] else None
         values["updated_at"] = time.time()
         assignments = ", ".join(f"{name} = ?" for name in values)
         async with self._write():
@@ -345,6 +364,22 @@ class ChatStore:
                 f"UPDATE chat_sessions SET {assignments} WHERE session_key = ?",
                 (*values.values(), session_key),
             )
+
+    async def clear_unattended_policies(self) -> list[str]:
+        """Boot: no process survives a restart, so no automation run is active in a chat; every policy left by the
+        previous run goes and its chat is back in `default` (ADR-AUT-01, item 3). Returns the keys."""
+        async with self._write():
+            async with self._conn.execute(
+                "SELECT session_key FROM chat_sessions WHERE unattended_policy IS NOT NULL"
+            ) as cursor:
+                keys = [row["session_key"] async for row in cursor]
+            if keys:
+                await self._conn.execute(
+                    "UPDATE chat_sessions SET unattended_policy = NULL, permission_mode = 'default', updated_at = ? "
+                    "WHERE unattended_policy IS NOT NULL",
+                    (time.time(),),
+                )
+        return keys
 
     # -- chat_events -------------------------------------------------------------------
 

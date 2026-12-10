@@ -63,6 +63,19 @@ class ChatManager:
     def active(self) -> dict[str, ChatRuntime]:
         return {key: rt for key, rt in self._runtimes.items() if rt.alive}
 
+    @staticmethod
+    def _evictable(runtime: ChatRuntime) -> bool:
+        """Idle and not an automation chat: only the runner ends an automation chat (`end_unattended`), never the
+        capacity, idleness or approval housekeeping (ADR-AUT-09, contingency C10)."""
+        return runtime.idle and runtime.spec.unattended is None
+
+    def can_reserve(self) -> bool:
+        """Whether a new conversation could start now: a free slot or an idle one to evict. Synchronous, for the
+        runner to ask before it opens a chat (it never waits for a slot)."""
+        if len(self.active()) + len(self._starting) < self.max_processes:
+            return True
+        return any(self._evictable(rt) for rt in self.active().values())
+
     def forget(self, session_key: str, runtime: ChatRuntime) -> None:
         if self._runtimes.get(session_key) is runtime:
             del self._runtimes[session_key]
@@ -107,7 +120,7 @@ class ChatManager:
             if len(self.active()) + len(self._starting) < self.max_processes:
                 starting = self._starting[session_key] = _Starting()
                 return starting
-            idle = [rt for rt in self.active().values() if rt.idle]
+            idle = [rt for rt in self.active().values() if self._evictable(rt)]
             if not idle:
                 raise SpawnFailed("capacity_exceeded", f"{self.max_processes} conversations are running")
             victim = min(idle, key=lambda rt: rt.last_activity)
@@ -122,6 +135,8 @@ class ChatManager:
             runtime.request_stale_turn_release()
             runtime.request_stale_task_release()
             runtime.request_pending_ends_release()
+            if runtime.spec.unattended is not None:
+                continue  # closed only by the runner (C10); its own maximum duration covers a run that never ends
             oldest_pending = min((p.created for p in runtime.pending.values()), default=None)
             if oldest_pending is not None and now - oldest_pending > self.pending_ttl:
                 await runtime.close("expired")

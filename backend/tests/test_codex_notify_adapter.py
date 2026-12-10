@@ -359,3 +359,32 @@ def test_unreadable_payload_keeps_todays_body():
         assert _CapturingHandler.received.get(timeout=3.0)["body"] == {"session_id": "sess-list"}
     finally:
         server.shutdown()
+
+
+def _load_adapter_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("codex_notify_adapter_unit", ADAPTER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_codex_block_that_cannot_be_built_still_posts_without_it():
+    """A lone surrogate makes the sha256 encode fail: the end-of-turn POST still goes out."""
+    server, port = _start_server()
+    try:
+        url = "http://127.0.0.1:{0}/api/hooks/stop".format(port)
+        payload = '{"type": "agent-turn-complete", "thread-id": "th", "input-messages": ["\\ud800"]}'
+        result = _run_adapter("sess-surrogate", url, payload_argv=payload)
+        assert result.returncode == 0
+        assert _CapturingHandler.received.get(timeout=3.0)["body"] == {"session_id": "sess-surrogate"}
+    finally:
+        server.shutdown()
+
+
+def test_safe_codex_block_degrades_to_none_on_any_error():
+    module = _load_adapter_module()
+    assert module._safe_codex_block({}) is None
+    assert module._safe_codex_block({"input-messages": ["\ud800"]}) is None
+    assert module._safe_codex_block({"input-messages": ["ok"]})["input_count"] == 1

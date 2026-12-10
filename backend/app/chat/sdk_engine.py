@@ -177,9 +177,12 @@ class SdkTranslator:
             elif name == "ThinkingBlock":
                 blocks.append({"type": "thinking"})
         self._stream_message_id = None
+        # `error` is the SDK's code for a turn the API refused (`rate_limit`, `billing_error`...): a code, no content.
+        error = getattr(message, "error", None)
         return [EngineMessage(
             kind="assistant", message_id=getattr(message, "message_id", None),
             model=message.model, blocks=blocks, parent_tool_use_id=message.parent_tool_use_id,
+            data={"error": str(error) if error is not None else None},
         )]
 
     def _UserMessage(self, message: Any) -> list[EngineMessage]:
@@ -208,6 +211,8 @@ class SdkTranslator:
             "duration_ms": message.duration_ms,
             "num_turns": message.num_turns,
             "permission_denials": message.permission_denials or [],
+            # The HTTP status of the failing API call (429, 529...) when the turn ended in an API error.
+            "api_error_status": getattr(message, "api_error_status", None),
         })]
 
     # The task lifecycle (sub-agents, background shells...). Each class is a subclass of
@@ -428,6 +433,32 @@ class AgentSdkEngine:
             modes = (callbacks.current_permission_mode(), input_data.get("permission_mode"))
             return ask(permissions.REASON_SHELL) if ACCEPT_EDITS in modes else {}
 
+        # Automation chat (ADR-AUT-01): ONE catch-all gate decides every tool call with the runtime's verdict, in
+        # place of the three gates above (matchers of an event run in parallel, and nobody is there to answer an
+        # "ask"). It returns "deny" or no opinion, never "allow" (the user's own deny rules still hold).
+        async def unattended_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+            behavior, reason = await callbacks.unattended_gate(
+                str(input_data.get("tool_name", "")), input_data.get("tool_input"), input_data.get("agent_id"),
+            )
+            if behavior == "allow":
+                return {}
+            return {"hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason or permissions.REASON_UNKNOWN_TOOL,
+            }}
+
+        if spec.unattended is not None:
+            if callbacks.unattended_gate is None:
+                raise SpawnFailed("process_error", "an unattended chat needs its gate")
+            pre_tool_use = [sdk.HookMatcher(matcher=None, hooks=[unattended_gate], on_failure="block")]
+        else:
+            pre_tool_use = [
+                sdk.HookMatcher(matcher=connectors.CLAUDEAI_HOOK_MATCHER, hooks=[connector_gate]),
+                sdk.HookMatcher(matcher=EDIT_HOOK_MATCHER, hooks=[edit_gate], on_failure="block"),
+                sdk.HookMatcher(matcher=MODE_GATE_HOOK_MATCHER, hooks=[mode_gate], on_failure="block"),
+            ]
+
         kwargs: dict[str, Any] = dict(
             cli_path=spec.cli_path,
             cwd=spec.cwd,
@@ -442,11 +473,7 @@ class AgentSdkEngine:
             can_use_tool=can_use_tool,
             hooks={
                 "Stop": [sdk.HookMatcher(hooks=[stop_hook])],
-                "PreToolUse": [
-                    sdk.HookMatcher(matcher=connectors.CLAUDEAI_HOOK_MATCHER, hooks=[connector_gate]),
-                    sdk.HookMatcher(matcher=EDIT_HOOK_MATCHER, hooks=[edit_gate], on_failure="block"),
-                    sdk.HookMatcher(matcher=MODE_GATE_HOOK_MATCHER, hooks=[mode_gate], on_failure="block"),
-                ],
+                "PreToolUse": pre_tool_use,
             },
             stderr=on_stderr,
             max_buffer_size=MAX_MESSAGE_BYTES,

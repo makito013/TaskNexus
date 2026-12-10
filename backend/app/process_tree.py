@@ -35,6 +35,11 @@ class ProcessIdentity:
     created: int
 
 
+def _valid_pid(pid: object) -> bool:
+    # bool is an int subclass: True would reach taskkill as PID 1.
+    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
+
+
 def kill_tree(pid: int, timeout: float = 5.0) -> bool:
     """Kill `pid` and every descendant. True when the tree is gone (or never was).
 
@@ -42,7 +47,7 @@ def kill_tree(pid: int, timeout: float = 5.0) -> bool:
     unless the caller is already off the event loop or has a tight `timeout`.
     Never raises; a failure is logged with the PID and the code only.
     """
-    if not isinstance(pid, int) or pid <= 0:
+    if not _valid_pid(pid):
         return False
     if sys.platform == "win32":
         try:
@@ -80,7 +85,7 @@ async def kill_tree_async(pid: int, timeout: float = 5.0) -> bool:
 
 def process_identity(pid: int) -> ProcessIdentity | None:
     """The identity of a LIVE process, or None (dead, or not inspectable)."""
-    if not isinstance(pid, int) or pid <= 0:
+    if not _valid_pid(pid):
         return None
     if sys.platform == "win32":
         created = _windows_creation_time(pid)

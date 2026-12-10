@@ -71,12 +71,23 @@ BACKGROUND_TASK_STALE_SECONDS = 900.0
 # A terminal `task_updated` waits for its notification (it carries the summary), which the real CLI sends right
 # after it. With the process silent for this long, none is coming: the housekeeping pass lets the end go as is.
 PENDING_END_GRACE_SECONDS = 5.0
+# Automation chat (ADR-AUT-01): when the last task or shell in the background ends after the turn did, the CLI usually
+# wakes the agent with a turn of its own; the chat counts as settled only if none started within this long.
+UNATTENDED_SETTLE_GRACE_SECONDS = 30.0
 
 
 # -- the runtime ----------------------------------------------------------------------------------
 
 
 async def _ignore_init(key: str, info: "InitInfo") -> None:
+    return None
+
+
+def _ignore_settled(key: str, summary: dict) -> None:
+    return None
+
+
+def _ignore_live_event(key: str, kind: str, payload: dict) -> None:
     return None
 
 
@@ -103,6 +114,11 @@ class RuntimeHooks:
     state_payload: Callable[[str], Awaitable[dict]]
     # Told, from the owner task, after every `init` (the process was asked for its server info).
     on_init: Callable[[str, "InitInfo"], Awaitable[None]] = _ignore_init
+    # Automation chat only, synchronous (the listener only queues): once per run, when the chat is settled (a turn
+    # ended, nothing queued, nothing left in the background), with a summary of names and codes, never content.
+    on_settled: Callable[[str, dict], None] = _ignore_settled
+    # Live-only signals the runner reads (today `rate_limit`, with the payload of the event).
+    on_live_event: Callable[[str, str, dict], None] = _ignore_live_event
 
 
 @dataclass
@@ -208,6 +224,12 @@ class ChatRuntime:
         self.agent_tool_parent: dict[str, str] = {}
         self._progress_sent_at: dict[str, float] = {}  # task_id -> clock of its last live progress
         self._task_signal_at: dict[str, float] = {}  # background task_id -> clock of its last message
+        # Automation chat: the run is over once the chat is settled (`_settle_if_ready`), told once.
+        self._unattended_turn_ended = False
+        self._settled_told = False
+        self._last_turn: dict = {}
+        self._run_denials: list[str] = []  # tool names denied during the run, every turn, in order
+        self._settle_timer: asyncio.Task | None = None
 
     # -- lifecycle ------------------------------------------------------------------------------
 
@@ -521,6 +543,7 @@ class ChatRuntime:
             on_stop=self._on_stop,
             connector_gate=lambda tool_name: connectors.gate_pre_tool_use(tool_name, self.spec.connector_policy),
             current_permission_mode=lambda: self.permission_mode,
+            unattended_gate=self._unattended_verdict if self.spec.unattended is not None else None,
         )
 
     async def _owner_main(self) -> None:
@@ -609,6 +632,8 @@ class ChatRuntime:
         """Close in a fixed order: approvals in the database, then their futures, then the
         process, then the row. Runs on every exit, cancellation included."""
         self.alive = False
+        if self._settle_timer is not None:
+            self._settle_timer.cancel()
         self.turn.active = self.turn.injected = self.turn.interrupting = False  # a dead process runs no turn
         self.turn.background_tasks.clear()  # nor any task in the background
         self.turn.background_shells.clear()
@@ -679,7 +704,8 @@ class ChatRuntime:
     async def _handle_message(self, message: EngineMessage) -> None:
         self.last_activity = self._last_process_message = self.clock()
         self._note_injected_turn(message)
-        if message.kind == "task" and self._track_background_task(message.data):
+        background_changed = message.kind == "task" and self._track_background_task(message.data)
+        if background_changed:
             await self._emit_state()
         self._note_background_signal(message)
         if message.kind == "init":
@@ -692,7 +718,10 @@ class ChatRuntime:
         for event in self.normalizer.feed(message):
             await self._handle_event(event)
         if message.kind == "task" and self._sync_background_shells():
+            background_changed = True
             await self._emit_state()
+        if background_changed:
+            self._schedule_settle_check()
         if message.kind == "init":
             # The process may only be asked from the owner task (ADR-39): leave it a note.
             slash_commands = [name for name in message.data.get("slash_commands") or [] if isinstance(name, str)]
@@ -790,6 +819,7 @@ class ChatRuntime:
             if event is not None:
                 await self._handle_event(event)
         await self._emit_state()
+        self._schedule_settle_check()
 
     def request_pending_ends_release(self) -> None:
         """Called by the housekeeping pass: an end that came only as `task_updated` waits for the notification
@@ -819,6 +849,8 @@ class ChatRuntime:
         if not event.persist:
             if event.kind != "subagent.progress" or self._progress_due(event.payload.get("task_id")):
                 self.hub.emit(event.kind, event.payload)
+            if event.kind == "rate_limit":
+                self._tell_live_event(event.kind, event.payload)
             return
         if event.kind in ("session.started", "session.resumed") and "permission_mode" in event.payload:
             # The CLI reports the mode IT runs in ("acceptEdits" for "allow everything"); the screen shows the product's.
@@ -848,6 +880,9 @@ class ChatRuntime:
                 self.inbox.put_nowait(_Command("dispatch_next", {}))
             else:
                 await self._settle_idle()
+            if self.spec.unattended is not None:
+                self._note_unattended_turn_end(event.payload)
+                self._settle_if_ready()
 
     def _progress_due(self, task_id: str | None) -> bool:
         now = self.clock()
@@ -888,6 +923,89 @@ class ChatRuntime:
         self.closing_reason = "connector_exposed"
         self.inbox.put_nowait(_Command("close", {"reason": "connector_exposed"}))
 
+    # -- the automation chat (ADR-AUT-01) --------------------------------------------------------
+
+    def _note_unattended_turn_end(self, payload: dict) -> None:
+        self._unattended_turn_ended = True
+        self._last_turn = payload
+        for denial in payload.get("permission_denials") or []:
+            name = denial.get("tool_name") if isinstance(denial, dict) else None
+            if isinstance(name, str):
+                self._note_denial(name)
+
+    def _note_denial(self, tool_name: str) -> None:
+        tool_name = "Agent" if tool_name == "Task" else tool_name  # the hook says `Agent`, the result says `Task`
+        if tool_name not in self._run_denials:
+            self._run_denials.append(tool_name)
+
+    def _settle_ready(self) -> bool:
+        return (
+            self.spec.unattended is not None and not self._settled_told and self._unattended_turn_ended
+            and not self.turn.busy and not self.turn.background_tasks and not self.turn.background_shells
+            and not self.pending
+        )
+
+    def _settle_if_ready(self) -> None:
+        """Tell the observer, once per run, that the chat is settled: the summary of the last turn (codes and
+        numbers) and the names of every tool denied during the run."""
+        if not self._settle_ready():
+            return
+        self._settled_told = True
+        last = self._last_turn
+        summary = {
+            "is_error": bool(last.get("is_error")), "subtype": last.get("subtype"),
+            "terminal_reason": last.get("terminal_reason"), "api_error_status": last.get("api_error_status"),
+            "assistant_error": last.get("assistant_error"), "permission_denials": list(self._run_denials),
+            "num_turns": last.get("num_turns"), "cost_usd": last.get("cost_usd"),
+        }
+        try:
+            self.hooks.on_settled(self.session_key, summary)
+        except Exception:  # noqa: BLE001 - a listener never breaks the reader
+            logger.exception("chat %s: the settled listener failed", self.session_key)
+
+    def _schedule_settle_check(self) -> None:
+        """The background emptied after the turn ended: give the CLI `UNATTENDED_SETTLE_GRACE_SECONDS` to wake the
+        agent with a turn of its own (its end settles the chat); with none, the check settles it."""
+        if not self._settle_ready() or (self._settle_timer is not None and not self._settle_timer.done()):
+            return
+
+        async def check_later() -> None:
+            await asyncio.sleep(UNATTENDED_SETTLE_GRACE_SECONDS)
+            if self.alive:
+                self.inbox.put_nowait(_Command("check_settled", {}))
+
+        self._settle_timer = asyncio.ensure_future(check_later())
+
+    async def _cmd_check_settled(self) -> None:
+        self._settle_if_ready()
+
+    def _tell_live_event(self, kind: str, payload: dict) -> None:
+        try:
+            self.hooks.on_live_event(self.session_key, kind, payload)
+        except Exception:  # noqa: BLE001
+            logger.exception("chat %s: the live event listener failed", self.session_key)
+
+    async def _unattended_verdict(
+        self, tool_name: str, tool_input: object, agent_id: str | None,
+    ) -> tuple[str, str | None]:
+        """The one verdict of an automation chat, for the catch-all hook and for `can_use_tool` alike. Each
+        denial goes to the log as `permission.auto_denied` (names and codes, never the input); a log that cannot
+        be written never turns a denial into an approval."""
+        behavior, reason = await permissions.unattended_verdict_off_loop(
+            self.spec.unattended, tool_name, tool_input, self.spec.cwd, self.spec.add_dirs,
+            self.spec.connector_policy, permissions.product_tool_prefixes(self.spec.mcp_servers),
+        )
+        if behavior != "allow":
+            behavior = "deny"
+            self._note_denial(tool_name)
+            try:
+                await self.hub.publish("permission.auto_denied", {
+                    "tool_name": tool_name, "reason": reason, "agent_id": agent_id,
+                })
+            except Exception:  # noqa: BLE001
+                logger.warning("chat %s: could not log an automatic denial", self.session_key, exc_info=True)
+        return behavior, reason
+
     # -- permissions ----------------------------------------------------------------------------
 
     async def _on_stop(self, payload: dict) -> None:
@@ -913,6 +1031,12 @@ class ChatRuntime:
         self, tool_name: str, tool_input: dict, context: PermissionContext
     ) -> PermissionDecision:
         """Runs in the SDK's own task and may wait for as long as the user takes."""
+        if self.spec.unattended is not None:
+            # Nobody is there: decided at once, with no card, no request and no push (ADR-AUT-01).
+            behavior, reason = await self._unattended_verdict(tool_name, tool_input, context.agent_id)
+            if behavior == "allow":
+                return PermissionDecision(behavior="allow")
+            return PermissionDecision(behavior="deny", message=permissions.unattended_deny_message(reason))
         if permissions.full_access_allows(self.permission_mode, tool_name):
             # "Allow everything": approved here, with no request, no card and no rule remembered.
             return PermissionDecision(behavior="allow")

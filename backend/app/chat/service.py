@@ -11,9 +11,9 @@ import secrets
 import uuid
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Protocol
 
-from . import availability, commands, sdk_engine
+from . import availability, commands, permissions, sdk_engine
 from .agents import NOT_CHAT_CAPABLE_MESSAGE, expanded_env, require_chat_capable
 from .config import ChatConfig
 from .connector_admin import ConnectorAdmin
@@ -26,6 +26,7 @@ from .engine import (
     EngineUnavailable,
     ResumeFailed,
     SpawnFailed,
+    UnattendedPolicy,
     is_valid_session_id,
 )
 from .engine_switch import EngineSwitcher
@@ -39,6 +40,28 @@ logger = logging.getLogger(__name__)
 
 _BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
 RESOLVE_TIMEOUT_SECONDS = 15.0
+AUTOMATION_ORIGIN = "automation"
+
+
+def _automation_fields(row: dict) -> dict:
+    """Additive keys of `session.state` and of the lists: the run that opened the chat and, while it is active, the
+    mode of its policy (never the list of tools)."""
+    policy = row.get("unattended_policy")
+    return {
+        "automation_run_id": row.get("automation_run_id"),
+        "unattended": {"mode": policy.get("mode")} if isinstance(policy, dict) else None,
+    }
+
+
+class UnattendedObserver(Protocol):
+    """Who listens to an automation chat (the runner's executor). Called from the runtime's owner task: each
+    method only queues, never waits (contract C2)."""
+
+    def on_settled(self, summary: dict) -> None: ...
+
+    def on_live_event(self, kind: str, payload: dict) -> None: ...
+
+    def on_closed(self, reason: str) -> None: ...
 
 
 class ChatService:
@@ -86,6 +109,8 @@ class ChatService:
         self.catalog = command_catalog or commands.CommandCatalog(chat_store, Path.home())
         self._hubs: dict[str, SessionHub] = {}
         self._background: set[asyncio.Task] = set()
+        # The listener of each automation chat while its run is active (in memory: a restart ends every run).
+        self._observers: dict[str, UnattendedObserver] = {}
         self._hooks = RuntimeHooks(
             on_stop=self.on_stop,
             on_permission_pending=self.on_permission_pending,
@@ -94,6 +119,8 @@ class ChatService:
             on_closed=self._on_runtime_closed,
             state_payload=self.state_payload,
             on_init=self.on_init,
+            on_settled=self._on_settled,
+            on_live_event=self._on_live_event,
         )
         # The collaborators read the injected callables when they run, not when they are built:
         # tests and `main.py` swap these attributes on the instance after construction.
@@ -130,6 +157,26 @@ class ChatService:
 
     def _on_runtime_closed(self, session_key: str, runtime: ChatRuntime) -> None:
         self.manager.forget(session_key, runtime)
+        observer = self._observers.get(session_key)
+        if observer is not None:
+            self._tell(session_key, observer.on_closed, runtime.closing_reason or "process_exit")
+
+    def _on_settled(self, session_key: str, summary: dict) -> None:
+        observer = self._observers.get(session_key)
+        if observer is not None:
+            self._tell(session_key, observer.on_settled, summary)
+
+    def _on_live_event(self, session_key: str, kind: str, payload: dict) -> None:
+        observer = self._observers.get(session_key)
+        if observer is not None:
+            self._tell(session_key, observer.on_live_event, kind, payload)
+
+    @staticmethod
+    def _tell(session_key: str, method, *args) -> None:
+        try:
+            method(*args)
+        except Exception:  # noqa: BLE001 - a listener never breaks the conversation
+            logger.exception("chat %s: the automation observer failed", session_key)
 
     def _require_sdk(self) -> None:
         status = self.sdk_status()
@@ -205,6 +252,94 @@ class ChatService:
         except Exception:  # noqa: BLE001
             logger.exception("chat %s: could not record the failure of the first message", key)
 
+    # -- automation chats (ADR-AUT-01, contract C2: internal, no route) ---------------------------------------------
+
+    async def create_unattended(
+        self, *, project_ref: str, agent_id: str, model: str | None, policy: UnattendedPolicy, run_id: str,
+        first_message: str, observer: UnattendedObserver,
+    ) -> str:
+        """Open an automation chat and start its first turn, in line: a failure reaches the caller (a `ChatError`
+        with the code, `capacity_exceeded` included) and leaves no policy behind. The CLI mode comes from the
+        policy alone. Returns the session key."""
+        self._require_sdk()
+        if not isinstance(policy, UnattendedPolicy):
+            raise ChatError("invalid_frame", "an automation chat needs its policy")
+        try:
+            policy.validate()
+            cli_mode = permissions.unattended_cli_mode(policy)
+        except ValueError as exc:
+            raise ChatError("invalid_frame", str(exc)) from None
+        if model is not None:
+            await self._require_model_in_catalog(model)
+        if not first_message or len(first_message) > MAX_SEND_CHARS:
+            raise ChatError("first_message_too_long", f"first_message is 1 to {MAX_SEND_CHARS} characters")
+        await self._reject_ui_command(first_message)
+        project, agent = self.resolve_agent(project_ref, agent_id)
+        if project is None:
+            raise ChatError("project_not_found")
+        if agent is None or agent.id != agent_id:
+            raise ChatError("agent_not_found")
+        require_chat_capable(agent)
+
+        try:
+            cwd, add_dirs, _ = self.resolve_project(project_ref, agent_id)
+        except SpawnFailed:
+            cwd, add_dirs = "", []  # the spawn will report folder_unavailable
+        session_uuid = str(uuid.uuid4())
+        while True:
+            key = f"{project_ref}::{agent_id}::{''.join(secrets.choice(_BASE36) for _ in range(6))}"
+            if await self.store.create_if_absent(key, session_uuid, "chat"):
+                break
+        await self.chat_store.create_chat_session({
+            "session_key": key, "project_ref": project_ref, "agent_id": agent_id, "cwd": cwd,
+            "add_dirs": add_dirs, "model": model, "permission_mode": cli_mode, "origin": AUTOMATION_ORIGIN,
+            "automation_run_id": run_id, "unattended_policy": policy.to_json(),
+        })
+        self._observers[key] = observer  # before the spawn: nothing the process says is missed
+        try:
+            runtime = await self.ensure_runtime(key)
+            await runtime.submit("send", text=first_message, client_msg_id=None)
+        except BaseException as exc:
+            code = await self._unattended_start_failure(key, exc)
+            await self.end_unattended(key, "start_failed")
+            if code is not None:
+                raise ChatError(code, getattr(exc, "message", "") or code) from exc
+            raise
+        return key
+
+    async def _unattended_start_failure(self, key: str, exc: BaseException) -> str | None:
+        """`capacity_exceeded` keeps its own code (the runner puts the run back in the queue); `ensure_runtime`
+        reports every failed spawn as `spawn_failed`, with the reason in the row."""
+        if not isinstance(exc, ChatError) or exc.code != "spawn_failed":
+            return None
+        try:
+            row = await self.chat_store.get_chat_session(key)
+        except Exception:  # noqa: BLE001
+            return None
+        reason = ((row or {}).get("last_error") or {}).get("reason")
+        return "capacity_exceeded" if reason == "capacity_exceeded" else None
+
+    async def end_unattended(self, key: str, reason: str) -> None:
+        """The run is over (any terminal state, and the boot): the observer goes first (it hears no close of its
+        own doing), then the process, then the policy, and the row is back in `default`. From here on the chat is an
+        ordinary chat, with cards (ADR-44 unchanged). Idempotent; works with no live process."""
+        self._observers.pop(key, None)
+        await self.manager.close(key, reason)
+        if await self.chat_store.get_chat_session(key) is not None:
+            await self.chat_store.update_chat_session(key, unattended_policy=None, permission_mode="default")
+
+    async def _refuse_during_run(self, key: str | None) -> None:
+        """While a run is active its chat takes no command from a client (ADR-AUT-01, item 4)."""
+        if key is None:
+            return
+        row = await self.chat_store.get_chat_session(key)
+        if row is not None and row.get("unattended_policy"):
+            raise ChatCommandError("automation_running", "an automation is running in this conversation")
+
+    async def refuse_during_run(self, key: str) -> None:
+        """The same refusal for the V2 routes (`terminate`, `reset`), which check before they touch the terminal."""
+        await self._refuse_during_run(key)
+
     async def ensure_runtime(self, key: str) -> ChatRuntime:
         """The live runtime of a chat, starting (or resuming) it when needed. Under the same
         `session_lock` as the PTY path, so one key never has two engines (ADR-45)."""
@@ -279,9 +414,13 @@ class ChatService:
             if session_id != stored_id:
                 await self.store.set(key, session_id)
 
+        # An automation chat stays bound to its policy on every start, a resume included; its CLI mode comes from
+        # the policy alone, never from the row (ADR-AUT-01, items 3 and 5).
+        unattended = UnattendedPolicy.from_json(row["unattended_policy"]) if row.get("unattended_policy") else None
+        permission_mode = permissions.unattended_cli_mode(unattended) if unattended else row["permission_mode"]
         spec = ChatSpec(
             cli_path=cli.path, cwd=cwd, add_dirs=list(add_dirs), env=expanded_env(agent), session_id=session_id, resume=resume,
-            model=row["model"], permission_mode=row["permission_mode"],
+            model=row["model"], permission_mode=permission_mode, unattended=unattended,
             system_prompt_append=agent.system_prompt,
             mcp_servers=self.escritorio_mcp_servers(resume or session_id),
             connector_policy=policy, connect_timeout=self.config.connect_timeout,
@@ -326,6 +465,12 @@ class ChatService:
             logger.exception("chat %s: could not record the failure", key)
 
     async def open(self, key: str) -> dict:
+        row = await self.chat_store.get_chat_session(key)
+        if row is not None and row.get("unattended_policy"):
+            # During a run the screen only reads: no spawn, no resume (a dead process is the runner's business).
+            if self.manager.get(key) is None and row["status"] == "failed":
+                return {"status": "failed", "last_error": row["last_error"]}
+            return {"status": "idle"}
         try:
             await self.ensure_runtime(key)
         except ChatError as exc:
@@ -338,17 +483,21 @@ class ChatService:
     async def close(self, key: str) -> dict:
         if await self.chat_store.get_chat_session(key) is None:
             raise ChatError("session_not_found")
+        await self._refuse_during_run(key)
         await self.manager.close(key, "terminated")
         return {"status": "stopped"}
 
     # -- commands from the client --------------------------------------------------------------------
 
     async def send(self, key: str, text: str, client_msg_id: str | None = None) -> None:
+        await self._refuse_during_run(key)
         await self._reject_ui_command(text)
         runtime = await self.ensure_runtime(key)
         await runtime.submit("send", text=text, client_msg_id=client_msg_id)
 
     async def interrupt(self, key: str) -> None:
+        # Interrupting would end the turn and the run would count as finished: only the runner cancels it.
+        await self._refuse_during_run(key)
         runtime = self.manager.get(key)
         if runtime is not None:
             await runtime.submit("interrupt")
@@ -365,6 +514,7 @@ class ChatService:
             raise ChatCommandError("invalid_frame", "this command is handled by the app, not sent to the conversation")
 
     async def set_model(self, key: str, model: str) -> None:
+        await self._refuse_during_run(key)
         await self._require_model_in_catalog(model)
         runtime = self.manager.get(key)
         if runtime is not None:
@@ -374,6 +524,8 @@ class ChatService:
             await self.hub(key).publish("model.changed", {"model": model})
 
     async def set_permission_mode(self, key: str, mode: str) -> None:
+        # First: an automation chat never takes a mode from a client, "allow everything" least of all.
+        await self._refuse_during_run(key)
         if mode not in ALLOWED_PERMISSION_MODES:
             raise ChatCommandError("mode_not_allowed", "only default, acceptEdits, plan and fullAccess are allowed")
         # The mode the user is told about must be the mode of the process. `manager.get` is None
@@ -403,6 +555,7 @@ class ChatService:
         row = await self.chat_store.get_permission(permission_id, session_key)
         if row is None:
             raise ChatCommandError("permission_not_found")
+        await self._refuse_during_run(row["session_key"])
         runtime = self.manager.get(row["session_key"])
         if runtime is None:
             if row["status"] == "pending":
@@ -446,6 +599,7 @@ class ChatService:
             "model": row["model"], "permission_mode": row["permission_mode"], "cwd": row["cwd"],
             "add_dirs": row["add_dirs"], "pending_permissions": pending, "status": row["status"],
             "last_error": public_last_error(row["last_error"]), "last_seq": row["last_seq"],
+            **_automation_fields(row),
         }
 
     async def list_sessions(self, project_ref: str | None = None) -> list[dict]:
@@ -466,6 +620,7 @@ class ChatService:
                 "push_notified": entry.get("push_notified", False), "model": row["model"],
                 "permission_mode": row["permission_mode"], "last_error": public_last_error(row["last_error"]),
                 "last_seq": row["last_seq"], "created_at": row["created_at"], "updated_at": row["updated_at"],
+                **_automation_fields(row),
             })
         return result
 
@@ -515,8 +670,18 @@ class ChatService:
     # -- hooks from the runtime ---------------------------------------------------------------------
 
     async def on_stop(self, key: str, payload: dict) -> None:
-        """The Stop hook, in process: once per turn."""
+        """The Stop hook, in process: once per turn. Never for a chat whose automation run is active (CA19): the
+        key is the policy, not the origin, so a human follow-up after the run is told like any chat. A live runtime
+        carries the policy of the row in its spec (the row loses it only after `end_unattended` closed the process);
+        with none alive, the row says."""
         runtime = self.manager.get(key)
+        if runtime is not None:
+            if getattr(runtime, "spec", None) is not None and runtime.spec.unattended is not None:
+                return
+        else:
+            row = await self.chat_store.get_chat_session(key)
+            if row is not None and row.get("unattended_policy"):
+                return
         if runtime is not None:
             if runtime.stop_pushed_for_turn:
                 return
@@ -542,6 +707,7 @@ class ChatService:
 
     async def terminate(self, key: str) -> bool:
         """Close the process and erase the chat's data for the key. False when the key is not a chat."""
+        await self._refuse_during_run(key)
         if await self.chat_store.get_chat_session(key) is None and self.manager.get(key) is None:
             return False
         await self.manager.close(key, "terminated")
@@ -552,6 +718,7 @@ class ChatService:
         return True
 
     async def reset(self, key: str) -> bool:
+        await self._refuse_during_run(key)
         if await self.chat_store.get_chat_session(key) is None:
             return False
         await self.manager.close(key, "reset")
@@ -571,6 +738,7 @@ class ChatService:
             logger.warning("note_terminal_reset failed for %s", key, exc_info=True)
 
     async def switch_engine(self, key: str, target: str, confirm: bool = False) -> dict:
+        await self._refuse_during_run(key)
         return await self._engine_switcher.switch(key, target, confirm)
 
     # -- connectors of an agent ---------------------------------------------------------------------
@@ -628,5 +796,7 @@ class ChatService:
     async def reconcile_on_boot(self) -> dict:
         """Close what a previous run left open, then start the sweeper of idle conversations."""
         result = await ChatManager.reconcile_on_boot(self.chat_store)
+        # No automation run survives a restart either (ADR-AUT-01, item 3): no chat keeps a policy.
+        result["unattended_cleared"] = len(await self.chat_store.clear_unattended_policies())
         self.manager.start_sweeper()
         return result

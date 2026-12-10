@@ -124,12 +124,32 @@ def _codex_block(payload: dict) -> dict:
     }
 
 
-def _post_session_id(url: str, session_id: str, codex: "dict | None" = None) -> None:
-    """POST fire-and-forget `{"session_id": session_id}` (+ `codex` block when known). Nunca levanta."""
+def _safe_codex_block(payload: dict) -> "dict | None":
+    """The `codex` block, or None when there is no payload or building it fails.
+
+    A malformed payload (e.g. a lone surrogate that cannot be UTF-8 encoded)
+    must never stop the end-of-turn POST: it goes out without the block.
+    """
+    if not payload:
+        return None
+    try:
+        return _codex_block(payload)
+    except Exception as exc:
+        _log("bloco codex ignorado ({0})".format(exc.__class__.__name__))
+        return None
+
+
+def _request_body(session_id: str, codex: "dict | None" = None) -> dict:
+    """The JSON body `/api/hooks/stop` reads: `session_id` (+ `codex` when known)."""
     body = {"session_id": session_id}
     if codex:
         body["codex"] = codex
-    data = json.dumps(body).encode("utf-8")
+    return body
+
+
+def _post_session_id(url: str, session_id: str, codex: "dict | None" = None) -> None:
+    """POST fire-and-forget `{"session_id": session_id}` (+ `codex` block when known). Nunca levanta."""
+    data = json.dumps(_request_body(session_id, codex)).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=data,
@@ -167,7 +187,7 @@ def main() -> int:
         # parseado antes (puro, sem I/O); o fallback do stdin fica depois, só
         # para log, deixando a notificação imune a qualquer stdio do `codex`.
         argv_payload = _parse_argv_payload(argv)
-        codex = _codex_block(argv_payload) if argv_payload else None
+        codex = _safe_codex_block(argv_payload)
         try:
             _post_session_id(hook_url, session_id, codex)
         except Exception as exc:

@@ -115,6 +115,9 @@ class NormalizerState:
     # signal ends a shell (`task_updated` or `task_notification`, whichever comes first); the other is dropped.
     shells: dict = field(default_factory=dict)
     ended_shells: set = field(default_factory=set)
+    # The last `AssistantMessage.error` of the main agent in the turn in course (a code such as "rate_limit"): it goes
+    # out with that turn's `turn.ended` and is forgotten.
+    assistant_error: str | None = None
 
 
 def truncate_utf8(text: str, limit: int) -> tuple[str, bool]:
@@ -277,6 +280,9 @@ class Normalizer:
     def _on_assistant(self, message: EngineMessage) -> list[ChatEvent]:
         if message.parent_tool_use_id is not None:
             return self._subagent_assistant(message)
+        error = (message.data or {}).get("error")
+        if error:
+            self.state.assistant_error = str(error)
         blocks = [b for b in message.blocks if b.get("type") in _KEPT_BLOCKS]
         if message.model == _SYNTHETIC_MODEL:
             # The output of /context (and other commands) comes this way: markdown, shown in the thread.
@@ -328,6 +334,7 @@ class Normalizer:
 
     def _on_result(self, message: EngineMessage) -> list[ChatEvent]:
         data = message.data
+        assistant_error, self.state.assistant_error = self.state.assistant_error, None
         return [ChatEvent("turn.ended", {
             "subtype": data.get("subtype"),
             "is_error": bool(data.get("is_error")),
@@ -336,6 +343,8 @@ class Normalizer:
             "duration_ms": data.get("duration_ms"),
             "num_turns": data.get("num_turns"),
             "permission_denials": data.get("permission_denials") or [],
+            "api_error_status": data.get("api_error_status"),
+            "assistant_error": assistant_error,
         })]
 
     def _on_rate_limit(self, message: EngineMessage) -> list[ChatEvent]:
@@ -475,3 +484,15 @@ class Normalizer:
         self.state.ended_tasks.add(task_id)
         payload["dropped"] = self._counter(payload["parent_tool_use_id"]).dropped
         return ChatEvent("subagent.ended", payload)
+
+
+def rate_limit_rejection(payload: object) -> tuple[bool, float | None]:
+    """Whether a `rate_limit` event (`{"detail": asdict(RateLimitEvent)}`) says the limit was hit, and when it
+    resets. Only `rate_limit_info.status == "rejected"` counts: an `overage_status` of "rejected" with the plan still
+    "allowed" is not a limit of this run."""
+    detail = payload.get("detail") if isinstance(payload, dict) else None
+    info = detail.get("rate_limit_info") if isinstance(detail, dict) else None
+    if not isinstance(info, dict) or info.get("status") != "rejected":
+        return False, None
+    resets_at = info.get("resets_at")
+    return True, float(resets_at) if isinstance(resets_at, (int, float)) and not isinstance(resets_at, bool) else None

@@ -763,3 +763,65 @@ async def test_find_user_message_does_not_mix_sessions(store):
 
     assert await store.find_user_message(KEY, "c1") is False
     assert await store.find_user_message(other, "c1") is True
+
+
+# -- the automation columns (ADR-AUT-01, B5) -----------------------------------------------------------------------
+
+_OLD_CHAT_SESSIONS = """
+    CREATE TABLE chat_sessions (
+        session_key TEXT PRIMARY KEY, project_ref TEXT NOT NULL, agent_id TEXT NOT NULL, cli_path TEXT,
+        cli_version TEXT, cwd TEXT NOT NULL, add_dirs TEXT NOT NULL DEFAULT '[]', model TEXT,
+        permission_mode TEXT NOT NULL DEFAULT 'default', status TEXT NOT NULL DEFAULT 'new', last_error TEXT,
+        last_seq INTEGER NOT NULL DEFAULT 0, origin TEXT NOT NULL DEFAULT 'chat', runtime_owner_pid INTEGER,
+        created_at REAL NOT NULL, updated_at REAL NOT NULL
+    )
+"""
+
+
+@pytest.mark.asyncio
+async def test_an_older_database_gets_the_two_columns_and_keeps_its_rows_twice_over(tmp_path):
+    db_path = tmp_path / "old.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(_OLD_CHAT_SESSIONS)
+    conn.execute("INSERT INTO chat_sessions (session_key, project_ref, agent_id, cwd, created_at, updated_at) "
+                 "VALUES ('old', 'proj', 'claude', 'C:/w', 1, 1)")
+    conn.commit()
+    conn.close()
+    for _ in range(2):
+        s = ChatStore(db_path=str(db_path))
+        await s.initialize()
+        row = await s.get_chat_session("old")
+        await s.close()
+        assert row["automation_run_id"] is None and row["unattended_policy"] is None
+
+    conn = sqlite3.connect(db_path)
+    columns = [r[1] for r in conn.execute("PRAGMA table_info(chat_sessions)")]
+    conn.close()
+    assert columns.count("automation_run_id") == 1 and columns.count("unattended_policy") == 1
+
+
+@pytest.mark.asyncio
+async def test_the_policy_round_trips_as_json_and_clears_to_null(store):
+    policy = {"mode": "approve_all", "allowed_tools": ["Agent"], "run_id": "run-1"}
+    await store.create_chat_session(_session_row("auto", origin="automation", automation_run_id="run-1",
+                                                 unattended_policy=policy, permission_mode="acceptEdits"))
+    row = await store.get_chat_session("auto")
+    assert (row["origin"], row["automation_run_id"], row["unattended_policy"]) == ("automation", "run-1", policy)
+
+    await store.update_chat_session("auto", unattended_policy=None, permission_mode="default")
+    row = await store.get_chat_session("auto")
+    assert row["unattended_policy"] is None and row["automation_run_id"] == "run-1"
+    assert (await store.get_chat_session(KEY))["unattended_policy"] is None
+
+
+@pytest.mark.asyncio
+async def test_clearing_the_policies_at_boot_touches_only_the_rows_that_have_one(store):
+    policy = {"mode": "tool_list", "allowed_tools": [], "run_id": "r"}
+    await store.create_chat_session(_session_row("auto", unattended_policy=policy, permission_mode="acceptEdits"))
+    await store.update_chat_session(KEY, permission_mode="plan")
+
+    assert await store.clear_unattended_policies() == ["auto"]
+    assert await store.clear_unattended_policies() == []
+    auto, plain = await store.get_chat_session("auto"), await store.get_chat_session(KEY)
+    assert (auto["unattended_policy"], auto["permission_mode"]) == (None, "default")
+    assert plain["permission_mode"] == "plan"

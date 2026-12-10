@@ -120,12 +120,7 @@ def test_terminate_pty_forgets_the_pin_even_when_pty_manager_raises(main_mod):
 
 # ---------------------------------------------------------------- process tree
 
-@pytest.mark.parametrize("bad", [
-    pytest.param(True, marks=pytest.mark.xfail(
-        strict=True, reason="QA bug 1: bool is an int, True reaches taskkill as PID 1")),
-    False,
-    1.5,
-])
+@pytest.mark.parametrize("bad", [True, False, 1.5])
 def test_kill_tree_bool_and_float_pids(bad):
     """bool is an int subclass: True == pid 1. It must not reach taskkill."""
     with patch("app.process_tree.subprocess.run") as run:
@@ -135,7 +130,7 @@ def test_kill_tree_bool_and_float_pids(bad):
 
 
 def test_identity_rejects_bad_pids():
-    for bad in (0, -5, None, "7"):
+    for bad in (0, -5, None, "7", True):
         assert process_identity(bad) is None
 
 

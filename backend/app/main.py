@@ -27,6 +27,7 @@ from app.chat.availability import CliResolver, sdk_status, warn_if_session_env_i
 from app.chat.api import create_chat_router
 from app.request_guard import GuardPolicy, RequestGuardMiddleware
 from app.chat.engine import SpawnFailed
+from app.chat.errors import ChatCommandError
 from app.chat.manager import ChatManager
 from app.chat.sdk_engine import AgentSdkEngine
 from app.chat.service import ChatConfig, ChatService
@@ -2016,6 +2017,14 @@ async def _is_chat_key(session_key: str) -> bool:
     return await store.get_engine(session_key) == "chat" or chat_manager.get(session_key) is not None
 
 
+async def _refuse_automation_running(session_key: str) -> None:
+    """409 `automation_running` while the key is a chat whose run is active (same body as the chat REST errors)."""
+    try:
+        await chat_service.refuse_during_run(session_key)
+    except ChatCommandError as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
+
+
 @app.post("/api/sessions/{session_key:path}/terminate")
 async def terminate_session(session_key: str):
     """Terminates a PTY session (if one is running) and clears its stored
@@ -2035,6 +2044,7 @@ async def terminate_session(session_key: str):
     known_in_store = await store.get(session_key) is not None
     if proc is None and not known_in_store:
         raise HTTPException(status_code=404, detail=f"No active session: {session_key}")
+    await _refuse_automation_running(session_key)
     if await _is_chat_key(session_key) or await store.was_chat(session_key):
         # V3 chat: close the process and erase the chat's own data first. `was_chat` is a mark in
         # `sessions.db` written when a chat is opened in the terminal (its chat data stays for a
@@ -2082,6 +2092,7 @@ async def reset_session(session_key: str):
     known_in_store = await store.get(session_key) is not None
     if proc is None and not known_in_store:
         raise HTTPException(status_code=404, detail=f"No active session: {session_key}")
+    await _refuse_automation_running(session_key)
     if await _is_chat_key(session_key):
         await chat_service.reset(session_key)
     elif await store.was_chat(session_key):

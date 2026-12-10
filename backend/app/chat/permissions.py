@@ -483,3 +483,195 @@ def build_decision(
     return PermissionDecision(
         behavior="allow", updated_input=updated_input, updated_permissions=updated_permissions
     )
+
+
+# -- the unattended policy of an automation chat (ADR-AUT-01, table C3 of the architecture) ------------------------
+
+# Nothing in this section asks: with nobody there, a request would stop the run. The verdict is "allow" or "deny"
+# with a reason code; the hook returns "deny" or no opinion (never "allow", so the user's own deny rules still hold).
+REASON_NO_USER = "no_user_present"
+REASON_CONNECTOR_NOT_ALLOWED = "connector_not_allowed"
+REASON_NOT_IN_ALLOWLIST = "not_in_allowlist"
+REASON_UNKNOWN_TOOL = "unknown_tool"
+UNATTENDED_REASONS = frozenset({
+    REASON_NO_USER, REASON_PROTECTED_TOOL, REASON_CONNECTOR_NOT_ALLOWED, REASON_OUTSIDE, REASON_PROTECTED,
+    REASON_NOT_IN_ALLOWLIST, REASON_UNKNOWN_TOOL,
+})
+# Allowed in both modes without being listed: they touch no file and reach nobody.
+UNATTENDED_INFRA_TOOLS = frozenset({"ToolSearch", "TodoWrite"})
+# The tools that read files, and where each keeps its path (no path = the conversation's folder).
+READ_PATH_KEYS = {"Read": "file_path", "Glob": "path", "Grep": "path", "NotebookRead": "notebook_path"}
+UNATTENDED_SHELL_TOOLS = ACCEPT_EDITS_ASK_TOOLS
+# What "approve everything" approves with nothing listed (decision A of 2026-12-09): file tools inside the folders,
+# reads, shells and infrastructure; plus the allowed claude.ai connectors and the product's MCP tools, by prefix.
+APPROVE_ALL_TOOLS = EDIT_GATED_TOOLS | frozenset(READ_PATH_KEYS) | UNATTENDED_SHELL_TOOLS | UNATTENDED_INFRA_TOOLS
+# Known tools "approve everything" denies unless the automation marks them one by one in `allowed_tools`.
+APPROVE_ALL_OPT_IN_TOOLS = frozenset({"Agent", "Task", "Skill", "WebFetch", "WebSearch"})
+# The hook sees a sub-agent as `Agent`, `permission_denials` names it `Task` (phase A, CA04a): one tool, two names.
+_SAME_TOOL = {"Agent": "Task", "Task": "Agent"}
+_GLOB_WILDCARDS = "*?[{"
+_CLAUDEAI_TOOL_PREFIX = "mcp__claude_ai_"
+
+
+def unattended_cli_mode(policy) -> str:
+    """The mode the CLI runs in for an automation chat: `tool_list` -> "default", `approve_all` -> "acceptEdits".
+    Never "plan", "bypassPermissions" nor "dontAsk"; anything else raises."""
+    mapping = {"tool_list": "default", "approve_all": ACCEPT_EDITS}
+    mode = getattr(policy, "mode", None)
+    if mode not in mapping:
+        raise ValueError(f"not an unattended mode: {mode!r}")
+    return mapping[mode]
+
+
+def product_tool_prefixes(server_names) -> tuple[str, ...]:
+    """The tool prefixes of the product's own MCP servers (the keys of `ChatSpec.mcp_servers`)."""
+    from .connectors import tool_prefix
+
+    return tuple(tool_prefix(name) for name in server_names if isinstance(name, str) and name)
+
+
+def unattended_deny_message(reason: str | None) -> str:
+    """English text for the model: nobody is there, do not work around it, finish as far as possible."""
+    if reason == REASON_NO_USER:
+        return "No user is present to answer. Write the question or the plan in your final answer instead."
+    return (
+        f"No user is present in this automated run, so this action was denied ({reason}). Do not try to reach the "
+        "same effect another way. If you need a decision, state the question in your final answer and finish the "
+        "task as far as you can."
+    )
+
+
+def _read_target(raw: object, cwd: str) -> str | None:
+    """The absolute path a read tool's path names, or None when it cannot be judged (fails closed). No path at all
+    is the conversation's folder; a relative one is read from it, as the CLI does."""
+    if raw is None or raw == "":
+        return cwd
+    if not isinstance(raw, str) or "\x00" in raw or raw != raw.strip() or raw.startswith("~"):
+        return None
+    plain = _without_win32_prefix(raw)
+    return plain if os.path.isabs(plain) else os.path.join(cwd, plain)
+
+
+def _inside_folders(target: str, roots: tuple[str, ...]) -> bool:
+    """`target` below one of `roots`, after links and junctions (`realpath`), with no network call for a host the
+    user never registered (`_unrooted_network_target`, judged by text first)."""
+    if _unrooted_network_target(target, roots):
+        return False
+    try:
+        canonical = _canonical(target)
+        return any(_relative_parts(_canonical(root), canonical) is not None for root in roots)
+    except (ValueError, OSError):
+        return False
+
+
+def _glob_pattern_escapes(pattern: object, roots: tuple[str, ...]) -> bool:
+    """A `Glob` pattern reaches outside the folders on its own: a `..` component, `~`, or an absolute pattern whose
+    fixed part (before the first wildcard) is not inside. A relative pattern is relative to the checked `path`."""
+    if pattern is None or pattern == "":
+        return False
+    if not isinstance(pattern, str) or "\x00" in pattern or pattern.startswith("~"):
+        return True
+    parts = [part for part in pattern.replace("\\", "/").split("/") if part]
+    if any(part.rstrip(" ") == ".." for part in parts):
+        return True
+    plain = _without_win32_prefix(pattern)
+    drive_relative = os.name == "nt" and len(plain) >= 2 and plain[1] == ":" and not os.path.isabs(plain)
+    if drive_relative or plain.startswith(("/", "\\")) and not os.path.isabs(plain):
+        return True  # `C:x` or a rooted path without a drive: never judged, denied
+    if not os.path.isabs(plain):
+        return False
+    fixed = plain
+    for index, char in enumerate(plain):
+        if char in _GLOB_WILDCARDS:
+            head = plain[:index]
+            # `<dir>/*.py`: the prefix already names a folder; only a partial name (`<dir>/fi*`) loses its last part.
+            fixed = head if head.endswith(("/", "\\")) else os.path.dirname(head)
+            break
+    return not fixed or not _inside_folders(fixed, roots)
+
+
+def read_gate_reason(tool_name: str, tool_input: object, cwd: str, add_dirs) -> str | None:
+    """`outside_folders` when a read tool reaches a file or folder outside `cwd` and `add_dirs`, else None."""
+    if tool_name not in READ_PATH_KEYS:
+        return None
+    if not isinstance(tool_input, dict):
+        return REASON_OUTSIDE
+    roots = (cwd, *add_dirs)
+    target = _read_target(tool_input.get(READ_PATH_KEYS[tool_name]), cwd)
+    if target is None or not _inside_folders(target, roots):
+        return REASON_OUTSIDE
+    if tool_name == "Glob" and _glob_pattern_escapes(tool_input.get("pattern"), roots):
+        return REASON_OUTSIDE
+    return None
+
+
+def _listed(tool_name: str, allowed: tuple[str, ...]) -> bool:
+    return tool_name in allowed or _SAME_TOOL.get(tool_name) in allowed
+
+
+def unattended_verdict(
+    policy, tool_name: str, tool_input: object, cwd: str, add_dirs, connector_policy,
+    product_prefixes: tuple[str, ...] = (),
+) -> tuple[str, str | None]:
+    """The rule of an automation chat, read from the top down (table C3): ("allow", None) or ("deny", reason).
+
+    The five fixed denials come first and no `allowed_tools` entry beats them; then what each mode lets through.
+    Resolves paths (blocking): the hook and `can_use_tool` call `unattended_verdict_off_loop`."""
+    allowed = tuple(policy.allowed_tools)
+    approve_all = policy.mode == "approve_all"
+    tool_name = str(tool_name or "")
+    # 1-2. Nobody to answer; tools that act outside every gate.
+    if tool_name in (QUESTION_TOOL, PLAN_TOOL):
+        return "deny", REASON_NO_USER
+    if tool_name in ALWAYS_ASK_TOOLS:
+        return "deny", REASON_PROTECTED_TOOL
+    # 3. claude.ai connectors: only the agent's allowlist.
+    is_connector = tool_name.startswith(_CLAUDEAI_TOOL_PREFIX)
+    if is_connector:
+        from .connectors import gate_pre_tool_use
+
+        if gate_pre_tool_use(tool_name, connector_policy) != "ask":
+            return "deny", REASON_CONNECTOR_NOT_ALLOWED
+    # 4-5. Files only inside the folders of the conversation, never on a protected path.
+    if tool_name in EDIT_GATED_TOOLS:
+        reason = edit_gate_reason(tool_name, tool_input, cwd, tuple(add_dirs))
+        if reason is not None:
+            return "deny", reason
+    if tool_name in READ_PATH_KEYS:
+        reason = read_gate_reason(tool_name, tool_input, cwd, tuple(add_dirs))
+        if reason is not None:
+            return "deny", reason
+    # 6. Infrastructure.
+    if tool_name in UNATTENDED_INFRA_TOOLS:
+        return "allow", None
+    # 7-10. The default set of "approve everything"; listed one by one in "tool list".
+    in_default_set = (
+        tool_name in APPROVE_ALL_TOOLS or is_connector
+        or bool(product_prefixes) and tool_name.startswith(tuple(product_prefixes))
+    )
+    if in_default_set:
+        return ("allow", None) if approve_all or _listed(tool_name, allowed) else ("deny", REASON_NOT_IN_ALLOWLIST)
+    # 11. Sub-agents, skills and the web: listed, in either mode.
+    if tool_name in APPROVE_ALL_OPT_IN_TOOLS:
+        return ("allow", None) if _listed(tool_name, allowed) else ("deny", REASON_NOT_IN_ALLOWLIST)
+    # 12. Anything else, a tool a newer CLI adds included.
+    return ("allow", None) if _listed(tool_name, allowed) else ("deny", REASON_UNKNOWN_TOOL)
+
+
+async def unattended_verdict_off_loop(
+    policy, tool_name: str, tool_input: object, cwd: str, add_dirs, connector_policy,
+    product_prefixes: tuple[str, ...] = (), timeout: float | None = None,
+) -> tuple[str, str | None]:
+    """`unattended_verdict` without holding up the event loop: the whole verdict runs in a worker thread when the
+    tool has a path to resolve. Not finished in time: denied (`outside_folders`), the same as an unreadable path.
+    A cancellation propagates as it is: nothing is answered, so nothing is let through."""
+    args = (policy, tool_name, tool_input, cwd, tuple(add_dirs), connector_policy, tuple(product_prefixes))
+    if tool_name not in EDIT_GATED_TOOLS and tool_name not in READ_PATH_KEYS:
+        return unattended_verdict(*args)
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(unattended_verdict, *args),
+            PATH_RESOLVE_TIMEOUT_SECONDS if timeout is None else timeout,
+        )
+    except asyncio.TimeoutError:
+        return "deny", REASON_OUTSIDE

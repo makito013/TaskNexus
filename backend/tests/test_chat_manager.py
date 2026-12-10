@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 import pytest_asyncio
 
-from app.chat.engine import SpawnFailed
+from app.chat.engine import SpawnFailed, UnattendedPolicy
 from app.chat.manager import ChatManager, ClosedWhileStarting
 from app.chat.hub import SessionHub
 from app.chat.runtime import ChatRuntime
@@ -234,3 +235,64 @@ async def test_shutdown_never_raises_even_when_a_runtime_will_not_close(world):
 
     assert manager._runtimes == {}
     await real_close("shutdown")
+
+
+# -- automation chats (ADR-AUT-09, contingency C10) -------------------------------------------------------------
+
+
+async def _unattended(world, key):
+    runtime = await _spawn(world, key)
+    runtime.spec = replace(runtime.spec, unattended=UnattendedPolicy(mode="tool_list"))
+    return runtime
+
+
+def test_the_default_ceiling_is_ten():
+    from app.chat.config import DEFAULT_MAX_PROCESSES, ChatConfig
+
+    assert DEFAULT_MAX_PROCESSES == 10 and ChatManager().max_processes == 10
+    assert ChatConfig.from_env({}).max_processes == 10
+    assert ChatConfig.from_env({"CHAT_MAX_PROCESSES": "4"}).max_processes == 4
+
+
+async def test_can_reserve_sees_a_free_slot_or_an_evictable_idle_chat(world):
+    store, manager, engine, clock = world
+    assert manager.can_reserve() is True
+    await _spawn(world, "a")
+    plain = await _spawn(world, "b")
+    assert manager.can_reserve() is True  # "b" and "a" are idle plain chats
+    a = manager.get("a")
+    a.spec = replace(a.spec, unattended=UnattendedPolicy(mode="tool_list"))
+    assert manager.can_reserve() is True  # "b" can still be evicted
+    plain.turn.active = True
+    assert manager.can_reserve() is False
+
+
+async def test_with_every_slot_taken_by_automation_chats_nothing_is_evicted(world):
+    """CA17: at the ceiling, a new chat is refused; an automation chat is never closed to make room."""
+    store, manager, engine, clock = world
+    a = await _unattended(world, "a")
+    b = await _unattended(world, "b")
+    assert manager.can_reserve() is False
+    with pytest.raises(SpawnFailed) as refused:
+        await _spawn(world, "c")
+    assert refused.value.reason == "capacity_exceeded"
+    assert a.alive and b.alive
+
+
+async def test_eviction_picks_the_idle_plain_chat_and_never_the_automation_one(world):
+    store, manager, engine, clock = world
+    auto = await _unattended(world, "a")
+    plain = await _spawn(world, "b")
+    auto.last_activity, plain.last_activity = 1.0, 999.0  # the automation chat is the least recent
+    await _spawn(world, "c")
+    assert auto.alive is True and plain.alive is False
+
+
+async def test_the_sweep_never_closes_an_automation_chat(world):
+    store, manager, engine, clock = world
+    auto = await _unattended(world, "a")
+    plain = await _spawn(world, "b")
+    clock.now += 10_000  # far past idle_timeout and pending_ttl
+    auto.last_activity = plain.last_activity = 0.0
+    await manager.sweep()
+    assert auto.alive is True and plain.alive is False
