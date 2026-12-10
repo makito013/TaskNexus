@@ -228,6 +228,61 @@ async def test_terminate_after_child_killed_externally_does_not_leak_thread():
     )
 
 
+class _FakeWinpty:
+    """Records the order of kill_tree/close and fails if isalive() is called."""
+
+    def __init__(self, events, root_alive=True, pid=4242):
+        self.pid = pid
+        self.events = events
+        self.pty = type("Pty", (), {"isalive": lambda _self: root_alive})()
+
+    def isalive(self):
+        raise AssertionError("terminate() must not call proc.isalive() (it mutates proc.closed)")
+
+    def close(self, force=False):
+        self.events.append(("close", force))
+
+
+async def _terminate_fake(events, kill_tree_impl, root_alive=True):
+    from unittest.mock import patch
+
+    proc = PTYProcess.__new__(PTYProcess)
+    proc._close_reader = lambda: None
+    proc.active = True
+    proc.queue = asyncio.Queue()
+    proc._windows_read_task = None
+    proc._winpty_proc = _FakeWinpty(events, root_alive=root_alive)
+    with patch("app.pty_manager.kill_tree", side_effect=kill_tree_impl):
+        proc.terminate()
+    return proc
+
+
+@pytest.mark.asyncio
+async def test_terminate_kills_the_tree_by_pid_before_closing_the_handle():
+    events = []
+    proc = await _terminate_fake(events, lambda pid, timeout: events.append(("kill_tree", pid, timeout)))
+    assert events == [("kill_tree", 4242, 3.0), ("close", True)]
+    assert proc._winpty_proc is None
+
+
+@pytest.mark.asyncio
+async def test_terminate_skips_kill_tree_when_the_root_is_already_dead():
+    events = []
+    await _terminate_fake(events, lambda pid, timeout: events.append("kill_tree"), root_alive=False)
+    assert events == [("close", True)]
+
+
+@pytest.mark.asyncio
+async def test_terminate_still_closes_when_kill_tree_raises():
+    events = []
+
+    def boom(pid, timeout):
+        raise RuntimeError("taskkill exploded")
+
+    await _terminate_fake(events, boom)
+    assert events == [("close", True)]
+
+
 @pytest.mark.asyncio
 async def test_spawn_with_invalid_cwd_raises_oserror_not_winpty_error():
     """Regression test: winpty.PtyProcess.spawn raises winpty.WinptyError for

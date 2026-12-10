@@ -212,6 +212,11 @@ _session_lock_users: dict[str, int] = {}
 _global_agents_cache: list[Agent] = []
 _active_connections: dict[str, WebSocket] = {}
 _disconnect_times: dict[str, float] = {}
+# codex only: the first non-title `thread-id` a session_key's notify reported.
+# A later notify from another thread (e.g. the internal title generator) is not
+# the user's conversation and never marks attention. In memory on purpose: it is
+# cleared on every PTY spawn/terminate/reset, so it never outlives the process.
+_codex_pinned_threads: dict[str, str] = {}
 _active_tasks: dict[str, asyncio.Task] = {}
 # 30 min, up from 5 (was too tight for a phone lock: mobile browsers can
 # discard a backgrounded tab in a normal (non-PWA) window before the user
@@ -1425,6 +1430,13 @@ def _build_agent_cmd(
     return cmd
 
 
+def _terminate_pty(session_key: str) -> None:
+    """The single place the main module ends a PTY: it also forgets the codex
+    thread pinned for the key, so the next process starts a fresh conversation."""
+    _codex_pinned_threads.pop(session_key, None)
+    pty_manager.terminate(session_key)
+
+
 async def _ensure_pty(session_key: str, project_id: str, agent_id: str | None,
                        cols: int = 80, rows: int = 24):
     """Garante que existe um PTY vivo para session_key: reaproveita se já
@@ -1484,7 +1496,10 @@ async def _ensure_pty(session_key: str, project_id: str, agent_id: str | None,
     prometem nunca devolver 4xx/5xx.
     """
     async with _session_lock(session_key):
-        return await _ensure_pty_locked(session_key, project_id, agent_id, cols, rows)
+        result = await _ensure_pty_locked(session_key, project_id, agent_id, cols, rows)
+        if result[1]:  # spawned=True: a new process, a new codex conversation
+            _codex_pinned_threads.pop(session_key, None)
+        return result
 
 
 async def _ensure_pty_locked(session_key: str, project_id: str, agent_id: str | None,
@@ -1905,6 +1920,22 @@ async def _dispatch_push_for_session(session_key: str) -> bool:
         return False
 
 
+def _codex_notify_is_ignored(session_key: str, codex) -> bool:
+    """True when a codex `notify` is not the end of the user's turn: the internal
+    title-generation turn, or a turn of a thread other than the one pinned for
+    the key. Without a `codex` block (the claude Stop hook, an old adapter) it is
+    never ignored."""
+    if not isinstance(codex, dict):
+        return False
+    if codex.get("title_turn") is True:
+        return True
+    thread_id = codex.get("thread_id")
+    if not isinstance(thread_id, str) or not thread_id:
+        return False
+    pinned = _codex_pinned_threads.setdefault(session_key, thread_id)
+    return pinned != thread_id
+
+
 @app.post("/api/hooks/stop")
 async def hook_stop(request: Request):
     """Fase 4 (ADR-02 revisado): callback do hook Stop do Claude Code,
@@ -1925,7 +1956,7 @@ async def hook_stop(request: Request):
     claude_session_id = payload.get("session_id")
     if claude_session_id:
         session_key = await store.get_session_key_by_claude_id(claude_session_id)
-        if session_key:
+        if session_key and not _codex_notify_is_ignored(session_key, payload.get("codex")):
             # Unconditional, and always first: the badge/title notification
             # is never silenced, not by quiet hours and not by push being
             # unavailable. This also resets push_notified, so the push
@@ -2011,7 +2042,7 @@ async def terminate_session(session_key: str):
         # session lock here (CT6).
         await chat_service.terminate(session_key)
     if proc is not None:
-        pty_manager.terminate(session_key)
+        _terminate_pty(session_key)
     await store.clear(session_key)
     # Tarefas vivem no escopo da sessão — somem quando a sessão é encerrada
     # (decisão de produto fechada, ver plano do TL).
@@ -2059,7 +2090,7 @@ async def reset_session(session_key: str):
     # Idempotente e seguro mesmo se o processo já morreu sozinho (caso comum:
     # o resume_failed detectado acima já deixou o proc morto, sem removê-lo
     # de pty_manager — terminate() aqui só limpa a entrada).
-    pty_manager.terminate(session_key)
+    _terminate_pty(session_key)
     await store.reset_claude_session_id(session_key)
     # Mesma decisão de produto do /terminate: tarefas somem quando a sessão
     # é resetada (nova conversa = tarefas antigas não fazem mais sentido).
@@ -3470,7 +3501,7 @@ async def _chat_pty_evict(session_key: str) -> None:
     task = _active_tasks.pop(session_key, None)
     if task is not None and not task.done():
         task.cancel()
-    pty_manager.terminate(session_key)
+    _terminate_pty(session_key)
     _disconnect_times.pop(session_key, None)
     if websocket is not None:
         try:
@@ -3743,7 +3774,7 @@ async def pty_endpoint(websocket: WebSocket, session_key: str):
                 await asyncio.sleep(delay)
                 if s_key not in _active_connections:
                     if _disconnect_times.get(s_key) == disconnect_time:
-                        pty_manager.terminate(s_key)
+                        _terminate_pty(s_key)
                         _disconnect_times.pop(s_key, None)
 
             asyncio.create_task(cleanup_after_delay(session_key, dis_time, CLEANUP_DELAY))

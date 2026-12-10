@@ -8,6 +8,8 @@ import threading
 import time
 import logging
 
+from app.process_tree import kill_tree
+
 if sys.platform != "win32":
     import termios
     import fcntl
@@ -535,6 +537,22 @@ class PTYProcess:
     def snapshot(self) -> bytes:
         return bytes(self._scrollback)
 
+    @staticmethod
+    def _kill_winpty_tree(proc) -> None:
+        """Windows only: taskkill /T the root of `proc` and its descendants.
+
+        Skipped when the root is already dead (its children cannot be reached
+        through a PID that no longer exists). Uses `proc.pty.isalive()`, which
+        has no side effect, never `proc.isalive()` (see terminate()). Failure is
+        logged and swallowed: the close(force=True) that follows must still run.
+        """
+        try:
+            pid = proc.pid
+            if proc.pty.isalive():
+                kill_tree(pid, timeout=3.0)
+        except Exception:
+            log.warning("terminate: failed to kill the process tree", exc_info=True)
+
     def terminate(self):
         self._close_reader()
         self.active = False
@@ -570,6 +588,9 @@ class PTYProcess:
             # just for a different trigger. close() is safe to call
             # unconditionally and repeatedly.
             if proc is not None:
+                # Kill the whole tree first, while its root is still alive: a
+                # grandchild (the codex node.exe) outlives a closed handle.
+                self._kill_winpty_tree(proc)
                 try:
                     # close(force=True) — not terminate(force=True) — closes
                     # the underlying fileobj/socket that _windows_read_loop's
