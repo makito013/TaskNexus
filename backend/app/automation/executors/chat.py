@@ -1,0 +1,150 @@
+"""`ChatExecutor` (claude): a run is a V3 chat opened without a person (ADR-AUT-01) and watched by its observer.
+
+The run ends when the chat is *settled* (turn ended, queue empty, no background task or shell), not at the first
+`turn.ended`. Failure is decided by `is_error` and `api_error_status` of the final result, never by `assistant_error`
+alone (it keeps the last error of the turn even when the turn recovered).
+"""
+from __future__ import annotations
+
+import logging
+import os
+from typing import Any, Callable
+
+from ...chat import normalizer
+from ...chat.agents import expanded_env
+from ...chat.engine import UnattendedPolicy
+from ...chat.errors import ChatError, public_detail
+from ...chat.runtime import MAX_SEND_CHARS
+from .. import capabilities, catalog
+from ..errors import AutomationError
+from .base import (
+    AttemptSpec, CapabilityUnavailable, Closed, ExecutorCapabilities, Failed, PreflightError, RateLimited, Sink,
+    StartError, TurnEnded,
+)
+
+logger = logging.getLogger(__name__)
+
+# What `create_unattended` can raise, in the codes of the runs. `capacity_exceeded` is a retry, not a failure.
+_PREFLIGHT_CODES = {
+    "model_not_allowed": "model_not_allowed", "agent_not_found": "agent_unavailable",
+    "agent_not_chat_capable": "agent_unavailable", "project_not_found": "folder_unavailable",
+    "first_message_too_long": "prompt_too_long", "invalid_frame": "command_not_dispatchable",
+}
+
+
+class _Observer:
+    """Translates what the chat reports into events of the contract. Called from the runtime's own task: it only
+    puts in the sink."""
+
+    def __init__(self, sink: Sink):
+        self._sink = sink
+        self._resets_at: float | None = None
+
+    def on_settled(self, summary: dict) -> None:
+        status = summary.get("api_error_status")
+        http_error = isinstance(status, int) and not isinstance(status, bool) and status >= 400
+        if summary.get("is_error") or http_error:
+            if status == 429:
+                self._sink(RateLimited(resets_at=self._resets_at, detail="api_error_status=429"))
+            else:
+                subtype = summary.get("subtype") or "error"
+                self._sink(Failed(
+                    kind="turn_failed", detail=f"subtype={public_detail(subtype)[:60]}",
+                    api_error_status=status if http_error else None,
+                ))
+            return
+        denials = tuple(str(name) for name in summary.get("permission_denials") or [])
+        self._sink(TurnEnded(outcome="warnings" if denials else "ok", denials=denials))
+
+    def on_live_event(self, kind: str, payload: dict) -> None:
+        if kind != "rate_limit":
+            return
+        rejected, resets_at = normalizer.rate_limit_rejection(payload)
+        if rejected:
+            self._resets_at = resets_at
+            self._sink(RateLimited(resets_at=resets_at, detail="rate_limit rejected"))
+
+    def on_closed(self, reason: str) -> None:
+        self._sink(Closed(exit_code=None))
+
+
+class ChatHandle:
+    def __init__(self, service, key: str):
+        self._service = service
+        self.refs = {"chat_session_key": key}
+
+    async def send(self, text: str) -> None:
+        raise CapabilityUnavailable("the follow-up step is not wired in phase 1")
+
+    async def cancel(self, reason: str) -> None:
+        # Not `interrupt` nor `close`: both are refused while the run is active. `end_unattended` takes the policy
+        # off, closes the process and returns the row to `default`.
+        await self._service.end_unattended(self.refs["chat_session_key"], reason)
+
+    async def close(self) -> None:
+        await self._service.end_unattended(self.refs["chat_session_key"], "run_finished")
+
+
+class ChatExecutor:
+    agent_kind = "claude"
+
+    def __init__(self, *, chat_service, get_agent: Callable[[str], Any]):
+        self._service = chat_service
+        self._get_agent = get_agent
+
+    def capabilities(self) -> ExecutorCapabilities:
+        return capabilities.CAPABILITIES["claude"]
+
+    def has_capacity(self) -> bool:
+        return self._service.manager.can_reserve()
+
+    async def preflight(self, spec: AttemptSpec) -> None:
+        """Nothing is created: the model, the size of the prompt and (for a slash command) the command itself."""
+        if spec.model and not await self._service.chat_store.model_enabled(spec.model):
+            raise PreflightError("model_not_allowed", "the model is not in the catalog")
+        if spec.prompt is None or len(spec.prompt) > MAX_SEND_CHARS:
+            raise PreflightError("prompt_too_long", f"the prompt is at most {MAX_SEND_CHARS} characters")
+        if spec.prompt.startswith("/"):
+            available = await self.commands(spec.cwd, list(spec.add_dirs), spec.agent_id)
+            try:
+                catalog.check_slash_command(spec.prompt, available)
+            except AutomationError as exc:
+                raise PreflightError(exc.code, exc.message) from None
+
+    async def commands(self, cwd: str, add_dirs: list[str], agent_id: str) -> list[dict]:
+        """The commands a conversation of this agent would offer in these folders (no conversation needed)."""
+        return await self._service.catalog.for_folders(cwd, add_dirs, self._config_dir(agent_id))
+
+    def _config_dir(self, agent_id: str) -> str | None:
+        """The `CLAUDE_CONFIG_DIR` of the agent, expanded like the PTY does (`%VAR%`, `~`): the commands of the run
+        are the ones of that profile, not of the user's default one."""
+        value = expanded_env(self._get_agent(agent_id)).get("CLAUDE_CONFIG_DIR")
+        return os.path.expanduser(value) if value else None
+
+    async def start(self, spec: AttemptSpec, sink: Sink) -> ChatHandle:
+        policy = UnattendedPolicy(
+            mode=spec.policy["mode"], allowed_tools=tuple(spec.policy["allowed_tools"]), run_id=spec.run_id,
+        )
+        try:
+            key = await self._service.create_unattended(
+                project_ref=spec.project_ref, agent_id=spec.agent_id, model=spec.model, policy=policy,
+                run_id=spec.run_id, first_message=spec.prompt, observer=_Observer(sink),
+            )
+        except ChatError as exc:
+            if exc.code == "capacity_exceeded":
+                raise StartError("capacity", "no free slot for a conversation", retry_later=True) from None
+            if exc.code in _PREFLIGHT_CODES:
+                raise PreflightError(_PREFLIGHT_CODES[exc.code], public_detail(exc.message)) from None
+            raise StartError("spawn_failed", public_detail(exc.message), session_key=getattr(exc, "session_key", None)) from None
+        except Exception as exc:  # noqa: BLE001 - the chat could not be opened
+            logger.warning("automation run %s: opening the chat failed (%s)", spec.run_id, type(exc).__name__)
+            raise StartError("spawn_failed", type(exc).__name__, session_key=getattr(exc, "session_key", None)) from None
+        return ChatHandle(self._service, key)
+
+    async def reconcile(self, attempt: dict) -> None:
+        key = attempt.get("chat_session_key")
+        if key:
+            await self._service.end_unattended(key, "server_restart")
+
+    def shutdown(self) -> None:
+        self._service.detach_observers()

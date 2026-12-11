@@ -90,8 +90,9 @@ def test_capacity_is_reported_as_its_own_code_and_leaves_no_policy_behind(env):
     env.main.chat_service.manager.max_processes = 0
     code = _code(lambda: _create(env))
     assert code == "capacity_exceeded"
-    rows = env.sql("SELECT unattended_policy, permission_mode FROM chat_sessions WHERE origin = 'automation'")
-    assert rows == [(None, "default")]
+    # Phase C decision (2) of the review of phase B: a try that never started (the runner queues it again) leaves no
+    # conversation behind, so a retry never adds a failed chat to the lists.
+    assert env.sql("SELECT session_key FROM chat_sessions WHERE origin = 'automation'") == []
 
 
 def test_a_first_message_that_fails_leaves_no_policy_behind(env):
@@ -139,6 +140,16 @@ def test_the_refusals_reach_rest_as_409(env):
                       (f"/api/chat/sessions/{key}/switch-engine", {"engine": "pty", "confirm": True})]:
         response = env.client.post(url, json=body)
         assert response.status_code == 409, url
+        assert response.json()["detail"]["code"] == "automation_running"
+
+
+def test_the_v2_terminate_and_reset_routes_are_refused_while_the_run_is_active(env):
+    key, _ = _create(env)
+    wait_until(lambda: "turn.ended" in env.kinds(key))
+
+    for action in ("terminate", "reset"):
+        response = env.client.post(f"/api/sessions/{key}/{action}")
+        assert response.status_code == 409, (action, response.text)
         assert response.json()["detail"]["code"] == "automation_running"
 
 
@@ -297,3 +308,21 @@ def test_a_stop_that_arrives_after_the_process_died_still_marks_nothing_during_t
     wait_until(lambda: service.manager.get(key) is None)
     _call(env, service.on_stop, key, {})
     assert service.mark_needs_attention.await_count == 0 and service.dispatch_push.await_count == 0
+
+
+def test_a_failure_other_than_capacity_keeps_the_row_and_names_its_key(env):
+    async def broken(process, text):
+        raise RuntimeError("the CLI refused the query")
+
+    env.engine.on_query = broken
+    with pytest.raises(ChatError) as raised:
+        _create(env)
+    rows = env.sql("SELECT session_key FROM chat_sessions WHERE origin = 'automation'")
+    assert len(rows) == 1 and getattr(raised.value, "session_key", None) == rows[0][0]
+
+
+def test_detach_observers_silences_every_run_chat(env):
+    key, observer = _create(env)
+    wait_until(lambda: observer.settled)
+    env.main.chat_service.detach_observers()
+    assert env.main.chat_service._observers == {}

@@ -501,7 +501,9 @@ UNATTENDED_REASONS = frozenset({
 UNATTENDED_INFRA_TOOLS = frozenset({"ToolSearch", "TodoWrite"})
 # The tools that read files, and where each keeps its path (no path = the conversation's folder).
 READ_PATH_KEYS = {"Read": "file_path", "Glob": "path", "Grep": "path", "NotebookRead": "notebook_path"}
-UNATTENDED_SHELL_TOOLS = ACCEPT_EDITS_ASK_TOOLS
+# The shell family: the shells and `TaskStop`, which only stops a background task the session itself started (so it
+# widens no reach). Without it a background shell that never ends would hold a run until its time limit (card 339).
+UNATTENDED_SHELL_TOOLS = ACCEPT_EDITS_ASK_TOOLS | frozenset({"TaskStop"})
 # What "approve everything" approves with nothing listed (decision A of 2026-12-09): file tools inside the folders,
 # reads, shells and infrastructure; plus the allowed claude.ai connectors and the product's MCP tools, by prefix.
 APPROVE_ALL_TOOLS = EDIT_GATED_TOOLS | frozenset(READ_PATH_KEYS) | UNATTENDED_SHELL_TOOLS | UNATTENDED_INFRA_TOOLS

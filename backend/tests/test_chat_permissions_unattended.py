@@ -359,3 +359,27 @@ async def test_a_path_resolution_that_does_not_finish_in_time_denies(folders, mo
                                                CONNECTORS, (), timeout=0.05)
     assert result == ("deny", REASON_OUTSIDE)
     assert asyncio.get_running_loop().time() - started < 0.4
+
+
+# -- TaskStop, the shell family (review of phase B, decision 1) -------------------------------------------------------
+
+
+def test_task_stop_is_approved_by_approve_all_like_the_shells(folders):
+    assert verdict(folders, "approve_all", "TaskStop", {"task_id": "b1"}) == ("allow", None)
+    assert verdict(folders, "approve_all", "Bash", {"command": "ls"}) == ("allow", None)
+
+
+def test_task_stop_in_tool_list_needs_to_be_listed(folders):
+    assert verdict(folders, "tool_list", "TaskStop", {"task_id": "b1"}) == ("deny", REASON_NOT_IN_ALLOWLIST)
+    assert verdict(folders, "tool_list", "TaskStop", {"task_id": "b1"}, allowed=("TaskStop",)) == ("allow", None)
+
+
+@pytest.mark.parametrize("tool", ["BashOutput", "KillShell", "TaskOutput"])
+def test_the_tools_the_installed_cli_does_not_have_stay_denied_in_approve_all(folders, tool):
+    assert verdict(folders, "approve_all", tool, {}) == ("deny", REASON_UNKNOWN_TOOL)
+
+
+def test_the_mode_gate_of_the_ordinary_chat_does_not_cover_task_stop():
+    """`TaskStop` joined the unattended shell family only: the ordinary chat keeps asking exactly what it asked."""
+    assert "TaskStop" in permissions.UNATTENDED_SHELL_TOOLS
+    assert "TaskStop" not in permissions.ACCEPT_EDITS_ASK_TOOLS

@@ -24,6 +24,13 @@ from pydantic import ValidationError
 from dotenv import load_dotenv
 from app.conversation_store import ConversationStore
 from app.chat.availability import CliResolver, sdk_status, warn_if_session_env_inherited
+from app.automation.api import create_automation_router
+from app.automation.events import EventBus
+from app.automation.executors.base import ExecutorRegistry
+from app.automation.executors.chat import ChatExecutor
+from app.automation.runner import AutomationRunner, RunnerDeps, resolve_max_concurrent
+from app.automation.service import AutomationService
+from app.automation.store import AutomationStore
 from app.chat.api import create_chat_router
 from app.request_guard import GuardPolicy, RequestGuardMiddleware
 from app.chat.engine import SpawnFailed
@@ -194,6 +201,12 @@ chat_manager = ChatManager(
     pending_ttl=chat_config.pending_ttl,
 )
 chat_cli_resolver = CliResolver()
+# Automations (card 333). `AUTOMATION_MAX_CONCURRENT` is read here, at import, for the same reason as the `CHAT_*`
+# above; a value outside `1..max(1, CHAT_MAX_PROCESSES - 3)` falls back to the default with a line in the boot log.
+automation_store = AutomationStore(db_path=SESSIONS_DB)
+automation_max_concurrent, _automation_max_concurrent_warning = resolve_max_concurrent(
+    os.getenv("AUTOMATION_MAX_CONCURRENT"), chat_config.max_processes
+)
 
 # VAPID keypair provisioned at boot (decision G-1). None = push unavailable
 # on this machine (dependency missing / provisioning failed) — every push
@@ -547,6 +560,7 @@ async def lifespan(app: FastAPI):
     await artifact_store.initialize()
     await workspace_store.initialize()
     await chat_store.initialize()
+    await automation_store.initialize()
     # Generates the VAPID keypair on the very first boot and reuses it from
     # then on (G-1). Never raises — a failure here leaves _vapid_keys as
     # None, which every push path treats as "push unavailable" (R-2).
@@ -558,6 +572,10 @@ async def lifespan(app: FastAPI):
     await _seed_workspace_registry()
     await _start_hook_loopback_listener()
     await chat_service.reconcile_on_boot()
+    # After the chat's own reconciliation: the runner closes the chats of the runs it interrupts.
+    if _automation_max_concurrent_warning:
+        print(f"==> AVISO: {_automation_max_concurrent_warning}", flush=True)
+    await automation_runner.reconcile_on_boot()
     # print(), não logging: --log-level warning (uso em produção, deploy.sh)
     # suprime até o banner "Uvicorn running on..." do próprio uvicorn, deixando
     # o terminal mudo do início ao fim mesmo quando tudo sobe certo — o que já
@@ -567,6 +585,12 @@ async def lifespan(app: FastAPI):
     # Primeiro o canal de hooks: ele serve o MESMO app, então uma requisição em
     # voo depois do close() dos stores bateria em conexão de banco fechada.
     await _stop_hook_loopback_listener()
+    # Before the chats close: the runner stops listening, so the closes of a shutdown are not read as failures; the
+    # runs stay `running` and the next boot marks them `interrupted` (contingency C14).
+    try:
+        await automation_runner.shutdown()
+    except Exception as exc:  # noqa: BLE001 - a stuck run must not skip the rest
+        print(f"==> AVISO: o encerramento das automações falhou: {exc!r}", flush=True)
     try:
         await chat_manager.shutdown()
     except Exception as exc:  # noqa: BLE001 - a stuck chat process must not skip the rest
@@ -582,6 +606,7 @@ async def lifespan(app: FastAPI):
     await artifact_store.close()
     await workspace_store.close()
     await chat_store.close()
+    await automation_store.close()
 
 
 # Two Windows-only workarounds for an abruptly disconnecting client (the
@@ -3542,6 +3567,58 @@ chat_service = ChatService(
     config=chat_config,
 )
 app.include_router(create_chat_router(chat_service))
+
+
+# -- Automations (card 333, phase 1) ----------------------------------------------------------------------------
+
+
+def _automation_agent(agent_id: str):
+    return next((a for a in _global_agents_cache if a.id == agent_id), None)
+
+
+def _automation_resolve_folder(project_ref: str, agent_id: str) -> tuple[str, list[str]]:
+    cwd, add_dirs, _skipped = _chat_resolve_project(project_ref, agent_id)
+    return cwd, add_dirs
+
+
+def _automation_project_exists(project_ref: str) -> bool:
+    project, _agent, _cwd = _resolve_agent(project_ref, None)
+    return project is not None
+
+
+automation_deps = RunnerDeps(
+    get_card=card_store.get,
+    list_columns=card_store.list_columns,
+    get_agent=_automation_agent,
+    resolve_folder=_automation_resolve_folder,
+    same_scope=lambda a, b: same_workspace(a, b, workspace_store.snapshot),
+    project_exists=_automation_project_exists,
+)
+automation_chat_executor = ChatExecutor(chat_service=chat_service, get_agent=_automation_agent)
+automation_registry = ExecutorRegistry()
+automation_registry.register(automation_chat_executor)
+automation_events = EventBus()
+automation_runner = AutomationRunner(
+    store=automation_store, registry=automation_registry, deps=automation_deps, events=automation_events,
+    max_concurrent=automation_max_concurrent,
+)
+
+
+async def _automation_commands_for(project_ref: str, agent_id: str) -> list[dict]:
+    cwd, add_dirs = _automation_resolve_folder(project_ref, agent_id)
+    return await automation_chat_executor.commands(cwd, add_dirs, agent_id)
+
+
+automation_service = AutomationService(
+    store=automation_store, runner=automation_runner, deps=automation_deps,
+    list_agents=lambda: list(_global_agents_cache),
+    model_enabled=chat_store.model_enabled,
+    commands_for=_automation_commands_for,
+    search_cards=card_store.search_for_picker,
+    list_chat_sessions=chat_service.list_sessions,
+    scope_of=lambda project_ref: scope_workspace_key(project_ref, workspace_store.snapshot),
+)
+app.include_router(create_automation_router(automation_service))
 
 
 @app.websocket("/ws/pty/{session_key:path}")

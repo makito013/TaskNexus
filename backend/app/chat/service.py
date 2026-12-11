@@ -302,10 +302,31 @@ class ChatService:
         except BaseException as exc:
             code = await self._unattended_start_failure(key, exc)
             await self.end_unattended(key, "start_failed")
+            if code == "capacity_exceeded":
+                # The run goes back to the queue and tries again: no conversation of a try that never started stays
+                # in the lists (the retry would add one more every time).
+                await self.discard_unattended(key)
+            else:
+                # The row stays as the record of a failed start; the caller finds its key on the error.
+                try:
+                    exc.session_key = key
+                except Exception:  # noqa: BLE001 - an exception without a `__dict__` carries no key
+                    pass
             if code is not None:
                 raise ChatError(code, getattr(exc, "message", "") or code) from exc
             raise
         return key
+
+    async def discard_unattended(self, key: str) -> None:
+        """Remove an automation chat that never ran: its events, permissions, row and key mapping."""
+        await self.chat_store.delete_session_data(key)
+        await self.store.clear(key)
+        self._hubs.pop(key, None)
+
+    def detach_observers(self) -> None:
+        """The backend is going down: no listener hears the closes of the shutdown, so no run is told it failed (it
+        stays `running` and the next boot marks it `interrupted`)."""
+        self._observers.clear()
 
     async def _unattended_start_failure(self, key: str, exc: BaseException) -> str | None:
         """`capacity_exceeded` keeps its own code (the runner puts the run back in the queue); `ensure_runtime`

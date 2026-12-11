@@ -666,6 +666,30 @@ class CardStore:
             row = await cursor.fetchone()
         return self._row_to_card_dict(row) if row else None
 
+    async def search_for_picker(self, q: str, limit: int = 20) -> list[dict]:
+        """Read-only search for the card picker of the automations: live cards whose title contains `q`, or the one
+        whose id is `q` (`132` or `#132`). At most 50, newest first, the title cut at 200 characters; an empty `q`
+        lists the most recent ones. Never the whole board."""
+        limit = max(1, min(int(limit), 50))
+        text = (q or "").strip()
+        clauses, params = ["deleted_at IS NULL"], []
+        if text:
+            number = text[1:] if text.startswith("#") else text
+            like = "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            if number.isascii() and number.isdigit() and int(number) <= 2 ** 63 - 1:  # a larger one is no id, and SQLite would raise
+                clauses.append("(id = ? OR titulo LIKE ? ESCAPE '\\')")
+                params.extend([int(number), like])
+            else:
+                clauses.append("titulo LIKE ? ESCAPE '\\'")
+                params.append(like)
+        async with self._conn.execute(
+            "SELECT id, substr(titulo, 1, 200), status, projeto_id FROM cards WHERE "
+            + " AND ".join(clauses) + " ORDER BY id DESC LIMIT ?",
+            (*params, limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [{"id": row[0], "titulo": row[1], "status": row[2], "projeto_id": row[3]} for row in rows]
+
     async def list_top_level(
         self, projeto_ids: list[str] | None = None
     ) -> list[dict]:

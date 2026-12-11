@@ -1,0 +1,202 @@
+"""AutomationStore: the CRUD, the states of a run, the atomic duplicate guard of the (automation, card) pair (CA18)
+and the writes next to the other stores of the same file."""
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+import time
+import uuid
+
+import pytest
+import pytest_asyncio
+
+from app.automation.store import ActivePairError, AutomationStore
+from app.chat.store import ChatStore
+
+AUTOMATION = {
+    "name": "Review", "product": "board", "trigger_type": "manual", "command": "/review {{card.id}}",
+    "params": [{"name": "dest", "type": "column", "label": "Destination"}], "agent_id": "claude",
+    "agent_kind": "claude", "model": None, "folder_ref": "proj", "use_card_folder": True,
+    "permission_mode": "tool_list", "allowed_tools": ["Read"], "approve_all_confirmed_at": None,
+    "max_duration_seconds": 7200, "idle_end_seconds": None, "enabled": True,
+}
+
+
+def run_row(automation_id: int, card_id: int | None, **extra) -> dict:
+    return {
+        "id": uuid.uuid4().hex, "automation_id": automation_id, "automation_name": "Review",
+        "automation_snapshot": {"agent_kind": "claude"}, "trigger_source": "manual", "card_id": card_id,
+        "project_ref": "proj", "context": {"values": {}}, **extra,
+    }
+
+
+@pytest_asyncio.fixture
+async def store(tmp_path):
+    s = AutomationStore(db_path=str(tmp_path / "a.db"))
+    await s.initialize()
+    yield s
+    await s.close()
+
+
+@pytest_asyncio.fixture
+async def automation(store):
+    return await store.create_automation(AUTOMATION)
+
+
+@pytest.mark.asyncio
+async def test_an_automation_round_trips_with_json_and_boolean_fields(store):
+    created = await store.create_automation(AUTOMATION)
+
+    assert created["id"] == 1 and created["params"] == AUTOMATION["params"] and created["allowed_tools"] == ["Read"]
+    assert created["use_card_folder"] is True and created["enabled"] is True and created["deleted_at"] is None
+    assert created["trigger_config"] == {} and created["on_finish"] == {} and created["retry_max"] == 6
+    assert created["created_at"] == created["updated_at"] and created["fire_count"] == 0
+    updated = await store.update_automation(1, {"name": "Renamed", "enabled": False, "allowed_tools": ["Read", "Grep"]})
+    assert (updated["name"], updated["enabled"], updated["allowed_tools"]) == ("Renamed", False, ["Read", "Grep"])
+    assert updated["updated_at"] >= created["updated_at"] and updated["command"] == created["command"]
+    assert [a["id"] for a in await store.list_automations()] == [1]
+
+
+@pytest.mark.asyncio
+async def test_delete_removes_an_automation_that_never_ran_and_only_hides_one_with_history(store, automation):
+    other = await store.create_automation(AUTOMATION)
+    await store.insert_run(run_row(other["id"], 1))
+
+    assert await store.delete_automation(automation["id"]) is True
+    assert await store.delete_automation(other["id"]) is True
+    assert await store.delete_automation(999) is False
+    assert await store.get_automation(automation["id"], include_deleted=True) is None
+    hidden = await store.get_automation(other["id"], include_deleted=True)
+    assert hidden["deleted_at"] is not None and hidden["enabled"] is False
+    assert await store.get_automation(other["id"]) is None and await store.list_automations() == []
+    assert (await store.get_run(await _only_run_id(store, other["id"])))["automation_name"] == "Review"
+
+
+async def _only_run_id(store, automation_id):
+    return (await store.list_runs(automation_id=automation_id))[0]["id"]
+
+
+@pytest.mark.asyncio
+async def test_a_second_active_run_of_the_same_pair_violates_the_index(store, automation):
+    await store.insert_run(run_row(automation["id"], 7))
+
+    with pytest.raises(ActivePairError):
+        await store.insert_run(run_row(automation["id"], 7))
+    assert len(await store.list_runs()) == 1
+
+
+@pytest.mark.asyncio
+async def test_two_concurrent_inserts_of_one_pair_give_one_row_and_one_error(store, automation):
+    results = await asyncio.gather(
+        *(store.insert_run(run_row(automation["id"], 8)) for _ in range(5)), return_exceptions=True,
+    )
+
+    assert sum(isinstance(r, ActivePairError) for r in results) == 4
+    assert sum(isinstance(r, dict) for r in results) == 1
+    assert len(await store.list_runs()) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_pair_is_free_again_once_the_run_is_terminal_and_other_pairs_never_collide(store, automation):
+    first = await store.insert_run(run_row(automation["id"], 9))
+    other_automation = await store.create_automation(AUTOMATION)
+
+    await store.insert_run(run_row(automation["id"], 10))  # another card
+    await store.insert_run(run_row(other_automation["id"], 9))  # another automation
+    await store.update_run(first["id"], status="failed", failure_kind="timeout", ended_at=time.time())
+    again = await store.insert_run(run_row(automation["id"], 9))
+
+    assert again["status"] == "queued"
+    for _ in range(3):  # no card at all never collides
+        await store.insert_run(run_row(automation["id"], None))
+    assert (await store.active_run_of_pair(automation["id"], 9))["id"] == again["id"]
+
+
+@pytest.mark.asyncio
+async def test_update_run_is_guarded_by_the_state_it_expects(store, automation):
+    run = await store.insert_run(run_row(automation["id"], 1))
+
+    assert await store.update_run(run["id"], only_if=("running",), status="failed") is False
+    assert await store.update_run(run["id"], only_if=("queued",), status="running", attempt_count=1) is True
+    assert await store.update_run(run["id"], only_if=("queued",), status="cancelled") is False
+    row = await store.get_run(run["id"])
+    assert (row["status"], row["attempt_count"]) == ("running", 1)
+    with pytest.raises(ValueError):
+        await store.update_run(run["id"], automation_id=2)
+
+
+@pytest.mark.asyncio
+async def test_the_queue_is_first_in_first_out_and_attempts_are_numbered_and_unique(store, automation):
+    runs = []
+    for card in (1, 2, 3):
+        runs.append(await store.insert_run(run_row(automation["id"], card)))
+        await asyncio.sleep(0.01)
+
+    assert (await store.next_queued())["id"] == runs[0]["id"]
+    await store.update_run(runs[0]["id"], status="running")
+    assert (await store.next_queued())["id"] == runs[1]["id"]
+    assert [r["id"] for r in await store.runs_with_status("queued")] == [runs[1]["id"], runs[2]["id"]]
+    first = await store.insert_attempt(runs[0]["id"], 1, "claude", "claude")
+    await store.insert_attempt(runs[0]["id"], 2, "claude", "claude")
+    with pytest.raises(sqlite3.IntegrityError):
+        await store.insert_attempt(runs[0]["id"], 2, "claude", "claude")
+    await store.update_attempt(first["id"], status="succeeded", permission_denials=["Write"], chat_session_key="k")
+    attempts = (await store.attempts_of_runs([runs[0]["id"], runs[1]["id"]]))
+    assert [a["attempt_no"] for a in attempts[runs[0]["id"]]] == [1, 2] and attempts[runs[1]["id"]] == []
+    assert attempts[runs[0]["id"]][0]["permission_denials"] == ["Write"]
+    with pytest.raises(ValueError):
+        await store.update_attempt(first["id"], run_id="other")
+
+
+@pytest.mark.asyncio
+async def test_counts_last_runs_and_the_activity_window(store, automation):
+    done = await store.insert_run(run_row(automation["id"], 1))
+    await store.update_run(done["id"], status="succeeded", ended_at=time.time() - 3 * 86400)
+    live = await store.insert_run(run_row(automation["id"], 2))
+    recent = await store.insert_run(run_row(automation["id"], 3))
+    await store.update_run(recent["id"], status="failed", ended_at=time.time())
+
+    assert await store.active_run_counts() == {automation["id"]: 1}
+    assert (await store.last_runs())[automation["id"]]["id"] == recent["id"]
+    window = {r["id"] for r in await store.recent_and_active_runs(time.time() - 86400)}
+    assert window == {live["id"], recent["id"]}  # the old terminal one is out, the live one is in
+
+
+@pytest.mark.asyncio
+async def test_layouts_are_upserted_by_id(store):
+    first = await store.put_layout("automations", "automations", "automations", None, [])
+    again = await store.put_layout("automations", "automations", "automations", None, [{"kind": "chat", "ref": {}}])
+
+    assert first["panels"] == [] and again["panels"] == [{"kind": "chat", "ref": {}}]
+    assert await store.get_layout("project:.w1") is None
+
+
+@pytest.mark.asyncio
+async def test_writes_next_to_the_chat_store_never_fail_with_database_is_locked(tmp_path):
+    """Both stores write to one file all the time (the chat logs events while the runner moves states): the writes
+    wait for each other and the reads never leave a snapshot open between two awaits."""
+    db = str(tmp_path / "shared.db")
+    chat, automations = ChatStore(db_path=db), AutomationStore(db_path=db)
+    await chat.initialize()
+    await automations.initialize()
+    await chat.create_chat_session({"session_key": "k", "project_ref": "p", "agent_id": "a", "cwd": "c"})
+    automation = await automations.create_automation(AUTOMATION)
+
+    async def chat_writer():
+        for number in range(60):
+            await chat.append_event("k", "message.user", {"n": number})
+
+    async def runner_writer(index: int):
+        for number in range(15):
+            run = await automations.insert_run(run_row(automation["id"], index * 100 + number))
+            await automations.update_run(run["id"], only_if=("queued",), status="running")
+            await automations.list_runs()
+            await automations.update_run(run["id"], status="succeeded", ended_at=time.time())
+
+    try:
+        await asyncio.gather(chat_writer(), *(runner_writer(i) for i in range(4)))
+        assert len(await automations.list_runs(limit=200)) == 60
+        assert (await chat.get_chat_session("k"))["last_seq"] == 60
+    finally:
+        await chat.close()
+        await automations.close()
