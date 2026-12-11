@@ -2041,12 +2041,14 @@ async def test_session_teardown_cannot_remove_a_lock_a_caller_is_using():
         # Both session-teardown endpoints run while caller A is still inside the
         # critical section. pty_manager is stubbed out: this test is about the
         # lock dict, not about process teardown.
-        with patch.object(pty_manager, "get", return_value=None):
-            await main_mod.terminate_session(session_key)
-        await store.set(session_key, "chat-ja-existente")
-        with patch.object(pty_manager, "get", return_value=None):
-            with patch.object(pty_manager, "terminate"):
-                await main_mod.reset_session(session_key)
+        # The automation-run check reads the chat store, which has no connection outside the lifespan.
+        with patch.object(main_mod, "_refuse_automation_running", AsyncMock()):
+            with patch.object(pty_manager, "get", return_value=None):
+                await main_mod.terminate_session(session_key)
+            await store.set(session_key, "chat-ja-existente")
+            with patch.object(pty_manager, "get", return_value=None):
+                with patch.object(pty_manager, "terminate"):
+                    await main_mod.reset_session(session_key)
 
         assert _session_locks.get(session_key) is held, (
             "teardown removeu (ou trocou) o lock que um caller esta usando — "

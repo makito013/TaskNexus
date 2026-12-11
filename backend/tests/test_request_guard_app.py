@@ -87,7 +87,8 @@ def _targets(app):
 
 
 def _expected_ws_code(path):
-    return CHAT_CLOSE if path.startswith("/ws/chat/") else POLICY_CLOSE
+    # The chat and the terminal panel of an automation (contract C4) close with 4403; the V2 sockets with 1008.
+    return CHAT_CLOSE if path.startswith(("/ws/chat/", "/ws/automation-terminal/")) else POLICY_CLOSE
 
 
 def _wait(predicate, timeout=6.0):

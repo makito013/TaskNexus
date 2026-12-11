@@ -1,0 +1,156 @@
+// The one table of the reasons a run failed or could not start: the server answers a stable `failure_kind` (the
+// closed list REASON_CODES of backend/app/automation/errors.py) and this file owns the text. A code that is not here
+// shows the `unknown` text. runReasons.test.js reads the backend list and fails when a code has no text.
+
+export function formatClock(epochSeconds) {
+  if (typeof epochSeconds !== 'number' || !Number.isFinite(epochSeconds)) return null
+  return new Date(epochSeconds * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+}
+
+const minutesOf = (seconds) => (typeof seconds === 'number' && seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : null)
+
+// Each entry: (context) => { text, hint?, action? }.
+//   context: { run, attempt, automation }  (attempt = the last one; automation may be undefined)
+//   action: 'view_run' | 'edit_automation' | 'open_chat' | 'codex_setup' (the row decides how to render it)
+const REASONS = {
+  rate_limited: ({ attempt }) => {
+    const at = formatClock(attempt?.resets_at)
+    return {
+      text: at ? `Limite de uso do Claude atingido. Volta a funcionar às ${at}.` : 'Limite de uso do Claude atingido.',
+      hint: at ? 'Rode de novo depois desse horário.' : 'Rode de novo mais tarde.',
+    }
+  },
+  timeout: ({ automation, run }) => {
+    const minutes = minutesOf(automation?.max_duration_seconds ?? run?.max_duration_seconds)
+    return {
+      text: minutes ? `Passou do tempo máximo (${minutes} min) e foi encerrada.` : 'Passou do tempo máximo e foi encerrada.',
+      hint: 'Aumente o tempo máximo ou revise o comando.',
+      action: 'edit_automation',
+    }
+  },
+  no_turn_end: () => ({ text: 'O agente parou sem avisar que terminou e foi encerrado.', hint: 'Abra o chat para ver o que aconteceu.', action: 'open_chat' }),
+  process_exited: () => ({ text: 'O processo do agente terminou antes da hora.', hint: 'Abra o chat para ver o que aconteceu.', action: 'open_chat' }),
+  nonzero_exit: ({ attempt }) => ({
+    text: typeof attempt?.exit_code === 'number' ? `Terminou com código ${attempt.exit_code}.` : 'Terminou com erro.',
+    hint: 'Veja a saída no painel.',
+  }),
+  spawn_failed: ({ run }) => ({ text: `Não consegui abrir o chat${run?.failure_detail ? `: ${shortDetail(run.failure_detail)}` : ''}.` }),
+  capacity: () => ({ text: 'Não havia vaga para abrir o chat agora.', hint: 'Rode de novo em instantes.' }),
+  server_restart: () => ({ text: 'O servidor reiniciou durante a execução. Ela não foi retomada.', hint: 'Rode de novo se ainda for preciso.' }),
+  user_cancelled: ({ run }) => {
+    const at = formatClock(run?.cancel_requested_at ?? run?.ended_at)
+    return { text: at ? `Cancelada por você às ${at}.` : 'Cancelada por você.' }
+  },
+  command_not_found: ({ run }) => ({ text: `O comando ${commandName(run)} não existe neste projeto.`, hint: 'Corrija o comando na automação.', action: 'edit_automation' }),
+  command_not_dispatchable: ({ run }) => ({ text: `O comando ${commandName(run)} não é um que o TaskNexus executa.`, hint: 'Corrija o comando na automação.', action: 'edit_automation' }),
+  variable_missing: ({ run }) => ({ text: `${variableName(run)} ficou sem valor.`, hint: 'Preencha o valor e rode de novo.' }),
+  column_not_found: ({ run }) => ({ text: `${columnName(run)} não existe mais no Board.`, hint: 'Escolha outra coluna na automação.', action: 'edit_automation' }),
+  card_not_found: () => ({ text: 'O card desta execução não existe mais.', hint: 'Escolha outro card e rode de novo.' }),
+  card_out_of_scope: () => ({ text: 'O card está fora do projeto desta automação.', hint: 'Escolha um card do mesmo projeto.' }),
+  folder_unavailable: () => ({ text: 'A pasta do projeto não está disponível.', hint: 'Confira o projeto na tela Projetos.' }),
+  codex_project_not_trusted: () => ({
+    text: 'O codex ainda não confia na pasta deste projeto.',
+    hint: 'Abra o codex nessa pasta uma vez, aceite a confiança e rode de novo.',
+  }),
+  codex_cmd_not_configured: () => ({
+    text: 'Faltam os caminhos do node.exe e do codex.js.',
+    hint: 'Configure o agente codex na tela de Agentes: o comando precisa ser o caminho completo do node.exe seguido do caminho do codex.js.',
+  }),
+  terminal_shell_unsupported: () => ({ text: 'Este terminal não aceita o script da automação.', hint: 'Escolha outro terminal na automação.', action: 'edit_automation' }),
+  prompt_too_long: () => ({ text: 'O texto que o agente receberia é grande demais.', hint: 'Encurte o comando ou use um card com menos texto.', action: 'edit_automation' }),
+  run_already_active: ({ run }) => ({
+    text: run?.card_id != null ? `Já existe uma execução ativa desta automação para o card #${run.card_id}.` : 'Já existe uma execução ativa desta automação.',
+    action: 'view_run',
+  }),
+  model_not_allowed: () => ({ text: 'O modelo escolhido não está liberado.', hint: 'Escolha outro modelo na automação.', action: 'edit_automation' }),
+  agent_unavailable: () => ({ text: 'O agente desta automação não está mais cadastrado.', hint: 'Escolha outro agente na automação.', action: 'edit_automation' }),
+  turn_failed: () => ({ text: 'O agente terminou a conversa com erro.', hint: 'Abra o chat para ver o que aconteceu.', action: 'open_chat' }),
+  agent_kind_unsupported: () => ({ text: 'Este tipo de agente ainda não roda automações.', hint: 'Escolha o Claude na automação.', action: 'edit_automation' }),
+}
+
+const UNKNOWN = { text: 'Falhou por um motivo que não consegui identificar.', hint: 'Abra o chat para ver o que aconteceu.', action: 'open_chat' }
+
+// A text of the server shown inside ours is cut short (it may carry text of a card).
+function shortDetail(detail) {
+  const text = String(detail).replace(/\s+/g, ' ').trim()
+  return text.length > 80 ? `${text.slice(0, 77)}…` : text
+}
+
+function commandName(run) {
+  const command = run?.automation_snapshot?.command ?? run?.command
+  const first = typeof command === 'string' ? command.trimStart().split(/\s+/, 1)[0] : ''
+  return first.startsWith('/') ? first.slice(0, 60) : 'da automação'
+}
+
+function variableName(run) {
+  const match = /\{\{[a-z_.]+\}\}|[a-z]+\.[a-z_]+/i.exec(run?.failure_detail ?? '')
+  return match ? `A variável ${match[0].startsWith('{{') ? match[0] : `{{${match[0]}}}`}` : 'Uma variável'
+}
+
+function columnName(run) {
+  const match = /["“']([^"”']{1,60})["”']/.exec(run?.failure_detail ?? '')
+  return match ? `A coluna “${match[1]}”` : 'A coluna'
+}
+
+export const REASON_CODES_WITH_TEXT = Object.keys(REASONS)
+
+// -> { text, hint, action } for a failed or refused run; null for a run that carries no reason.
+export function reasonFor(run, { attempt = null, automation = null } = {}) {
+  const code = run?.failure_kind
+  if (!code) return null
+  const build = REASONS[code]
+  const reason = (build ?? (() => UNKNOWN))({ run, attempt: attempt ?? run?.attempts?.at(-1) ?? null, automation })
+  return { hint: null, action: null, ...reason }
+}
+
+// The motive of a text for a code the list of capabilities knows nothing about is the `unknown` one.
+export function reasonText(code) {
+  return (REASONS[code] ?? (() => UNKNOWN))({}).text
+}
+
+// -- what was denied (a run that ended "com avisos") -------------------------------------------------------------
+
+// The server keeps only the NAMES of the denied tools (`permission_denials` of an attempt is a list of strings, and
+// `warnings` is `{ code: 'tools_denied', tools: [...] }`): the target and the motive of each denial are not recorded
+// (reported as a pendency). An entry that is an object, if a later version records one, is shown with what it has.
+const DENIAL_REASONS = {
+  not_in_tool_list: 'fora da lista de ferramentas da automação',
+  outside_project_folders: 'fora das pastas do projeto',
+  protected_path: 'caminho protegido',
+  question_tool: 'pergunta ao usuário (não havia ninguém para responder)',
+  plan_tool: 'plano para aprovar (não havia ninguém para aprovar)',
+  unknown_tool: 'ferramenta não reconhecida',
+}
+const DENIAL_FALLBACK = 'negada: não havia ninguém para aprovar'
+const TOOL_LIMIT = 60
+
+// A denial of the server -> { tool, target, reason }. The target of a shell command is cut to its start: the list must
+// not become a leak of the text of a card.
+export function describeDenial(denial) {
+  const entry = typeof denial === 'string' ? { tool_name: denial } : (denial ?? {})
+  const tool = String(entry.tool_name ?? entry.tool ?? entry.name ?? 'ferramenta').slice(0, TOOL_LIMIT)
+  const raw = entry.target ?? entry.path ?? entry.command ?? ''
+  const limit = /^(Bash|PowerShell|Monitor)$/.test(tool) ? 40 : 80
+  const text = String(raw).replace(/\s+/g, ' ').trim()
+  const target = text.length > limit ? `${text.slice(0, limit - 1)}…` : text
+  const reasonKey = entry.reason ?? entry.code ?? entry.kind
+  return { tool, target, reason: DENIAL_REASONS[reasonKey] ?? DENIAL_FALLBACK }
+}
+
+// The denials of a run, one per tool (a tool denied twice is listed once).
+export function denialsOf(run) {
+  const seen = new Set()
+  const out = []
+  const entries = [
+    ...(run?.attempts ?? []).flatMap((attempt) => attempt.permission_denials ?? []),
+    ...(run?.warnings ?? []).filter((warning) => warning?.code === 'tools_denied').flatMap((warning) => warning.tools ?? []),
+  ]
+  for (const entry of entries) {
+    const item = describeDenial(entry)
+    const key = `${item.tool}\u0000${item.target}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+  }
+  return out
+}

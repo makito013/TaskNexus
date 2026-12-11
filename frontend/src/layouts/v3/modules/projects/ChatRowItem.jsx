@@ -14,11 +14,12 @@ import './Workspaces.css'
 // `onEnd(row)`: when given, a "⋯" menu sits beside the link (never inside it) with "Abrir" and "Encerrar"; the screen
 // owns the confirmation dialog and the request. Without it the line only reads.
 // Shape: the title (it may break over two lines), "agent · state" and the time. The whole link is named
-// "{title}, [arquivado,] {agent}, {state}, {time}" so the visible words are all in the name (WCAG 2.5.3).
-export default function ChatRowItem({ row, openChat, compact = false, active = false, onEnd = null }) {
+// "{title}, [arquivado,] [Automação,] {agent}, {state}, {time}" so the visible words are all in the name (WCAG 2.5.3).
+// `automation`: the chat was opened by an automation (phase F) and carries the "Automação" badge.
+export default function ChatRowItem({ row, openChat, compact = false, active = false, onEnd = null, automation = false }) {
   const when = relativeTime(row.updatedAt)
   const rowClass = `v3-ws-chat${compact ? ' v3-ws-chat--compact' : ''}`
-  const name = [row.title, row.item.archived ? 'arquivado' : null, row.agentName, cardStateLabel(row.item), when || 'sem horário']
+  const name = [row.title, row.item.archived ? 'arquivado' : null, automation ? 'Automação' : null, row.agentName, cardStateLabel(row.item), when || 'sem horário']
     .filter(Boolean)
     .join(', ')
   const link = (
@@ -32,6 +33,7 @@ export default function ChatRowItem({ row, openChat, compact = false, active = f
       <span className="v3-ws-chat__title v3-type-body-sm">
         <b>{row.title}</b>
         {row.item.archived && <> <Chip>arquivado</Chip></>}
+        {automation && <> <Chip>Automação</Chip></>}
       </span>
       <span className="v3-ws-chat__meta v3-type-body-sm">
         <span className="v3-ws-chat__agent">

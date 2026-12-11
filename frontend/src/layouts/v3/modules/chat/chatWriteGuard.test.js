@@ -37,9 +37,14 @@ export const WRITERS_BY_FILE = {
   'SwitchEngineDialog.jsx': ['switchEngine'],
 }
 const SOCKET_OWNER = 'useChatSession.js'
+// Phase F (monitor): the panels of the live grid follow a chat through the same socket, but only to READ. These files
+// may import chatSocket and may never send a frame on it (no `.send(`), so the channel of send / interrupt / set_model
+// stays with SOCKET_OWNER alone.
+export const READ_ONLY_SOCKET_FILES = ['useChatPanelFeed.js']
 // E-5: the files allowed to touch web storage (the Projeto chosen per screen, and whether the chats panel is shown). Same per-file permission as E-1 of readOnlyGuard.test.js; every other file
 // stays banned.
-export const WEB_STORAGE_FILES = ['projectScopeStorage.js', 'chatPanelStorage.js']
+// Phase F: monitorPrefs.js keeps the "Painéis por linha" of this device.
+export const WEB_STORAGE_FILES = ['projectScopeStorage.js', 'chatPanelStorage.js', 'monitorPrefs.js']
 
 const CHAT_API_MODULE = /(?:^|\/)services\/chatApi(?:\.js)?$/
 const CHAT_SOCKET_MODULE = /(?:^|\/)services\/chatSocket(?:\.js)?$/
@@ -89,7 +94,11 @@ export function scanChatSource(file, source) {
 
   const usesSocket = [...code.matchAll(/\bimport\s+[^'"();]*?\s*from\s*['"]([^'"]+)['"]/g)].some((match) => CHAT_SOCKET_MODULE.test(match[1]))
     || dynamicImports(code).some((specifier) => CHAT_SOCKET_MODULE.test(specifier))
-  if (usesSocket && name !== SOCKET_OWNER) problems.push(`imports chatSocket (only ${SOCKET_OWNER} owns the socket)`)
+  if (usesSocket && name !== SOCKET_OWNER && !READ_ONLY_SOCKET_FILES.includes(name)) {
+    problems.push(`imports chatSocket (only ${SOCKET_OWNER} owns the socket)`)
+  }
+  // Any `send` word, not only `.send(`: a destructured `const { send } = connect(…)` sends too.
+  if (READ_ONLY_SOCKET_FILES.includes(name) && /\bsend\b/.test(code)) problems.push(`${name} only reads the chat socket and never sends on it`)
   return problems
 }
 
@@ -108,7 +117,8 @@ function walk(folder) {
   return found
 }
 
-const SCANNED_FOLDERS = ['modules/chat', 'sessions', 'components/ApprovalCard']
+// Phase F: the monitor (its panels read chats) is scanned too.
+const SCANNED_FOLDERS = ['modules/chat', 'sessions', 'components/ApprovalCard', 'modules/monitor']
 const SOURCE_FILES = [
   ...SCANNED_FOLDERS.flatMap((folder) => walk(path.join(V3, folder))),
   // CT18: modules/projects/ (no recursion needed: it is flat) has no mutating chatApi call at all.
@@ -124,6 +134,8 @@ describe('chat write guard', () => {
       'ProjectsSessionsProvider.jsx', 'ProjectsScreen.jsx', 'ModelCard.jsx',
       // C6: modules/chat/terminal/ is walked too (the walk is recursive): none of its files may write.
       'TerminalView.jsx', 'TerminalFrame.jsx', 'TerminalKeysBar.jsx', 'terminalTheme.js', 'ptySessionKey.js',
+      // Phase F: the monitor and the monitor of a project.
+      'useChatPanelFeed.js', 'ChatPanel.jsx', 'TerminalPanel.jsx', 'MonitorScreen.jsx', 'monitorPrefs.js', 'ProjectsMonitorScreen.jsx',
     ]))
   })
 
@@ -197,7 +209,7 @@ describe('scanChatSource (fixtures prove the detector goes red)', () => {
     const storage = "window.localStorage.setItem('tasknexus.v3.projectScope.projects', 'Estudos')"
     expect(scan(storage, 'Some.jsx').join(' ')).toMatch(/web storage/)
     expect(scan(storage, 'useChatSession.js').join(' ')).toMatch(/web storage/)
-    expect(WEB_STORAGE_FILES).toEqual(['projectScopeStorage.js', 'chatPanelStorage.js'])
+    expect(WEB_STORAGE_FILES).toEqual(['projectScopeStorage.js', 'chatPanelStorage.js', 'monitorPrefs.js'])
   })
 
   it('allows web storage in projectScopeStorage.js, and still bans the other writes there (E-5)', () => {
@@ -216,6 +228,23 @@ describe('scanChatSource (fixtures prove the detector goes red)', () => {
     const storage = "window.localStorage.setItem('tasknexus.v3.chatPanel.open', '0')"
     expect(scan(storage, 'ChatScreen.jsx').join(' ')).toMatch(/web storage/)
     expect(scan(storage, 'ChatHeader.jsx').join(' ')).toMatch(/web storage/)
+  })
+
+  it('lets the panel feed of the monitor read the chat socket, never send on it (phase F)', () => {
+    const imports = "import { connect } from '../../../../services/chatSocket.js'\nimport { chatApi } from '../../../../services/chatApi.js'"
+    expect(scan(`${imports}\nconst socket = connect(key, handlers)\nchatApi.fetchEvents(key, {})`, 'useChatPanelFeed.js')).toEqual([])
+    expect(scan(`${imports}\nsocket.send({ type: 'send', text })`, 'useChatPanelFeed.js').join()).toMatch(/never sends/)
+    expect(scan(`${imports}\nsocket\n  .send(frame)`, 'useChatPanelFeed.js').join()).toMatch(/never sends/)
+    expect(scan(`${imports}\nconst { send } = connect(key, handlers)\nsend(frame)`, 'useChatPanelFeed.js').join()).toMatch(/never sends/)
+    expect(scan('chatApi.decidePermission(id, {})', 'useChatPanelFeed.js').join()).toMatch(/decidePermission is a writer/)
+    expect(scan(imports, 'ChatPanel.jsx').join()).toMatch(/chatSocket/)
+    expect(READ_ONLY_SOCKET_FILES).toEqual(['useChatPanelFeed.js'])
+  })
+
+  it('allows web storage in monitorPrefs.js only, and still bans the other writes there (phase F)', () => {
+    expect(scan("window.localStorage.setItem('tasknexus.v3.monitor.panelsPerRow', '3')", 'monitorPrefs.js')).toEqual([])
+    expect(scan("window.localStorage.setItem('x', '3')", 'LiveGrid.jsx').join()).toMatch(/web storage/)
+    expect(scan("await fetch('/x')", 'monitorPrefs.js')).not.toEqual([])
   })
 
   it('ignores a forbidden word that is only in a comment', () => {

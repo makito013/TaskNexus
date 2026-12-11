@@ -168,3 +168,44 @@ def test_the_interrupt_notice_is_recognised_exactly_and_a_message_quoting_it_is_
     assert not is_interrupt_notice("see: [Request interrupted by user] in the log")
     assert not is_interrupt_notice("[Request interrupted by user] and more")
     assert not is_interrupt_notice("")
+
+
+# -- signals for the automation runner (B4) ---------------------------------------------------------------------
+
+
+def _assistant_with_error(error, parent=None):
+    return EngineMessage(kind="assistant", message_id="m", model="haiku", parent_tool_use_id=parent,
+                         blocks=[{"type": "text", "text": "x"}], data={"error": error})
+
+
+def test_the_turn_ends_with_the_api_error_status_and_the_last_assistant_error_of_the_main_agent():
+    n = Normalizer()
+    n.feed(_assistant_with_error("server_error"))
+    n.feed(_assistant_with_error("rate_limit"))
+    n.feed(_assistant_with_error("billing_error", parent="toolu_sub"))  # a sub-agent's error is not the turn's
+    event, = n.feed(result_message(is_error=True, api_error_status=429))
+    clean, = n.feed(result_message())
+
+    assert event.payload["api_error_status"] == 429 and event.payload["assistant_error"] == "rate_limit"
+    assert clean.payload["api_error_status"] is None and clean.payload["assistant_error"] is None
+
+
+def test_a_turn_without_errors_carries_the_two_keys_as_none():
+    n = Normalizer()
+    n.feed(assistant_text("hi"))
+    event, = n.feed(result_message())
+    assert {"api_error_status": None, "assistant_error": None}.items() <= event.payload.items()
+
+
+def test_a_rejected_rate_limit_is_a_limit_and_a_rejected_overage_alone_is_not():
+    from app.chat.normalizer import rate_limit_rejection
+
+    def event(**info):
+        return {"detail": {"rate_limit_info": info, "uuid": "u", "session_id": "s"}}
+
+    assert rate_limit_rejection(event(status="rejected", resets_at=1765300000)) == (True, 1765300000.0)
+    assert rate_limit_rejection(event(status="rejected")) == (True, None)
+    assert rate_limit_rejection(event(status="allowed", overage_status="rejected")) == (False, None)
+    assert rate_limit_rejection(event(status="allowed_warning")) == (False, None)
+    assert rate_limit_rejection({"detail": {"status": "rejected"}}) == (False, None)  # not the SDK's shape
+    assert rate_limit_rejection(None) == (False, None)

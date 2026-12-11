@@ -1,0 +1,43 @@
+"""Errors of the automation domain and the closed list of reason codes the client maps to text."""
+from __future__ import annotations
+
+# The HTTP status of each code; every code not listed is a 422 (a refused input). `api.py` is the only reader.
+HTTP_STATUS = {
+    "automation_not_found": 404, "run_not_found": 404, "layout_not_found": 404,
+    "automation_disabled": 409, "run_already_active": 409, "automation_has_active_run": 409,
+    "run_already_finished": 409,
+}
+
+# Why a run failed or could not start; the client keeps one text per code (`runReasons.js`) and tests that the
+# list is covered. `turn_failed` (the turn ended with `is_error` and no limit) and `agent_kind_unsupported` are
+# additions to the list of C-T13: without them a failed turn and an agent of another kind had no code to show.
+REASON_CODES = (
+    "rate_limited", "timeout", "no_turn_end", "process_exited", "nonzero_exit", "spawn_failed", "capacity",
+    "server_restart", "user_cancelled", "command_not_found", "command_not_dispatchable", "variable_missing",
+    "column_not_found", "card_not_found", "card_out_of_scope", "folder_unavailable", "codex_project_not_trusted",
+    "codex_cmd_not_configured", "terminal_shell_unsupported", "prompt_too_long", "run_already_active",
+    "model_not_allowed", "agent_unavailable", "turn_failed", "agent_kind_unsupported",
+)
+
+
+class AutomationError(Exception):
+    """A refusal of the contract: `code` is stable, `field` names the input at fault, `extra` adds keys to the
+    body of the error (the id of the active run in `run_already_active`)."""
+
+    def __init__(self, code: str, message: str = "", field: str | None = None, **extra):
+        super().__init__(message or code)
+        self.code = code
+        self.message = message or code
+        self.field = field
+        self.extra = extra
+
+    def body(self) -> dict:
+        body = {"code": self.code, "detail": self.message}
+        if self.field:
+            body["field"] = self.field
+        body.update(self.extra)
+        return body
+
+    @property
+    def status(self) -> int:
+        return HTTP_STATUS.get(self.code, 422)

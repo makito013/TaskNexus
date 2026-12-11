@@ -1,0 +1,110 @@
+import { useMemo, useState } from 'react'
+import Button from '../../components/Button/Button.jsx'
+import { formatAgo } from '../automations/automationModel.js'
+import { ROW_FILTERS, agentLabel, filterRows, originLabel, rowKey, showsAutomationBadge } from './activityModel.js'
+import ActivityStateChip from './ActivityStateChip.jsx'
+import ChatPanel from './ChatPanel.jsx'
+import TerminalPanel from './TerminalPanel.jsx'
+
+// The phone (<= 767 px): no grid, no checkboxes, no "Fixar". The queue is a list of whole-row buttons, and a row opens
+// ONE item at a time with "Anterior" / "Próximo" over the filtered list. A manual terminal opens on its own screen.
+export default function MobileMonitor({ status, rows, onRetry, onOpenChat, onOpenProcess, onSeeDenied, markedKey = null }) {
+  const [filter, setFilter] = useState('all')
+  const [query, setQuery] = useState('')
+  const [openKey, setOpenKey] = useState(markedKey)
+  const visible = useMemo(() => filterRows(rows, { filter, query }), [rows, filter, query])
+  const index = openKey ? visible.findIndex((row) => rowKey(row) === openKey) : -1
+  const now = Date.now() / 1000
+
+  if (index >= 0) {
+    const row = visible[index]
+    const previous = visible[index - 1]
+    const next = visible[index + 1]
+    const id = `v3-mon-one-${index}`
+    const caption = [originLabel(row), agentLabel(row.agent_kind)].filter(Boolean).join(' · ')
+    let panel
+    if (row.panel === 'terminal') {
+      panel = <TerminalPanel key={rowKey(row)} panelId={id} row={row} title={row.title} caption={caption} attemptId={row.refs?.attempt_id ?? null} agentName={agentLabel(row.agent_kind)} />
+    } else if (row.panel === 'chat') {
+      panel = (
+        <ChatPanel
+          key={rowKey(row)}
+          panelId={id}
+          row={row}
+          title={row.title}
+          caption={caption}
+          sessionKey={row.refs?.chat_session_key ?? null}
+          onOpenFull={() => onOpenChat(row.refs?.chat_session_key)}
+          onSeeDenied={row.refs?.run_id ? () => onSeeDenied(row.refs.run_id) : null}
+        />
+      )
+    } else {
+      panel = (
+        <div className="v3-mon-state">
+          <p className="v3-type-body-sm">Este terminal abre na tela dele.</p>
+          <Button variant="secondary" size="sm" className="v3-mon-touch" onClick={() => onOpenProcess(row)}>Abrir</Button>
+        </div>
+      )
+    }
+    return (
+      <section className="v3-mon-one" aria-label={`Item ${index + 1} de ${visible.length}`}>
+        <Button variant="text" className="v3-mon-touch" onClick={() => setOpenKey(null)}>← Fila</Button>
+        {panel}
+        <nav className="v3-mon-one__nav" aria-label="Trocar de item">
+          <Button variant="secondary" className="v3-mon-touch" disabled={!previous} aria-label={previous ? `Anterior: ${previous.title}` : 'Anterior'} onClick={() => setOpenKey(rowKey(previous))}>Anterior</Button>
+          <span className="v3-type-mono-sm">{index + 1} de {visible.length}</span>
+          <Button variant="secondary" className="v3-mon-touch" disabled={!next} aria-label={next ? `Próximo: ${next.title}` : 'Próximo'} onClick={() => setOpenKey(rowKey(next))}>Próximo</Button>
+        </nav>
+      </section>
+    )
+  }
+
+  let list
+  if (status === 'loading') list = <p className="v3-type-body-sm" aria-busy="true">Carregando a fila…</p>
+  else if (status === 'failed') {
+    list = (
+      <div className="v3-mon-state" role="alert">
+        <p className="v3-type-body-sm"><b>Não consegui carregar a fila.</b></p>
+        <Button variant="secondary" size="sm" className="v3-mon-touch" onClick={onRetry}>Tentar de novo</Button>
+      </div>
+    )
+  } else if (visible.length === 0) {
+    list = <p className="v3-type-body-sm">{rows.length === 0 ? 'Nada rodando agora.' : 'Nada nesta busca.'}</p>
+  } else {
+    list = (
+      <ul className="v3-mon-rows v3-mon-rows--phone" aria-label="Itens da fila">
+        {visible.map((row) => {
+          const when = formatAgo(row.started_at ?? row.ended_at, now)
+          return (
+            <li key={rowKey(row)}>
+              <button type="button" className="v3-mon-phone-row" onClick={() => setOpenKey(rowKey(row))}>
+                <ActivityStateChip row={row} />
+                <span className="v3-mon-row__title v3-type-body-sm">{row.title}</span>
+                <span className="v3-type-caption v3-mon-muted">{showsAutomationBadge(row) ? 'Automação · ' : ''}{originLabel(row)}{when ? ` · ${when}` : ''}</span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    )
+  }
+
+  return (
+    <section className="v3-mon-queue v3-mon-queue--phone" aria-labelledby="v3-mon-queue-title">
+      <h2 id="v3-mon-queue-title" className="v3-type-title-sm">Fila de atividade</h2>
+      <p className="v3-type-caption v3-mon-muted">No celular você acompanha um de cada vez. A grade fica no tablet e no computador.</p>
+      <div className="v3-mon-filters v3-mon-filters--scroll" role="group" aria-label="Filtrar a fila">
+        {ROW_FILTERS.map((item) => (
+          <button key={item.id} type="button" aria-pressed={filter === item.id} className={`v3-mon-filter v3-type-body-sm${filter === item.id ? ' v3-mon-filter--on' : ''}`} onClick={() => setFilter(item.id)}>
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <label className="v3-mon-search">
+        <span className="v3-mon-sr-only">Buscar na fila</span>
+        <input type="search" className="v3-type-body-sm" placeholder="Buscar na fila" value={query} onChange={(event) => setQuery(event.target.value)} />
+      </label>
+      {list}
+    </section>
+  )
+}

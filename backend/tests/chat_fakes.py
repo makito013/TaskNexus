@@ -295,6 +295,8 @@ class Rig:
         self.id_changes: list[tuple] = []
         self.inits: list = []
         self.closed: list[str] = []
+        self.settled: list[tuple] = []  # (key, summary) of an automation chat (ADR-AUT-01)
+        self.live_events: list[tuple] = []  # (key, kind, payload)
 
     async def __aenter__(self) -> "Rig":
         from app.chat.hub import SessionHub
@@ -345,7 +347,9 @@ class Rig:
         return RuntimeHooks(on_stop=on_stop, on_permission_pending=on_pending,
                             on_all_decided=on_all_decided, on_session_id_changed=on_id_changed,
                             on_closed=lambda key, runtime: self.closed.append(key),
-                            state_payload=state_payload, on_init=on_init)
+                            state_payload=state_payload, on_init=on_init,
+                            on_settled=lambda key, summary: self.settled.append((key, summary)),
+                            on_live_event=lambda key, kind, payload: self.live_events.append((key, kind, payload)))
 
     def build(self, **extra):
         from app.chat.runtime import ChatRuntime

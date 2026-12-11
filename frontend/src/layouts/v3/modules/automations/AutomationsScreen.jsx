@@ -1,0 +1,220 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Button from '../../components/Button/Button.jsx'
+import Panel from '../../components/Panel/Panel.jsx'
+import { useToast } from '../../components/Toast/toastContext.js'
+import { useIslandReport } from '../../IslandContext.jsx'
+import { moduleById } from '../../modules.js'
+import ActivityTab from './ActivityTab.jsx'
+import AutomationEditor from './AutomationEditor.jsx'
+import AutomationList from './AutomationList.jsx'
+import { AutomationsProvider } from './AutomationsContext.jsx'
+import RunNowDialog from './RunNowDialog.jsx'
+import RunsTab from './RunsTab.jsx'
+import { isActive } from './runStates.js'
+import { countUnseenAttention, newestAttentionEnd, readSeenAt, writeSeenAt } from './runsSeen.js'
+import { useAutomations } from './useAutomations.js'
+import { useCapabilities } from './useCapabilities.js'
+import { useRuns } from './useRuns.js'
+import './Automations.css'
+
+export const AUTOMATIONS_PATH = '/automations'
+const TABS = [
+  { id: 'list', label: 'Automações', path: AUTOMATIONS_PATH },
+  { id: 'runs', label: 'Execuções', path: `${AUTOMATIONS_PATH}/runs` },
+  { id: 'activity', label: 'Fila de atividade', path: `${AUTOMATIONS_PATH}/activity` },
+]
+const tabId = (id) => `v3-auto-tab-${id}`
+const panelId = (id) => `v3-auto-panel-${id}`
+
+// The tabs are routes (the browser's back button walks them). Arrows, Home and End move AND activate (WAI-ARIA tabs
+// with automatic activation).
+function Tabs({ active, onSelect, counters }) {
+  const listRef = useRef(null)
+  const move = (event, index) => {
+    let target = null
+    if (event.key === 'ArrowRight') target = (index + 1) % TABS.length
+    else if (event.key === 'ArrowLeft') target = (index - 1 + TABS.length) % TABS.length
+    else if (event.key === 'Home') target = 0
+    else if (event.key === 'End') target = TABS.length - 1
+    if (target === null) return
+    event.preventDefault()
+    onSelect(TABS[target])
+    listRef.current?.querySelectorAll('[role="tab"]')[target]?.focus()
+  }
+  return (
+    <div className="v3-auto-tabs" role="tablist" aria-label="Seções de Automações" ref={listRef}>
+      {TABS.map((tab, index) => {
+        const selected = tab.id === active
+        const counter = counters[tab.id]
+        return (
+          <button
+            key={tab.id}
+            id={tabId(tab.id)}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            aria-controls={panelId(tab.id)}
+            aria-label={counter ? counter.label : undefined}
+            tabIndex={selected ? 0 : -1}
+            className={`v3-auto-tab v3-type-body-sm${selected ? ' v3-auto-tab--active' : ''}`}
+            onClick={() => onSelect(tab)}
+            onKeyDown={(event) => move(event, index)}
+          >
+            {tab.label}
+            {counter ? <span className="v3-auto-tab__count v3-type-mono-sm" aria-hidden="true">{counter.count}</span> : null}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function Loading() {
+  return (
+    <div role="status" aria-busy="true">
+      <span className="v3-auto-sr-only">Carregando as automações…</span>
+      <div aria-hidden="true" className="v3-auto-skeletons">
+        {[0, 1, 2].map((index) => (
+          <div key={index} className="v3-auto-skeleton">
+            <i className="v3-auto-skeleton__bar v3-auto-skeleton__bar--wide" />
+            <i className="v3-auto-skeleton__bar" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function LoadFailure({ onRetry }) {
+  return (
+    <Panel notice="fin" role="alert">
+      <b>Não consegui carregar as automações.</b> Nada foi alterado.{' '}
+      <Button variant="secondary" size="sm" onClick={onRetry}>Tentar de novo</Button>
+    </Panel>
+  )
+}
+
+// The module Automações: the heading, the tabs (Automações, Execuções, Fila de atividade) and the editor. The h1
+// renders in every state (the shell moves the focus to it). The data is read once here and handed down by context.
+//   route: the route of modules.js ({ tab: 'list' | 'runs' | 'activity' | 'editor', automationId })
+//   navigate: the shell's navigate; search: its query string ("?run=<id>" marks a run of the list)
+export default function AutomationsScreen({ route, navigate, search = '' }) {
+  const toast = useToast()
+  const capabilities = useCapabilities()
+  const runs = useRuns()
+  const automations = useAutomations({ onRunCreated: runs.refetch })
+  const [runNowTarget, setRunNowTarget] = useState(null)
+  const [seenAt, setSeenAt] = useState(readSeenAt)
+  const tab = route?.tab ?? 'list'
+
+  useEffect(() => {
+    document.title = 'Automações · TaskNexus'
+  }, [])
+
+  const go = useCallback((path) => navigate(path), [navigate])
+  const openRunNow = useCallback((automation, options = {}) => setRunNowTarget({ automation, ...options }), [])
+  const closeRunNow = useCallback(() => setRunNowTarget(null), [])
+
+  // Opening the tab of the runs marks what asks for attention as seen on this device.
+  useEffect(() => {
+    if (tab !== 'runs' || runs.status !== 'ready') return
+    const newest = newestAttentionEnd(runs.runs)
+    if (newest > seenAt) {
+      writeSeenAt(newest)
+      setSeenAt(newest)
+    }
+  }, [tab, runs.status, runs.runs, seenAt])
+
+  const unseen = useMemo(() => countUnseenAttention(runs.runs, seenAt), [runs.runs, seenAt])
+  const activeCount = useMemo(() => runs.runs.filter(isActive).length, [runs.runs])
+  const counters = {
+    runs: unseen > 0 ? { count: unseen, label: `Execuções, ${unseen} ${unseen === 1 ? 'pede' : 'pedem'} atenção` } : null,
+    activity: activeCount > 0 ? { count: activeCount, label: `Fila de atividade, ${activeCount} ${activeCount === 1 ? 'ativa' : 'ativas'}` } : null,
+  }
+
+  const failed = automations.status === 'failed'
+  const island = useMemo(() => {
+    if (failed) {
+      return { message: 'Não consegui carregar as automações.', state: 'alert', actions: [{ label: 'Tentar de novo', onClick: automations.refetch }] }
+    }
+    if (unseen > 0 && tab !== 'runs') {
+      return {
+        message: `${unseen} ${unseen === 1 ? 'execução pede' : 'execuções pedem'} sua atenção.`,
+        state: 'alert',
+        actions: [{ label: 'Ver execuções', onClick: () => go(TABS[1].path) }],
+      }
+    }
+    return { message: moduleById('automations').islandMessage, state: 'idle', actions: [] }
+  }, [failed, unseen, tab, automations.refetch, go])
+  useIslandReport('automations', island)
+
+  const data = useMemo(
+    () => ({ capabilities, automations, runs, go, openRunNow, toast }),
+    [capabilities, automations, runs, go, openRunNow, toast],
+  )
+
+  const handleCreated = useCallback((run) => {
+    closeRunNow()
+    toast.push({
+      text: run.card_id != null ? `Execução criada para #${run.card_id}.` : 'Execução criada.',
+      kind: 'info',
+      action: { label: 'Ver no monitor', onSelect: () => go(`${TABS[2].path}?run=${encodeURIComponent(run.id)}`) },
+    })
+  }, [closeRunNow, toast, go])
+
+  const dialog = runNowTarget ? (
+    <RunNowDialog
+      key={`${runNowTarget.automation.id}:${runNowTarget.cardId ?? ''}`}
+      automation={runNowTarget.automation}
+      initialCard={runNowTarget.card ?? (runNowTarget.cardId != null ? { id: runNowTarget.cardId } : null)}
+      onClose={closeRunNow}
+      onCreated={handleCreated}
+      onViewRun={(runId) => { closeRunNow(); go(`${TABS[1].path}?run=${encodeURIComponent(runId)}`) }}
+    />
+  ) : null
+
+  if (tab === 'editor') {
+    return (
+      <AutomationsProvider value={data}>
+        <AutomationEditor key={route.automationId ?? 'new'} automationId={route.automationId} />
+        {dialog}
+      </AutomationsProvider>
+    )
+  }
+
+  return (
+    <AutomationsProvider value={data}>
+      <div className="v3-screen v3-auto-screen">
+        <header className="v3-auto-header">
+          <div className="v3-auto-header__text">
+            <h1 tabIndex={-1} className="v3-type-title-lg v3-screen__title">Automações</h1>
+            <p className="v3-type-body-sm v3-auto-muted">Ações que o agente roda sozinho, num chat novo, sem você precisar olhar.</p>
+          </div>
+          <Button variant="primary" onClick={() => go(`${AUTOMATIONS_PATH}/new`)}>Nova automação</Button>
+        </header>
+
+        <Tabs active={tab} onSelect={(next) => go(next.path)} counters={counters} />
+
+        {TABS.map((item) => (
+          <div
+            key={item.id}
+            id={panelId(item.id)}
+            role="tabpanel"
+            aria-labelledby={tabId(item.id)}
+            hidden={item.id !== tab}
+            className="v3-auto-panel"
+          >
+            {item.id === tab && item.id === 'list' && (
+              automations.status === 'loading' ? <Loading />
+                : failed ? <LoadFailure onRetry={automations.refetch} />
+                  : <AutomationList />
+            )}
+            {item.id === tab && item.id === 'runs' && <RunsTab search={search} />}
+            {item.id === tab && item.id === 'activity' && <ActivityTab search={search} />}
+          </div>
+        ))}
+      </div>
+      {dialog}
+    </AutomationsProvider>
+  )
+}

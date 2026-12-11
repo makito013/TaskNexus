@@ -24,9 +24,23 @@ from pydantic import ValidationError
 from dotenv import load_dotenv
 from app.conversation_store import ConversationStore
 from app.chat.availability import CliResolver, sdk_status, warn_if_session_env_inherited
+from app.automation_pty_host import (
+    AutomationPtyHost, ReservedSessionKeyError, default_retention_seconds,
+    is_reserved_key as is_reserved_automation_key,
+)
+from app.automation.api import create_automation_router
+from app.automation.events import EventBus
+from app.automation.executors.base import ExecutorRegistry
+from app.automation.executors.chat import ChatExecutor
+from app.automation.executors.pty import CodexProfile, PtyExecutor, TerminalProfile
+from app.automation.notify_registry import NotifyRegistry
+from app.automation.runner import AutomationRunner, RunnerDeps, resolve_max_concurrent
+from app.automation.service import AutomationService
+from app.automation.store import AutomationStore
 from app.chat.api import create_chat_router
 from app.request_guard import GuardPolicy, RequestGuardMiddleware
 from app.chat.engine import SpawnFailed
+from app.chat.errors import ChatCommandError
 from app.chat.manager import ChatManager
 from app.chat.sdk_engine import AgentSdkEngine
 from app.chat.service import ChatConfig, ChatService
@@ -193,6 +207,15 @@ chat_manager = ChatManager(
     pending_ttl=chat_config.pending_ttl,
 )
 chat_cli_resolver = CliResolver()
+# Automations (card 333). `AUTOMATION_MAX_CONCURRENT` is read here, at import, for the same reason as the `CHAT_*`
+# above; a value outside `1..max(1, CHAT_MAX_PROCESSES - 3)` falls back to the default with a line in the boot log.
+automation_store = AutomationStore(db_path=SESSIONS_DB)
+automation_max_concurrent, _automation_max_concurrent_warning = resolve_max_concurrent(
+    os.getenv("AUTOMATION_MAX_CONCURRENT"), chat_config.max_processes
+)
+# The terminals of automation runs (codex and terminal agents): their own host, outside `pty_manager` (ADR-AUT-04).
+automation_pty_host = AutomationPtyHost(retention_seconds=default_retention_seconds())
+automation_notify_registry = NotifyRegistry()
 
 # VAPID keypair provisioned at boot (decision G-1). None = push unavailable
 # on this machine (dependency missing / provisioning failed) — every push
@@ -212,6 +235,11 @@ _session_lock_users: dict[str, int] = {}
 _global_agents_cache: list[Agent] = []
 _active_connections: dict[str, WebSocket] = {}
 _disconnect_times: dict[str, float] = {}
+# codex only: the first non-title `thread-id` a session_key's notify reported.
+# A later notify from another thread (e.g. the internal title generator) is not
+# the user's conversation and never marks attention. In memory on purpose: it is
+# cleared on every PTY spawn/terminate/reset, so it never outlives the process.
+_codex_pinned_threads: dict[str, str] = {}
 _active_tasks: dict[str, asyncio.Task] = {}
 # 30 min, up from 5 (was too tight for a phone lock: mobile browsers can
 # discard a backgrounded tab in a normal (non-PWA) window before the user
@@ -541,6 +569,7 @@ async def lifespan(app: FastAPI):
     await artifact_store.initialize()
     await workspace_store.initialize()
     await chat_store.initialize()
+    await automation_store.initialize()
     # Generates the VAPID keypair on the very first boot and reuses it from
     # then on (G-1). Never raises — a failure here leaves _vapid_keys as
     # None, which every push path treats as "push unavailable" (R-2).
@@ -552,6 +581,10 @@ async def lifespan(app: FastAPI):
     await _seed_workspace_registry()
     await _start_hook_loopback_listener()
     await chat_service.reconcile_on_boot()
+    # After the chat's own reconciliation: the runner closes the chats of the runs it interrupts.
+    if _automation_max_concurrent_warning:
+        print(f"==> AVISO: {_automation_max_concurrent_warning}", flush=True)
+    await automation_runner.reconcile_on_boot()
     # print(), não logging: --log-level warning (uso em produção, deploy.sh)
     # suprime até o banner "Uvicorn running on..." do próprio uvicorn, deixando
     # o terminal mudo do início ao fim mesmo quando tudo sobe certo — o que já
@@ -561,10 +594,21 @@ async def lifespan(app: FastAPI):
     # Primeiro o canal de hooks: ele serve o MESMO app, então uma requisição em
     # voo depois do close() dos stores bateria em conexão de banco fechada.
     await _stop_hook_loopback_listener()
+    # Before the chats close: the runner stops listening, so the closes of a shutdown are not read as failures; the
+    # runs stay `running` and the next boot marks them `interrupted` (contingency C14).
+    try:
+        await automation_runner.shutdown()
+    except Exception as exc:  # noqa: BLE001 - a stuck run must not skip the rest
+        print(f"==> AVISO: o encerramento das automações falhou: {exc!r}", flush=True)
     try:
         await chat_manager.shutdown()
     except Exception as exc:  # noqa: BLE001 - a stuck chat process must not skip the rest
         print(f"==> AVISO: o encerramento do chat falhou: {exc!r}", flush=True)
+    # The process trees of automation terminals die before the V2 terminals close (contingency C14).
+    try:
+        await automation_pty_host.shutdown()
+    except Exception as exc:  # noqa: BLE001
+        print(f"==> AVISO: o encerramento dos terminais de automação falhou: {exc!r}", flush=True)
     await pty_manager.shutdown()
     await store.close()
     await task_store.close()
@@ -576,6 +620,7 @@ async def lifespan(app: FastAPI):
     await artifact_store.close()
     await workspace_store.close()
     await chat_store.close()
+    await automation_store.close()
 
 
 # Two Windows-only workarounds for an abruptly disconnecting client (the
@@ -1186,7 +1231,9 @@ def _build_codex_notify_argv(session_id: str) -> list[str]:
     ]
 
 
-def _build_codex_config_overrides(session_id: str, cwd: str | None) -> list[str]:
+def _build_codex_config_overrides(
+    session_id: str, cwd: str | None, notify_argv: list[str] | None = None,
+) -> list[str]:
     """Monta a lista PLANA de `-c chave=valor` do spawn do codex.
 
     Devolve ["-c", "k=v", "-c", "k=v", ...] — plana porque é concatenada direto
@@ -1214,6 +1261,9 @@ def _build_codex_config_overrides(session_id: str, cwd: str | None) -> list[str]
     está confirmado se ele também depende do trust_level ou se é satisfeito de
     outra forma quando o projeto é um repo git.
 
+    `notify_argv` (automations): the argv of the notify in place of the V2 one, the token of the attempt and
+    `/api/hooks/automation-notify` (ADR-AUT-05). None keeps the V2 notify exactly as before.
+
     Nota sobre a URL de callback: _hook_callback_base_url() cai no fallback
     (porta do app principal) quando o listener de loopback não está no ar. É
     exatamente o que o claude já faz hoje, aceito e fora do escopo desta feature.
@@ -1236,7 +1286,7 @@ def _build_codex_config_overrides(session_id: str, cwd: str | None) -> list[str]
     try:
         overrides += [
             "-c",
-            f"notify={_toml_literal_array(_build_codex_notify_argv(session_id))}",
+            f"notify={_toml_literal_array(notify_argv if notify_argv is not None else _build_codex_notify_argv(session_id))}",
         ]
     except ValueError as exc:
         print(f"==> AVISO: codex: notify omitido: {exc}", flush=True)
@@ -1425,6 +1475,13 @@ def _build_agent_cmd(
     return cmd
 
 
+def _terminate_pty(session_key: str) -> None:
+    """The single place the main module ends a PTY: it also forgets the codex
+    thread pinned for the key, so the next process starts a fresh conversation."""
+    _codex_pinned_threads.pop(session_key, None)
+    pty_manager.terminate(session_key)
+
+
 async def _ensure_pty(session_key: str, project_id: str, agent_id: str | None,
                        cols: int = 80, rows: int = 24):
     """Garante que existe um PTY vivo para session_key: reaproveita se já
@@ -1484,13 +1541,20 @@ async def _ensure_pty(session_key: str, project_id: str, agent_id: str | None,
     prometem nunca devolver 4xx/5xx.
     """
     async with _session_lock(session_key):
-        return await _ensure_pty_locked(session_key, project_id, agent_id, cols, rows)
+        result = await _ensure_pty_locked(session_key, project_id, agent_id, cols, rows)
+        if result[1]:  # spawned=True: a new process, a new codex conversation
+            _codex_pinned_threads.pop(session_key, None)
+        return result
 
 
 async def _ensure_pty_locked(session_key: str, project_id: str, agent_id: str | None,
                              cols: int, rows: int):
     """Corpo de `_ensure_pty`, já sob o lock da session_key. Separado só para
     manter a indentação (e o diff) legíveis — nunca chamar direto."""
+    if is_reserved_automation_key(session_key):
+        # The terminals of automation runs live in AutomationPtyHost, never here: a V2 socket on such a key must not
+        # spawn anything. An OSError, so the WS, .../continue and .../paste report it without a 500 or a storm (C18).
+        raise ReservedSessionKeyError("this key belongs to an automation run")
     proc = pty_manager.get(session_key)
     if proc and proc.active:
         return proc, False, False, None
@@ -1905,6 +1969,22 @@ async def _dispatch_push_for_session(session_key: str) -> bool:
         return False
 
 
+def _codex_notify_is_ignored(session_key: str, codex) -> bool:
+    """True when a codex `notify` is not the end of the user's turn: the internal
+    title-generation turn, or a turn of a thread other than the one pinned for
+    the key. Without a `codex` block (the claude Stop hook, an old adapter) it is
+    never ignored."""
+    if not isinstance(codex, dict):
+        return False
+    if codex.get("title_turn") is True:
+        return True
+    thread_id = codex.get("thread_id")
+    if not isinstance(thread_id, str) or not thread_id:
+        return False
+    pinned = _codex_pinned_threads.setdefault(session_key, thread_id)
+    return pinned != thread_id
+
+
 @app.post("/api/hooks/stop")
 async def hook_stop(request: Request):
     """Fase 4 (ADR-02 revisado): callback do hook Stop do Claude Code,
@@ -1925,7 +2005,7 @@ async def hook_stop(request: Request):
     claude_session_id = payload.get("session_id")
     if claude_session_id:
         session_key = await store.get_session_key_by_claude_id(claude_session_id)
-        if session_key:
+        if session_key and not _codex_notify_is_ignored(session_key, payload.get("codex")):
             # Unconditional, and always first: the badge/title notification
             # is never silenced, not by quiet hours and not by push being
             # unavailable. This also resets push_notified, so the push
@@ -1985,6 +2065,14 @@ async def _is_chat_key(session_key: str) -> bool:
     return await store.get_engine(session_key) == "chat" or chat_manager.get(session_key) is not None
 
 
+async def _refuse_automation_running(session_key: str) -> None:
+    """409 `automation_running` while the key is a chat whose run is active (same body as the chat REST errors)."""
+    try:
+        await chat_service.refuse_during_run(session_key)
+    except ChatCommandError as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
+
+
 @app.post("/api/sessions/{session_key:path}/terminate")
 async def terminate_session(session_key: str):
     """Terminates a PTY session (if one is running) and clears its stored
@@ -2004,6 +2092,7 @@ async def terminate_session(session_key: str):
     known_in_store = await store.get(session_key) is not None
     if proc is None and not known_in_store:
         raise HTTPException(status_code=404, detail=f"No active session: {session_key}")
+    await _refuse_automation_running(session_key)
     if await _is_chat_key(session_key) or await store.was_chat(session_key):
         # V3 chat: close the process and erase the chat's own data first. `was_chat` is a mark in
         # `sessions.db` written when a chat is opened in the terminal (its chat data stays for a
@@ -2011,7 +2100,7 @@ async def terminate_session(session_key: str):
         # session lock here (CT6).
         await chat_service.terminate(session_key)
     if proc is not None:
-        pty_manager.terminate(session_key)
+        _terminate_pty(session_key)
     await store.clear(session_key)
     # Tarefas vivem no escopo da sessão — somem quando a sessão é encerrada
     # (decisão de produto fechada, ver plano do TL).
@@ -2051,6 +2140,7 @@ async def reset_session(session_key: str):
     known_in_store = await store.get(session_key) is not None
     if proc is None and not known_in_store:
         raise HTTPException(status_code=404, detail=f"No active session: {session_key}")
+    await _refuse_automation_running(session_key)
     if await _is_chat_key(session_key):
         await chat_service.reset(session_key)
     elif await store.was_chat(session_key):
@@ -2059,7 +2149,7 @@ async def reset_session(session_key: str):
     # Idempotente e seguro mesmo se o processo já morreu sozinho (caso comum:
     # o resume_failed detectado acima já deixou o proc morto, sem removê-lo
     # de pty_manager — terminate() aqui só limpa a entrada).
-    pty_manager.terminate(session_key)
+    _terminate_pty(session_key)
     await store.reset_claude_session_id(session_key)
     # Mesma decisão de produto do /terminate: tarefas somem quando a sessão
     # é resetada (nova conversa = tarefas antigas não fazem mais sentido).
@@ -3470,7 +3560,7 @@ async def _chat_pty_evict(session_key: str) -> None:
     task = _active_tasks.pop(session_key, None)
     if task is not None and not task.done():
         task.cancel()
-    pty_manager.terminate(session_key)
+    _terminate_pty(session_key)
     _disconnect_times.pop(session_key, None)
     if websocket is not None:
         try:
@@ -3500,6 +3590,103 @@ chat_service = ChatService(
     config=chat_config,
 )
 app.include_router(create_chat_router(chat_service))
+
+
+# -- Automations (card 333, phase 1) ----------------------------------------------------------------------------
+
+
+def _automation_agent(agent_id: str):
+    return next((a for a in _global_agents_cache if a.id == agent_id), None)
+
+
+def _automation_resolve_folder(project_ref: str, agent_id: str) -> tuple[str, list[str]]:
+    cwd, add_dirs, _skipped = _chat_resolve_project(project_ref, agent_id)
+    return cwd, add_dirs
+
+
+def _automation_project_exists(project_ref: str) -> bool:
+    project, _agent, _cwd = _resolve_agent(project_ref, None)
+    return project is not None
+
+
+automation_deps = RunnerDeps(
+    get_card=card_store.get,
+    list_columns=card_store.list_columns,
+    get_agent=_automation_agent,
+    resolve_folder=_automation_resolve_folder,
+    same_scope=lambda a, b: same_workspace(a, b, workspace_store.snapshot),
+    project_exists=_automation_project_exists,
+)
+automation_chat_executor = ChatExecutor(chat_service=chat_service, get_agent=_automation_agent)
+def _automation_notify_argv(token: str) -> list[str]:
+    """The notify of a codex automation: the same adapter as the V2, with the attempt's token in place of the
+    session id and the automation route (ADR-AUT-05, C7)."""
+    return [
+        sys.executable,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "codex_notify_adapter.py"),
+        token,
+        f"{_hook_callback_base_url()}/api/hooks/automation-notify",
+    ]
+
+
+automation_registry = ExecutorRegistry()
+automation_registry.register(automation_chat_executor)
+automation_registry.register(PtyExecutor(
+    CodexProfile(
+        notify_registry=automation_notify_registry,
+        build_overrides=lambda session_id, cwd, notify_argv: _build_codex_config_overrides(
+            session_id, cwd, notify_argv=notify_argv,
+        ),
+        notify_argv_for=_automation_notify_argv,
+    ),
+    host=automation_pty_host, get_agent=_automation_agent,
+))
+automation_registry.register(PtyExecutor(TerminalProfile(), host=automation_pty_host, get_agent=_automation_agent))
+automation_events = EventBus()
+automation_runner = AutomationRunner(
+    store=automation_store, registry=automation_registry, deps=automation_deps, events=automation_events,
+    max_concurrent=automation_max_concurrent,
+)
+
+
+async def _automation_commands_for(project_ref: str, agent_id: str) -> list[dict]:
+    cwd, add_dirs = _automation_resolve_folder(project_ref, agent_id)
+    return await automation_chat_executor.commands(cwd, add_dirs, agent_id)
+
+
+async def _monitor_pty_processes() -> list[dict]:
+    """The live manual terminals (V2 and chat-terminal PTYs) for the project monitor: memory and one SELECT, never a
+    scan of the projects folder. The key is `<project>::<agent>[::<suffix>]`; the automation PTYs live in their own
+    host and never appear here."""
+    live = pty_manager.active_sessions()
+    if not live:
+        return []
+    meta = await store.get_all_meta()
+    kinds = {agent.id: agent.ia for agent in _global_agents_cache}
+    processes = []
+    for key in live:
+        project_ref, _, rest = key.partition("::")
+        agent_id = rest.split("::", 1)[0] or None
+        processes.append({
+            "session_key": key, "project_ref": project_ref, "agent_id": agent_id, "agent_kind": kinds.get(agent_id),
+            "display_name": meta.get(key, {}).get("display_name"),
+        })
+    return processes
+
+
+automation_service = AutomationService(
+    store=automation_store, runner=automation_runner, deps=automation_deps,
+    list_agents=lambda: list(_global_agents_cache),
+    model_enabled=chat_store.model_enabled,
+    commands_for=_automation_commands_for,
+    search_cards=card_store.search_for_picker,
+    list_chat_sessions=chat_service.list_sessions,
+    scope_of=lambda project_ref: scope_workspace_key(project_ref, workspace_store.snapshot),
+    list_pty_processes=_monitor_pty_processes,
+)
+app.include_router(create_automation_router(
+    automation_service, host=automation_pty_host, notify_registry=automation_notify_registry,
+))
 
 
 @app.websocket("/ws/pty/{session_key:path}")
@@ -3743,7 +3930,7 @@ async def pty_endpoint(websocket: WebSocket, session_key: str):
                 await asyncio.sleep(delay)
                 if s_key not in _active_connections:
                     if _disconnect_times.get(s_key) == disconnect_time:
-                        pty_manager.terminate(s_key)
+                        _terminate_pty(s_key)
                         _disconnect_times.pop(s_key, None)
 
             asyncio.create_task(cleanup_after_delay(session_key, dis_time, CLEANUP_DELAY))

@@ -11,6 +11,11 @@ e faz um POST `{"session_id": <session_id>}` para <hook_stop_url> — o mesmo
 corpo/endpoint que o hook Stop do `claude` usa para o backend marcar a conversa
 como "terminou de responder" e notificar o iPad.
 
+Quando o payload do `codex` vem legível em argv[-1], o corpo ganha um bloco
+`codex` (ids, contagem de mensagens, sha256 da última e `title_turn`) para o
+backend distinguir o turno interno de geração de título do turno real. O TEXTO
+das mensagens nunca é enviado, só o hash.
+
 Roda como PROCESSO FILHO efêmero, spawnado pelo próprio `codex` DENTRO do turn
 loop dele. Por isso:
 
@@ -29,6 +34,7 @@ posição (argv[1]), não pelo conteúdo. O payload é usado SÓ para log.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import ssl
 import sys
@@ -49,6 +55,11 @@ import urllib.request
 _SSL_CTX = ssl.create_default_context()
 _SSL_CTX.check_hostname = False
 _SSL_CTX.verify_mode = ssl.CERT_NONE
+
+# Start of the prompt codex sends for its internal "generate a task title" turn
+# (derived from tests/fixtures/codex_notify/notify.jsonl, codex 0.153.2). That
+# turn fires `notify` too, long before the real turn ends.
+CODEX_TITLE_PROMPT_PREFIX = "Generate a concise, single-line task title"
 
 
 def _log(message: str) -> None:
@@ -86,9 +97,59 @@ def _read_codex_payload(argv: list) -> dict:
     return {}
 
 
-def _post_session_id(url: str, session_id: str) -> None:
-    """POST fire-and-forget `{"session_id": session_id}`. Nunca levanta."""
-    data = json.dumps({"session_id": session_id}).encode("utf-8")
+def _parse_argv_payload(argv: list) -> dict:
+    """The codex event from argv[-1] only. Never touches stdin (it runs BEFORE the POST)."""
+    if len(argv) >= 4:
+        try:
+            parsed = json.loads(argv[-1])
+        except (ValueError, TypeError):
+            return {}
+        if isinstance(parsed, dict):
+            return parsed
+    return {}
+
+
+def _codex_block(payload: dict) -> dict:
+    """Identifiers and a hash of the last input message, never its text."""
+    messages = payload.get("input-messages")
+    if not isinstance(messages, list):
+        messages = []
+    last = messages[-1] if messages and isinstance(messages[-1], str) else ""
+    return {
+        "thread_id": payload.get("thread-id"),
+        "turn_id": payload.get("turn-id"),
+        "input_count": len(messages),
+        "last_input_sha256": hashlib.sha256(last.encode("utf-8")).hexdigest() if last else None,
+        "title_turn": len(messages) == 1 and last.startswith(CODEX_TITLE_PROMPT_PREFIX),
+    }
+
+
+def _safe_codex_block(payload: dict) -> "dict | None":
+    """The `codex` block, or None when there is no payload or building it fails.
+
+    A malformed payload (e.g. a lone surrogate that cannot be UTF-8 encoded)
+    must never stop the end-of-turn POST: it goes out without the block.
+    """
+    if not payload:
+        return None
+    try:
+        return _codex_block(payload)
+    except Exception as exc:
+        _log("bloco codex ignorado ({0})".format(exc.__class__.__name__))
+        return None
+
+
+def _request_body(session_id: str, codex: "dict | None" = None) -> dict:
+    """The JSON body `/api/hooks/stop` reads: `session_id` (+ `codex` when known)."""
+    body = {"session_id": session_id}
+    if codex:
+        body["codex"] = codex
+    return body
+
+
+def _post_session_id(url: str, session_id: str, codex: "dict | None" = None) -> None:
+    """POST fire-and-forget `{"session_id": session_id}` (+ `codex` block when known). Nunca levanta."""
+    data = json.dumps(_request_body(session_id, codex)).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=data,
@@ -119,18 +180,20 @@ def main() -> int:
         session_id = argv[1]
         hook_url = argv[2]
 
-        # O POST é a única coisa que importa aqui e vem PRIMEIRO, antes de
-        # qualquer leitura do payload: o `codex` spawna este processo fire-and-
-        # forget e não há garantia sobre o stdin do filho (pode ser um pipe que
-        # o `codex` nunca fecha, fazendo `read()` travar para sempre). Ler o
-        # payload — que é só para log — depois do POST deixa a notificação de
-        # fim de turno imune a qualquer escolha de stdio do `codex`.
+        # O POST é a única coisa que importa aqui e vem ANTES de qualquer
+        # leitura do stdin: o `codex` spawna este processo fire-and-forget e não
+        # há garantia sobre o stdin do filho (pode ser um pipe que o `codex`
+        # nunca fecha, fazendo `read()` travar para sempre). Só o argv[-1] é
+        # parseado antes (puro, sem I/O); o fallback do stdin fica depois, só
+        # para log, deixando a notificação imune a qualquer stdio do `codex`.
+        argv_payload = _parse_argv_payload(argv)
+        codex = _safe_codex_block(argv_payload)
         try:
-            _post_session_id(hook_url, session_id)
+            _post_session_id(hook_url, session_id, codex)
         except Exception as exc:
             _log("POST para {0} falhou (ignorado): {1}".format(hook_url, exc))
 
-        payload = _read_codex_payload(argv)
+        payload = argv_payload or _read_codex_payload(argv)
         if payload:
             _log(
                 "evento codex type={0!r} thread-id={1!r} cwd={2!r}".format(

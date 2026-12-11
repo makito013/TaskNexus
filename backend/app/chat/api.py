@@ -40,7 +40,7 @@ WS_CLOSE_TOO_MANY = 4429
 # is what the client reads.
 HTTP_STATUS = {
     "project_not_found": 404, "agent_not_found": 404, "session_not_found": 404, "permission_not_found": 404,
-    "engine_conflict": 409, "closed_while_starting": 409, "already_decided": 409,
+    "engine_conflict": 409, "closed_while_starting": 409, "already_decided": 409, "automation_running": 409,
     "permission_expired": 410,
     "agent_not_chat_capable": 422, "mode_not_allowed": 422, "model_not_allowed": 422,
     "first_message_too_long": 422, "scope_not_allowed": 422, "invalid_name": 422, "unknown_connector": 422,

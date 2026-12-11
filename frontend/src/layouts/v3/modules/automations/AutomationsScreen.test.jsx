@@ -1,0 +1,173 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
+
+vi.mock('../../../../services/automationsApi.js', () => ({
+  automationsApi: {
+    fetchCapabilities: vi.fn(), fetchAutomations: vi.fn(), fetchRuns: vi.fn(), createAutomation: vi.fn(), updateAutomation: vi.fn(),
+    setEnabled: vi.fn(), deleteAutomation: vi.fn(), runNow: vi.fn(), cancelRun: vi.fn(), previewCommand: vi.fn(),
+    fetchCardOptions: vi.fn(), fetchCommands: vi.fn(),
+  },
+}))
+vi.mock('../projects/useWorkspaceRegistry.js', () => ({
+  useWorkspaceRegistry: () => ({
+    status: 'ready',
+    refetch: vi.fn(),
+    index: { projects: [{ key: 'tasknexus', name: 'tasknexus', workspaceName: 'Pessoal', archived: false }] },
+  }),
+}))
+vi.mock('../../../../services/api.js', () => ({ api: { fetchBoardColumns: vi.fn().mockResolvedValue([]) } }))
+vi.mock('../../../../services/monitorApi.js', () => ({
+  monitorApi: { fetchActivity: vi.fn(), fetchLayout: vi.fn(), putLayout: vi.fn() },
+}))
+const { monitorApi } = await import('../../../../services/monitorApi.js')
+const { automationsApi } = await import('../../../../services/automationsApi.js')
+const { default: AutomationsScreen } = await import('./AutomationsScreen.jsx')
+const { CAPABILITIES, automation, run } = await import('./automationsFixtures.js')
+
+installDialogElementStub()
+
+beforeEach(() => {
+  window.localStorage.clear()
+  for (const fn of Object.values(automationsApi)) fn.mockReset()
+  automationsApi.fetchCapabilities.mockResolvedValue(CAPABILITIES)
+  automationsApi.fetchAutomations.mockResolvedValue([automation()])
+  automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
+  automationsApi.fetchCardOptions.mockResolvedValue([])
+  automationsApi.fetchCommands.mockResolvedValue([])
+  automationsApi.previewCommand.mockResolvedValue({ mode: 'inline_data', text: 'rendered', env: null, problems: [] })
+})
+afterEach(() => cleanup())
+
+function renderScreen(route = { tab: 'list', automationId: null }, search = '') {
+  const navigate = vi.fn()
+  const view = render(<AutomationsScreen route={route} navigate={navigate} search={search} />)
+  return { navigate, ...view }
+}
+
+describe('AutomationsScreen', () => {
+  it('renders the h1 at once, before the list arrives', () => {
+    automationsApi.fetchAutomations.mockReturnValue(new Promise(() => {}))
+    renderScreen()
+    expect(screen.getByRole('heading', { level: 1, name: 'Automações' })).toBeTruthy()
+    expect(screen.getByText('Carregando as automações…')).toBeTruthy()
+  })
+
+  it('lists the automations and the tabs as routes', async () => {
+    const { navigate } = renderScreen()
+    await screen.findByText('Revisar card')
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Automações', 'Execuções', 'Fila de atividade'])
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(tabs[1])
+    expect(navigate).toHaveBeenCalledWith('/automations/runs')
+  })
+
+  it('moves between tabs with the arrows, Home and End', async () => {
+    const { navigate } = renderScreen()
+    await screen.findByText('Revisar card')
+    const [first] = screen.getAllByRole('tab')
+    fireEvent.keyDown(first, { key: 'ArrowRight' })
+    expect(navigate).toHaveBeenLastCalledWith('/automations/runs')
+    fireEvent.keyDown(first, { key: 'End' })
+    expect(navigate).toHaveBeenLastCalledWith('/automations/activity')
+    fireEvent.keyDown(first, { key: 'ArrowLeft' })
+    expect(navigate).toHaveBeenLastCalledWith('/automations/activity')
+    fireEvent.keyDown(first, { key: 'Home' })
+    expect(navigate).toHaveBeenLastCalledWith('/automations')
+  })
+
+  it('shows the empty state with a way to create one', async () => {
+    automationsApi.fetchAutomations.mockResolvedValue([])
+    const { navigate } = renderScreen()
+    await screen.findByText('Você ainda não criou nenhuma automação.')
+    fireEvent.click(within(document.querySelector('.v3-auto-empty')).getByRole('button', { name: 'Nova automação' }))
+    expect(navigate).toHaveBeenCalledWith('/automations/new')
+  })
+
+  it('tells the load failure and retries', async () => {
+    automationsApi.fetchAutomations.mockRejectedValueOnce(new Error('down'))
+    renderScreen()
+    await screen.findByText('Não consegui carregar as automações.', { selector: 'b' })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Tentar de novo' })[0])
+    await screen.findByText('Revisar card')
+  })
+
+  it('turns an automation off through the switch', async () => {
+    automationsApi.setEnabled.mockResolvedValue(automation({ enabled: false }))
+    renderScreen()
+    const toggle = await screen.findByRole('switch', { name: 'Automação Revisar card' })
+    // The server's list follows the write (the screen reads it again after it).
+    automationsApi.fetchAutomations.mockResolvedValue([automation({ enabled: false })])
+    fireEvent.click(toggle)
+    await waitFor(() => expect(automationsApi.setEnabled).toHaveBeenCalledWith(7, false))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Automação Revisar card' }).getAttribute('aria-checked')).toBe('false'))
+    expect(screen.getByText('Desligada. Ligue para rodar.')).toBeTruthy()
+  })
+
+  it('refuses to delete an automation with an active run', async () => {
+    automationsApi.fetchAutomations.mockResolvedValue([automation({ active_runs: 1 })])
+    renderScreen()
+    await screen.findByText('Revisar card')
+    fireEvent.click(screen.getByRole('button', { name: 'Mais ações' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }))
+    expect(screen.getByRole('alert').textContent).toMatch(/execução em andamento/)
+    expect(document.querySelector('dialog')).toBeNull()
+  })
+
+  it('deletes after the confirmation', async () => {
+    automationsApi.deleteAutomation.mockResolvedValue(null)
+    renderScreen()
+    await screen.findByText('Revisar card')
+    fireEvent.click(screen.getByRole('button', { name: 'Mais ações' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }))
+    automationsApi.fetchAutomations.mockResolvedValue([])
+    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Excluir' }))
+    await waitFor(() => expect(automationsApi.deleteAutomation).toHaveBeenCalledWith(7))
+    await screen.findByText('Você ainda não criou nenhuma automação.')
+  })
+
+  it('counts the runs that ask for attention on the tab and clears the count when the tab opens', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({
+      runs: [run({ id: 'r1', status: 'failed', failure_kind: 'timeout', ended_at: 1765300500 })],
+      next_before: null,
+    })
+    const first = renderScreen()
+    await screen.findByRole('tab', { name: 'Execuções, 1 pede atenção' })
+    first.unmount()
+    renderScreen({ tab: 'runs', automationId: null })
+    await screen.findByText('Revisar card', { selector: '.v3-auto-run__name' })
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Execuções' })).toBeTruthy())
+  })
+
+  it('marks the run of the address in the list of runs', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [run({ id: 'r9' }), run({ id: 'r8' })], next_before: null })
+    renderScreen({ tab: 'runs', automationId: null }, '?run=r9')
+    await waitFor(() => expect(document.querySelector('[data-run-id="r9"]').getAttribute('aria-current')).toBe('true'))
+    expect(document.querySelector('[data-run-id="r8"]').getAttribute('aria-current')).toBeNull()
+  })
+
+  it('the tab "Fila de atividade" is the monitor of the runs, with the run of the address marked (phase F)', async () => {
+    monitorApi.fetchLayout.mockResolvedValue({ id: 'automations', panels: [] })
+    monitorApi.fetchActivity.mockResolvedValue({ rows: [
+      { kind: 'run', id: 'r9', title: 'Revisar · #132', status: 'running', origin: 'automation', agent_kind: 'claude', panel: 'chat', refs: { run_id: 'r9' }, started_at: 1 },
+    ] })
+    renderScreen({ tab: 'activity', automationId: null }, '?run=r9')
+    expect(await screen.findByRole('checkbox', { name: 'Selecionar Revisar · #132' })).toHaveProperty('checked', true)
+    expect(monitorApi.fetchActivity).toHaveBeenCalledWith({ source: 'automations', workspaceKey: null })
+    expect(monitorApi.fetchLayout).toHaveBeenCalledWith('automations')
+    expect(screen.getByRole('button', { name: 'Fixar (1)' })).toBeTruthy()
+  })
+
+  it('opens "Rodar agora" for a command that needs no card and creates the run', async () => {
+    automationsApi.fetchAutomations.mockResolvedValue([automation({ command: '/report {{trigger.date}}' })])
+    automationsApi.runNow.mockResolvedValue(run({ card_id: null, card: null }))
+    renderScreen()
+    await screen.findByText('Revisar card')
+    fireEvent.click(screen.getByRole('button', { name: 'Rodar agora' }))
+    const dialog = document.querySelector('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: /Rodar agora/ }))
+    await waitFor(() => expect(automationsApi.runNow).toHaveBeenCalledWith(7, { params: {} }))
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+  })
+})

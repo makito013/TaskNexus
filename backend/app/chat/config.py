@@ -7,7 +7,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-DEFAULT_MAX_PROCESSES = 6
+# 10 (was 6): room for the automation runs next to the chats of the screen (ADR-AUT-09).
+DEFAULT_MAX_PROCESSES = 10
 DEFAULT_IDLE_TIMEOUT = 1800.0
 DEFAULT_PENDING_TTL = 14400.0
 DEFAULT_CONNECT_TIMEOUT = 60.0

@@ -9,6 +9,7 @@ The adapter's contract is narrow and absolute:
   -> ALWAYS exit 0, never block, never raise — any failure is logged to stderr.
 """
 
+import hashlib
 import json
 import os
 import queue as queue_mod
@@ -115,9 +116,12 @@ def test_notify_adapter_reads_json_payload_from_last_argv():
         result = _run_adapter("sess-payload", url, payload_argv=payload)
         assert result.returncode == 0
 
-        # Payload is log-only; the POST body must still be just our session_id.
+        # The POST body keeps our session_id and gains the identifiers-only
+        # `codex` block (never the message text).
         received = _CapturingHandler.received.get(timeout=3.0)
-        assert received["body"] == {"session_id": "sess-payload"}
+        assert received["body"]["session_id"] == "sess-payload"
+        assert received["body"]["codex"]["thread_id"] == "th-42"
+        assert received["body"]["codex"]["turn_id"] == "tn-7"
         # The adapter logs the parsed event to stderr.
         assert "agent-turn-complete" in result.stderr
         assert "th-42" in result.stderr
@@ -257,3 +261,130 @@ def test_notify_adapter_https_url_does_not_fail_cert_validation(tmp_path):
         assert received["body"] == {"session_id": "sess-https"}
     finally:
         server.shutdown()
+
+
+NOTIFY_FIXTURE = os.path.join(
+    os.path.dirname(__file__), "fixtures", "codex_notify", "notify.jsonl"
+)
+
+
+def _fixture_payloads():
+    with open(NOTIFY_FIXTURE, encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def _post_payload(payload):
+    server, port = _start_server()
+    try:
+        url = "http://127.0.0.1:{0}/api/hooks/stop".format(port)
+        result = _run_adapter("sess-fx", url, payload_argv=json.dumps(payload))
+        assert result.returncode == 0
+        return _CapturingHandler.received.get(timeout=3.0)["body"]
+    finally:
+        server.shutdown()
+
+
+def _is_title_prompt(payload):
+    return payload["input-messages"][-1].startswith("Generate a concise")
+
+
+def test_fixture_title_prompts_share_the_adapter_prefix():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("codex_notify_adapter", ADAPTER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    titles = [p for p in _fixture_payloads() if _is_title_prompt(p)]
+    assert len(titles) >= 4
+    for payload in titles:
+        assert payload["input-messages"][-1].startswith(module.CODEX_TITLE_PROMPT_PREFIX)
+
+
+def test_fixture_covers_title_before_and_after_the_real_turn_and_a_two_message_turn():
+    payloads = _fixture_payloads()
+    assert any(len(p["input-messages"]) == 2 for p in payloads)
+    assert any("thread-id" not in p for p in payloads)  # rows 1-2 of the spike have none
+
+
+def test_title_turn_payload_is_flagged_with_the_real_hash_and_no_text():
+    for payload in [p for p in _fixture_payloads() if _is_title_prompt(p)]:
+        body = _post_payload(payload)
+        block = body["codex"]
+        last = payload["input-messages"][-1]
+        assert block["title_turn"] is True
+        assert block["input_count"] == 1
+        assert block["last_input_sha256"] == hashlib.sha256(last.encode("utf-8")).hexdigest()
+        assert block["thread_id"] == payload.get("thread-id")
+        assert block["turn_id"] == payload["turn-id"]
+        assert set(body) == {"session_id", "codex"}
+        assert set(block) == {"thread_id", "turn_id", "input_count", "last_input_sha256", "title_turn"}
+        # Never any message text: neither the prompt nor the assistant answer.
+        serialized = json.dumps(body, ensure_ascii=False)
+        assert last[:30] not in serialized
+        assert payload["last-assistant-message"] not in serialized
+
+
+def test_real_turn_payloads_are_not_title_turns_including_the_two_message_one():
+    real = [p for p in _fixture_payloads() if not _is_title_prompt(p)]
+    assert len(real) >= 3
+    for payload in real:
+        block = _post_payload(payload)["codex"]
+        assert block["title_turn"] is False
+        assert block["input_count"] == len(payload["input-messages"])
+
+
+def test_two_input_messages_ending_in_a_title_prompt_is_not_a_title_turn():
+    payload = {
+        "type": "agent-turn-complete", "thread-id": "th", "turn-id": "tn",
+        "input-messages": ["first", "Generate a concise, single-line task title of at most 36 characters"],
+    }
+    assert _post_payload(payload)["codex"]["title_turn"] is False
+
+
+def test_empty_input_messages_and_missing_thread_id_are_tolerated():
+    body = _post_payload({"type": "agent-turn-complete", "turn-id": "tn", "input-messages": []})
+    assert body["codex"] == {
+        "thread_id": None, "turn_id": "tn", "input_count": 0,
+        "last_input_sha256": None, "title_turn": False,
+    }
+
+
+def test_unreadable_payload_keeps_todays_body():
+    server, port = _start_server()
+    try:
+        url = "http://127.0.0.1:{0}/api/hooks/stop".format(port)
+        _run_adapter("sess-bad", url, payload_argv="}{ not json")
+        assert _CapturingHandler.received.get(timeout=3.0)["body"] == {"session_id": "sess-bad"}
+        _run_adapter("sess-list", url, payload_argv="[1, 2]")
+        assert _CapturingHandler.received.get(timeout=3.0)["body"] == {"session_id": "sess-list"}
+    finally:
+        server.shutdown()
+
+
+def _load_adapter_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("codex_notify_adapter_unit", ADAPTER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_codex_block_that_cannot_be_built_still_posts_without_it():
+    """A lone surrogate makes the sha256 encode fail: the end-of-turn POST still goes out."""
+    server, port = _start_server()
+    try:
+        url = "http://127.0.0.1:{0}/api/hooks/stop".format(port)
+        payload = '{"type": "agent-turn-complete", "thread-id": "th", "input-messages": ["\\ud800"]}'
+        result = _run_adapter("sess-surrogate", url, payload_argv=payload)
+        assert result.returncode == 0
+        assert _CapturingHandler.received.get(timeout=3.0)["body"] == {"session_id": "sess-surrogate"}
+    finally:
+        server.shutdown()
+
+
+def test_safe_codex_block_degrades_to_none_on_any_error():
+    module = _load_adapter_module()
+    assert module._safe_codex_block({}) is None
+    assert module._safe_codex_block({"input-messages": ["\ud800"]}) is None
+    assert module._safe_codex_block({"input-messages": ["ok"]})["input_count"] == 1

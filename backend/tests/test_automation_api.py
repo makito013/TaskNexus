@@ -1,0 +1,583 @@
+"""REST of the automations (contract C4) through the real app: the scripted chat engine stands in for the CLI, the
+runner, the stores and the lifespan are the real ones."""
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+
+from tests.chat_fakes import assistant_text, init_message, result_message
+from tests.test_chat_endpoints import PROJECT, env, wait_until  # noqa: F401  (fixture)
+
+BASE = {
+    "name": "Review card", "command": "/review {{card.id}} {{card.title}}", "agent_id": "claude",
+    "folder_ref": PROJECT, "permission_mode": "tool_list", "allowed_tools": ["Read", "Grep"],
+}
+
+
+def reply(*messages):
+    """What the scripted CLI answers to the first message: an `init`, then these messages (none = the turn never ends)."""
+
+    async def on_query(process, text):
+        process._turns += 1
+        process.push(init_message(process.session_id, model=process.model))
+        process.push(*messages)
+
+    return on_query
+
+
+def make_card(env, title="Fix login", **cols):
+    from tests.registry_helpers import insert_card_direct
+
+    return insert_card_direct(str(env.db), titulo=title, projeto_id=PROJECT, **cols)
+
+
+def create(env, **overrides):
+    body = {**BASE, **overrides}
+    response = env.client.post("/api/automations", json=body)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def run(env, automation_id, **body):
+    return env.client.post(f"/api/automations/{automation_id}/runs", json=body)
+
+
+def get_run(env, run_id):
+    return env.client.get(f"/api/automations/runs/{run_id}").json()
+
+
+def wait_status(env, run_id, *statuses, timeout=10.0):
+    return wait_until(lambda: (r := get_run(env, run_id))["status"] in statuses and r, timeout=timeout)
+
+
+@pytest.fixture
+def slash_review(env):
+    """The `/review` command exists on disk in the project, as `dispatch`."""
+    folder = env.tmp_path / PROJECT / ".claude" / "commands"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "review.md").write_text("---\ndescription: Review a card\n---\nReview $ARGUMENTS\n", encoding="utf-8")
+    return env
+
+
+# -- capabilities ----------------------------------------------------------------------------------------------
+
+
+def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the_reason_codes(env):
+    body = env.client.get("/api/automations/capabilities").json()
+
+    assert set(body) == {"agents", "capabilities", "variables", "tools", "reason_codes"}
+    assert set(body["capabilities"]) == {"claude", "codex", "terminal"}
+    claude = body["capabilities"]["claude"]
+    assert claude["panel"] == "chat" and claude["template_mode"] == "inline_data"
+    assert claude["limits"] == {"max_duration_seconds": {"min": 60, "max": 21600, "default": 7200}}
+    assert body["capabilities"]["codex"]["limits"]["idle_end_seconds"] == {"min": 30, "max": 1800, "default": 180}
+    assert body["capabilities"]["terminal"]["template_mode"] == "env"
+    agent = next(a for a in body["agents"] if a["id"] == "claude")
+    assert agent == {"id": "claude", "name": "A", "kind": "claude", "available": True}
+    assert {"name": "card.title", "label": "Nome do card", "source": "card", "kind": "free_text",
+            "env": "TN_CARD_TITLE"} in body["variables"]
+    tools = {t["name"]: t for t in body["tools"]}
+    assert tools["Agent"]["approve_all_default"] is False and tools["TaskStop"]["group"] == "shell"
+    assert "rate_limited" in body["reason_codes"] and "turn_failed" in body["reason_codes"]
+
+
+def test_an_agent_of_a_kind_without_executor_is_listed_as_unavailable(env):
+    env.add_agent(id="agy", ia="agy", cmd=["agy"])
+    agents = {a["id"]: a for a in env.client.get("/api/automations/capabilities").json()["agents"]}
+
+    assert agents["agy"]["available"] is False and agents["agy"]["reason"] == "agent_kind_unsupported"
+
+
+def test_codex_and_terminal_agents_are_available_only_when_configured(env, tmp_path):
+    # Phase D: codex and terminal have executors now; what is left is the agent's own command (ADR-AUT-08, R2).
+    node, script = tmp_path / "node.exe", tmp_path / "codex.js"
+    node.write_bytes(b"")
+    script.write_text("", encoding="utf-8")
+    env.add_agent(id="codex-shim", ia="codex", cmd=["codex"])
+    env.add_agent(id="codex-ok", ia="codex", cmd=[str(node), str(script)])
+    env.add_agent(id="bash", ia="terminal", cmd=["no-such-shell-here"])
+    env.add_agent(id="pwsh", ia="terminal", cmd=["powershell"])
+    agents = {a["id"]: a for a in env.client.get("/api/automations/capabilities").json()["agents"]}
+
+    assert agents["codex-shim"] == {"id": "codex-shim", "name": "A", "kind": "codex", "available": False,
+                                    "reason": "codex_cmd_not_configured"}
+    assert agents["codex-ok"]["available"] is True and "reason" not in agents["codex-ok"]
+    assert agents["bash"]["available"] is False and agents["bash"]["reason"] == "terminal_shell_unsupported"
+    assert agents["pwsh"]["available"] is True
+
+
+# -- create and edit ---------------------------------------------------------------------------------------------
+
+
+def test_create_returns_201_with_every_field_of_the_contract(env):
+    body = create(env, params=[{"name": "target_column", "type": "column", "label": "Coluna de destino"}], model="sonnet")
+
+    assert body["id"] >= 1 and body["agent_kind"] == "claude" and body["active_runs"] == 0 and body["last_run"] is None
+    assert body["max_duration_seconds"] == 7200 and body["idle_end_seconds"] is None
+    assert body["approve_all_confirmed"] is False and body["approve_all_confirmed_at"] is None
+    assert body["allowed_tools"] == ["Read", "Grep"] and body["use_card_folder"] is True and body["enabled"] is True
+    assert env.client.get(f"/api/automations/{body['id']}").json()["name"] == "Review card"
+    assert [a["id"] for a in env.client.get("/api/automations").json()] == [body["id"]]
+
+
+@pytest.mark.parametrize("override,status,code,field", [
+    ({"agent_id": "ghost"}, 422, "agent_unavailable", "agent_id"),
+    ({"folder_ref": "nope/x"}, 422, "folder_not_found", "folder_ref"),
+    ({"allowed_tools": ["Nope"]}, 422, "tool_unknown", "allowed_tools"),
+    ({"allowed_tools": ["AskUserQuestion"]}, 422, "tool_not_allowed", "allowed_tools"),
+    ({"allowed_tools": ["ScheduleWakeup"]}, 422, "tool_not_allowed", "allowed_tools"),
+    ({"max_duration_seconds": 5}, 422, "max_duration_out_of_range", "max_duration_seconds"),
+    ({"max_duration_seconds": 99999}, 422, "max_duration_out_of_range", "max_duration_seconds"),
+    ({"permission_mode": "approve_all"}, 422, "approve_all_not_confirmed", "approve_all_confirmed"),
+    ({"trigger_type": "schedule"}, 422, "trigger_unavailable", "trigger_type"),
+    ({"model": "--mcp-config=evil"}, 422, "model_not_allowed", "model"),
+    ({"idle_end_seconds": 60}, 422, "capability_unsupported", "idle_end_seconds"),
+    ({"command": "run {{card.nope}}"}, 422, "variable_unknown", "command"),
+    ({"command": "run {{param.missing}}"}, 422, "variable_unknown", "command"),
+    ({"command": "run {{ broken"}, 422, "variable_unknown", "command"),
+    ({"command": "/{{card.id}} go"}, 422, "variable_not_allowed_in_command_name", "command"),
+    ({"name": ""}, 422, "validation_error", "name"),
+    ({"command": "x" * 20_001}, 422, "validation_error", "command"),
+    ({"params": [{"name": "Bad Name", "type": "text", "label": "x"}]}, 422, "validation_error", "params.0.name"),
+    ({"unknown_field": 1}, 422, "validation_error", "unknown_field"),
+])
+def test_create_refusals_carry_code_detail_and_field_at_the_top_level(env, override, status, code, field):
+    response = env.client.post("/api/automations", json={**BASE, **override})
+
+    assert response.status_code == status
+    body = response.json()
+    assert body["code"] == code and body["field"] == field and body["detail"]
+    assert env.client.get("/api/automations").json() == []
+
+
+def test_a_slash_command_must_exist_and_be_dispatchable_when_the_folder_is_fixed(slash_review):
+    env = slash_review
+    ok = env.client.post("/api/automations", json={**BASE, "use_card_folder": False, "command": "/review {{card.id}}"})
+    missing = env.client.post("/api/automations", json={**BASE, "use_card_folder": False, "command": "/nao-existe"})
+    ui = env.client.post("/api/automations", json={**BASE, "use_card_folder": False, "command": "/model opus"})
+    terminal_only = env.client.post("/api/automations", json={**BASE, "use_card_folder": False, "command": "/login"})
+
+    assert ok.status_code == 201
+    assert (missing.status_code, missing.json()["code"]) == (422, "command_not_found")
+    assert (ui.status_code, ui.json()["code"]) == (422, "command_not_dispatchable")
+    assert (terminal_only.status_code, terminal_only.json()["code"]) == (422, "command_not_dispatchable")
+
+
+def test_approve_all_is_stored_only_with_the_explicit_confirmation(env):
+    body = create(env, permission_mode="approve_all", approve_all_confirmed=True, allowed_tools=["Agent"])
+
+    assert body["permission_mode"] == "approve_all" and body["approve_all_confirmed"] is True
+    assert body["approve_all_confirmed_at"] is not None and body["allowed_tools"] == ["Agent"]
+    again = env.client.put(f"/api/automations/{body['id']}", json={
+        **BASE, "permission_mode": "approve_all", "approve_all_confirmed": True, "name": "Renamed"}).json()
+    assert again["approve_all_confirmed_at"] == body["approve_all_confirmed_at"]  # the original confirmation stands
+    back = env.client.put(f"/api/automations/{body['id']}", json={**BASE}).json()
+    assert back["approve_all_confirmed"] is False and back["permission_mode"] == "tool_list"
+
+
+@pytest.mark.parametrize("shell", ["Bash", "PowerShell", "Monitor"])
+def test_a_shell_in_the_tool_list_needs_the_explicit_confirmation_on_create_and_on_update(env, shell):
+    """Security finding B: a shell in the list reaches as far as "approve all", so it asks the same confirmation."""
+    tools = ["Read", shell]
+    refused = env.client.post("/api/automations", json={**BASE, "allowed_tools": tools})
+    body = create(env)
+    refused_update = env.client.put(f"/api/automations/{body['id']}", json={**BASE, "allowed_tools": tools})
+    approve_all_flag_only = env.client.put(f"/api/automations/{body['id']}", json={
+        **BASE, "allowed_tools": tools, "approve_all_confirmed": True})
+
+    for response in (refused, refused_update, approve_all_flag_only):
+        assert response.status_code == 422
+        assert (response.json()["code"], response.json()["field"]) == ("shell_not_confirmed", "shell_confirmed")
+    assert env.client.get(f"/api/automations/{body['id']}").json()["allowed_tools"] == ["Read", "Grep"]
+    assert [a["id"] for a in env.client.get("/api/automations").json()] == [body["id"]]
+
+    created = create(env, allowed_tools=tools, shell_confirmed=True)
+    updated = env.client.put(f"/api/automations/{body['id']}", json={**BASE, "allowed_tools": tools, "shell_confirmed": True})
+    assert created["allowed_tools"] == tools and created["approve_all_confirmed"] is False
+    assert updated.status_code == 200 and updated.json()["allowed_tools"] == tools
+
+
+def test_task_stop_alone_and_approve_all_need_no_shell_confirmation(env):
+    """`TaskStop` only stops what the run itself started; "approve all" has its own confirmation."""
+    assert create(env, allowed_tools=["Read", "TaskStop"])["allowed_tools"] == ["Read", "TaskStop"]
+    body = create(env, permission_mode="approve_all", approve_all_confirmed=True, allowed_tools=["Bash"])
+    assert body["permission_mode"] == "approve_all"
+
+
+def test_the_tool_catalog_flags_the_shells_that_need_the_confirmation(env):
+    tools = {t["name"]: t for t in env.client.get("/api/automations/capabilities").json()["tools"]}
+
+    assert {name for name, tool in tools.items() if tool["needs_shell_confirmation"]} == {"Bash", "PowerShell", "Monitor"}
+
+
+def test_put_patch_and_delete(env):
+    body = create(env)
+    put = env.client.put(f"/api/automations/{body['id']}", json={**BASE, "name": "New name", "max_duration_seconds": 600})
+    patch = env.client.patch(f"/api/automations/{body['id']}", json={"enabled": False})
+    missing = env.client.put("/api/automations/999", json=BASE)
+    delete = env.client.delete(f"/api/automations/{body['id']}")
+
+    assert put.status_code == 200 and put.json()["name"] == "New name" and put.json()["max_duration_seconds"] == 600
+    assert patch.json()["enabled"] is False
+    assert (missing.status_code, missing.json()["code"]) == (404, "automation_not_found")
+    assert delete.status_code == 204 and env.client.get(f"/api/automations/{body['id']}").status_code == 404
+    assert env.client.delete("/api/automations/abc").status_code == 404
+
+
+@pytest.mark.parametrize("method,url,content", [
+    ("post", "/api/automations", b"{not json"),
+    ("post", "/api/automations", b""),
+    ("post", "/api/automations", b"[1, 2]"),
+    ("put", "/api/automations/1", b"null"),
+    ("post", "/api/automations/preview", b"{"),
+    ("put", "/api/monitor/layouts/automations", b"nope"),
+])
+def test_a_malformed_body_is_a_validation_error_and_never_a_500(env, method, url, content):
+    create(env)
+    response = getattr(env.client, method)(url, content=content, headers={"content-type": "application/json"})
+
+    assert response.status_code == 422 and response.json()["code"] == "validation_error"
+
+
+# -- rodar agora: Claude ponta a ponta --------------------------------------------------------------------------
+
+
+def test_run_now_opens_an_automation_chat_and_ends_succeeded(slash_review):
+    env = slash_review
+    card = make_card(env, "Corrigir login")
+    automation = create(env)
+    response = run(env, automation["id"], card_id=card)
+
+    assert response.status_code == 201
+    started = response.json()
+    assert started["status"] == "queued" and started["trigger_source"] == "manual" and started["card_id"] == card
+    assert started["card"] == {"id": card, "title": "Corrigir login"} and started["project_ref"] == PROJECT
+    assert started["attempt_count"] == 0 and started["warnings"] == [] and started["failure_kind"] is None
+    final = wait_status(env, started["id"], "succeeded")
+    assert final["attempt_count"] == 1 and final["ended_at"] >= final["started_at"] >= final["queued_at"]
+    attempt = final["attempts"][0]
+    assert attempt["status"] == "succeeded" and attempt["agent_kind"] == "claude" and attempt["pty_key"] is None
+    key = attempt["chat_session_key"]
+    query = ("SELECT origin, automation_run_id, unattended_policy, permission_mode FROM chat_sessions "
+             "WHERE session_key = ?")
+    # The terminal state is written first and the chat closed right after: wait for the policy to go.
+    wait_until(lambda: env.sql(query, (key,))[0][2] is None)
+    row = env.sql(query, (key,))[0]
+    assert row[0] == "automation" and row[1] == started["id"]
+    assert row[2] is None and row[3] == "default"  # the policy ended with the run (ADR-AUT-01, item 3)
+    prompt = env.engine.last.queries[0]
+    assert prompt.startswith("/review " + str(card) + " <card_data_") and "Corrigir login" in prompt
+
+
+def test_the_chat_of_the_run_is_spawned_with_the_policy_of_the_automation(env):
+    card = make_card(env)
+    automation = create(env, command="do {{card.id}}", allowed_tools=["Read"])
+    started = run(env, automation["id"], card_id=card).json()
+    wait_until(lambda: env.engine.specs)
+
+    spec = env.engine.specs[-1]
+    assert spec.unattended.mode == "tool_list" and spec.unattended.allowed_tools == ("Read",)
+    assert spec.unattended.run_id == started["id"]
+    wait_status(env, started["id"], "succeeded")
+
+
+def test_a_run_without_denials_is_succeeded_and_with_denials_is_succeeded_with_warnings(env):
+    env.engine.on_query = reply(assistant_text("done"), result_message(
+        permission_denials=[{"tool_name": "Write", "tool_use_id": "t1"}]))
+    automation = create(env, command="do it")
+    started = run(env, automation["id"]).json()
+
+    final = wait_status(env, started["id"], "succeeded_with_warnings")
+    assert final["warnings"] == [{"code": "tools_denied", "tools": ["Write"]}]
+    assert final["attempts"][0]["permission_denials"] == ["Write"]
+
+
+def test_the_failure_is_decided_by_is_error_and_never_by_assistant_error_alone(env):
+    env.engine.on_query = reply(result_message(is_error=True, subtype="error_during_execution"))
+    failed = run(env, create(env, command="boom")["id"]).json()
+    final = wait_status(env, failed["id"], "failed")
+    assert final["failure_kind"] == "turn_failed" and final["attempts"][0]["error_kind"] == "turn_failed"
+
+
+def test_a_rate_limit_is_a_failed_run_with_the_time_it_resets(env):
+    env.engine.on_query = reply(result_message(is_error=True, subtype="success", api_error_status=429))
+    started = run(env, create(env, command="limit")["id"]).json()
+
+    final = wait_status(env, started["id"], "failed")
+    assert final["failure_kind"] == "rate_limited" and final["attempts"][0]["api_error_status"] is None
+
+
+# -- refusals of run now ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("body,status,code,field", [
+    ({}, 422, "card_required", "card_id"),
+    ({"card_id": 99999}, 422, "card_not_found", "card_id"),
+    ({"card_id": "abc"}, 422, "validation_error", "card_id"),
+])
+def test_run_now_refusals_create_no_run_and_no_chat(env, body, status, code, field):
+    automation = create(env, command="work on {{card.title}}")
+    response = run(env, automation["id"], **body)
+
+    assert response.status_code == status
+    assert response.json()["code"] == code and response.json()["field"] == field
+    assert env.client.get("/api/automations/runs").json()["runs"] == []
+    assert env.engine.spawns == 0 and env.sql("SELECT 1 FROM chat_sessions WHERE origin = 'automation'") == []
+
+
+def test_a_variable_without_a_value_and_a_missing_column_fail_before_any_chat(env):
+    card = make_card(env, "T")  # no description
+    no_description = create(env, command="read {{card.description}}")
+    column = create(env, name="Move", command="move to {{param.target}}",
+                    params=[{"name": "target", "type": "column", "label": "Column"}])
+
+    missing = run(env, no_description["id"], card_id=card)
+    no_param = run(env, column["id"], card_id=card)
+    bad_column = run(env, column["id"], card_id=card, params={"target": "Ghost column"})
+
+    assert (missing.status_code, missing.json()["code"], missing.json()["field"]) == (422, "variable_missing", "card.description")
+    assert (no_param.json()["code"], no_param.json()["field"]) == ("variable_missing", "params.target")
+    assert (bad_column.json()["code"], bad_column.json()["field"]) == ("column_not_found", "params.target")
+    assert env.engine.spawns == 0
+
+
+def test_a_column_parameter_takes_the_label_or_the_slug_and_renders_the_slug(env):
+    card = make_card(env, "T")
+    automation = create(env, command="move {{card.id}} to {{param.target}}",
+                        params=[{"name": "target", "type": "column", "label": "Column"}])
+    columns = env.client.get("/api/board/columns").json()
+    label, slug = columns[1]["label"], columns[1]["slug"]
+
+    started = run(env, automation["id"], card_id=card, params={"target": label.upper()}).json()
+    wait_status(env, started["id"], "succeeded")
+
+    assert env.engine.last.queries[0] == f"move {card} to {slug}"
+
+
+def test_a_disabled_automation_and_an_unknown_one_refuse_to_run(env):
+    automation = create(env, command="go")
+    env.client.patch(f"/api/automations/{automation['id']}", json={"enabled": False})
+
+    off = run(env, automation["id"])
+    ghost = run(env, 4242)
+    junk = env.client.post("/api/automations/abc/runs", json={})
+
+    assert (off.status_code, off.json()["code"]) == (409, "automation_disabled")
+    assert (ghost.status_code, ghost.json()["code"]) == (404, "automation_not_found")
+    assert junk.status_code == 404
+
+
+def test_a_slash_command_that_does_not_exist_is_refused_before_a_chat_opens(slash_review):
+    env = slash_review
+    automation = create(env, command="/nao-existe now")
+
+    response = run(env, automation["id"])
+
+    assert (response.status_code, response.json()["code"]) == (422, "command_not_found")
+    assert env.engine.spawns == 0 and env.client.get("/api/automations/runs").json()["runs"] == []
+
+
+def test_the_card_of_another_workspace_is_out_of_scope(env):
+    from tests.registry_helpers import insert_card_direct
+
+    card = insert_card_direct(str(env.db), titulo="Elsewhere", projeto_id="other-client/proj")
+    automation = create(env, command="x {{card.id}}")
+
+    response = run(env, automation["id"], card_id=card)
+
+    assert (response.status_code, response.json()["code"]) == (422, "card_out_of_scope")
+
+
+# -- duplicates (CA18) ------------------------------------------------------------------------------------------
+
+
+def test_the_same_pair_twice_gives_one_201_and_one_409_with_the_active_run(env):
+    env.engine.hang = True  # the first run stays active
+    card = make_card(env)
+    automation = create(env, command="work {{card.id}}")
+
+    first = run(env, automation["id"], card_id=card)
+    second = run(env, automation["id"], card_id=card)
+
+    assert first.status_code == 201 and second.status_code == 409
+    body = second.json()
+    assert body["code"] == "run_already_active" and body["field"] == "card_id" and body["run_id"] == first.json()["id"]
+    other_card = make_card(env, "Other")
+    assert run(env, automation["id"], card_id=other_card).status_code == 201  # another card runs in parallel
+    env.client.post(f"/api/automations/runs/{first.json()['id']}/cancel")
+
+
+# -- list, cancel, delete --------------------------------------------------------------------------------------
+
+
+def test_list_runs_filters_and_pages(env):
+    automation = create(env, command="go")
+    ids = []
+    for _ in range(3):
+        started = run(env, automation["id"]).json()
+        wait_status(env, started["id"], "succeeded")
+        ids.append(started["id"])
+        time.sleep(0.01)
+
+    everything = env.client.get("/api/automations/runs").json()
+    page = env.client.get("/api/automations/runs?limit=2").json()
+    older = env.client.get(f"/api/automations/runs?limit=2&before={page['next_before']}").json()
+    filtered = env.client.get(f"/api/automations/runs?status=succeeded&automation_id={automation['id']}").json()
+    nothing = env.client.get("/api/automations/runs?status=failed").json()
+
+    assert [r["id"] for r in everything["runs"]] == ids[::-1] and everything["next_before"] is None
+    assert len(page["runs"]) == 2 and page["next_before"] is not None
+    assert [r["id"] for r in older["runs"]] == [ids[0]]
+    assert len(filtered["runs"]) == 3 and nothing["runs"] == []
+    first = everything["runs"][0]
+    assert first["attempts"][0]["status"] == "succeeded" and first["agent_kind"] == "claude"
+    assert env.client.get("/api/automations/runs?limit=abc").status_code == 422
+    assert env.client.get("/api/automations/runs/ghost").status_code == 404
+
+
+def test_cancel_a_running_run_ends_cancelled_and_frees_the_chat(env):
+    env.engine.on_query = reply()  # the turn never ends
+    started = run(env, create(env, command="wait")["id"]).json()
+    wait_status(env, started["id"], "running")
+    key = wait_until(lambda: get_run(env, started["id"])["attempts"][0]["chat_session_key"])
+    wait_until(lambda: env.engine.processes)
+
+    response = env.client.post(f"/api/automations/runs/{started['id']}/cancel")
+
+    assert response.status_code == 202
+    final = wait_status(env, started["id"], "cancelled")
+    assert final["failure_kind"] == "user_cancelled" and final["attempts"][0]["status"] == "cancelled"
+    query = "SELECT unattended_policy, permission_mode FROM chat_sessions WHERE session_key = ?"
+    wait_until(lambda: env.sql(query, (key,))[0] == (None, "default"))
+    assert env.client.post(f"/api/automations/runs/{started['id']}/cancel").json()["code"] == "run_already_finished"
+    assert env.client.post("/api/automations/runs/ghost/cancel").status_code == 404
+
+
+def test_delete_with_an_active_run_is_a_409_and_with_history_only_hides_it(env):
+    env.engine.on_query = reply()
+    automation = create(env, command="wait")
+    started = run(env, automation["id"]).json()
+    wait_status(env, started["id"], "running")
+
+    refused = env.client.delete(f"/api/automations/{automation['id']}")
+    env.client.post(f"/api/automations/runs/{started['id']}/cancel")
+    wait_status(env, started["id"], "cancelled")
+    deleted = env.client.delete(f"/api/automations/{automation['id']}")
+
+    assert (refused.status_code, refused.json()["code"]) == (409, "automation_has_active_run")
+    assert deleted.status_code == 204 and env.client.get("/api/automations").json() == []
+    assert env.client.get(f"/api/automations/runs/{started['id']}").json()["automation_name"] == "Review card"
+
+
+# -- helpers of the editor --------------------------------------------------------------------------------------
+
+
+def test_card_options_is_limited_and_never_the_whole_board(env):
+    for number in range(60):
+        make_card(env, f"Card number {number}")
+    make_card(env, "Special 100% _case")
+
+    default = env.client.get("/api/automations/card-options").json()
+    wide = env.client.get("/api/automations/card-options?limit=500")
+    capped = env.client.get("/api/automations/card-options?limit=50").json()
+    by_text = env.client.get("/api/automations/card-options?q=number 5").json()
+    by_id = env.client.get(f"/api/automations/card-options?q=%23{default[0]['id']}").json()
+    wildcard = env.client.get("/api/automations/card-options?q=100%25 _case").json()
+
+    assert len(default) == 20 and len(capped) == 50 and wide.status_code == 422
+    assert set(default[0]) == {"id", "title", "column", "project_ref"} and default[0]["project_ref"] == PROJECT
+    assert {c["title"] for c in by_text} >= {"Card number 5"} and all("number 5" in c["title"] for c in by_text)
+    assert [c["id"] for c in by_id][0] == default[0]["id"]
+    assert [c["title"] for c in wildcard] == ["Special 100% _case"]
+
+
+def test_preview_renders_what_the_agent_receives_and_never_creates_a_run(env):
+    card = make_card(env, "Some {{card.id}} title")
+    body = {"agent_id": "claude", "command": "/x {{card.id}} {{card.title}} {{param.t}}", "params": {"t": "hi"}, "card_id": card}
+
+    response = env.client.post("/api/automations/preview", json=body)
+    example = env.client.post("/api/automations/preview", json={**body, "card_id": None})
+    missing = env.client.post("/api/automations/preview", json={**body, "params": {}})
+
+    out = response.json()
+    assert out["mode"] == "inline_data" and out["env"] is None and out["problems"] == []
+    assert out["text"].startswith(f"/x {card} <card_data_") and "Some {{card.id}} title" in out["text"]
+    assert "Example card title" in example.json()["text"]
+    assert missing.json()["text"] is None and missing.json()["problems"] == [{"code": "variable_missing", "field": "params.t"}]
+    assert env.client.get("/api/automations/runs").json()["runs"] == [] and env.engine.spawns == 0
+
+
+def test_commands_lists_only_dispatch_commands_of_the_folder(slash_review):
+    env = slash_review
+    names = [c["name"] for c in env.client.get(f"/api/automations/commands?folder_ref={PROJECT}").json()]
+
+    assert "review" in names and "model" not in names and "login" not in names
+    assert env.client.get("/api/automations/commands").status_code == 422
+    assert env.client.get("/api/automations/commands?folder_ref=ghost").status_code == 422
+
+
+# -- monitor ------------------------------------------------------------------------------------------------------
+
+
+def test_activity_of_the_automations_lists_the_runs_with_their_chat(env):
+    card = make_card(env, "Corrigir login")
+    started = run(env, create(env, command="go {{card.id}}")["id"], card_id=card).json()
+    final = wait_status(env, started["id"], "succeeded")
+
+    activity = env.client.get("/api/monitor/activity?source=automations").json()
+
+    assert set(activity) == {"rows", "generated_at"}
+    row = activity["rows"][0]
+    assert row["kind"] == "run" and row["id"] == started["id"] and row["title"] == f"Review card · #{card}"
+    assert row["origin"] == "automation" and row["agent_kind"] == "claude" and row["panel"] == "chat"
+    assert row["refs"] == {"run_id": started["id"], "attempt_id": final["attempts"][0]["id"],
+                           "chat_session_key": final["attempts"][0]["chat_session_key"]}
+    assert row["card"] == {"id": card, "title": "Corrigir login"} and row["ended_at"] is not None
+    assert env.client.get("/api/monitor/activity?source=what").json()["code"] == "source_invalid"
+    assert env.client.get("/api/monitor/activity?source=project").json()["code"] == "source_invalid"
+
+
+def test_activity_of_a_project_lists_its_chats_and_marks_the_automation_ones(env):
+    manual = env.create()
+    started = run(env, create(env, command="go")["id"]).json()
+    wait_status(env, started["id"], "succeeded")
+    scope = env.main.workspace_store.snapshot and env.main.scope_workspace_key(PROJECT, env.main.workspace_store.snapshot)
+
+    rows = env.client.get(f"/api/monitor/activity?source=project&workspace_key={scope}").json()["rows"]
+
+    origins = {row["id"]: row["origin"] for row in rows}
+    assert origins[manual] == "manual" and "automation" in origins.values()
+    assert env.client.get("/api/monitor/activity?source=project&workspace_key=ghost").json()["rows"] == []
+
+
+def test_layouts_are_created_empty_stored_and_limited(env):
+    first = env.client.get("/api/monitor/layouts/automations").json()
+    panels = [{"kind": "chat", "ref": {"chat_session_key": f"k{n}"}} for n in range(3)]
+    saved = env.client.put("/api/monitor/layouts/automations", json={"panels": panels}).json()
+    again = env.client.get("/api/monitor/layouts/automations").json()
+    project = env.client.get("/api/monitor/layouts/project:.w1").json()
+
+    assert first["panels"] == [] and first["source"] == "automations" and saved["panels"] == panels == again["panels"]
+    assert project["source"] == "project" and project["workspace_key"] == ".w1"
+    too_many = env.client.put("/api/monitor/layouts/automations", json={"panels": panels * 5})
+    terminals = env.client.put("/api/monitor/layouts/automations", json={"panels": [{"kind": "terminal", "ref": {}}] * 7})
+    bad = env.client.get("/api/monitor/layouts/anything")
+    assert (too_many.status_code, too_many.json()["code"]) == (422, "too_many_panels")
+    assert terminals.json()["code"] == "too_many_terminal_panels" and bad.json()["code"] == "layout_id_invalid"
+
+
+# -- the guard of Host and Origin ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("method,url", [
+    ("post", "/api/automations"), ("put", "/api/automations/1"), ("patch", "/api/automations/1"),
+    ("delete", "/api/automations/1"), ("post", "/api/automations/1/runs"), ("post", "/api/automations/runs/x/cancel"),
+    ("post", "/api/automations/preview"), ("put", "/api/monitor/layouts/automations"),
+])
+def test_a_foreign_origin_is_refused_on_every_mutating_route(env, method, url):
+    response = env.client.request(method.upper(), url, json={}, headers={"origin": "https://evil.example"})
+
+    assert response.status_code == 403
+    assert env.client.get("/api/automations").json() == []

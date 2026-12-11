@@ -8,6 +8,9 @@ import threading
 import time
 import logging
 
+from app.process_tree import kill_tree
+from app.pty_tee import PtyTee
+
 if sys.platform != "win32":
     import termios
     import fcntl
@@ -228,9 +231,14 @@ class PTYProcess:
     # terminal-state-aware trimming is exactly the "high complexity" reason
     # TTERM-01 was originally deferred (see .planning/REQUIREMENTS.md v2).
     SCROLLBACK_MAX_BYTES = 65536
+    # Class-level defaults: the V2 path (and tests that build an instance without __init__) is never headless.
+    headless = False
+    on_exit = None
+    tee = None
 
     def __init__(self, cmd: list, cwd: str, disable_echo: bool = False, on_eof=None,
-                 cols: int = 80, rows: int = 24, extra_env: dict | None = None):
+                 cols: int = 80, rows: int = 24, extra_env: dict | None = None,
+                 headless: bool = False, on_exit=None, literal_env: dict | None = None):
         self.cmd = cmd
         self.cwd = cwd
         self.disable_echo = disable_echo
@@ -243,6 +251,15 @@ class PTYProcess:
         # main.py:_build_agent_cmd e o comentário no handler do WS sobre por
         # que um `.cmd`/alias não pode ser resolvido nem invocado sem shell=True.
         self.extra_env = extra_env or {}
+        # Values that must reach the child exactly as given (an automation's TN_* card fields): merged AFTER the
+        # %VAR% expansion of extra_env, never expanded themselves, so a card title holding %USERPROFILE% stays text.
+        self.literal_env = literal_env or {}
+        # Headless (an automation's terminal, ADR-AUT-04): the output goes to `self.tee` only. No scrollback, nothing
+        # in `self.queue`, no b"" sentinel. `on_exit(exit_code)` runs once, at a natural end of output (EOF); the
+        # tee must exist before `_spawn()`, which already starts reading.
+        self.headless = headless
+        self.on_exit = on_exit
+        self.tee = PtyTee() if headless else None
         self.master_fd = None
         self.slave_fd = None
         self.proc = None
@@ -264,6 +281,11 @@ class PTYProcess:
         entre máquinas — os.path.expandvars entende %...% no Windows e $VAR
         no POSIX automaticamente, de acordo com a plataforma atual)."""
         return {k: os.path.expandvars(v) for k, v in self.extra_env.items()}
+
+    @property
+    def exit_code(self) -> int | None:
+        """The child's exit code once its output ended; None while it runs or when it could not be read."""
+        return self._exit_code
 
     def _spawn(self):
         if sys.platform == "win32":
@@ -294,6 +316,7 @@ class PTYProcess:
             env = os.environ.copy()
             env["TERM"] = "xterm-256color"
             env.update(self._resolved_extra_env())
+            env.update(self.literal_env)
             self.proc = subprocess.Popen(
                 self.cmd, cwd=self.cwd,
                 stdin=self.slave_fd, stdout=self.slave_fd, stderr=self.slave_fd,
@@ -322,6 +345,7 @@ class PTYProcess:
         env = os.environ.copy()
         env["TERM"] = "xterm-256color"
         env.update(self._resolved_extra_env())
+        env.update(self.literal_env)
         try:
             self._winpty_proc = _DrainingPtyProcess.spawn(
                 self.cmd, cwd=self.cwd, env=env,
@@ -366,9 +390,7 @@ class PTYProcess:
                 self._handle_eof()
                 return
             data = text.encode("utf-8", errors="replace")
-            self.last_activity = self.loop.time()
-            self._append_scrollback(data)
-            self.queue.put_nowait(data)
+            self._deliver(data)
             # Deliberately no proactive isalive() check here: pywinpty's
             # isalive() mutates proc.closed as a side effect, so calling it
             # here would poison the close() this same object needs later
@@ -384,14 +406,21 @@ class PTYProcess:
             if not data:
                 self._handle_eof()
             else:
-                self.last_activity = self.loop.time()
-                self._append_scrollback(data)
-                self.queue.put_nowait(data)
+                self._deliver(data)
         except OSError as e:
             if e.errno == errno.EIO:
                 self._handle_eof()
             elif e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
                 self._handle_eof()
+
+    def _deliver(self, data: bytes) -> None:
+        """One chunk of output. Headless: only the tee. Otherwise exactly what both read paths always did."""
+        self.last_activity = self.loop.time()
+        if self.headless:
+            self.tee.publish(data)
+            return
+        self._append_scrollback(data)
+        self.queue.put_nowait(data)
 
     def _handle_eof(self):
         self._close_reader()
@@ -402,11 +431,20 @@ class PTYProcess:
                 pass
             self.master_fd = None
         self.active = False
-        try:
-            self.queue.put_nowait(b"")
-        except Exception:
-            pass
+        if not self.headless:
+            try:
+                self.queue.put_nowait(b"")
+            except Exception:
+                pass
         if sys.platform == "win32":
+            # The exit code, read BEFORE close(): close(force=True) releases the
+            # PTY. proc.pty.get_exitstatus() has no side effect (never
+            # proc.isalive(), see below); None when it cannot be read.
+            if self._winpty_proc is not None:
+                try:
+                    self._exit_code = self._winpty_proc.pty.get_exitstatus()
+                except Exception:
+                    self._exit_code = None
             # _windows_read_loop reaches _handle_eof() via a read exception,
             # empty read, or a dead process check — none of those go through
             # terminate(), so without this the winpty process/socket would
@@ -445,6 +483,12 @@ class PTYProcess:
                 self.on_eof()
             except Exception:
                 pass
+        if self.on_exit:
+            on_exit, self.on_exit = self.on_exit, None  # once, even if EOF is reported twice
+            try:
+                on_exit(self._exit_code)
+            except Exception:
+                log.warning("on_exit callback failed", exc_info=True)
 
     def _close_reader(self):
         if self.reader_registered and self.master_fd is not None:
@@ -535,13 +579,30 @@ class PTYProcess:
     def snapshot(self) -> bytes:
         return bytes(self._scrollback)
 
+    @staticmethod
+    def _kill_winpty_tree(proc) -> None:
+        """Windows only: taskkill /T the root of `proc` and its descendants.
+
+        Skipped when the root is already dead (its children cannot be reached
+        through a PID that no longer exists). Uses `proc.pty.isalive()`, which
+        has no side effect, never `proc.isalive()` (see terminate()). Failure is
+        logged and swallowed: the close(force=True) that follows must still run.
+        """
+        try:
+            pid = proc.pid
+            if proc.pty.isalive():
+                kill_tree(pid, timeout=3.0)
+        except Exception:
+            log.warning("terminate: failed to kill the process tree", exc_info=True)
+
     def terminate(self):
         self._close_reader()
         self.active = False
-        try:
-            self.queue.put_nowait(b"")
-        except Exception:
-            pass
+        if not self.headless:
+            try:
+                self.queue.put_nowait(b"")
+            except Exception:
+                pass
         if sys.platform == "win32":
             if self._windows_read_task is not None:
                 try:
@@ -570,6 +631,9 @@ class PTYProcess:
             # just for a different trigger. close() is safe to call
             # unconditionally and repeatedly.
             if proc is not None:
+                # Kill the whole tree first, while its root is still alive: a
+                # grandchild (the codex node.exe) outlives a closed handle.
+                self._kill_winpty_tree(proc)
                 try:
                     # close(force=True) — not terminate(force=True) — closes
                     # the underlying fileobj/socket that _windows_read_loop's

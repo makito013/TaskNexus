@@ -457,3 +457,51 @@ async def test_the_confirmation_updates_the_stored_model_and_the_state_frame(tmp
     assert [f["type"] for f in frames if f["type"] in ("model.changed", "session.state")] == ["model.changed", "session.state"]
     assert [f for f in frames if f["type"] == "session.state"][-1]["model"] == "sonnet"
     assert (await rig.store.get_chat_session(KEY))["model"] == "sonnet"
+
+
+# -- the catalog of a folder with no conversation (B10, contingency C11) ------------------------------------------
+
+
+async def test_for_folders_lists_disk_and_registry_with_no_live_process(tree, store):
+    project, extra, home = tree
+    items = by_name(await CommandCatalog(store, home).for_folders(str(project), [str(extra)]))
+
+    assert items["orquestrador-status"]["source"] == "project"
+    assert items["extra-cmd"]["source"] == "project"
+    assert items["mine"]["source"] == "user" and items["plug:z"]["source"] == "plugin"
+    assert items["compact"]["source"] == "builtin" and items["compact"]["handling"] == "dispatch"
+    assert items["model"]["handling"] == "ui"
+    assert "login" not in items  # TERMINAL_ONLY never reaches the list
+
+
+async def test_for_folders_is_what_for_session_lists_with_no_process(tree, store):
+    project, extra, home = tree
+    catalog = CommandCatalog(store, home)
+    assert await catalog.for_folders(str(project), [str(extra)]) == \
+        await catalog.for_session("k", str(project), [str(extra)], None)
+
+
+async def test_a_disk_command_named_like_a_terminal_only_one_stays_out(tree, store):
+    project, _, home = tree
+    write(project / ".claude" / "commands" / "login.md", front(description="Not really"))
+    items = by_name(await CommandCatalog(store, home).for_folders(str(project), []))
+    assert "login" not in items
+
+
+async def test_for_folders_reads_the_agent_profile_instead_of_the_home(tree, store, tmp_path):
+    """An agent with its own `CLAUDE_CONFIG_DIR` (another profile) sees that profile's commands and plugins."""
+    project, _, home = tree
+    profile = tmp_path / "profile"
+    write(profile / "commands" / "from-profile.md", front(description="Profile command"))
+    write(profile / "plugins" / "cache" / "mkt" / "pp" / "2.0.0" / "commands" / "pc.md", front(description="P"))
+    items = by_name(await CommandCatalog(store, home).for_folders(str(project), [], str(profile)))
+
+    assert items["from-profile"]["source"] == "user" and items["pp:pc"]["source"] == "plugin"
+    assert "mine" not in items and "plug:z" not in items  # the home's own are not the profile's
+    assert items["orquestrador-status"]["source"] == "project"
+
+
+async def test_for_folders_with_a_missing_folder_still_lists_the_rest(tree, store, tmp_path):
+    _, _, home = tree
+    items = by_name(await CommandCatalog(store, home).for_folders(str(tmp_path / "gone"), []))
+    assert items["mine"]["source"] == "user"

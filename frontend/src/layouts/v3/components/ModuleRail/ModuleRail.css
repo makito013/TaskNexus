@@ -129,3 +129,12 @@
   background-color: var(--v3-surface-2);
   color: var(--v3-ink);
 }
+
+/* The glyph of a module that has no pet (Automações): same footprint as the nav pet so the labels line up. */
+.v3-rail__glyph {
+  display: grid;
+  place-items: center;
+  width: var(--v3-pet-nav);
+  height: var(--v3-pet-nav);
+  color: currentColor;
+}

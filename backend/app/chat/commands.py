@@ -215,24 +215,25 @@ def _registry_roots(registry: Path, enabled: dict) -> list[tuple[str, Path]] | N
         return None
 
 
-def _enabled_plugins(home: Path) -> dict | None:
-    """`enabledPlugins` of `~/.claude/settings.json` (`{"<name>@<marketplace>": bool}`), or None."""
+def _enabled_plugins(claude_dir: Path) -> dict | None:
+    """`enabledPlugins` of `<claude_dir>/settings.json` (`{"<name>@<marketplace>": bool}`), or None."""
     try:
-        data = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        data = json.loads((claude_dir / "settings.json").read_text(encoding="utf-8"))
         enabled = data.get("enabledPlugins")
     except (OSError, ValueError, AttributeError):
         return None
     return enabled if isinstance(enabled, dict) else None
 
 
-def _plugin_roots(home: Path) -> list[tuple[str, Path]]:
+def _plugin_roots(claude_dir: Path) -> list[tuple[str, Path]]:
     """`(plugin name, install folder)` of the enabled plugins: the installs of
     `installed_plugins.json` (`{"plugins": {"<name>@<marketplace>": [{"installPath": ...}]}}`)
     minus the ones `enabledPlugins` of `settings.json` turned off. When either file is missing or
     unreadable, the folders of `plugins/cache/<marketplace>/<plugin>/<version>` that were not
-    orphaned. Only folders inside `~/.claude/plugins` count. Read only; never raises."""
-    plugins = home / ".claude" / "plugins"
-    enabled = _enabled_plugins(home)
+    orphaned. Only folders inside `<claude_dir>/plugins` count (`~/.claude`, or an agent's own
+    `CLAUDE_CONFIG_DIR`). Read only; never raises."""
+    plugins = claude_dir / "plugins"
+    enabled = _enabled_plugins(claude_dir)
     roots = _registry_roots(plugins / "installed_plugins.json", enabled) if enabled is not None else None
     if roots is None:
         roots = []
@@ -278,13 +279,23 @@ class CommandCatalog:
             cached = self._cache[cache_key] = self._merge(disk, registry, live)
         return [dict(item) for item in cached]
 
-    def _scan(self, folders: list[str]) -> list[DiskCommand]:
+    async def for_folders(self, cwd: str, add_dirs: list[str], config_dir: str | None = None) -> list[dict]:
+        """The commands a conversation opened in these folders would offer, with no conversation alive: the
+        project's, the user's (or those of the agent's own `CLAUDE_CONFIG_DIR`) and the plugins' on disk, merged
+        with the registry. A command of the CLI that only a live `init` lists is not here (contingency C11). Used
+        to check a slash command before an automation chat is opened."""
+        disk = await asyncio.to_thread(self._scan, [cwd, *add_dirs], Path(config_dir) if config_dir else None)
+        registry = {row["name"]: row for row in await self.store.list_commands()}
+        return [dict(item) for item in self._merge(disk, registry, None)]
+
+    def _scan(self, folders: list[str], claude_dir: Path | None = None) -> list[DiskCommand]:
+        claude_dir = claude_dir or self.home / ".claude"
         found = []
         for folder in folders:
             if folder:
                 found += _scan_root(Path(folder) / ".claude", "project")
-        found += _scan_root(self.home / ".claude", "user")
-        for plugin, root in _plugin_roots(self.home):
+        found += _scan_root(claude_dir, "user")
+        for plugin, root in _plugin_roots(claude_dir):
             found += _scan_root(root, "plugin", prefix=f"{plugin}:")
         return found
 

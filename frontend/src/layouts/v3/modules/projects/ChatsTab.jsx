@@ -50,7 +50,12 @@ export default function ChatsTab({
   onClearFolder = null,
   allRows = null,
 }) {
-  const { openChat } = useProjectsSessions()
+  const { openChat, chats } = useProjectsSessions()
+  // The chats an automation opened (phase F): their line carries the "Automação" badge.
+  const automationKeys = useMemo(
+    () => new Set((Array.isArray(chats) ? chats : []).filter((chat) => chat?.origin === 'automation').map((chat) => chat.session_key)),
+    [chats],
+  )
   const directory = useMemo(
     () => buildChatDirectory({
       rows, updatedAtByKey, createdAtByKey, query: filters.q, state: filters.state, recent: filters.recent, now: Date.now() / 1000, folder: filters.folder,
@@ -111,7 +116,7 @@ export default function ChatsTab({
           sections={sections}
           collapsed={collapsed}
           onCollapsedChange={onCollapsedChange}
-          renderRow={(row) => <ChatRowItem key={row.key} row={row} openChat={openChat} onEnd={onEndChat} />}
+          renderRow={(row) => <ChatRowItem key={row.key} row={row} openChat={openChat} onEnd={onEndChat} automation={automationKeys.has(row.key)} />}
           forcedOpen={forcedOpen}
           foldable={sections.length > 1}
           toggleAll

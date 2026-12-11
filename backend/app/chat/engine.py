@@ -87,6 +87,11 @@ ALLOWED_PERMISSION_MODES = (*CLI_PERMISSION_MODES, FULL_ACCESS)
 # The modes a conversation may be CREATED in. "Allow everything" is turned on only by the mode command of the
 # chat's socket (the selector of the screen), never as the initial mode of a new conversation (card 316).
 CREATION_PERMISSION_MODES = CLI_PERMISSION_MODES
+# The policy of an automation chat (ADR-AUT-01) is a dimension of its own, never a value of the tuples above: the
+# mode command of the socket and the REST create can therefore never reach it. `tool_list` runs the CLI in
+# "default", `approve_all` in "acceptEdits" (`permissions.unattended_cli_mode`).
+UNATTENDED_MODES = ("tool_list", "approve_all")
+UNATTENDED_CLI_MODES = ("default", "acceptEdits")
 
 
 # -- errors ----------------------------------------------------------------------------------
@@ -141,6 +146,40 @@ class ConnectorPolicy:
         return "allowlist" if self.allowed else "none"
 
 
+@dataclass(frozen=True)
+class UnattendedPolicy:
+    """What an automation chat may do with nobody there to answer (ADR-AUT-01, table C3). Turned on only by
+    `ChatService.create_unattended` (no route), for as long as the run is active."""
+
+    mode: str  # one of UNATTENDED_MODES
+    # Exact tool names. In `approve_all` they are extras on top of its default set (e.g. `Agent`, `Skill`).
+    allowed_tools: tuple[str, ...] = ()
+    run_id: str = ""
+
+    def to_json(self) -> dict:
+        return {"mode": self.mode, "allowed_tools": list(self.allowed_tools), "run_id": self.run_id}
+
+    @classmethod
+    def from_json(cls, data: object) -> "UnattendedPolicy":
+        """The stored form back; raises ValueError for anything that is not one."""
+        if not isinstance(data, dict):
+            raise ValueError("an unattended policy is an object")
+        tools = data.get("allowed_tools") or []
+        if not isinstance(tools, list) or not all(isinstance(tool, str) for tool in tools):
+            raise ValueError("allowed_tools is a list of names")
+        policy = cls(mode=data.get("mode"), allowed_tools=tuple(tools), run_id=str(data.get("run_id") or ""))
+        policy.validate()
+        return policy
+
+    def validate(self) -> None:
+        if self.mode not in UNATTENDED_MODES:
+            raise ValueError(f"not an unattended mode: {self.mode!r}")
+        if not isinstance(self.allowed_tools, tuple) or not all(
+            isinstance(tool, str) and tool for tool in self.allowed_tools
+        ):
+            raise ValueError("allowed_tools is a tuple of names")
+
+
 @dataclass
 class ChatSpec:
     cli_path: str
@@ -162,6 +201,8 @@ class ChatSpec:
     # in `mcp_servers` load at all (used when the audit still found connectors).
     strict_mcp: bool = False
     connect_timeout: float = DEFAULT_CONNECT_TIMEOUT
+    # Set only for an automation chat (ADR-AUT-01): one catch-all gate decides, nothing ever asks the user.
+    unattended: UnattendedPolicy | None = None
 
     def validate(self) -> None:
         """Raise ArgvValueError for anything that must not reach the command line."""
@@ -173,6 +214,14 @@ class ChatSpec:
             validate_model(self.model)
         if self.permission_mode not in ALLOWED_PERMISSION_MODES:
             raise ArgvValueError("permission_mode", "not an allowed mode")
+        if self.unattended is not None:
+            try:
+                self.unattended.validate()
+            except ValueError as exc:
+                raise ArgvValueError("unattended", str(exc)) from None
+            if self.permission_mode not in UNATTENDED_CLI_MODES:
+                # Never "plan" (the CLI writes the plan outside the folders) nor "allow everything".
+                raise ArgvValueError("permission_mode", "an unattended chat runs in default or acceptEdits")
         validate_add_dirs(self.add_dirs)
 
     def validate_for_spawn(self) -> None:
@@ -198,11 +247,12 @@ class EngineMessage:
       init             session_id, model, data (permission_mode, cwd, additional_directories,
                        claude_code_version, api_key_source, mcp_servers, tools, slash_commands)
       text_delta       message_id, text, parent_tool_use_id
-      assistant        message_id, model, blocks ([{type: text|tool_use|thinking, ...}]), parent_tool_use_id
+      assistant        message_id, model, blocks ([{type: text|tool_use|thinking, ...}]), parent_tool_use_id,
+                       data (error: the SDK's `AssistantMessage.error` code, e.g. "rate_limit", or None)
       user_tool_result results ([{tool_use_id, is_error, content}]), parent_tool_use_id
       user_text        text, parent_tool_use_id
       result           data (subtype, is_error, terminal_reason, cost_usd, duration_ms,
-                       num_turns, permission_denials)
+                       num_turns, permission_denials, api_error_status)
       rate_limit       data
       task             data (event: started | progress | notification | updated, task_id,
                        tool_use_id (None on `updated`), description, task_type, subagent_type, status, summary,
@@ -267,6 +317,9 @@ class EngineCallbacks:
     current_permission_mode: Callable[[], str] = lambda: "default"
     # Text the CLI wrote to stderr (used to tell a refused `resume`).
     on_stderr: Callable[[str], None] = lambda line: None
+    # Automation chat only (ADR-AUT-01): the verdict of the one catch-all PreToolUse gate, (tool_name, tool_input,
+    # agent_id) -> ("allow" | "deny", reason). The runtime owns it (it logs every denial); None everywhere else.
+    unattended_gate: Callable[[str, dict, str | None], Awaitable[tuple[str, str | None]]] | None = None
 
 
 class ChatProcess(Protocol):

@@ -1,0 +1,47 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, cleanup } from '@testing-library/react'
+import { monitorApi } from '../../../../services/monitorApi.js'
+import { workspacesApi } from '../../../../services/workspacesApi.js'
+import ProjectsMonitorScreen from './ProjectsMonitorScreen.jsx'
+
+vi.mock('../monitor/MonitorScreen.jsx', () => ({
+  default: ({ source, workspaceKey }) => <div data-testid="monitor" data-source={source} data-key={workspaceKey} />,
+}))
+
+const REGISTRY = {
+  seeded: null,
+  workspaces: [{ id: 1, key: 'Pessoal', name: 'Pessoal', origin: 'seed', archived: false, projects: [] }],
+}
+
+beforeEach(() => {
+  vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(REGISTRY)
+  vi.spyOn(monitorApi, 'fetchActivity').mockResolvedValue({ rows: [] })
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('ProjectsMonitorScreen (the "Monitor de chats" of a project, phase F)', () => {
+  it('shows the monitor of the project of the address, with the source "project"', async () => {
+    render(<ProjectsMonitorScreen workspaceKey="Pessoal" navigate={vi.fn()} />)
+    expect(screen.getByRole('heading', { level: 1, name: 'Monitor de chats' })).toBeTruthy()
+    const monitor = screen.getByTestId('monitor')
+    expect(monitor.dataset.source).toBe('project')
+    expect(monitor.dataset.key).toBe('Pessoal')
+    expect(await screen.findByText('Pessoal', { selector: 'p' })).toBeTruthy()
+    expect(document.title).toBe('Monitor de chats · TaskNexus')
+  })
+
+  it('with no project chosen, asks for one and opens no monitor', () => {
+    render(<ProjectsMonitorScreen workspaceKey="" navigate={vi.fn()} />)
+    expect(screen.getByRole('heading', { name: 'Escolha um Projeto' })).toBeTruthy()
+    expect(screen.queryByTestId('monitor')).toBeNull()
+  })
+
+  it('a project that is not in the registry is "não encontrado"', async () => {
+    render(<ProjectsMonitorScreen workspaceKey="Sumiu" navigate={vi.fn()} />)
+    expect(await screen.findByRole('heading', { name: 'Projeto não encontrado' })).toBeTruthy()
+    expect(screen.queryByTestId('monitor')).toBeNull()
+  })
+})
