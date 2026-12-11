@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { applyAgentChange, emptyForm, lossesOnAgentChange, toInput, validateForm } from './editorModel.js'
-import { CAPABILITIES } from './automationsFixtures.js'
+import {
+  applyAgentChange, emptyForm, formFromAutomation, lossesOnAgentChange, needsShellConfirmation, shellToolsIn, toInput, validateForm,
+} from './editorModel.js'
+import { CAPABILITIES, automation } from './automationsFixtures.js'
 
 const caps = {
   ...CAPABILITIES,
@@ -49,6 +51,26 @@ describe('editorModel', () => {
     const approveAll = filled({ permissionMode: 'approve_all', approveAllConfirmed: true })
     expect(toInput(approveAll, caps)).toMatchObject({ permission_mode: 'approve_all', allowed_tools: [], approve_all_confirmed: true })
     expect(toInput(filled(), caps).approve_all_confirmed).toBe(false)
+  })
+
+  it('asks the shell confirmation for a tool list with a shell the server flags, never for TaskStop alone', () => {
+    expect(needsShellConfirmation(filled({ allowedTools: ['Read', 'Bash'] }), caps)).toBe(true)
+    expect(needsShellConfirmation(filled({ allowedTools: ['Read', 'Bash'], shellConfirmed: true }), caps)).toBe(false)
+    expect(needsShellConfirmation(filled({ allowedTools: ['Read', 'TaskStop'] }), caps)).toBe(false)
+    expect(needsShellConfirmation(filled({ permissionMode: 'approve_all', allowedTools: ['Bash'] }), caps)).toBe(false)
+    expect(shellToolsIn(['Read', 'Bash', 'TaskStop'], caps.tools)).toEqual(['Bash'])
+  })
+
+  it('sends the shell confirmation only in a tool list', () => {
+    expect(toInput(filled({ allowedTools: ['Bash'], shellConfirmed: true }), caps).shell_confirmed).toBe(true)
+    expect(toInput(filled({ allowedTools: ['Bash'] }), caps).shell_confirmed).toBe(false)
+    expect(toInput(filled({ permissionMode: 'approve_all', approveAllConfirmed: true, shellConfirmed: true }), caps).shell_confirmed).toBe(false)
+  })
+
+  it('treats a saved tool list with a shell as already confirmed, and one without as not', () => {
+    expect(formFromAutomation(automation({ allowed_tools: ['Read', 'Bash'] }), caps).shellConfirmed).toBe(true)
+    expect(formFromAutomation(automation({ allowed_tools: ['Read'] }), caps).shellConfirmed).toBe(false)
+    expect(formFromAutomation(automation({ permission_mode: 'approve_all', allowed_tools: ['Bash'] }), caps).shellConfirmed).toBe(false)
   })
 
   it('sends an empty time as null for Claude', () => {

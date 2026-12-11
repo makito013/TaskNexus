@@ -33,6 +33,7 @@ const SAVE_REFUSALS = {
   agent_unavailable: () => 'Este agente não está mais cadastrado.',
   agent_kind_unsupported: () => 'Este tipo de agente ainda não roda automações.',
   approve_all_not_confirmed: () => 'O Aprovar tudo precisa da confirmação.',
+  shell_not_confirmed: () => 'O shell na lista de ferramentas precisa da confirmação. Salve de novo e confirme.',
   max_duration_out_of_range: () => 'O tempo máximo está fora da faixa permitida.',
   idle_end_out_of_range: () => 'O tempo parado sem avisar está fora da faixa permitida.',
   folder_not_found: () => 'Esse projeto não está no cadastro.',

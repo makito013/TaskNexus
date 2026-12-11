@@ -177,6 +177,41 @@ def test_approve_all_is_stored_only_with_the_explicit_confirmation(env):
     assert back["approve_all_confirmed"] is False and back["permission_mode"] == "tool_list"
 
 
+@pytest.mark.parametrize("shell", ["Bash", "PowerShell", "Monitor"])
+def test_a_shell_in_the_tool_list_needs_the_explicit_confirmation_on_create_and_on_update(env, shell):
+    """Security finding B: a shell in the list reaches as far as "approve all", so it asks the same confirmation."""
+    tools = ["Read", shell]
+    refused = env.client.post("/api/automations", json={**BASE, "allowed_tools": tools})
+    body = create(env)
+    refused_update = env.client.put(f"/api/automations/{body['id']}", json={**BASE, "allowed_tools": tools})
+    approve_all_flag_only = env.client.put(f"/api/automations/{body['id']}", json={
+        **BASE, "allowed_tools": tools, "approve_all_confirmed": True})
+
+    for response in (refused, refused_update, approve_all_flag_only):
+        assert response.status_code == 422
+        assert (response.json()["code"], response.json()["field"]) == ("shell_not_confirmed", "shell_confirmed")
+    assert env.client.get(f"/api/automations/{body['id']}").json()["allowed_tools"] == ["Read", "Grep"]
+    assert [a["id"] for a in env.client.get("/api/automations").json()] == [body["id"]]
+
+    created = create(env, allowed_tools=tools, shell_confirmed=True)
+    updated = env.client.put(f"/api/automations/{body['id']}", json={**BASE, "allowed_tools": tools, "shell_confirmed": True})
+    assert created["allowed_tools"] == tools and created["approve_all_confirmed"] is False
+    assert updated.status_code == 200 and updated.json()["allowed_tools"] == tools
+
+
+def test_task_stop_alone_and_approve_all_need_no_shell_confirmation(env):
+    """`TaskStop` only stops what the run itself started; "approve all" has its own confirmation."""
+    assert create(env, allowed_tools=["Read", "TaskStop"])["allowed_tools"] == ["Read", "TaskStop"]
+    body = create(env, permission_mode="approve_all", approve_all_confirmed=True, allowed_tools=["Bash"])
+    assert body["permission_mode"] == "approve_all"
+
+
+def test_the_tool_catalog_flags_the_shells_that_need_the_confirmation(env):
+    tools = {t["name"]: t for t in env.client.get("/api/automations/capabilities").json()["tools"]}
+
+    assert {name for name, tool in tools.items() if tool["needs_shell_confirmation"]} == {"Bash", "PowerShell", "Monitor"}
+
+
 def test_put_patch_and_delete(env):
     body = create(env)
     put = env.client.put(f"/api/automations/{body['id']}", json={**BASE, "name": "New name", "max_duration_seconds": 600})

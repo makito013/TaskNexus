@@ -4,6 +4,7 @@ import Dialog from '../../components/Dialog/Dialog.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
 import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
 import { useAutomationsData } from './AutomationsContext.jsx'
+import ApproveAllConfirm from './ApproveAllConfirm.jsx'
 import CapabilityNotice from './CapabilityNotice.jsx'
 import CommandField from './CommandField.jsx'
 import SentenceGaps from './SentenceGaps.jsx'
@@ -12,7 +13,7 @@ import VariablePalette from './VariablePalette.jsx'
 import { AGENT_KIND_LABELS, hasBrokenVariable, secondsToMinutes } from './automationModel.js'
 import {
   FIELD_IDS, FIELD_LABELS, agentById, applyAgentChange, capsOfAgent, emptyForm, formFromAutomation, isDirty, kindOfAgent,
-  lossesOnAgentChange, toInput, validateForm,
+  lossesOnAgentChange, needsShellConfirmation, shellToolsIn, toInput, validateForm,
 } from './editorModel.js'
 import { describeSaveRefusal } from './runErrors.js'
 import { useCommandPreview } from './useCommandPreview.js'
@@ -50,7 +51,10 @@ const focusById = (id) => document.getElementById(id)?.focus()
 
 function EditorBody({ existing, capabilities }) {
   const { automations, go, openRunNow, toast } = useAutomationsData()
-  const startForm = useMemo(() => (existing ? formFromAutomation(existing) : emptyForm(capabilities.data)), [existing, capabilities.data])
+  const startForm = useMemo(
+    () => (existing ? formFromAutomation(existing, capabilities.data) : emptyForm(capabilities.data)),
+    [existing, capabilities.data],
+  )
   const [initial, setInitial] = useState(startForm)
   const [form, setFormState] = useState(startForm)
   const [saved, setSaved] = useState(existing)
@@ -59,6 +63,7 @@ function EditorBody({ existing, capabilities }) {
   const [saving, setSaving] = useState(false)
   const [pendingAgent, setPendingAgent] = useState(null)
   const [leaving, setLeaving] = useState(false)
+  const [confirmingShell, setConfirmingShell] = useState(false)
   const commandRef = useRef(null)
   const caps = capabilities.data
   const registry = useWorkspaceRegistry()
@@ -139,18 +144,24 @@ function EditorBody({ existing, capabilities }) {
     window.setTimeout(() => focusById(FIELD_IDS[field] ?? 'v3-auto-f-name'), 0)
   }
 
-  const save = async () => {
+  // `target` is the form to send: the confirmation of a shell hands it the confirmed form directly (a state update
+  // would not reach this closure in time).
+  const save = async (target = form) => {
     setShowProblems(true)
     if (clientProblems.length > 0) {
       focusFirst(clientProblems)
       return
     }
+    if (needsShellConfirmation(target, caps)) {
+      setConfirmingShell(true)
+      return
+    }
     setSaving(true)
     setServerProblems([])
     try {
-      const input = toInput(form, caps)
+      const input = toInput(target, caps)
       const answer = saved ? await automations.update(saved.id, input) : await automations.create(input)
-      const next = formFromAutomation(answer)
+      const next = formFromAutomation(answer, caps)
       const wasNew = !saved
       setInitial(next)
       setFormState(next)
@@ -166,6 +177,13 @@ function EditorBody({ existing, capabilities }) {
     } finally {
       setSaving(false)
     }
+  }
+
+  const confirmShell = () => {
+    const confirmed = { ...form, shellConfirmed: true }
+    setConfirmingShell(false)
+    setFormState(confirmed)
+    save(confirmed)
   }
 
   const back = () => {
@@ -211,7 +229,7 @@ function EditorBody({ existing, capabilities }) {
           >
             Rodar agora
           </Button>
-          <Button variant="primary" onClick={save} disabled={saving}>{saving ? 'Salvando…' : 'Salvar'}</Button>
+          <Button variant="primary" onClick={() => save()} disabled={saving}>{saving ? 'Salvando…' : 'Salvar'}</Button>
         </div>
         {runHint ? <span id="v3-auto-run-hint" className="v3-type-caption v3-auto-muted">{runHint}</span> : null}
       </div>
@@ -301,7 +319,7 @@ function EditorBody({ existing, capabilities }) {
             tools={caps.tools}
             form={form}
             onChange={setForm}
-            problem={problemOf('allowed_tools', 'approve_all_confirmed', 'permission_mode')}
+            problem={problemOf('allowed_tools', 'approve_all_confirmed', 'shell_confirmed', 'permission_mode')}
           />
         ) : (
           <section className="v3-auto-card" id="v3-auto-f-permissions" tabIndex={-1} aria-label="Permissões do agente">
@@ -356,6 +374,15 @@ function EditorBody({ existing, capabilities }) {
           <p className="v3-type-body-sm v3-auto-muted">Ao finalizar: continuar no mesmo chat ou abrir outra automação.</p>
         </section>
       </div>
+
+      {confirmingShell ? (
+        <ApproveAllConfirm
+          variant="shell"
+          shells={shellToolsIn(form.allowedTools, caps.tools)}
+          onCancel={() => setConfirmingShell(false)}
+          onConfirm={confirmShell}
+        />
+      ) : null}
 
       {leaving ? (
         <Dialog

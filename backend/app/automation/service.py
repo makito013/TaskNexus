@@ -144,6 +144,9 @@ class AutomationService:
                 raise AutomationError("approve_all_not_confirmed", "'approve all' needs the explicit confirmation", field="approve_all_confirmed")
             kept = previous and previous["permission_mode"] == "approve_all" and previous["approve_all_confirmed_at"]
             confirmed_at = previous["approve_all_confirmed_at"] if kept else self._clock()
+        elif catalog.lists_a_shell(tools) and not data.shell_confirmed:
+            # A shell in the list reaches as far as "approve all" does (security review, finding B).
+            raise AutomationError("shell_not_confirmed", "a shell in the tool list needs the explicit confirmation", field="shell_confirmed")
         model = data.model or None
         if model:
             if kind != "claude":
