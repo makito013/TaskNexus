@@ -54,10 +54,6 @@ class AutomationInput(BaseModel):
     permission_mode: Literal["tool_list", "approve_all"] = "tool_list"
     allowed_tools: list[str] = Field(default_factory=list, max_length=200)
     approve_all_confirmed: bool = False
-    # In `tool_list`, a list with a shell of the family (`catalog.SHELL_CONFIRMATION_TOOLS`: Bash, Monitor, PowerShell)
-    # is refused with `shell_not_confirmed` unless this is true: the editor asks the same confirmation as "approve
-    # all". Not stored: like `approve_all_confirmed`, a guard against turning it on by accident, sent on every save.
-    shell_confirmed: bool = False
     model: str | None = Field(default=None, max_length=200)
     max_duration_seconds: int | None = None
     idle_end_seconds: int | None = None

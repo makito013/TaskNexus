@@ -152,60 +152,6 @@ describe('AutomationEditor', () => {
     expect(automationsApi.updateAutomation.mock.calls[0][1]).toMatchObject({ permission_mode: 'approve_all', allowed_tools: [], approve_all_confirmed: true })
   })
 
-  it('asks the shell confirmation when a tool list with a shell is saved, and sends nothing on Cancelar', async () => {
-    automationsApi.updateAutomation.mockResolvedValue(automation({ allowed_tools: ['Read', 'Bash'] }))
-    renderEditor(7)
-    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
-    fireEvent.click(screen.getByRole('checkbox', { name: /Bash/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
-
-    const dialog = document.querySelector('dialog')
-    expect(dialog.getAttribute('role')).toBe('alertdialog')
-    expect(dialog.textContent).toMatch(/O shell não fica preso à pasta do projeto/)
-    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancelar' }))
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
-    expect(document.querySelector('dialog')).toBeNull()
-    expect(automationsApi.updateAutomation).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
-    const again = document.querySelector('dialog')
-    fireEvent.click(within(again).getByRole('checkbox'))
-    fireEvent.click(within(again).getByRole('button', { name: 'Liberar o shell e salvar' }))
-    await waitFor(() => expect(automationsApi.updateAutomation).toHaveBeenCalledTimes(1))
-    expect(automationsApi.updateAutomation.mock.calls[0][1]).toMatchObject({
-      permission_mode: 'tool_list', allowed_tools: ['Read', 'Bash'], shell_confirmed: true, approve_all_confirmed: false,
-    })
-  })
-
-  it('does not ask again for a saved list that already has the shell, nor for TaskStop alone', async () => {
-    automationsApi.fetchAutomations.mockResolvedValue([automation({ allowed_tools: ['Read', 'Bash'] })])
-    automationsApi.updateAutomation.mockResolvedValue(automation({ allowed_tools: ['Read', 'Bash'] }))
-    renderEditor(7)
-    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
-    fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Renamed' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
-    await waitFor(() => expect(automationsApi.updateAutomation).toHaveBeenCalledTimes(1))
-    expect(document.querySelector('dialog')).toBeNull()
-    expect(automationsApi.updateAutomation.mock.calls[0][1]).toMatchObject({ allowed_tools: ['Read', 'Bash'], shell_confirmed: true })
-
-    fireEvent.click(screen.getByRole('checkbox', { name: /Bash/ }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /TaskStop/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
-    await waitFor(() => expect(automationsApi.updateAutomation).toHaveBeenCalledTimes(2))
-    expect(document.querySelector('dialog')).toBeNull()
-  })
-
-  it('asks again once the last shell was unticked and a shell is ticked back', async () => {
-    automationsApi.fetchAutomations.mockResolvedValue([automation({ allowed_tools: ['Read', 'Bash'] })])
-    renderEditor(7)
-    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
-    fireEvent.click(screen.getByRole('checkbox', { name: /Bash/ }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /Bash/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
-    expect(document.querySelector('dialog')?.getAttribute('role')).toBe('alertdialog')
-    expect(automationsApi.updateAutomation).not.toHaveBeenCalled()
-  })
-
   it('asks before leaving with unsaved changes', async () => {
     const { navigate } = renderEditor(7)
     await screen.findByRole('heading', { level: 1, name: 'Revisar card' })

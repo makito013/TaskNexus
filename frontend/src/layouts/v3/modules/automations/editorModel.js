@@ -21,7 +21,6 @@ export const FIELD_IDS = {
   allowed_tools: 'v3-auto-f-permissions',
   permission_mode: 'v3-auto-f-permissions',
   approve_all_confirmed: 'v3-auto-f-permissions',
-  shell_confirmed: 'v3-auto-f-permissions',
   max_duration_seconds: 'v3-auto-f-time',
   idle_end_seconds: 'v3-auto-f-idle',
   params: 'v3-auto-f-params',
@@ -35,7 +34,6 @@ export const FIELD_LABELS = {
   allowed_tools: 'Permissões do agente',
   permission_mode: 'Permissões do agente',
   approve_all_confirmed: 'Permissões do agente',
-  shell_confirmed: 'Permissões do agente',
   max_duration_seconds: 'Tempo máximo',
   idle_end_seconds: 'Tempo parado sem avisar',
   params: 'Parâmetros',
@@ -56,21 +54,6 @@ export function kindOfAgent(capabilities, agentId) {
 
 const limitOf = (caps, key) => caps?.limits?.[key] ?? null
 
-// The shells of the list that need the same confirmation as "Aprovar tudo" (the server flags them in `tools`).
-export function shellToolsIn(allowedTools, tools) {
-  const shells = new Set((tools ?? []).filter((tool) => tool.needs_shell_confirmation).map((tool) => tool.name))
-  return allowedTools.filter((name) => shells.has(name))
-}
-
-// Saving a tool list with a shell asks the confirmation first, unless this form already has it.
-export function needsShellConfirmation(form, capabilities) {
-  const caps = capsOfAgent(capabilities, form.agentId)
-  return Boolean(caps?.tool_allowlist)
-    && form.permissionMode === 'tool_list'
-    && !form.shellConfirmed
-    && shellToolsIn(form.allowedTools, capabilities?.tools).length > 0
-}
-
 // A new automation: the first agent that can run (Claude, in practice), the default time of its kind.
 export function emptyForm(capabilities) {
   const agent = capabilities?.agents?.find((item) => item.available) ?? capabilities?.agents?.[0] ?? null
@@ -83,7 +66,6 @@ export function emptyForm(capabilities) {
     permissionMode: 'tool_list',
     allowedTools: [],
     approveAllConfirmed: false,
-    shellConfirmed: false,
     model: null,
     maxMinutes: '',
     idleSeconds: '',
@@ -106,9 +88,7 @@ export function withKindDefaults(form, capabilities) {
   }
 }
 
-// A saved list with a shell was confirmed when it was saved (the server refuses it otherwise): no new question.
-export function formFromAutomation(automation, capabilities) {
-  const allowedTools = [...(automation.allowed_tools ?? [])]
+export function formFromAutomation(automation) {
   return {
     name: automation.name,
     command: automation.command,
@@ -116,9 +96,8 @@ export function formFromAutomation(automation, capabilities) {
     folderRef: automation.folder_ref,
     useCardFolder: automation.use_card_folder,
     permissionMode: automation.permission_mode,
-    allowedTools,
+    allowedTools: [...(automation.allowed_tools ?? [])],
     approveAllConfirmed: Boolean(automation.approve_all_confirmed),
-    shellConfirmed: automation.permission_mode === 'tool_list' && shellToolsIn(allowedTools, capabilities?.tools).length > 0,
     model: automation.model ?? null,
     maxMinutes: automation.max_duration_seconds ? String(secondsToMinutes(automation.max_duration_seconds)) : '',
     idleSeconds: automation.idle_end_seconds ? String(automation.idle_end_seconds) : '',
@@ -143,7 +122,6 @@ export function toInput(form, capabilities) {
     permission_mode: caps?.tool_allowlist === false && !caps?.approve_all ? 'tool_list' : form.permissionMode,
     allowed_tools: caps?.tool_allowlist === false || approveAll ? [] : form.allowedTools,
     approve_all_confirmed: approveAll && caps?.approve_all ? form.approveAllConfirmed : false,
-    shell_confirmed: !approveAll && Boolean(form.shellConfirmed),
     model: form.model || null,
     max_duration_seconds: form.maxMinutes === '' ? null : minutesToSeconds(form.maxMinutes),
     idle_end_seconds: caps?.idle_end && form.idleSeconds !== '' ? Math.round(Number(form.idleSeconds)) : null,
@@ -189,7 +167,7 @@ export function lossesOnAgentChange(form, capabilities, nextAgentId) {
 export function applyAgentChange(form, capabilities, nextAgentId) {
   const next = capsOfAgent(capabilities, nextAgentId)
   let changed = { ...form, agentId: nextAgentId }
-  if (next && !next.tool_allowlist) changed = { ...changed, allowedTools: [], shellConfirmed: false }
+  if (next && !next.tool_allowlist) changed = { ...changed, allowedTools: [] }
   if (next && !next.approve_all) changed = { ...changed, permissionMode: 'tool_list', approveAllConfirmed: false }
   if (next && !next.slash_commands && changed.command.trimStart().startsWith('/')) {
     changed = { ...changed, command: changed.command.trimStart().replace(/^\S+\s*/, '') }
