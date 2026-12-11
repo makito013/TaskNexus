@@ -39,12 +39,34 @@ function BackIcon() {
   )
 }
 
+function BoltIcon() {
+  return (
+    <svg {...ICON_PROPS}>
+      <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z" />
+    </svg>
+  )
+}
+
+// The glyphs of the modules that have no pet (modules.js `icon`).
+const MODULE_ICONS = { bolt: BoltIcon }
+
 // The module navigation of the v3 shell. Modules without a screen stay clickable
 // (they lead to the "coming soon" screen) and say so in text, never only by tint.
 //   modules:  entries of modules.js
 //   activeId: id of the open module, or null when none is open
 //   onSwitchToV2: the transitional switch back to the V2 (from the boot); the
 //                 button exists only while the boot provides it
+// The pet of the module, or its glyph when it has none (never both, never nothing).
+function ModuleMark({ module }) {
+  if (module.pet) return <Pet pet={module.pet} state={module.ready ? 'idle' : 'sleeping'} size="nav" decorative />
+  const Icon = MODULE_ICONS[module.icon]
+  return (
+    <span className="v3-rail__glyph">
+      {Icon ? <Icon /> : null}
+    </span>
+  )
+}
+
 export default function ModuleRail({ modules, activeId, onSelect, theme, onToggleTheme, onSwitchToV2 }) {
   const nextTheme = theme === 'dark' ? 'claro' : 'escuro'
 
@@ -63,7 +85,7 @@ export default function ModuleRail({ modules, activeId, onSelect, theme, onToggl
             aria-current={active ? 'page' : undefined}
             onClick={() => onSelect(module.id)}
           >
-            <Pet pet={module.pet} state={module.ready ? 'idle' : 'sleeping'} size="nav" decorative />
+            <ModuleMark module={module} />
             <span className="v3-rail__label" aria-hidden="true">{module.label}</span>
             {!module.ready && <span className="v3-rail__soon" aria-hidden="true">Em breve</span>}
           </button>

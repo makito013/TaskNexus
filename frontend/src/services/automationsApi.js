@@ -1,0 +1,115 @@
+// Client of the automations REST (contract C4 of the automations plan) and of the helpers of the editor.
+// Kept out of api.js on purpose (as workspacesApi.js is): only the v3 module of Automações imports it, and only its
+// two hooks (useAutomations.js, useRuns.js) call the writes (see automationWriteGuard.test.js).
+//
+// Every error of the server has the body `{ code, detail, field? , run_id? }` at the top level. A failed call rejects
+// with an Error that carries `status`, `code`, `detail`, `field` and the whole `body` (the 409 `run_already_active`
+// brings the id of the active run in `body.run_id`). A body that is not JSON leaves `code` null.
+const BASE = '/api/automations'
+
+function jsonRequest(method, body) {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+}
+
+async function request(path, init = {}, { signal } = {}) {
+  const response = await fetch(`${BASE}${path}`, signal ? { ...init, signal } : init)
+  if (!response.ok) throw await failure(response)
+  // 204 (delete) has no body.
+  if (response.status === 204) return null
+  return response.json()
+}
+
+async function failure(response) {
+  let body = null
+  try {
+    body = await response.json()
+  } catch {
+    /* non-JSON body */
+  }
+  const detail = typeof body?.detail === 'string' ? body.detail : null
+  const error = new Error(detail || `HTTP ${response.status}`)
+  error.status = response.status
+  error.code = typeof body?.code === 'string' ? body.code : null
+  error.detail = detail
+  error.field = typeof body?.field === 'string' ? body.field : null
+  error.body = body && typeof body === 'object' ? body : null
+  return error
+}
+
+function query(params) {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value))
+  }
+  const text = search.toString()
+  return text ? `?${text}` : ''
+}
+
+export const automationsApi = {
+  // What each agent can do, the variables, the tools and the closed list of reason codes.
+  fetchCapabilities() {
+    return request('/capabilities')
+  },
+
+  fetchAutomations() {
+    return request('')
+  },
+
+  fetchAutomation(id) {
+    return request(`/${encodeURIComponent(id)}`)
+  },
+
+  createAutomation(input) {
+    return request('', jsonRequest('POST', input))
+  },
+
+  updateAutomation(id, input) {
+    return request(`/${encodeURIComponent(id)}`, jsonRequest('PUT', input))
+  },
+
+  setEnabled(id, enabled) {
+    return request(`/${encodeURIComponent(id)}`, jsonRequest('PATCH', { enabled }))
+  },
+
+  deleteAutomation(id) {
+    return request(`/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  // body: { card_id?, params? }. 201 with the run; 409 `run_already_active` carries `body.run_id`.
+  runNow(id, body = {}) {
+    return request(`/${encodeURIComponent(id)}/runs`, jsonRequest('POST', body))
+  },
+
+  // { runs, next_before }. `status` is one run status; `before` pages by created_at.
+  fetchRuns({ status, automationId, limit, before } = {}, options) {
+    return request(`/runs${query({ status, automation_id: automationId, limit, before })}`, {}, options)
+  },
+
+  fetchRun(runId) {
+    return request(`/runs/${encodeURIComponent(runId)}`)
+  },
+
+  // 202 with { status }.
+  cancelRun(runId) {
+    return request(`/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' })
+  },
+
+  // The cards of the picker: at most `limit` (the server caps it at 50), never the whole board. `q` is a title
+  // fragment or "#132".
+  fetchCardOptions({ q, limit = 20 } = {}, options) {
+    return request(`/card-options${query({ q, limit })}`, {}, options)
+  },
+
+  // The ready-made commands (`handling: dispatch`) of a project.
+  fetchCommands({ folderRef, agentId }, options) {
+    return request(`/commands${query({ folder_ref: folderRef, agent_id: agentId })}`, {}, options)
+  },
+
+  // What the agent would receive: { mode, text, env, problems }. Rendered by the server (the same templating the
+  // runner uses); the client never builds it.
+  previewCommand({ agentId, command, params, cardId }, options) {
+    const body = { agent_id: agentId, command, params: params ?? {} }
+    if (cardId !== undefined && cardId !== null) body.card_id = cardId
+    return request('/preview', jsonRequest('POST', body), options)
+  },
+}

@@ -7,6 +7,10 @@ export { PET_NAMES }
 //   ready:           the module has a real screen (the others render ComingSoon)
 //   islandMessage:   static phrase of the island while the module has no live data
 //   comingSoonCopy:  text of the ComingSoon panel (pet voice), only for !ready modules
+//   pet:             the module's own pet, or null (Automações). `icon` is then the rail glyph and `islandPet` the pet
+//                    that speaks on the island; use petOf(module) for "the pet to draw".
+export const AUTOMATIONS_PATH = '/automations'
+
 export const MODULES = [
   {
     id: 'home',
@@ -61,6 +65,20 @@ export const MODULES = [
     comingSoonCopy: null,
   },
   {
+    // The first module with no pet of its own (interim, see design/automacoes-lacunas.md): the rail shows `icon`, the
+    // island is spoken by `islandPet`.
+    id: 'automations',
+    pet: null,
+    icon: 'bolt',
+    islandPet: 'kan',
+    path: AUTOMATIONS_PATH,
+    label: 'Automações',
+    ariaLabel: 'Automações',
+    ready: true,
+    islandMessage: 'Cuido das suas automações. Escolha uma para rodar.',
+    comingSoonCopy: null,
+  },
+  {
     id: 'artifacts',
     pet: 'arti',
     path: '/artifacts',
@@ -87,6 +105,11 @@ const withoutTrailingSlash = (pathname) => (pathname.length > 1 ? pathname.repla
 
 export function legacyRedirectFor(pathname) {
   return LEGACY_REDIRECTS[withoutTrailingSlash(pathname)] ?? null
+}
+
+// The pet that speaks for a module on the island: its own, or the borrowed one of a module with no pet.
+export function petOf(module) {
+  return module.islandPet ?? module.pet
 }
 
 export function moduleById(id) {
@@ -127,6 +150,18 @@ export function isSafeWorkspaceKey(key) {
     && !/[\u0000-\u001f\u007f]/.test(key)
 }
 
+const AUTOMATION_TABS = { '': 'list', runs: 'runs', activity: 'activity' }
+const AUTOMATION_ID = /^[1-9]\d{0,15}$/
+
+// The rest of a path after "/automations/". Anything that is not a tab, "new" or a plain integer id is no route.
+function automationsRoute(rest) {
+  const base = { moduleId: 'automations', view: 'automations', sessionKey: null }
+  if (Object.hasOwn(AUTOMATION_TABS, rest)) return { ...base, tab: AUTOMATION_TABS[rest], automationId: null }
+  if (rest === 'new') return { ...base, tab: 'editor', automationId: null }
+  if (AUTOMATION_ID.test(rest)) return { ...base, tab: 'editor', automationId: Number(rest) }
+  return null
+}
+
 // Route of a pathname: { moduleId, view: 'screen' | 'board' | 'artifacts' | 'chat' | 'workspace', sessionKey, workspaceKey?,
 // boardId? } or null.
 //   /board                                            -> the Board (the one board there is)
@@ -137,6 +172,10 @@ export function isSafeWorkspaceKey(key) {
 //   /projects/w/<encodeURIComponent(workspace key)>   -> the screen of that workspace (level 2 of Projetos)
 //   /projects                                         -> "Todos": the same screen with every project (workspaceKey '')
 //   /projects/unassigned                              -> the same screen scoped to "outside every workspace"
+//   /automations                                      -> Automações, tab "Automações" (view 'automations', tab 'list')
+//   /automations/runs | /automations/activity         -> the tab "Execuções" / "Fila de atividade"
+//   /automations/new                                  -> the editor of a new automation
+//   /automations/<id>                                 -> the editor of automation <id> (a positive integer)
 //   anything else                                     -> moduleForPath (a module's own screen)
 export function routeForPath(pathname) {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
@@ -156,6 +195,9 @@ export function routeForPath(pathname) {
   }
   if (normalized === ARTIFACTS_PATH) {
     return { moduleId: 'artifacts', view: 'artifacts', sessionKey: null }
+  }
+  if (normalized === AUTOMATIONS_PATH || normalized.startsWith(`${AUTOMATIONS_PATH}/`)) {
+    return automationsRoute(normalized.slice(AUTOMATIONS_PATH.length + 1))
   }
   if (normalized === PROJECTS_HOME_PATH) {
     return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }

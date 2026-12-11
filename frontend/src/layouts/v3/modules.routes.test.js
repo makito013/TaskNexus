@@ -34,6 +34,34 @@ describe('routeForPath — Artefatos', () => {
   })
 })
 
+describe('routeForPath — Automações', () => {
+  const base = { moduleId: 'automations', view: 'automations', sessionKey: null }
+
+  it('resolves the three tabs, with or without a trailing slash', () => {
+    expect(routeForPath('/automations')).toEqual({ ...base, tab: 'list', automationId: null })
+    expect(routeForPath('/automations/')).toEqual({ ...base, tab: 'list', automationId: null })
+    expect(routeForPath('/automations/runs')).toEqual({ ...base, tab: 'runs', automationId: null })
+    expect(routeForPath('/automations/activity/')).toEqual({ ...base, tab: 'activity', automationId: null })
+  })
+
+  it('resolves the editor of a new automation and of an existing one', () => {
+    expect(routeForPath('/automations/new')).toEqual({ ...base, tab: 'editor', automationId: null })
+    expect(routeForPath('/automations/7')).toEqual({ ...base, tab: 'editor', automationId: 7 })
+  })
+
+  it.each(['/automations/0', '/automations/-1', '/automations/07', '/automations/1.5', '/automations/abc', '/automations/7/runs', '/automations/99999999999999999999', '/automations/constructor', '/automations/__proto__'])(
+    '%s is no route',
+    (path) => {
+      expect(routeForPath(path)).toBeNull()
+    },
+  )
+
+  it('moduleForPath still owns /automations', () => {
+    expect(moduleForPath('/automations').id).toBe('automations')
+    expect(moduleForPath('/automations/runs')).toBeNull()
+  })
+})
+
 describe('routeForPath — Todos', () => {
   it('resolves /projects (with or without a trailing slash) to the project screen scoped to every project', () => {
     const todos = { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }

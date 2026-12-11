@@ -14,6 +14,7 @@ import {
   colleaguesOf,
   legacyRedirectFor,
   moduleById,
+  petOf,
   pushSessionKey,
   routeForPath,
   workspacePath,
@@ -23,6 +24,7 @@ import { chatEntryOf } from './modules/chat/chatBackTarget.js'
 import { ArtifactsViewProvider } from './ArtifactsViewContext.jsx'
 import { BoardViewProvider } from './BoardViewContext.jsx'
 import ArtifactsScreen from './modules/artifacts/ArtifactsScreen.jsx'
+import AutomationsScreen from './modules/automations/AutomationsScreen.jsx'
 import BoardScreen from './modules/board/BoardScreen.jsx'
 import ChatScreen from './modules/chat/ChatScreen.jsx'
 import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
@@ -237,6 +239,10 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   } else if (route?.view === 'artifacts') {
     Screen = ArtifactsScreen
     screenKey = 'artifacts'
+  } else if (route?.view === 'automations') {
+    // No screenKey: the tabs and the editor are routes of one screen, which keeps its data between them.
+    Screen = AutomationsScreen
+    screenProps = { route, navigate, search }
   }
 
   return (
@@ -265,7 +271,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
                 />
                 <div className="v3-main-column v3-shell__column">
                   <Island
-                    pet={activeModule.pet}
+                    pet={petOf(activeModule)}
                     state={petState}
                     message={message}
                     actions={liveReport?.actions}

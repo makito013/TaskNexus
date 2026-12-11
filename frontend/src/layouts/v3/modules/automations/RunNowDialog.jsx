@@ -1,0 +1,214 @@
+import { useMemo, useState } from 'react'
+import Button from '../../components/Button/Button.jsx'
+import Dialog, { DialogIcon } from '../../components/Dialog/Dialog.jsx'
+import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
+import { useAutomationsData } from './AutomationsContext.jsx'
+import CardSearchSelect from './CardSearchSelect.jsx'
+import { paramNamesUsed, usesCardVariable, variablesUsed } from './automationModel.js'
+import { describeRefusal } from './runErrors.js'
+import { useBoardColumns } from './useBoardColumns.js'
+import { useCommandPreview } from './useCommandPreview.js'
+
+const TITLE_ID = 'v3-auto-runnow-title'
+
+function ParamField({ spec, value, onChange, columns, projects, invalid }) {
+  const id = `v3-auto-param-${spec.name}`
+  let control
+  if (spec.type === 'column') {
+    control = (
+      <select id={id} className="v3-input" value={value} aria-invalid={invalid || undefined} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Escolha uma coluna</option>
+        {columns.map((column) => <option key={column.slug} value={column.label}>{column.label}</option>)}
+      </select>
+    )
+  } else if (spec.type === 'project') {
+    control = (
+      <select id={id} className="v3-input" value={value} aria-invalid={invalid || undefined} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Escolha um projeto</option>
+        {projects.map((project) => <option key={project.key} value={project.key}>{project.name}</option>)}
+      </select>
+    )
+  } else {
+    control = <input id={id} className="v3-input" type="text" value={value} aria-invalid={invalid || undefined} onChange={(event) => onChange(event.target.value)} />
+  }
+  return (
+    <div className="v3-field">
+      <label className="v3-field__label" htmlFor={id}>{spec.label}</label>
+      {control}
+    </div>
+  )
+}
+
+function Resolved({ command, card, values, specs }) {
+  const labels = new Map(specs.map((spec) => [`param.${spec.name}`, spec.label]))
+  const known = {
+    'card.title': card?.title, 'card.id': card ? String(card.id) : null, 'card.column': card?.column, 'card.project': card?.project_ref,
+  }
+  const rows = variablesUsed(command).map((name) => {
+    if (name.startsWith('param.')) return [labels.get(name) ?? name, values[name.slice(6)] || null]
+    if (name === 'trigger.date' || name === 'run.id') return [name === 'run.id' ? 'Id da execução' : 'Data do disparo', 'preenchido ao rodar']
+    return [name, known[name] ?? (card ? 'valor do card, conferido ao rodar' : null)]
+  })
+  if (rows.length === 0) return null
+  return (
+    <dl className="v3-auto-resolved v3-type-body-sm" aria-label="Valores usados">
+      {rows.map(([label, value]) => (
+        <div key={label}>
+          <dt className="v3-auto-muted">{label}</dt>
+          <dd>{value ?? <span className="v3-auto-missing">sem valor</span>}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+// "Rodar agora": picks the card (when the command uses one), asks the value of each parameter the command uses, shows
+// what the agent will receive (rendered by the server) and creates the run.
+export default function RunNowDialog({ automation, initialCard = null, onClose, onCreated, onViewRun }) {
+  const { automations } = useAutomationsData()
+  const needsCard = usesCardVariable(automation.command)
+  const usedParams = useMemo(() => new Set(paramNamesUsed(automation.command)), [automation.command])
+  const specs = useMemo(() => (automation.params ?? []).filter((spec) => usedParams.has(spec.name)), [automation.params, usedParams])
+  const [card, setCard] = useState(initialCard)
+  const [values, setValues] = useState({})
+  const [busy, setBusy] = useState(false)
+  const [refusal, setRefusal] = useState(null)
+  const registry = useWorkspaceRegistry()
+  const columns = useBoardColumns({ enabled: specs.some((spec) => spec.type === 'column') })
+  const needsProjects = specs.some((spec) => spec.type === 'project')
+  const projects = useMemo(() => (registry.index?.projects ?? []).filter((project) => !project.archived), [registry.index])
+
+  const params = useMemo(
+    () => Object.fromEntries(specs.map((spec) => [spec.name, (values[spec.name] ?? '').trim()]).filter(([, value]) => value)),
+    [specs, values],
+  )
+  const missing = specs.filter((spec) => !params[spec.name])
+  const blocked = (needsCard && !card) || missing.length > 0
+  const preview = useCommandPreview({ agentId: automation.agent_id, command: automation.command, params, cardId: card?.id, enabled: !blocked })
+
+  const submit = async () => {
+    if (blocked || busy) return
+    setBusy(true)
+    setRefusal(null)
+    const body = { params }
+    if (needsCard && card) body.card_id = card.id
+    try {
+      onCreated(await automations.runNow(automation.id, body))
+    } catch (error) {
+      setBusy(false)
+      setRefusal({
+        text: error?.code === 'run_already_active'
+          ? `Já existe uma execução desta automação${card ? ` para o card #${card.id}` : ''}, em andamento.`
+          : describeRefusal(error),
+        runId: error?.code === 'run_already_active' ? error.body?.run_id ?? null : null,
+        field: error?.field ?? null,
+      })
+    }
+  }
+
+  const problems = preview.preview?.problems ?? []
+  return (
+    <Dialog
+      open
+      size="md"
+      title="Rodar agora"
+      titleId={TITLE_ID}
+      onClose={busy ? () => {} : onClose}
+      footer={(
+        <>
+          <span className="v3-dialog__footer-spacer" />
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancelar</Button>
+          <Button variant="primary" className="v3-auto-runbtn" aria-disabled={blocked || undefined} disabled={busy} onClick={submit}>
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6 4l10 6-10 6z" /></svg>
+            {busy ? 'Criando…' : 'Rodar agora'}
+          </Button>
+        </>
+      )}
+    >
+      <p className="v3-type-body-sm v3-auto-muted">{automation.name}</p>
+
+      {needsCard ? (
+        <CardSearchSelect value={card} onChange={setCard} invalid={refusal?.field === 'card_id'} />
+      ) : (
+        <p className="v3-type-body-sm v3-auto-muted">Este comando só usa variáveis que o app preenche sozinho. Pode rodar direto.</p>
+      )}
+
+      {specs.map((spec) => (
+        <ParamField
+          key={spec.name}
+          spec={spec}
+          value={values[spec.name] ?? ''}
+          onChange={(value) => setValues((current) => ({ ...current, [spec.name]: value }))}
+          columns={columns.columns}
+          projects={projects}
+          invalid={refusal?.field === `params.${spec.name}`}
+        />
+      ))}
+
+      {columns.status === 'failed' ? (
+        <p className="v3-msg v3-msg--err" role="alert">
+          Não consegui carregar as colunas do Board.{' '}
+          <Button variant="text" size="sm" onClick={columns.retry}>Tentar de novo</Button>
+        </p>
+      ) : null}
+      {needsProjects && registry.status === 'failed' ? (
+        <p className="v3-msg v3-msg--err" role="alert">
+          Não consegui carregar os projetos.{' '}
+          <Button variant="text" size="sm" onClick={() => registry.refetch().catch(() => {})}>Tentar de novo</Button>
+        </p>
+      ) : null}
+
+      {missing.length > 0 && (needsCard ? Boolean(card) : true) ? (
+        <p className="v3-callout v3-callout--warn" role="alert">
+          <DialogIcon name="alert" />
+          <span>
+            {missing.length === 1 ? `O parâmetro “${missing[0].label}” está sem valor.` : `Faltam os valores de: ${missing.map((spec) => `“${spec.label}”`).join(', ')}.`}
+            {' '}A execução falharia antes de abrir o chat.
+          </span>
+        </p>
+      ) : null}
+
+      <Resolved command={automation.command} card={card} values={values} specs={automation.params ?? []} />
+
+      {automation.permission_mode === 'approve_all' ? (
+        <p className="v3-callout v3-callout--warn" role="note">
+          <DialogIcon name="alert" />
+          <span>Esta automação roda com Aprovar tudo. O shell não fica preso à pasta.</span>
+        </p>
+      ) : null}
+
+      <section aria-label="O agente vai receber" className="v3-auto-preview">
+        <h3 className="v3-type-eyebrow">O agente vai receber</h3>
+        {blocked ? <p className="v3-type-caption v3-auto-muted">Preencha o que falta para ver o texto.</p> : null}
+        {!blocked && preview.status === 'loading' && !preview.preview ? <p className="v3-type-caption v3-auto-muted" aria-live="polite">Preparando…</p> : null}
+        {!blocked && preview.status === 'failed' ? <p className="v3-type-caption v3-auto-muted">Não consegui montar a prévia. Você ainda pode rodar.</p> : null}
+        {!blocked && preview.preview?.text ? <pre className="v3-auto-pre v3-type-mono-sm">{preview.preview.text}</pre> : null}
+        {!blocked && preview.preview?.env ? (
+          <ul className="v3-auto-pre v3-type-mono-sm" aria-label="Variáveis de ambiente">
+            {Object.entries(preview.preview.env).map(([name, value]) => (
+              <li key={name}>{name}={String(value).length > 200 ? `${String(value).slice(0, 199)}…` : String(value)}</li>
+            ))}
+          </ul>
+        ) : null}
+        {!blocked && problems.length > 0 ? (
+          <p className="v3-msg v3-msg--warn" role="status">A execução será recusada: {problems.map((problem) => problem.field ?? problem.code).join(', ')}.</p>
+        ) : null}
+      </section>
+
+      {refusal ? (
+        <p className="v3-callout v3-callout--warn" role="alert">
+          <DialogIcon name="alert" />
+          <span>
+            {refusal.text}
+            {refusal.runId ? (
+              <>
+                {' '}
+                <Button variant="text" size="sm" onClick={() => onViewRun(refusal.runId)}>Ver a execução</Button>
+              </>
+            ) : null}
+          </span>
+        </p>
+      ) : null}
+    </Dialog>
+  )
+}
