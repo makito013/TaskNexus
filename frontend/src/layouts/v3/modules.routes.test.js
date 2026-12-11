@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { legacyRedirectFor, moduleForPath, routeForPath } from './modules.js'
+import { legacyRedirectFor, moduleForPath, projectsMonitorPath, routeForPath } from './modules.js'
 
 const KEY = 'Pessoal/tn-sandbox::claude::k3x9q2'
 
@@ -112,5 +112,31 @@ describe('routeForPath', () => {
 
   it('leaves moduleForPath untouched: the chat path is not a module path', () => {
     expect(moduleForPath('/projects/chat/abc')).toBeNull()
+  })
+})
+
+describe('routeForPath — monitor of a project (phase F)', () => {
+  it('resolves /projects/monitor/<key> to the monitor of that project, decoding the key once', () => {
+    expect(routeForPath('/projects/monitor/Pessoal')).toEqual({ moduleId: 'projects', view: 'monitor', sessionKey: null, workspaceKey: 'Pessoal' })
+    expect(routeForPath('/projects/monitor/Meu%20Projeto/')).toMatchObject({ view: 'monitor', workspaceKey: 'Meu Projeto' })
+    expect(routeForPath('/projects/monitor/a%2525b')).toMatchObject({ workspaceKey: 'a%25b' })
+  })
+
+  it('resolves the bare /projects/monitor to the monitor with no project chosen', () => {
+    expect(routeForPath('/projects/monitor')).toEqual({ moduleId: 'projects', view: 'monitor', sessionKey: null, workspaceKey: '' })
+  })
+
+  it('is no route for a key the app could never make, nor for "Sem projeto"', () => {
+    expect(routeForPath('/projects/monitor/..')).toBeNull()
+    expect(routeForPath('/projects/monitor/a%2Fb')).toBeNull()
+    expect(routeForPath('/projects/monitor/%E0%A4%A')).toBeNull()
+    expect(routeForPath('/projects/monitor/__none')).toBeNull()
+  })
+
+  it('builds the path of the monitor of a project and of none', () => {
+    expect(projectsMonitorPath('Meu Projeto')).toBe('/projects/monitor/Meu%20Projeto')
+    expect(projectsMonitorPath('')).toBe('/projects/monitor')
+    expect(routeForPath(projectsMonitorPath('a/b?c'))).toBeNull()
+    expect(routeForPath(projectsMonitorPath('Finanças')).workspaceKey).toBe('Finanças')
   })
 })

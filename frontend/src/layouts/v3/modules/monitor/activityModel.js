@@ -1,0 +1,115 @@
+// What the monitor knows about a row of the activity (GET /api/monitor/activity) and a pinned panel: identity, state
+// label, fixed order, filters. Pure.
+//
+// A row: { kind: 'run' | 'chat' | 'process', id, title, status, origin, agent_kind, panel: 'chat' | 'terminal' | null,
+//          refs: { run_id?, attempt_id?, chat_session_key?, pty_session_key? }, card, started_at, ended_at,
+//          failure_kind?, exit_code?, max_duration_seconds?, warning? }
+// A pinned panel (monitor_layouts): { kind: 'chat' | 'terminal', ref }. The grid of the automations pins a RUN
+// (`ref.run_id`, the attempt and the chat are read from the newest row at render time: a queued run has neither yet);
+// the grid of a project pins a CHAT (`ref.chat_session_key`).
+import { ATTENTION_STATUSES, stateOf as runStateOf } from '../automations/runStates.js'
+
+export const MAX_TERMINAL_PANELS = 6
+export const MAX_PANELS = 12
+
+const CHAT_STATES = {
+  awaiting_permission: { label: 'Precisa de você', accent: 'fin', glyph: 'alert' },
+  running: { label: 'Rodando', accent: 'kan', glyph: null },
+  idle: { label: 'Pronto', accent: 'navi', glyph: null },
+  new: { label: 'Novo', accent: null, glyph: null },
+  active: { label: 'Parado', accent: null, glyph: null },
+  closed: { label: 'Encerrado', accent: null, glyph: null },
+  failed: { label: 'Falhou', accent: 'danger', glyph: null },
+  switched_to_pty: { label: 'No terminal', accent: null, glyph: null },
+}
+const PROCESS_STATE = { label: 'Aberto', accent: 'kan', glyph: null }
+
+// -> { label, accent, glyph } of a row (text first; the accent only helps).
+export function rowState(row) {
+  if (row.kind === 'run') return runStateOf(row.status)
+  if (row.kind === 'process') return PROCESS_STATE
+  return CHAT_STATES[row.status] ?? { label: 'Parado', accent: null, glyph: null }
+}
+
+const ENDED_RUN = new Set(['succeeded', 'succeeded_with_warnings', 'failed', 'interrupted', 'cancelled', 'skipped'])
+export const isEndedRun = (row) => row?.kind === 'run' && ENDED_RUN.has(row.status)
+
+// Group of the fixed order: needs you, running, queued, asks for attention, the rest.
+function groupOf(row) {
+  if (row.status === 'awaiting_permission') return 0
+  if (row.status === 'running') return 1
+  if (row.status === 'queued' || row.status === 'waiting_retry') return 2
+  if (row.kind === 'run' && ATTENTION_STATUSES.includes(row.status)) return 3
+  return 4
+}
+
+const recency = (row) => row.started_at ?? row.ended_at ?? 0
+
+// The fixed order of the queue (only a change of state moves a row between groups); newest first inside a group, the id
+// breaks ties so the order never flickers between two polls.
+export function sortRows(rows) {
+  return [...rows].sort((a, b) => groupOf(a) - groupOf(b) || recency(b) - recency(a) || String(a.id).localeCompare(String(b.id)))
+}
+
+export const ROW_FILTERS = [
+  { id: 'all', label: 'Tudo', test: () => true },
+  { id: 'automations', label: 'Automações', test: (row) => row.origin === 'automation' },
+  { id: 'chats', label: 'Chats', test: (row) => row.panel === 'chat' || row.kind === 'chat' },
+  { id: 'terminals', label: 'Terminais', test: (row) => row.panel === 'terminal' || row.kind === 'process' },
+]
+
+export function filterRows(rows, { filter = 'all', query = '' } = {}) {
+  const test = ROW_FILTERS.find((item) => item.id === filter)?.test ?? (() => true)
+  const needle = query.trim().toLocaleLowerCase('pt-BR')
+  return rows.filter((row) => test(row) && (!needle || searchText(row).includes(needle)))
+}
+
+function searchText(row) {
+  return [row.title, row.card?.title, row.card ? `#${row.card.id}` : null].filter(Boolean).join(' ').toLocaleLowerCase('pt-BR')
+}
+
+// The identity of a row for the grid, and of a pinned panel: the run of the automations, the chat of a project.
+export function rowKey(row) {
+  return row.kind === 'run' ? row.id : (row.refs?.chat_session_key ?? row.id)
+}
+
+// One row per identity, in the given order: a chat switched to the terminal has a chat row and a process row with the
+// same session key; the pinnable one stays (it holds the place of the first one seen).
+export function oneRowPerKey(rows) {
+  const byKey = new Map()
+  for (const row of rows) {
+    const key = rowKey(row)
+    const kept = byKey.get(key)
+    if (!kept || (!isPinnable(kept) && isPinnable(row))) byKey.set(key, row)
+  }
+  return [...byKey.values()]
+}
+
+export function panelKey(panel) {
+  return panel?.ref?.run_id ?? panel?.ref?.chat_session_key ?? null
+}
+
+// A row can go to the grid when it has a panel (a manual terminal opens on its own screen in phase 1).
+export const isPinnable = (row) => row.panel === 'chat' || row.panel === 'terminal'
+
+// The panel a row becomes when pinned.
+export function panelOf(row) {
+  const ref = row.kind === 'run' ? { run_id: row.id } : { chat_session_key: row.refs?.chat_session_key ?? row.id }
+  return { kind: row.panel, ref }
+}
+
+export const countTerminals = (panels) => panels.filter((panel) => panel.kind === 'terminal').length
+
+// The origin word of a row: "Automação" (a run), "Chat" (a chat; one an automation opened also carries the
+// "Automação" badge, see showsAutomationBadge), "Terminal" (a manual terminal).
+export function originLabel(row) {
+  if (row.kind === 'process') return 'Terminal'
+  if (row.kind === 'run') return 'Automação'
+  return 'Chat'
+}
+
+// The "Automação" badge marks a CHAT an automation opened (a run already says "Automação" in its origin word).
+export const showsAutomationBadge = (row) => row.kind !== 'run' && row.origin === 'automation'
+
+const AGENT_LABELS = { claude: 'Claude', codex: 'codex', terminal: 'terminal' }
+export const agentLabel = (kind) => AGENT_LABELS[kind] ?? kind ?? ''

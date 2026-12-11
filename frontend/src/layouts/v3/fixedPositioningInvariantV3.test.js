@@ -86,6 +86,19 @@ const V3_CHAIN_SOURCES = [
   './modules/automations/SentenceGaps.jsx',
   './modules/automations/ToolPermissionList.jsx',
   './modules/automations/VariablePalette.jsx',
+  './modules/monitor/ActivityList.jsx',
+  './modules/monitor/ActivityStateChip.jsx',
+  './modules/monitor/ChatPanel.jsx',
+  './modules/monitor/LiveGrid.jsx',
+  './modules/monitor/MobileMonitor.jsx',
+  './modules/monitor/Monitor.css',
+  './modules/monitor/MonitorScreen.jsx',
+  './modules/monitor/PanelHeader.jsx',
+  './modules/monitor/PanelsPerRowControl.jsx',
+  './modules/monitor/ResultStrip.jsx',
+  './modules/monitor/TakeoverConfirm.jsx',
+  './modules/monitor/TerminalPanel.jsx',
+  './modules/projects/ProjectsMonitorScreen.jsx',
 ]
 
 const offendersIn = (source) =>

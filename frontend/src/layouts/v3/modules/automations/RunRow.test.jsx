@@ -54,10 +54,10 @@ describe('RunRow', () => {
     expect(data.go).toHaveBeenCalledWith('/automations/7')
   })
 
-  it('opens the monitor on the run in the list', () => {
+  it('opens the monitor with the run marked in the activity queue (phase F)', () => {
     const data = setup(run())
     fireEvent.click(screen.getByRole('button', { name: 'Abrir no monitor' }))
-    expect(data.go).toHaveBeenCalledWith('/automations/runs?run=run-1')
+    expect(data.go).toHaveBeenCalledWith('/automations/activity?run=run-1')
   })
 
   it('runs a failed card run again with its card', () => {

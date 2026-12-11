@@ -3654,6 +3654,26 @@ async def _automation_commands_for(project_ref: str, agent_id: str) -> list[dict
     return await automation_chat_executor.commands(cwd, add_dirs, agent_id)
 
 
+async def _monitor_pty_processes() -> list[dict]:
+    """The live manual terminals (V2 and chat-terminal PTYs) for the project monitor: memory and one SELECT, never a
+    scan of the projects folder. The key is `<project>::<agent>[::<suffix>]`; the automation PTYs live in their own
+    host and never appear here."""
+    live = pty_manager.active_sessions()
+    if not live:
+        return []
+    meta = await store.get_all_meta()
+    kinds = {agent.id: agent.ia for agent in _global_agents_cache}
+    processes = []
+    for key in live:
+        project_ref, _, rest = key.partition("::")
+        agent_id = rest.split("::", 1)[0] or None
+        processes.append({
+            "session_key": key, "project_ref": project_ref, "agent_id": agent_id, "agent_kind": kinds.get(agent_id),
+            "display_name": meta.get(key, {}).get("display_name"),
+        })
+    return processes
+
+
 automation_service = AutomationService(
     store=automation_store, runner=automation_runner, deps=automation_deps,
     list_agents=lambda: list(_global_agents_cache),
@@ -3662,6 +3682,7 @@ automation_service = AutomationService(
     search_cards=card_store.search_for_picker,
     list_chat_sessions=chat_service.list_sessions,
     scope_of=lambda project_ref: scope_workspace_key(project_ref, workspace_store.snapshot),
+    list_pty_processes=_monitor_pty_processes,
 )
 app.include_router(create_automation_router(
     automation_service, host=automation_pty_host, notify_registry=automation_notify_registry,

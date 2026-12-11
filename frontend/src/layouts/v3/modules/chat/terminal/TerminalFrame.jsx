@@ -22,6 +22,14 @@ import { TERMINAL_FONT_SIZE, readTerminalOptions, useTerminalTheme } from './ter
 //
 // The socket URL is the V2's, unencoded: `/ws/pty/<session_key>`, the project and agent travel in the `init` frame.
 //
+// `connection` (optional, the terminal panel of the monitor): another socket instead of `/ws/pty/<key>`:
+//   { wsUrl, initFrame({ cols, rows }), controlFrameTypes, resetOnFrames, terminalCloseCodes, onTerminalClose(code),
+//     label }
+// handed to the hook as its optional options. `sessionKey` is then not parsed (there is no project/agent to send) and
+// file paths are not links (there is no conversation for the viewer). The bar's state is plain text, NOT a status
+// region (a grid has one region for the whole screen), and the group is named "Terminal de {label}". Without
+// `connection` the frame is exactly what it was.
+//
 // Ref: { sendControlByte(bytes), setCtrlArmed(boolean), focus() }, for the phone key bar.
 //   sessionKey, agentName, folderLabel
 //   onStatusChange(status)   connecting | open | reconnecting | evicted
@@ -81,7 +89,7 @@ export function controlByteFor(key) {
   return null
 }
 
-const TerminalSurface = forwardRef(function TerminalSurface({ sessionKey, onStatus, onControlFrame, onSize, onCtrlConsumed, onLeave }, ref) {
+const TerminalSurface = forwardRef(function TerminalSurface({ sessionKey, connection, onStatus, onControlFrame, onSize, onCtrlConsumed, onLeave }, ref) {
   const containerRef = useRef(null)
   const ctrlArmedRef = useRef(false)
   const consumedRef = useRef(onCtrlConsumed)
@@ -104,14 +112,14 @@ const TerminalSurface = forwardRef(function TerminalSurface({ sessionKey, onStat
       (path, line) => {
         viewerShellRef.current?.openFile(sessionKeyRef.current, path, { line })
       },
-      () => Boolean(viewerShellRef.current),
+      () => Boolean(viewerShellRef.current) && Boolean(sessionKeyRef.current),
     ),
   ])
-  const { projectKey, agentId } = parseSessionKey(sessionKey)
+  const { projectKey, agentId } = connection ? {} : parseSessionKey(sessionKey)
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   const { status, sendControlByte, focus, termRef } = useTerminalSurface({
     containerRef,
-    wsUrl: `${protocol}//${window.location.host}/ws/pty/${encodePtySessionKey(sessionKey)}`,
+    wsUrl: connection ? connection.wsUrl : `${protocol}//${window.location.host}/ws/pty/${encodePtySessionKey(sessionKey)}`,
     projectId: projectKey,
     agentId,
     visible: true,
@@ -121,6 +129,11 @@ const TerminalSurface = forwardRef(function TerminalSurface({ sessionKey, onStat
     onOpenLink: openWebLink,
     onControlFrame,
     onStatusChange: onStatus,
+    initFrame: connection?.initFrame,
+    controlFrameTypes: connection?.controlFrameTypes,
+    resetOnFrames: connection?.resetOnFrames,
+    terminalCloseCodes: connection?.terminalCloseCodes,
+    onTerminalClose: connection?.onTerminalClose,
   })
 
   useImperativeHandle(ref, () => ({
@@ -182,7 +195,7 @@ const TerminalSurface = forwardRef(function TerminalSurface({ sessionKey, onStat
 })
 
 const TerminalFrame = forwardRef(function TerminalFrame(
-  { sessionKey, agentName, folderLabel = '', failed = false, onStatusChange, onControlFrame, onCtrlConsumed, onLeave },
+  { sessionKey, agentName, folderLabel = '', failed = false, connection = null, onStatusChange, onControlFrame, onCtrlConsumed, onLeave },
   ref,
 ) {
   const fontsReady = useFontsReady()
@@ -211,13 +224,13 @@ const TerminalFrame = forwardRef(function TerminalFrame(
     <div
       className="v3-term__frame"
       role="group"
-      aria-label={`Terminal de ${agentName}`}
+      aria-label={`Terminal de ${connection?.label ?? agentName}`}
       aria-busy={busy ? 'true' : undefined}
       data-status={status}
     >
       <div className="v3-term__bar">
         <span className={`v3-term__dot v3-term__dot--${dot}`} aria-hidden="true" />
-        <span className="v3-term__status" role="status">{statusText}</span>
+        <span className="v3-term__status" role={connection ? undefined : 'status'}>{statusText}</span>
         <span className="v3-term__name">{label}</span>
         {size ? <span className="v3-term__size">{size.cols}×{size.rows}</span> : null}
       </div>
@@ -226,6 +239,7 @@ const TerminalFrame = forwardRef(function TerminalFrame(
           <TerminalSurface
             ref={surfaceRef}
             sessionKey={sessionKey}
+            connection={connection}
             onStatus={handleStatus}
             onControlFrame={onControlFrame}
             onSize={setSize}

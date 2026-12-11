@@ -37,6 +37,16 @@ import { FONTS_READY_TIMEOUT_MS, TERMINAL_BASE_OPTIONS } from './xtermDefaults.j
 //  - keyboardSuppressedRef: OPTIONAL ref with the "hide keyboard" flag (gates
 //    focus()). Defaults to an internal ref that is always false.
 //  - fontsReadyTimeoutMs: bound on the document.fonts.ready wait. Mount-time only.
+//  - OPTIONAL, for a socket that is not the V2 PTY one (the automation terminal panel of the V3 monitor). Without
+//    them the hook behaves exactly as it always did:
+//    - initFrame({ cols, rows }): the first frame sent on every (re)connection, instead of the V2 `init` frame.
+//      Read at send time.
+//    - controlFrameTypes: extra text-frame types treated as control frames (handed to onControlFrame, never
+//      written to xterm), on top of CONTROL_FRAME_TYPES. Mount-time only.
+//    - resetOnFrames: control-frame types that clear the terminal before they are handed over (a socket that
+//      replays its output on every connection). Mount-time only.
+//    - terminalCloseCodes: close codes that end the socket for good (no reconnect, status 'evicted'), like 1008;
+//      onTerminalClose(code) is told which one. Mount-time only.
 //
 // Behavioural contract worth knowing before consuming this hook:
 //  - Taps outside the container blur the terminal textarea (iPad keyboard fix).
@@ -70,6 +80,11 @@ export function useTerminalSurface({
   onStatusChange,
   keyboardSuppressedRef: keyboardSuppressedRefOption,
   fontsReadyTimeoutMs = FONTS_READY_TIMEOUT_MS,
+  initFrame,
+  controlFrameTypes,
+  resetOnFrames,
+  terminalCloseCodes,
+  onTerminalClose,
 }) {
   const terminalRef = useRef(null);
   const fitAddonRef = useRef(null);
@@ -91,6 +106,7 @@ export function useTerminalSurface({
   const optionsRef = useRef({});
   optionsRef.current = {
     theme, terminalOptions, linkProviders, onOpenLink, onControlFrame, onStatusChange, fontsReadyTimeoutMs,
+    initFrame, controlFrameTypes, resetOnFrames, terminalCloseCodes, onTerminalClose,
   };
 
   const updateStatus = (next) => {
@@ -215,18 +231,33 @@ export function useTerminalSurface({
 
     // 4. Connect WebSocket (wrapped so onclose can reconnect without recreating the Terminal)
     const encoder = new TextEncoder();
+    // Optional, mount-time: extra control frames, the frames that clear the terminal and the final close codes.
+    const extraFrameTypes = new Set(injected.controlFrameTypes || []);
+    const resetFrameTypes = new Set(injected.resetOnFrames || []);
+    const finalCloseCodes = new Set(injected.terminalCloseCodes || []);
+    const readControlFrame = (data) => {
+      const known = isControlFrame(data);
+      if (known || extraFrameTypes.size === 0) return known;
+      try {
+        const parsed = JSON.parse(data);
+        return parsed && typeof parsed === 'object' && extraFrameTypes.has(parsed.type) ? parsed : null;
+      } catch {
+        return null;
+      }
+    };
 
     function connectSocket() {
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {
-        const initFrame = {
+        const size = { cols: term.cols || 80, rows: term.rows || 24 };
+        const customInit = optionsRef.current.initFrame;
+        const initFrame = customInit ? customInit(size) : {
           type: 'init',
           project_id: projectId,
           agent_id: agentId || null,
-          cols: term.cols || 80,
-          rows: term.rows || 24,
+          ...size,
         };
         ws.send(JSON.stringify(initFrame));
         if (reconnectAttemptsRef.current > 0) {
@@ -251,8 +282,9 @@ export function useTerminalSurface({
             // bytes/Blob via send_bytes. Recognized control frames are
             // intercepted here instead of written to the terminal; any other
             // string falls through to the old behavior unchanged.
-            const controlFrame = isControlFrame(event.data);
+            const controlFrame = readControlFrame(event.data);
             if (controlFrame) {
+              if (resetFrameTypes.has(controlFrame.type)) term.reset?.();
               // What each frame type does is up to the caller (the V2 panel
               // handles resume_failed, spawn_failed and viewer_open).
               optionsRef.current.onControlFrame?.(controlFrame);
@@ -287,6 +319,11 @@ export function useTerminalSurface({
         // .planning/debug/ws-reconnect-storm.md. Do not schedule a reconnect.
         if (event.code === 1008) {
           updateStatus('evicted');
+          return;
+        }
+        if (finalCloseCodes.has(event.code)) {
+          updateStatus('evicted');
+          optionsRef.current.onTerminalClose?.(event.code);
           return;
         }
         updateStatus('reconnecting');

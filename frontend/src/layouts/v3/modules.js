@@ -150,6 +150,26 @@ export function isSafeWorkspaceKey(key) {
     && !/[\u0000-\u001f\u007f]/.test(key)
 }
 
+// The monitor of the chats of ONE project (phase F of the automations): `/projects/monitor/<encoded workspace key>`.
+// The bare `/projects/monitor` is the monitor with no project chosen yet (workspaceKey '').
+export const PROJECTS_MONITOR_PATH = '/projects/monitor'
+
+export function projectsMonitorPath(workspaceKey) {
+  return workspaceKey ? `${PROJECTS_MONITOR_PATH}/${encodeURIComponent(workspaceKey)}` : PROJECTS_MONITOR_PATH
+}
+
+function projectsMonitorRoute(normalized) {
+  const base = { moduleId: 'projects', view: 'monitor', sessionKey: null }
+  if (normalized === PROJECTS_MONITOR_PATH) return { ...base, workspaceKey: '' }
+  let workspaceKey
+  try {
+    workspaceKey = decodeURIComponent(normalized.slice(PROJECTS_MONITOR_PATH.length + 1))
+  } catch {
+    return null
+  }
+  return isSafeWorkspaceKey(workspaceKey) && workspaceKey !== NO_WORKSPACE_KEY ? { ...base, workspaceKey } : null
+}
+
 const AUTOMATION_TABS = { '': 'list', runs: 'runs', activity: 'activity' }
 const AUTOMATION_ID = /^[1-9]\d{0,15}$/
 
@@ -176,6 +196,8 @@ function automationsRoute(rest) {
 //   /automations/runs | /automations/activity         -> the tab "Execuções" / "Fila de atividade"
 //   /automations/new                                  -> the editor of a new automation
 //   /automations/<id>                                 -> the editor of automation <id> (a positive integer)
+//   /projects/monitor[/<encodeURIComponent(key)>]     -> the monitor of the chats of that project (view 'monitor';
+//                                                        workspaceKey '' when none was chosen)
 //   anything else                                     -> moduleForPath (a module's own screen)
 export function routeForPath(pathname) {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
@@ -198,6 +220,9 @@ export function routeForPath(pathname) {
   }
   if (normalized === AUTOMATIONS_PATH || normalized.startsWith(`${AUTOMATIONS_PATH}/`)) {
     return automationsRoute(normalized.slice(AUTOMATIONS_PATH.length + 1))
+  }
+  if (normalized === PROJECTS_MONITOR_PATH || normalized.startsWith(`${PROJECTS_MONITOR_PATH}/`)) {
+    return projectsMonitorRoute(normalized)
   }
   if (normalized === PROJECTS_HOME_PATH) {
     return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }

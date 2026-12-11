@@ -158,7 +158,7 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
     toast.push({
       text: run.card_id != null ? `Execução criada para #${run.card_id}.` : 'Execução criada.',
       kind: 'info',
-      action: { label: 'Ver no monitor', onSelect: () => go(`${TABS[1].path}?run=${encodeURIComponent(run.id)}`) },
+      action: { label: 'Ver no monitor', onSelect: () => go(`${TABS[2].path}?run=${encodeURIComponent(run.id)}`) },
     })
   }, [closeRunNow, toast, go])
 
@@ -210,7 +210,7 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
                   : <AutomationList />
             )}
             {item.id === tab && item.id === 'runs' && <RunsTab search={search} />}
-            {item.id === tab && item.id === 'activity' && <ActivityTab />}
+            {item.id === tab && item.id === 'activity' && <ActivityTab search={search} />}
           </div>
         ))}
       </div>

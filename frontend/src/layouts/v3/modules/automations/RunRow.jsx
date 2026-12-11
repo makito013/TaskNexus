@@ -147,7 +147,7 @@ export default function RunRow({ run, marked = false }) {
 
       <div className="v3-auto-run__actions">
         {canCancel(run) ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={askCancel} disabled={cancelling}>Cancelar</Button> : null}
-        <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => go(`/automations/runs?run=${encodeURIComponent(run.id)}`)}>Abrir no monitor</Button>
+        <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => go(`/automations/activity?run=${encodeURIComponent(run.id)}`)}>Abrir no monitor</Button>
         {chatKey ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => go(chatPath(chatKey))}>Abrir chat</Button> : null}
         {canRerun ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => openRunNow(automation, { cardId: run.card_id, card: run.card })}>Rodar de novo</Button> : null}
         <Button

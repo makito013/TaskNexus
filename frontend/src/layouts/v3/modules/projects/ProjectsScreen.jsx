@@ -6,7 +6,7 @@ import EndChatDialog from '../chat/EndChatDialog.jsx'
 import NewChatDialog from '../chat/NewChatDialog.jsx'
 import { BULK_BUSY, useChatListActions } from '../chat/useChatListActions.js'
 import { useIslandReport } from '../../IslandContext.jsx'
-import { PROJECTS_HOME_PATH, workspacePath } from '../../modules.js'
+import { PROJECTS_HOME_PATH, projectsMonitorPath, workspacePath } from '../../modules.js'
 import { useProjectsView } from '../../ProjectsViewContext.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import {
@@ -61,6 +61,8 @@ const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
 const SCOPE_GONE_TEXT = 'O projeto que estava selecionado não existe mais. Mostrando todos.'
 const NO_CHAT_FILTERS = { q: '', state: 'all', recent: 'all', folder: '' }
 const NO_CHAT_COUNTS = { all: 0, needs_you: 0, running: 0, stopped: 0 }
+
+const MONITOR_HINT = 'Escolha um Projeto para abrir o monitor'
 
 export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = null, onArrivalHandled, onScopeSelect }) {
   const scoped = routeKey !== ''
@@ -505,6 +507,19 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
       {waitingElsewhere.people} esperando você em {waitingElsewhere.projects === 1 ? 'outro projeto' : 'outros projetos'}
     </button>
   )
+  // "Monitor": the live grid of the chats of this project (phase F). Only a project has one; in "Todos" and
+  // "Sem projeto" the button stays focusable but disabled, with the reason read with it.
+  const canMonitor = scoped && ready && !routeMissing && workspaceKey !== NO_WORKSPACE_VALUE
+  const monitorButton = canMonitor
+    ? <Button variant="secondary" onClick={() => goTo(projectsMonitorPath(workspaceKey))}>Monitor</Button>
+    : (
+      <>
+        <Button variant="secondary" aria-disabled="true" aria-describedby="v3-projects-monitor-hint" title={MONITOR_HINT} onClick={() => setAnnouncement(MONITOR_HINT)}>
+          Monitor
+        </Button>
+        <span id="v3-projects-monitor-hint" className="v3-projects__sr-only">{MONITOR_HINT}</span>
+      </>
+    )
   const manageButton = (
     <Button variant="secondary" onClick={(event) => setManage({ trigger: event.currentTarget })}>Gerenciar pastas</Button>
   )
@@ -528,6 +543,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
           {!scoped && canNewChat
             ? <Button variant="primary" onClick={(event) => openNewChat(null, event.currentTarget)}>Novo chat</Button>
             : null}
+          {ready && !routeMissing ? monitorButton : null}
           {ready && !routeMissing ? manageButton : null}
           {canAddProject
             ? (

@@ -1,0 +1,145 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
+import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
+import { countTerminals, oneRowPerKey, panelKey, panelOf, rowKey, rowState, sortRows } from './activityModel.js'
+import ActivityList from './ActivityList.jsx'
+import LiveGrid from './LiveGrid.jsx'
+import MobileMonitor from './MobileMonitor.jsx'
+import { usePanelsPerRow } from './monitorPrefs.js'
+import { useActivity } from './useActivity.js'
+import { useMonitorLayout } from './useMonitorLayout.js'
+import './Monitor.css'
+
+export const PHONE_QUERY = '(max-width: 767px)'
+export const DESKTOP_QUERY = '(min-width: 1280px)'
+const ANNOUNCE_EVERY_MS = 2000
+
+// The ONE status region of the monitor: what changed state since the last poll, at most one sentence every 2 s (the
+// newest wins). Never a live region per panel.
+function useStateAnnouncer(rows, ready) {
+  const [text, setText] = useState('')
+  const previousRef = useRef(null)
+  const queueRef = useRef(null)
+  const lastRef = useRef(0)
+  const timerRef = useRef(null)
+  useEffect(() => {
+    if (!ready) return
+    const previous = previousRef.current
+    previousRef.current = new Map(rows.map((row) => [rowKey(row), row.status]))
+    if (!previous) return
+    const changed = rows.filter((row) => previous.has(rowKey(row)) && previous.get(rowKey(row)) !== row.status)
+    if (changed.length === 0) return
+    const row = changed[changed.length - 1]
+    queueRef.current = `${row.title}: ${rowState(row).label.toLocaleLowerCase('pt-BR')}.`
+    const flush = () => {
+      timerRef.current = null
+      lastRef.current = Date.now()
+      setText(queueRef.current)
+    }
+    const wait = ANNOUNCE_EVERY_MS - (Date.now() - lastRef.current)
+    if (wait <= 0) flush()
+    else if (!timerRef.current) timerRef.current = setTimeout(flush, wait)
+  }, [rows, ready])
+  useEffect(() => () => clearTimeout(timerRef.current), [])
+  return text
+}
+
+// The monitor: the activity queue and the live grid of one source.
+//   source: 'automations' (the runs, layout 'automations') | 'project' (the chats and terminals of one project,
+//           layout 'project:<workspaceKey>')
+//   markedKey: the row the address asked for ("Abrir no monitor" of a run): it starts selected and in view
+//   navigate: the shell's navigate (open a chat, a terminal, the runs)
+// Phone: a list and one item at a time (MobileMonitor). Tablet: the queue folds above the grid. Desktop: side by side.
+export default function MonitorScreen({ source, workspaceKey = null, markedKey = null, navigate }) {
+  const layoutId = source === 'project' ? `project:${workspaceKey}` : 'automations'
+  const activity = useActivity({ source, workspaceKey })
+  const layout = useMonitorLayout(layoutId)
+  const [panelsPerRow, setPanelsPerRow] = usePanelsPerRow()
+  const phone = useMediaQuery(PHONE_QUERY)
+  const desktop = useMediaQuery(DESKTOP_QUERY)
+  const rows = useMemo(() => sortRows(oneRowPerKey(activity.rows)), [activity.rows])
+  const rowsByKey = useMemo(() => new Map(rows.map((row) => [rowKey(row), row])), [rows])
+  const pinnedKeys = useMemo(() => new Set(layout.panels.map(panelKey)), [layout.panels])
+  const announcement = useStateAnnouncer(rows, activity.status === 'ready')
+  const [queueOpen, setQueueOpen] = useState(null)
+
+  const openChat = useCallback((key) => key && navigate(chatPath(key)), [navigate])
+  const openProcess = useCallback((row) => navigate(chatPath(row.refs?.pty_session_key ?? row.id)), [navigate])
+  const seeDenied = useCallback((runId) => navigate(`/automations/runs?run=${encodeURIComponent(runId)}`), [navigate])
+  const pin = useCallback((selected) => layout.pin(selected.map(panelOf)), [layout])
+
+  const status = activity.status === 'ready' && layout.status === 'failed' ? 'ready' : activity.status
+  const queue = (
+    <ActivityList
+      status={status}
+      rows={rows}
+      error={activity.error}
+      pinnedKeys={pinnedKeys}
+      pinnedTerminals={countTerminals(layout.panels)}
+      onPin={pin}
+      onUnpin={layout.unpin}
+      onRetry={activity.refetch}
+      onOpenProcess={openProcess}
+      markedKey={markedKey}
+    />
+  )
+
+  let content
+  if (phone) {
+    content = (
+      <MobileMonitor
+        status={activity.status}
+        rows={rows}
+        onRetry={activity.refetch}
+        onOpenChat={openChat}
+        onOpenProcess={openProcess}
+        onSeeDenied={seeDenied}
+        markedKey={markedKey}
+      />
+    )
+  } else {
+    const grid = layout.status === 'failed' ? (
+      <section className="v3-mon-grid" aria-labelledby="v3-mon-grid-title">
+        <h2 id="v3-mon-grid-title" className="v3-type-title-sm">Grade ao vivo</h2>
+        <div className="v3-mon-state" role="alert">
+          <p className="v3-type-body-sm"><b>Não consegui carregar a grade.</b></p>
+          <button type="button" className="v3-mon-link v3-mon-touch" onClick={layout.retry}>Tentar de novo</button>
+        </div>
+      </section>
+    ) : (
+      <LiveGrid
+        panels={layout.panels}
+        rowsByKey={rowsByKey}
+        panelsPerRow={panelsPerRow}
+        onPanelsPerRowChange={setPanelsPerRow}
+        onUnpin={layout.unpin}
+        onOpenChat={openChat}
+        onSeeDenied={seeDenied}
+      />
+    )
+    // ONE tree for desktop and tablet (same elements in the same places): crossing 1280 px only folds the queue, it never
+    // remounts the grid, so no terminal panel lets go of its terminal and attaches again.
+    const open = desktop || (queueOpen ?? (layout.panels.length === 0 || Boolean(markedKey)))
+    content = (
+      <div className={`v3-mon-layout ${desktop ? 'v3-mon-layout--side' : 'v3-mon-layout--stacked'}`}>
+        {desktop ? null : (
+          // Tablet: the queue folds above the grid; open while nothing is pinned or the address marks a row ("Abrir no
+          // monitor"), folded otherwise once something is pinned (until the person chooses).
+          <button type="button" className="v3-mon-fold v3-type-body-sm" aria-expanded={open} aria-controls="v3-mon-fold-body" onClick={() => setQueueOpen(!open)}>
+            Fila de atividade · {rows.length}
+          </button>
+        )}
+        <div id="v3-mon-fold-body" className="v3-mon-layout__queue" hidden={!open}>{queue}</div>
+        {grid}
+      </div>
+    )
+  }
+
+  return (
+    <div className="v3-mon" data-source={source}>
+      <p role="status" className="v3-mon-sr-only">{announcement}</p>
+      {content}
+    </div>
+  )
+}
+

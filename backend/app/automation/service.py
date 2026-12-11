@@ -24,7 +24,9 @@ MONITOR_WINDOW_SECONDS = 48 * 3600
 MAX_TERMINAL_COMMAND_CHARS = 8_000
 MAX_LAYOUT_PANELS = 12
 MAX_TERMINAL_PANELS = 6
-_LAYOUT_ID = re.compile(r"^(automations|project:[A-Za-z0-9._\-]{1,200})$")
+# A layout of a project is `project:<workspace key>`, with every key the app can make (the rule of `isSafeWorkspaceKey`
+# in the frontend's modules.js): 1..512 characters, no separator, `?`, `#` or control character, never `.` or `..`.
+_PROJECT_LAYOUT = re.compile(r"^project:(?!\.{1,2}$)[^/\\?#\x00-\x1f\x7f]{1,512}$")
 _PANEL_KINDS_TERMINAL = "terminal"
 
 
@@ -34,6 +36,7 @@ class AutomationService:
         list_agents: Callable[[], list], model_enabled: Callable[[str], Awaitable[bool]],
         commands_for: Callable[[str, str], Awaitable[list[dict]]], search_cards: Callable[[str, int], Awaitable[list[dict]]],
         list_chat_sessions: Callable[[], Awaitable[list[dict]]], scope_of: Callable[[str], str],
+        list_pty_processes: Callable[[], Awaitable[list[dict]]] | None = None,
         now_local: Callable[[], datetime] = datetime.now, clock: Callable[[], float] = time.time,
     ):
         self.store = store
@@ -45,6 +48,7 @@ class AutomationService:
         self._search_cards = search_cards
         self._list_chat_sessions = list_chat_sessions
         self._scope_of = scope_of
+        self._list_pty_processes = list_pty_processes
         self._now_local = now_local
         self._clock = clock
 
@@ -387,6 +391,10 @@ class AutomationService:
                 "agent_kind": kind, "panel": "chat" if kind == "claude" else "terminal", "refs": refs,
                 "card": self._run_out(run, [])["card"], "started_at": run["started_at"], "ended_at": run["ended_at"],
             }
+            row.update(
+                failure_kind=run["failure_kind"], exit_code=latest["exit_code"] if latest else None,
+                max_duration_seconds=run["automation_snapshot"].get("max_duration_seconds"),
+            )
             if run["status"] == "succeeded_with_warnings":
                 row["warning"] = "tools_denied"
             rows.append(row)
@@ -411,6 +419,28 @@ class AutomationService:
                 "agent_kind": "claude", "panel": "chat", "refs": refs, "card": None,
                 "started_at": session["created_at"], "ended_at": None,
             })
+        # A chat switched to the terminal keeps its chat row and its PTY reuses the same session key: the session is
+        # listed once, as the chat (the pinnable row; its panel only reads the log, it never starts the engine).
+        chat_keys = {row["id"] for row in rows}
+        rows.extend(row for row in await self._process_rows(workspace_key) if row["id"] not in chat_keys)
+        return rows
+
+    async def _process_rows(self, workspace_key: str) -> list[dict]:
+        """The live terminals (PTY) a person opened in this project, from memory. They are listed but not pinnable in
+        phase 1 (`panel: null`, ADR-AUT-10): they open on their own screen."""
+        if self._list_pty_processes is None:
+            return []
+        rows = []
+        for process in await self._list_pty_processes():
+            if self._scope_of(process["project_ref"]) != workspace_key:
+                continue
+            rows.append({
+                "kind": "process", "id": process["session_key"],
+                "title": process.get("display_name") or process.get("agent_id") or process["session_key"],
+                "status": "running", "origin": "manual", "agent_kind": process.get("agent_kind") or "terminal",
+                "panel": None, "refs": {"pty_session_key": process["session_key"]}, "card": None,
+                "started_at": None, "ended_at": None,
+            })
         return rows
 
     async def get_layout(self, layout_id: str) -> dict:
@@ -432,7 +462,7 @@ class AutomationService:
 
     @staticmethod
     def _layout_source(layout_id: str) -> tuple[str, str | None]:
-        if not _LAYOUT_ID.match(layout_id):
+        if layout_id != "automations" and not _PROJECT_LAYOUT.fullmatch(layout_id):
             raise AutomationError("layout_id_invalid", "the layout id is 'automations' or 'project:<workspace>'", field="layout_id")
         return ("automations", None) if layout_id == "automations" else ("project", layout_id.split(":", 1)[1])
 

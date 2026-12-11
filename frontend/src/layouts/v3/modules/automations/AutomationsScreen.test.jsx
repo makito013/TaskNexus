@@ -17,6 +17,10 @@ vi.mock('../projects/useWorkspaceRegistry.js', () => ({
   }),
 }))
 vi.mock('../../../../services/api.js', () => ({ api: { fetchBoardColumns: vi.fn().mockResolvedValue([]) } }))
+vi.mock('../../../../services/monitorApi.js', () => ({
+  monitorApi: { fetchActivity: vi.fn(), fetchLayout: vi.fn(), putLayout: vi.fn() },
+}))
+const { monitorApi } = await import('../../../../services/monitorApi.js')
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { default: AutomationsScreen } = await import('./AutomationsScreen.jsx')
 const { CAPABILITIES, automation, run } = await import('./automationsFixtures.js')
@@ -143,11 +147,16 @@ describe('AutomationsScreen', () => {
     expect(document.querySelector('[data-run-id="r8"]').getAttribute('aria-current')).toBeNull()
   })
 
-  it('says the queue of activity comes later and points to the runs', async () => {
-    const { navigate } = renderScreen({ tab: 'activity', automationId: null })
-    await screen.findByText('A fila de atividade chega na próxima etapa.')
-    fireEvent.click(screen.getByRole('button', { name: 'Ver execuções' }))
-    expect(navigate).toHaveBeenCalledWith('/automations/runs')
+  it('the tab "Fila de atividade" is the monitor of the runs, with the run of the address marked (phase F)', async () => {
+    monitorApi.fetchLayout.mockResolvedValue({ id: 'automations', panels: [] })
+    monitorApi.fetchActivity.mockResolvedValue({ rows: [
+      { kind: 'run', id: 'r9', title: 'Revisar · #132', status: 'running', origin: 'automation', agent_kind: 'claude', panel: 'chat', refs: { run_id: 'r9' }, started_at: 1 },
+    ] })
+    renderScreen({ tab: 'activity', automationId: null }, '?run=r9')
+    expect(await screen.findByRole('checkbox', { name: 'Selecionar Revisar · #132' })).toHaveProperty('checked', true)
+    expect(monitorApi.fetchActivity).toHaveBeenCalledWith({ source: 'automations', workspaceKey: null })
+    expect(monitorApi.fetchLayout).toHaveBeenCalledWith('automations')
+    expect(screen.getByRole('button', { name: 'Fixar (1)' })).toBeTruthy()
   })
 
   it('opens "Rodar agora" for a command that needs no card and creates the run', async () => {

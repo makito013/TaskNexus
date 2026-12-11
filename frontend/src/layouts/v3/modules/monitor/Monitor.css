@@ -1,0 +1,151 @@
+/* The monitor (activity queue + live grid). Tokens only. No property that creates a containing block on the chain
+   (fixedPositioningInvariantV3.test.js) and NO transition of size or padding anywhere around a terminal panel: fit()
+   of xterm measures the final size (monitorCss.test.js). State changes animate colour only. */
+
+.v3-mon { display: flex; flex-direction: column; gap: var(--v3-space-4); min-width: 0; }
+
+.v3-mon-sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.v3-mon-muted { color: var(--v3-ink-muted); }
+.v3-mon-touch { min-height: var(--v3-control); }
+.v3-mon-link {
+  background: none; border: 0; padding: 0 var(--v3-space-1); color: var(--v3-ink); text-decoration: underline;
+  font: inherit; cursor: pointer;
+}
+
+/* -- layout ------------------------------------------------------------------------------------------------------ */
+.v3-mon-layout--side { display: grid; grid-template-columns: minmax(320px, 360px) minmax(0, 1fr); gap: var(--v3-space-5); align-items: start; }
+.v3-mon-layout--stacked { display: flex; flex-direction: column; gap: var(--v3-space-4); }
+.v3-mon-fold {
+  min-height: var(--v3-control); text-align: left; padding: 0 var(--v3-space-4); border-radius: var(--v3-radius-md);
+  border: 1px solid var(--v3-line); background: var(--v3-surface); color: var(--v3-ink); cursor: pointer;
+}
+
+/* -- queue ------------------------------------------------------------------------------------------------------- */
+.v3-mon-queue {
+  display: flex; flex-direction: column; gap: var(--v3-space-3); min-width: 0; padding: var(--v3-space-4);
+  background: var(--v3-surface); border: 1px solid var(--v3-line); border-radius: var(--v3-radius-lg);
+}
+.v3-mon-filters { display: flex; flex-wrap: wrap; gap: var(--v3-space-2); }
+.v3-mon-filters--scroll { flex-wrap: nowrap; overflow-x: auto; }
+.v3-mon-filter {
+  min-height: var(--v3-control); padding: 0 var(--v3-space-3); border-radius: var(--v3-radius-pill);
+  border: 1px solid var(--v3-line); background: var(--v3-surface); color: var(--v3-ink); cursor: pointer;
+  transition: background-color var(--v3-dur-fast), border-color var(--v3-dur-fast);
+}
+.v3-mon-filter--on { background: var(--v3-surface-2); border-color: var(--v3-ink); }
+.v3-mon-search input {
+  width: 100%; min-height: var(--v3-control); padding: 0 var(--v3-space-3); border-radius: var(--v3-radius-md);
+  border: 1px solid var(--v3-line-strong); background: var(--v3-surface); color: var(--v3-ink); box-sizing: border-box;
+}
+.v3-mon-check { display: flex; align-items: center; gap: var(--v3-space-2); min-height: var(--v3-control); }
+.v3-mon-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--v3-space-1); }
+.v3-mon-row {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: var(--v3-space-2);
+  padding: var(--v3-space-1) var(--v3-space-2); border-radius: var(--v3-radius-md);
+  transition: background-color var(--v3-dur-fast);
+}
+.v3-mon-row--marked { background: var(--v3-surface-2); outline: 2px solid var(--v3-ink); outline-offset: -2px; }
+.v3-mon-row__lead { display: flex; align-items: center; justify-content: center; min-height: 44px; }
+.v3-mon-row__check { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; cursor: pointer; }
+.v3-mon-row__check input { width: 20px; height: 20px; margin: 0; cursor: pointer; }
+.v3-mon-row__pinned { color: var(--v3-ink-muted); text-align: center; }
+.v3-mon-row__main { min-width: 0; }
+.v3-mon-row__top { display: flex; align-items: center; gap: var(--v3-space-2); min-width: 0; }
+.v3-mon-row__title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.v3-mon-row__meta { margin: 0; color: var(--v3-ink-muted); display: flex; flex-wrap: wrap; gap: var(--v3-space-1); align-items: center; }
+.v3-mon-badge {
+  padding: 0 var(--v3-space-2); border-radius: var(--v3-radius-pill); background: var(--v3-surface-2);
+  border: 1px solid var(--v3-line); color: var(--v3-ink);
+}
+.v3-mon-selbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-2); padding: var(--v3-space-3);
+  border-top: 1px solid var(--v3-line);
+}
+.v3-mon-selbar__alert {
+  flex-basis: 100%; margin: 0; padding: var(--v3-space-2) var(--v3-space-3); border-radius: var(--v3-radius-md);
+  background: var(--v3-fin-tint); color: var(--v3-fin-ink);
+}
+.v3-mon-state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--v3-space-2); padding: var(--v3-space-3) 0; }
+.v3-mon-skeletons { display: flex; flex-direction: column; gap: var(--v3-space-2); }
+.v3-mon-skeleton { height: 44px; border-radius: var(--v3-radius-md); background: var(--v3-surface-2); }
+
+/* -- grid -------------------------------------------------------------------------------------------------------- */
+.v3-mon-grid { display: flex; flex-direction: column; gap: var(--v3-space-3); min-width: 0; }
+.v3-mon-grid__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--v3-space-3); }
+.v3-mon-grid__info { margin: 0; color: var(--v3-ink-muted); }
+.v3-mon-grid__area { min-width: 0; }
+.v3-mon-grid__empty {
+  padding: var(--v3-space-7) var(--v3-space-5); border: 2px dashed var(--v3-line-strong); border-radius: var(--v3-radius-lg);
+  text-align: center;
+}
+.v3-mon-grid__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--v3-space-4); }
+.v3-mon-grid__item { min-width: 0; }
+.v3-mon-perrow { display: flex; align-items: center; gap: var(--v3-space-2); }
+.v3-mon-perrow__group { display: flex; gap: var(--v3-space-1); }
+.v3-mon-perrow__choice {
+  width: 44px; height: 44px; border-radius: var(--v3-radius-md); border: 1px solid var(--v3-line);
+  background: var(--v3-surface); color: var(--v3-ink); cursor: pointer;
+  transition: background-color var(--v3-dur-fast), border-color var(--v3-dur-fast);
+}
+.v3-mon-perrow__choice--on { background: var(--v3-surface-2); border-color: var(--v3-ink); font-weight: 600; }
+
+/* -- panels: a fixed height, never animated ---------------------------------------------------------------------- */
+.v3-mon-panel {
+  display: flex; flex-direction: column; height: clamp(320px, 44vh, 520px); min-width: 0;
+  background: var(--v3-surface); border: 1px solid var(--v3-line); border-radius: var(--v3-radius-lg); overflow: hidden;
+}
+/* The head wraps instead of crushing the title: the title keeps at least 160 px on the state's line, and when the
+   actions do not fit beside it they move to a second line, on the right. Nothing ever overflows the panel. */
+.v3-mon-panel__head {
+  display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--v3-space-2); row-gap: 0; min-height: 44px;
+  padding: 0 var(--v3-space-2) 0 var(--v3-space-3); border-bottom: 1px solid var(--v3-line);
+}
+.v3-mon-panel__head > .v3-chip { flex-shrink: 0; }
+.v3-mon-panel__titles { min-width: 0; flex: 1 1 160px; }
+.v3-mon-panel__title { margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3-mon-panel__caption { margin: 0; color: var(--v3-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3-mon-panel__actions {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--v3-space-1); flex-shrink: 0; max-width: 100%;
+  margin-left: auto;
+}
+.v3-mon-panel__body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.v3-mon-panel__log { flex: 1; min-height: 0; overflow-y: auto; padding: var(--v3-space-3); font-size: var(--v3-type-body-sm-size); }
+.v3-mon-panel__note { margin: 0 0 var(--v3-space-2); color: var(--v3-ink-muted); }
+.v3-mon-panel__empty { margin: auto; padding: var(--v3-space-4); color: var(--v3-ink-muted); text-align: center; }
+.v3-mon-panel__status { margin: 0; padding: var(--v3-space-1) var(--v3-space-3); color: var(--v3-ink-muted); }
+.v3-mon-panel__waiting { margin: 0; padding: var(--v3-space-2) var(--v3-space-3); background: var(--v3-fin-tint); color: var(--v3-fin-ink); }
+.v3-mon-panel__foot { margin: 0; padding: var(--v3-space-1) var(--v3-space-3); color: var(--v3-ink-muted); border-top: 1px solid var(--v3-line); }
+.v3-mon-panel__block {
+  margin: auto; display: flex; flex-direction: column; align-items: center; gap: var(--v3-space-2);
+  padding: var(--v3-space-5); background: var(--v3-surface-2); border-radius: var(--v3-radius-md); text-align: center;
+}
+.v3-mon-panel__block-actions { display: flex; gap: var(--v3-space-2); }
+.v3-mon-panel__body--terminal { background: var(--v3-island); }
+.v3-mon-term { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.v3-mon-term .v3-term__frame { flex: 1; min-height: 0; }
+.v3-mon-term__lost {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-2); padding: var(--v3-space-2) var(--v3-space-3);
+  background: var(--v3-fin-tint); color: var(--v3-fin-ink);
+}
+.v3-mon-result { margin: 0; padding: var(--v3-space-2) var(--v3-space-3); display: flex; flex-wrap: wrap; gap: var(--v3-space-1); }
+.v3-mon-result--navi { background: var(--v3-navi-tint); color: var(--v3-navi-ink); }
+.v3-mon-result--fin { background: var(--v3-fin-tint); color: var(--v3-fin-ink); }
+.v3-mon-result--danger { background: var(--v3-danger-tint); color: var(--v3-danger-ink); }
+.v3-mon-result--neutral { background: var(--v3-surface-2); color: var(--v3-ink); }
+
+/* -- phone ------------------------------------------------------------------------------------------------------- */
+.v3-mon-phone-row {
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--v3-space-1); width: 100%; min-height: 56px;
+  padding: var(--v3-space-2) var(--v3-space-3); border: 1px solid var(--v3-line); border-radius: var(--v3-radius-md);
+  background: var(--v3-surface); color: var(--v3-ink); text-align: left; cursor: pointer;
+}
+.v3-mon-one { display: flex; flex-direction: column; gap: var(--v3-space-3); }
+.v3-mon-one .v3-mon-panel { height: 62vh; }
+.v3-mon-one__nav { display: flex; align-items: center; justify-content: space-between; gap: var(--v3-space-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-mon-filter, .v3-mon-row, .v3-mon-perrow__choice { transition: none; }
+}

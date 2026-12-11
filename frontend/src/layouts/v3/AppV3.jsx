@@ -31,6 +31,7 @@ import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
 import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
 import { NARROW_SHELL_QUERY } from './modules/chat/viewport.js'
 import ProjectsScreen from './modules/projects/ProjectsScreen.jsx'
+import ProjectsMonitorScreen from './modules/projects/ProjectsMonitorScreen.jsx'
 import ProjectsSessionsProvider, { chatPath } from './sessions/ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from './sessions/useProjectsSessions.js'
 import TasksScreen from './modules/tasks/TasksScreen.jsx'
@@ -187,7 +188,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   // chat (the chat looks after its own focus) and not on the push redirect to a chat ('chat' is a level of
   // its own: going from chat to chat changes nothing). The level never carries the query string.
   const projectsLevel = activeId === 'projects' && route
-    ? (isChat ? 'chat' : isWorkspace ? `workspace:${route.workspaceKey}` : null)
+    ? (isChat ? 'chat' : isWorkspace ? `workspace:${route.workspaceKey}` : route.view === 'monitor' ? `monitor:${route.workspaceKey}` : null)
     : null
   const previousLevelRef = useRef(projectsLevel)
   useEffect(() => {
@@ -232,6 +233,11 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
       onArrivalHandled: handleArrival,
       onScopeSelect: selectProjectsScope,
     }
+  } else if (route?.view === 'monitor') {
+    // The "Monitor de chats" of a project (phase F): a key per project, so each one starts with its own grid.
+    Screen = ProjectsMonitorScreen
+    screenKey = `monitor:${route.workspaceKey}`
+    screenProps = { workspaceKey: route.workspaceKey ?? '', navigate }
   } else if (route?.view === 'board') {
     Screen = BoardScreen
     screenKey = route.boardId
