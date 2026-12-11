@@ -84,10 +84,28 @@ def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the
 
 
 def test_an_agent_of_a_kind_without_executor_is_listed_as_unavailable(env):
-    env.add_agent(id="codex", ia="codex")
+    env.add_agent(id="agy", ia="agy", cmd=["agy"])
     agents = {a["id"]: a for a in env.client.get("/api/automations/capabilities").json()["agents"]}
 
-    assert agents["codex"]["available"] is False and agents["codex"]["reason"] == "agent_kind_unsupported"
+    assert agents["agy"]["available"] is False and agents["agy"]["reason"] == "agent_kind_unsupported"
+
+
+def test_codex_and_terminal_agents_are_available_only_when_configured(env, tmp_path):
+    # Phase D: codex and terminal have executors now; what is left is the agent's own command (ADR-AUT-08, R2).
+    node, script = tmp_path / "node.exe", tmp_path / "codex.js"
+    node.write_bytes(b"")
+    script.write_text("", encoding="utf-8")
+    env.add_agent(id="codex-shim", ia="codex", cmd=["codex"])
+    env.add_agent(id="codex-ok", ia="codex", cmd=[str(node), str(script)])
+    env.add_agent(id="bash", ia="terminal", cmd=["no-such-shell-here"])
+    env.add_agent(id="pwsh", ia="terminal", cmd=["powershell"])
+    agents = {a["id"]: a for a in env.client.get("/api/automations/capabilities").json()["agents"]}
+
+    assert agents["codex-shim"] == {"id": "codex-shim", "name": "A", "kind": "codex", "available": False,
+                                    "reason": "codex_cmd_not_configured"}
+    assert agents["codex-ok"]["available"] is True and "reason" not in agents["codex-ok"]
+    assert agents["bash"]["available"] is False and agents["bash"]["reason"] == "terminal_shell_unsupported"
+    assert agents["pwsh"]["available"] is True
 
 
 # -- create and edit ---------------------------------------------------------------------------------------------

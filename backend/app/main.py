@@ -24,10 +24,16 @@ from pydantic import ValidationError
 from dotenv import load_dotenv
 from app.conversation_store import ConversationStore
 from app.chat.availability import CliResolver, sdk_status, warn_if_session_env_inherited
+from app.automation_pty_host import (
+    AutomationPtyHost, ReservedSessionKeyError, default_retention_seconds,
+    is_reserved_key as is_reserved_automation_key,
+)
 from app.automation.api import create_automation_router
 from app.automation.events import EventBus
 from app.automation.executors.base import ExecutorRegistry
 from app.automation.executors.chat import ChatExecutor
+from app.automation.executors.pty import CodexProfile, PtyExecutor, TerminalProfile
+from app.automation.notify_registry import NotifyRegistry
 from app.automation.runner import AutomationRunner, RunnerDeps, resolve_max_concurrent
 from app.automation.service import AutomationService
 from app.automation.store import AutomationStore
@@ -207,6 +213,9 @@ automation_store = AutomationStore(db_path=SESSIONS_DB)
 automation_max_concurrent, _automation_max_concurrent_warning = resolve_max_concurrent(
     os.getenv("AUTOMATION_MAX_CONCURRENT"), chat_config.max_processes
 )
+# The terminals of automation runs (codex and terminal agents): their own host, outside `pty_manager` (ADR-AUT-04).
+automation_pty_host = AutomationPtyHost(retention_seconds=default_retention_seconds())
+automation_notify_registry = NotifyRegistry()
 
 # VAPID keypair provisioned at boot (decision G-1). None = push unavailable
 # on this machine (dependency missing / provisioning failed) — every push
@@ -595,6 +604,11 @@ async def lifespan(app: FastAPI):
         await chat_manager.shutdown()
     except Exception as exc:  # noqa: BLE001 - a stuck chat process must not skip the rest
         print(f"==> AVISO: o encerramento do chat falhou: {exc!r}", flush=True)
+    # The process trees of automation terminals die before the V2 terminals close (contingency C14).
+    try:
+        await automation_pty_host.shutdown()
+    except Exception as exc:  # noqa: BLE001
+        print(f"==> AVISO: o encerramento dos terminais de automação falhou: {exc!r}", flush=True)
     await pty_manager.shutdown()
     await store.close()
     await task_store.close()
@@ -1217,7 +1231,9 @@ def _build_codex_notify_argv(session_id: str) -> list[str]:
     ]
 
 
-def _build_codex_config_overrides(session_id: str, cwd: str | None) -> list[str]:
+def _build_codex_config_overrides(
+    session_id: str, cwd: str | None, notify_argv: list[str] | None = None,
+) -> list[str]:
     """Monta a lista PLANA de `-c chave=valor` do spawn do codex.
 
     Devolve ["-c", "k=v", "-c", "k=v", ...] — plana porque é concatenada direto
@@ -1245,6 +1261,9 @@ def _build_codex_config_overrides(session_id: str, cwd: str | None) -> list[str]
     está confirmado se ele também depende do trust_level ou se é satisfeito de
     outra forma quando o projeto é um repo git.
 
+    `notify_argv` (automations): the argv of the notify in place of the V2 one, the token of the attempt and
+    `/api/hooks/automation-notify` (ADR-AUT-05). None keeps the V2 notify exactly as before.
+
     Nota sobre a URL de callback: _hook_callback_base_url() cai no fallback
     (porta do app principal) quando o listener de loopback não está no ar. É
     exatamente o que o claude já faz hoje, aceito e fora do escopo desta feature.
@@ -1267,7 +1286,7 @@ def _build_codex_config_overrides(session_id: str, cwd: str | None) -> list[str]
     try:
         overrides += [
             "-c",
-            f"notify={_toml_literal_array(_build_codex_notify_argv(session_id))}",
+            f"notify={_toml_literal_array(notify_argv if notify_argv is not None else _build_codex_notify_argv(session_id))}",
         ]
     except ValueError as exc:
         print(f"==> AVISO: codex: notify omitido: {exc}", flush=True)
@@ -1532,6 +1551,10 @@ async def _ensure_pty_locked(session_key: str, project_id: str, agent_id: str | 
                              cols: int, rows: int):
     """Corpo de `_ensure_pty`, já sob o lock da session_key. Separado só para
     manter a indentação (e o diff) legíveis — nunca chamar direto."""
+    if is_reserved_automation_key(session_key):
+        # The terminals of automation runs live in AutomationPtyHost, never here: a V2 socket on such a key must not
+        # spawn anything. An OSError, so the WS, .../continue and .../paste report it without a 500 or a storm (C18).
+        raise ReservedSessionKeyError("this key belongs to an automation run")
     proc = pty_manager.get(session_key)
     if proc and proc.active:
         return proc, False, False, None
@@ -3595,8 +3618,30 @@ automation_deps = RunnerDeps(
     project_exists=_automation_project_exists,
 )
 automation_chat_executor = ChatExecutor(chat_service=chat_service, get_agent=_automation_agent)
+def _automation_notify_argv(token: str) -> list[str]:
+    """The notify of a codex automation: the same adapter as the V2, with the attempt's token in place of the
+    session id and the automation route (ADR-AUT-05, C7)."""
+    return [
+        sys.executable,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "codex_notify_adapter.py"),
+        token,
+        f"{_hook_callback_base_url()}/api/hooks/automation-notify",
+    ]
+
+
 automation_registry = ExecutorRegistry()
 automation_registry.register(automation_chat_executor)
+automation_registry.register(PtyExecutor(
+    CodexProfile(
+        notify_registry=automation_notify_registry,
+        build_overrides=lambda session_id, cwd, notify_argv: _build_codex_config_overrides(
+            session_id, cwd, notify_argv=notify_argv,
+        ),
+        notify_argv_for=_automation_notify_argv,
+    ),
+    host=automation_pty_host, get_agent=_automation_agent,
+))
+automation_registry.register(PtyExecutor(TerminalProfile(), host=automation_pty_host, get_agent=_automation_agent))
 automation_events = EventBus()
 automation_runner = AutomationRunner(
     store=automation_store, registry=automation_registry, deps=automation_deps, events=automation_events,
@@ -3618,7 +3663,9 @@ automation_service = AutomationService(
     list_chat_sessions=chat_service.list_sessions,
     scope_of=lambda project_ref: scope_workspace_key(project_ref, workspace_store.snapshot),
 )
-app.include_router(create_automation_router(automation_service))
+app.include_router(create_automation_router(
+    automation_service, host=automation_pty_host, notify_registry=automation_notify_registry,
+))
 
 
 @app.websocket("/ws/pty/{session_key:path}")

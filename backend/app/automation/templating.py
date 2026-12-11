@@ -89,7 +89,9 @@ def render_inline(command: str, values: dict[str, str], param_types: dict[str, s
     text = VARIABLE_PATTERN.sub(substitute, command)
     if delimited:
         text = f"{text}\n\n{DATA_NOTICE.format(nonce=nonce)}"
-    return Rendered(text=text, used=tuple(used))
+    # A NUL ends a Windows command line: the codex prompt (an argv item) would arrive cut. Stripped here, before the
+    # executor hashes the prompt for the notify echo check, so the hash and the argv agree.
+    return Rendered(text=text.replace("\x00", ""), used=tuple(used))
 
 
 def render_terminal(script: str, values: dict[str, str]) -> tuple[str, dict[str, str]]:

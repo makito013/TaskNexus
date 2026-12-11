@@ -20,8 +20,8 @@ user's browser (cross-site, DNS rebinding, an opaque `null` origin) is to look a
 
 A refusal is `403` with `{"detail": {"code", "message"}}` for HTTP and, for a WebSocket, an accepted
 handshake closed at once (the app never runs, so nothing is evicted, spawned or read): `4403` on
-`/ws/chat/...` (the contract of the chat) and `1008` elsewhere (the only code on which the V2 terminal does
-not reconnect in a loop).
+`/ws/chat/...` and `/ws/automation-terminal/...` (their contracts) and `1008` elsewhere (the only code
+on which the V2 terminal does not reconnect in a loop).
 """
 from __future__ import annotations
 
@@ -41,6 +41,8 @@ logger = logging.getLogger(__name__)
 WS_CLOSE_ORIGIN = 4403
 WS_CLOSE_POLICY = 1008
 CHAT_SOCKET_PREFIX = "/ws/chat/"
+# The sockets whose contract says 4403 on a refused origin (the chat, and the terminal panel of an automation, C4).
+SOCKET_PREFIXES_4403 = (CHAT_SOCKET_PREFIX, "/ws/automation-terminal/")
 
 _PORT = re.compile(r"\d{1,5}")
 _TAILNET_NAME = re.compile(r"[a-z0-9_.-]+\.ts\.net")
@@ -247,7 +249,7 @@ async def _refuse_websocket(scope: Scope, receive: Receive, send: Send, code: st
     if (await receive())["type"] != "websocket.connect":
         return
     await send({"type": "websocket.accept"})
-    close_code = WS_CLOSE_ORIGIN if scope.get("path", "").startswith(CHAT_SOCKET_PREFIX) else WS_CLOSE_POLICY
+    close_code = WS_CLOSE_ORIGIN if scope.get("path", "").startswith(SOCKET_PREFIXES_4403) else WS_CLOSE_POLICY
     try:
         await send({"type": "websocket.close", "code": close_code, "reason": code})
     except Exception:  # noqa: BLE001 - the peer dropped during the handshake; the app still did not run

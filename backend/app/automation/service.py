@@ -54,8 +54,10 @@ class AutomationService:
         agents = []
         for agent in self._list_agents():
             entry = {"id": agent.id, "name": agent.nome, "kind": agent.ia, "available": True}
-            if self.runner.registry.get(agent.ia) is None:
-                entry.update(available=False, reason="agent_kind_unsupported")
+            executor = self.runner.registry.get(agent.ia)
+            reason = "agent_kind_unsupported" if executor is None else _unavailable_reason(executor, agent)
+            if reason:
+                entry.update(available=False, reason=reason)
             agents.append(entry)
         return {
             "agents": agents,
@@ -282,6 +284,7 @@ class AutomationService:
         return {
             "id": attempt["id"], "attempt_no": attempt["attempt_no"], "agent_kind": attempt["agent_kind"],
             "status": attempt["status"], "chat_session_key": attempt["chat_session_key"], "pty_key": attempt["pty_key"],
+            "prompt_echo_ok": attempt["prompt_echo_ok"],
             "exit_code": attempt["exit_code"], "error_kind": attempt["error_kind"],
             "error_detail": attempt["error_detail"], "api_error_status": attempt["api_error_status"],
             "resets_at": attempt["resets_at"], "permission_denials": attempt["permission_denials"],
@@ -439,3 +442,10 @@ class AutomationService:
             "id": row["id"], "name": row["name"], "source": row["source"], "workspace_key": row["workspace_key"],
             "panels": row["panels"], "updated_at": row["updated_at"],
         }
+
+
+def _unavailable_reason(executor, agent) -> str | None:
+    """Why this agent cannot run now (a codex agent whose `cmd` is not node.exe + codex.js, a terminal agent that is
+    not PowerShell), or None. Executors without the question (claude) are always available."""
+    check = getattr(executor, "unavailable_reason", None)
+    return check(agent) if check is not None else None

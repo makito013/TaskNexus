@@ -12,7 +12,7 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
@@ -79,6 +79,7 @@ class _Outcome:
     resets_at: float | None = None
     api_error_status: int | None = None
     exit_code: int | None = None
+    attempt_fields: dict = field(default_factory=dict)  # what the handle reports at the end (PTY: tail, echo proof)
 
 
 class AutomationRunner:
@@ -408,6 +409,7 @@ class AutomationRunner:
             await self._close_handle(run["id"], handle)  # the chat is open: do not leave it holding the slot
             raise
         outcome = await self._await_outcome(handle, queue, run["automation_snapshot"]["max_duration_seconds"])
+        outcome.attempt_fields = _final_fields(handle)
         return outcome, handle
 
     async def _start(self, run: dict, attempt: dict, executor, queue: asyncio.Queue):
@@ -476,10 +478,13 @@ class AutomationRunner:
 
     async def _finish(self, run: dict, attempt: dict, outcome: _Outcome) -> None:
         now = self._clock()
+        fields = dict(outcome.attempt_fields)
+        if outcome.exit_code is not None or "exit_code" not in fields:
+            fields["exit_code"] = outcome.exit_code
         await self.store.update_attempt(
             attempt["id"], status=outcome.attempt_status, error_kind=outcome.kind, error_detail=outcome.detail,
-            api_error_status=outcome.api_error_status, resets_at=outcome.resets_at, exit_code=outcome.exit_code,
-            permission_denials=list(outcome.denials), ended_at=now,
+            api_error_status=outcome.api_error_status, resets_at=outcome.resets_at,
+            permission_denials=list(outcome.denials), ended_at=now, **fields,
         )
         warnings = [{"code": "tools_denied", "tools": list(outcome.denials)}] if outcome.denials else []
         await self.store.update_run(
@@ -496,8 +501,25 @@ class _RequeueRun(Exception):
 
 
 def _refs(refs: dict) -> dict:
-    allowed = {"chat_session_key", "pty_key", "process_pid", "process_identity"}
+    allowed = {"chat_session_key", "pty_key", "process_pid", "process_identity", "prompt_sha256"}
     return {name: value for name, value in refs.items() if name in allowed}
+
+
+_FINAL_FIELDS = {"output_tail", "exit_code", "prompt_echo_ok", "codex_thread_id"}
+
+
+def _final_fields(handle) -> dict:
+    """The columns a handle fills at the end of its attempt (`final_fields()`, PTY only). Never raises: a handle
+    that cannot report them must not cost the run its final state."""
+    report = getattr(handle, "final_fields", None)
+    if report is None:
+        return {}
+    try:
+        values = report()
+    except Exception:  # noqa: BLE001
+        logger.warning("automation attempt: reading the final fields failed", exc_info=True)
+        return {}
+    return {name: value for name, value in values.items() if name in _FINAL_FIELDS}
 
 
 def _outcome_of(event) -> _Outcome | None:
