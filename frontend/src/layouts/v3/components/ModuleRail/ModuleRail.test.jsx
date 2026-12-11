@@ -56,6 +56,7 @@ describe('ModuleRail', () => {
       'Finanças, em breve',
       'Projetos e agentes',
       'Board',
+      'Automações',
       'Artefatos',
       'Mudar para tema escuro',
     ])
@@ -77,7 +78,7 @@ describe('ModuleRail', () => {
   it('every item is at least 44px tall by class contract', () => {
     renderRail()
     const items = document.querySelectorAll('.v3-rail__item')
-    expect(items).toHaveLength(6)
+    expect(items).toHaveLength(7)
     // jsdom does not measure: the 72x56 box lives on the class (see ModuleRail.css).
     for (const item of items) expect(item.tagName).toBe('BUTTON')
   })
@@ -87,6 +88,15 @@ describe('ModuleRail', () => {
     expect(document.querySelectorAll('.v3-rail svg[role="img"]')).toHaveLength(0)
     expect(document.querySelectorAll('.v3-rail__item .v3-pet--sleeping')).toHaveLength(2)
     expect(document.querySelectorAll('.v3-rail__item .v3-pet--idle')).toHaveLength(4)
+  })
+
+  it('shows the glyph of a module with no pet, and no pet for it', () => {
+    renderRail()
+    const item = screen.getByRole('button', { name: 'Automações' })
+    expect(item.querySelector('.v3-pet')).toBeNull()
+    expect(item.querySelector('.v3-rail__glyph svg')).toBeTruthy()
+    expect(item.querySelector('.v3-rail__glyph svg').getAttribute('aria-hidden')).toBe('true')
+    expect(item.querySelector('.v3-rail__label').textContent).toBe('Automações')
   })
 
   it('has no V2 switch when the boot does not provide one', () => {

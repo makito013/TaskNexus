@@ -1,0 +1,96 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { automationsApi } from './automationsApi.js'
+
+function jsonResponse(body, { ok = true, status = 200 } = {}) {
+  return { ok, status, json: async () => body }
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('automationsApi routes', () => {
+  it.each([
+    ['fetchCapabilities', [], 'GET', '/api/automations/capabilities'],
+    ['fetchAutomations', [], 'GET', '/api/automations'],
+    ['fetchAutomation', [7], 'GET', '/api/automations/7'],
+    ['fetchRun', ['3f9c'], 'GET', '/api/automations/runs/3f9c'],
+    ['fetchRuns', [{ status: 'running', limit: 50 }], 'GET', '/api/automations/runs?status=running&limit=50'],
+    ['fetchRuns', [{ automationId: 3, before: 12.5 }], 'GET', '/api/automations/runs?automation_id=3&before=12.5'],
+    ['fetchRuns', [], 'GET', '/api/automations/runs'],
+    ['fetchCardOptions', [{ q: '#132' }], 'GET', '/api/automations/card-options?q=%23132&limit=20'],
+    ['fetchCardOptions', [{}], 'GET', '/api/automations/card-options?limit=20'],
+    ['fetchCommands', [{ folderRef: 'a/b', agentId: 'claude-main' }], 'GET', '/api/automations/commands?folder_ref=a%2Fb&agent_id=claude-main'],
+  ])('%s %j asks %s %s', async (method, args, verb, url) => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    await automationsApi[method](...args)
+    expect(spy.mock.calls[0][0]).toBe(url)
+    expect(spy.mock.calls[0][1]?.method ?? 'GET').toBe(verb)
+  })
+
+  it('sends the writes as JSON with the right verb', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    await automationsApi.createAutomation({ name: 'A' })
+    await automationsApi.updateAutomation(7, { name: 'B' })
+    await automationsApi.setEnabled(7, false)
+    await automationsApi.runNow(7, { card_id: 132, params: { target_column: 'Em revisão' } })
+    await automationsApi.cancelRun('3f9c')
+    const calls = spy.mock.calls.map(([url, init]) => [url, init.method, init.body])
+    expect(calls).toEqual([
+      ['/api/automations', 'POST', '{"name":"A"}'],
+      ['/api/automations/7', 'PUT', '{"name":"B"}'],
+      ['/api/automations/7', 'PATCH', '{"enabled":false}'],
+      ['/api/automations/7/runs', 'POST', '{"card_id":132,"params":{"target_column":"Em revisão"}}'],
+      ['/api/automations/runs/3f9c/cancel', 'POST', undefined],
+    ])
+    expect(spy.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'application/json' })
+  })
+
+  it('previews through the server: snake_case body, card_id only when there is one', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ mode: 'inline_data', text: 'x', problems: [] }))
+    await automationsApi.previewCommand({ agentId: 'claude-main', command: '/a {{card.id}}', params: { p: '1' } })
+    await automationsApi.previewCommand({ agentId: 'claude-main', command: 'x', cardId: 132 })
+    expect(JSON.parse(spy.mock.calls[0][1].body)).toEqual({ agent_id: 'claude-main', command: '/a {{card.id}}', params: { p: '1' } })
+    expect(JSON.parse(spy.mock.calls[1][1].body)).toEqual({ agent_id: 'claude-main', command: 'x', params: {}, card_id: 132 })
+  })
+
+  it('passes the abort signal to fetch', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse([]))
+    const controller = new AbortController()
+    await automationsApi.fetchCardOptions({ q: 'a' }, { signal: controller.signal })
+    expect(spy.mock.calls[0][1].signal).toBe(controller.signal)
+  })
+
+  it('answers null to a 204 (delete)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 204, json: async () => { throw new Error('no body') } })
+    await expect(automationsApi.deleteAutomation(7)).resolves.toBeNull()
+  })
+})
+
+describe('automationsApi errors', () => {
+  it('rejects with code, detail, field, status and the whole body', async () => {
+    const body = { code: 'run_already_active', detail: 'already running', field: 'card_id', run_id: '1a2b' }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(body, { ok: false, status: 409 }))
+    await expect(automationsApi.runNow(7, { card_id: 1 })).rejects.toMatchObject({
+      message: 'already running', status: 409, code: 'run_already_active', detail: 'already running', field: 'card_id', body,
+    })
+  })
+
+  it('leaves field null when the server names none', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ code: 'automation_not_found', detail: 'automation not found' }, { ok: false, status: 404 }))
+    await expect(automationsApi.fetchAutomation(9)).rejects.toMatchObject({ code: 'automation_not_found', field: null })
+  })
+
+  it('falls back to the HTTP status when the body is not JSON', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false, status: 502, json: async () => { throw new SyntaxError('x') } })
+    await expect(automationsApi.fetchAutomations()).rejects.toMatchObject({ message: 'HTTP 502', status: 502, code: null, field: null, body: null })
+  })
+
+  it('does not trust a non-string code or detail', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ code: { a: 1 }, detail: ['x'], field: 7 }, { ok: false, status: 422 }))
+    await expect(automationsApi.fetchAutomations()).rejects.toMatchObject({ message: 'HTTP 422', code: null, detail: null, field: null })
+  })
+
+  it('lets a network failure and an abort through untouched', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+    await expect(automationsApi.fetchCapabilities()).rejects.toThrow('Failed to fetch')
+  })
+})

@@ -2,7 +2,9 @@ import { useEffect, useRef } from 'react'
 import { pushModal } from './modalStack.js'
 import './Dialog.css'
 
-const INITIAL_FOCUS = '[data-autofocus], .v3-dialog__body input:not([disabled]), .v3-dialog__body select:not([disabled])'
+// An explicit [data-autofocus] wins over the first field, wherever it sits (a confirmation puts it on "Cancelar" in the footer).
+const EXPLICIT_FOCUS = '[data-autofocus]'
+const FIRST_FIELD_FOCUS = '.v3-dialog__body input:not([disabled]), .v3-dialog__body select:not([disabled])'
 
 const ICON_PATHS = {
   info: <><circle cx="10" cy="10" r="7.25" /><path d="M10 9v4.5M10 6.5v.01" /></>,
@@ -51,6 +53,7 @@ function resolveElement(target) {
 // trigger. Nothing is rendered inside the dialog while it is closed.
 //
 // size: 'md' (720px) | 'narrow' (520px).
+// role: optional, 'alertdialog' for a confirmation that interrupts (a dialog that asks for a decision about a risk).
 export default function Dialog({
   open,
   title,
@@ -60,6 +63,7 @@ export default function Dialog({
   footer = null,
   size = 'md',
   returnFocusTo = null,
+  role,
 }) {
   const dialogRef = useRef(null)
   const onCloseRef = useRef(onClose)
@@ -76,7 +80,8 @@ export default function Dialog({
     const previouslyFocused = document.activeElement
     if (!dialog.open) dialog.showModal()
     const releaseModal = pushModal(dialog)
-    dialog.querySelector(INITIAL_FOCUS)?.focus()
+    const initial = dialog.querySelector(EXPLICIT_FOCUS) ?? dialog.querySelector(FIRST_FIELD_FOCUS)
+    initial?.focus()
     return () => {
       releaseModal()
       if (dialog.open) dialog.close()
@@ -112,6 +117,7 @@ export default function Dialog({
     <dialog
       ref={dialogRef}
       className={`v3-dialog v3-dialog--${size}`}
+      role={role}
       aria-labelledby={titleId}
       onCancel={handleCancel}
       onClose={handleClose}

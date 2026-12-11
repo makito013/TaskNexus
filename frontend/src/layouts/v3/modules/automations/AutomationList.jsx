@@ -1,0 +1,73 @@
+import { useState } from 'react'
+import Button from '../../components/Button/Button.jsx'
+import Dialog from '../../components/Dialog/Dialog.jsx'
+import AutomationRow from './AutomationRow.jsx'
+import { useAutomationsData } from './AutomationsContext.jsx'
+
+function DeleteDialog({ automation, onClose }) {
+  const { automations, toast } = useAutomationsData()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+
+  const confirm = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await automations.remove(automation.id)
+      toast.push({ text: `Automação “${automation.name}” excluída.`, kind: 'info' })
+      onClose()
+    } catch (failure) {
+      setBusy(false)
+      setError(failure?.code === 'automation_has_active_run'
+        ? 'Esta automação tem execução em andamento. Cancele-a ou espere terminar.'
+        : 'Não consegui excluir. Nada foi alterado.')
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      size="narrow"
+      title={`Excluir “${automation.name}”?`}
+      titleId="v3-auto-delete-title"
+      onClose={busy ? () => {} : onClose}
+      footer={(
+        <>
+          <span className="v3-dialog__footer-spacer" />
+          <Button data-autofocus variant="secondary" onClick={onClose} disabled={busy}>Cancelar</Button>
+          <Button variant="primary" className="v3-auto-danger" onClick={confirm} disabled={busy}>{busy ? 'Excluindo…' : 'Excluir'}</Button>
+        </>
+      )}
+    >
+      <p className="v3-type-body-sm">As execuções antigas continuam no histórico.</p>
+      {error ? <p className="v3-msg v3-msg--err" role="alert">{error}</p> : null}
+    </Dialog>
+  )
+}
+
+// The tab "Automações": one row per automation, newest last (the order the server keeps), or the empty state.
+export default function AutomationList() {
+  const { automations, go } = useAutomationsData()
+  const [toDelete, setToDelete] = useState(null)
+
+  if (automations.automations.length === 0) {
+    return (
+      <div className="v3-auto-empty">
+        <p className="v3-type-body">Você ainda não criou nenhuma automação.</p>
+        <p className="v3-type-body-sm v3-auto-muted">Escreva uma frase, um comando e escolha o agente. Depois é só clicar em Rodar agora.</p>
+        <Button variant="primary" onClick={() => go('/automations/new')}>Nova automação</Button>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <ul className="v3-auto-list" aria-label="Automações">
+        {automations.automations.map((automation) => (
+          <AutomationRow key={automation.id} automation={automation} onDelete={() => setToDelete(automation)} />
+        ))}
+      </ul>
+      {toDelete ? <DeleteDialog automation={toDelete} onClose={() => setToDelete(null)} /> : null}
+    </>
+  )
+}

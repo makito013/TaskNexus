@@ -1,6 +1,7 @@
 import Button from '../Button/Button.jsx'
 import Pet from '../Pet/Pet.jsx'
 import { PET_NAMES } from '../Pet/petShapes.js'
+import { petOf } from '../../modules.js'
 import './Island.css'
 
 // The team island at the top of the content column: the pet of the open module
@@ -10,7 +11,7 @@ import './Island.css'
 //   message:     the phrase; announced politely when it changes (role="status")
 //   actions:     [{ label, onClick }]; an entry without a handler is not rendered.
 //                The first action uses the module variant, the others the island one.
-//   colleagues:  [{ id, pet, label }]; each is a button that opens that module
+//   colleagues:  [{ id, pet, islandPet?, label }] (modules.js entries; a module with no pet shows its islandPet); each is a button that opens that module
 export default function Island({
   pet,
   state = 'idle',
@@ -50,17 +51,20 @@ export default function Island({
         <>
           <span className="v3-island__divider" aria-hidden="true" />
           <div className="v3-island__colleagues">
-            {colleagues.map((colleague) => (
+            {colleagues.map((colleague) => {
+              const colleaguePet = petOf(colleague)
+              return (
               <button
                 key={colleague.id}
                 type="button"
                 className="v3-island__colleague"
-                aria-label={`Abrir ${colleague.label} com ${PET_NAMES[colleague.pet]}`}
+                aria-label={`Abrir ${colleague.label} com ${PET_NAMES[colleaguePet]}`}
                 onClick={() => onColleagueSelect?.(colleague.id)}
               >
-                <Pet pet={colleague.pet} state="idle" size="side" decorative />
+                <Pet pet={colleaguePet} state="idle" size="side" decorative />
               </button>
-            ))}
+              )
+            })}
           </div>
         </>
       )}
