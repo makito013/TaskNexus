@@ -60,9 +60,6 @@ _TOOLS = (
     ("WebSearch", "web", "Pesquisar na web"),
 )
 TOOL_NAMES = frozenset(name for name, _group, _label in _TOOLS)
-# The shells of the family (Bash, Monitor, PowerShell, not `TaskStop`, which widens no reach): in a list they give the
-# same shell, not confined to the folder, as "approve everything", so saving one asks for the same confirmation.
-SHELL_CONFIRMATION_TOOLS = permissions.ACCEPT_EDITS_ASK_TOOLS
 _MCP_TOOL = re.compile(r"^mcp__[A-Za-z0-9_\-]{1,64}__[A-Za-z0-9_\-]{1,64}$")
 # Never allowed in a list: they would never be permitted (no user to answer; tools that act outside every gate).
 NEVER_LISTED = frozenset({permissions.QUESTION_TOOL, permissions.PLAN_TOOL}) | permissions.ALWAYS_ASK_TOOLS
@@ -73,7 +70,6 @@ def tools() -> list[dict]:
         {
             "name": name, "group": group, "label": label,
             "approve_all_default": name not in permissions.APPROVE_ALL_OPT_IN_TOOLS,
-            "needs_shell_confirmation": name in SHELL_CONFIRMATION_TOOLS,
         }
         for name, group, label in _TOOLS
     ]
@@ -91,10 +87,6 @@ def validate_allowed_tools(names: list[str]) -> list[str]:
         if name not in clean:
             clean.append(name)
     return clean
-
-
-def lists_a_shell(names: list[str]) -> bool:
-    return any(name in SHELL_CONFIRMATION_TOOLS for name in names)
 
 
 # -- slash commands ---------------------------------------------------------------------------------------------

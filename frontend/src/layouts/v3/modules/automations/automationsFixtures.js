@@ -28,9 +28,8 @@ export const CAPABILITIES = {
     { name: 'trigger.date', label: 'Data do disparo', source: 'trigger', kind: 'controlled', env: 'TN_TRIGGER_DATE' },
   ],
   tools: [
-    { name: 'Read', group: 'read', label: 'Ler arquivos dentro das pastas do projeto', needs_shell_confirmation: false },
-    { name: 'Bash', group: 'shell', label: 'Rodar comandos no Bash', needs_shell_confirmation: true },
-    { name: 'TaskStop', group: 'shell', label: 'Encerrar um comando em segundo plano que a própria execução abriu', needs_shell_confirmation: false },
+    { name: 'Read', group: 'read', label: 'Ler arquivos dentro das pastas do projeto' },
+    { name: 'Bash', group: 'shell', label: 'Rodar comandos no Bash' },
   ],
 }
 
