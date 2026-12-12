@@ -82,6 +82,11 @@ const REASONS = {
     hint: 'Volta a disparar passada a hora. “Rodar agora” não conta.',
     tone: 'limit',
   }),
+  automation_rate_limited: () => ({
+    text: 'Limite de 20 disparos por hora da automação.',
+    hint: 'Volta a disparar passada a hora. “Rodar agora” não conta.',
+    tone: 'limit',
+  }),
   queue_full: () => ({
     text: 'Fila cheia: esta automação já tem 20 execuções esperando.',
     hint: 'Cancele algumas esperas ou espere terminar.',

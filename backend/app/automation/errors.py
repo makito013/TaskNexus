@@ -18,7 +18,7 @@ REASON_CODES = (
     "codex_cmd_not_configured", "terminal_shell_unsupported", "prompt_too_long", "run_already_active",
     "model_not_allowed", "agent_unavailable", "turn_failed", "agent_kind_unsupported",
     # Phase 2: why an event run was skipped (ADR-AUT-14) or never reached its card again (revalidation).
-    "card_gone", "card_left_column", "chain_depth_exceeded", "chain_rate_limited", "queue_full",
+    "card_gone", "card_left_column", "chain_depth_exceeded", "chain_rate_limited", "automation_rate_limited", "queue_full",
 )
 # The codes of `automation_runs.warnings` (contract C12). Additive: the client keeps one text per code.
 WARNING_CODES = (

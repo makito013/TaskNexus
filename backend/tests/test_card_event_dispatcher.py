@@ -383,7 +383,7 @@ async def test_run_now_does_not_count_in_rate(rig):
 
 
 @pytest.mark.asyncio
-async def test_burst_of_30_cards_caps_backlog_at_20(rig):
+async def test_burst_of_30_cards_caps_fires_at_20_per_hour(rig):
     automation = await rig.automation()
     cards = [await rig.card(title=f"c{n}") for n in range(30)]
     for card in cards:
@@ -394,10 +394,78 @@ async def test_burst_of_30_cards_caps_backlog_at_20(rig):
     queued = [r for r in runs if r["status"] == "queued"]
     skipped = [r for r in runs if r["status"] == "skipped"]
     assert len(queued) == 20 and sorted(r["card_id"] for r in queued) == cards[:20]
-    assert len(skipped) == 10 and {r["failure_kind"] for r in skipped} == {"queue_full"}
+    assert len(skipped) == 10 and {r["failure_kind"] for r in skipped} == {"automation_rate_limited"}
     assert sorted(r["card_id"] for r in skipped) == cards[20:]
     assert (await rig.store.get_automation(automation["id"]))["fire_count"] == 20
 
+
+@pytest.mark.asyncio
+async def test_backlog_older_than_an_hour_still_hits_queue_full(rig):
+    automation = await rig.automation()
+    cards = [await rig.card(title=f"c{n}") for n in range(22)]
+    for card in cards[:20]:
+        await rig.move(card, "em_revisao")
+    await rig.settle()
+    rig.clock.advance(3601)  # the 20 queued runs leave the hourly window but still wait
+    for card in cards[20:]:
+        await rig.move(card, "em_revisao")
+    await rig.settle()
+
+    skipped = [r for r in await rig.runs(automation["id"]) if r["status"] == "skipped"]
+    assert len(skipped) == 2 and {r["failure_kind"] for r in skipped} == {"queue_full"}
+
+
+@pytest.mark.asyncio
+async def test_21st_distinct_card_in_an_hour_is_automation_rate_limited(rig):
+    automation = await rig.automation()
+    for n in range(20):
+        card = await rig.card(title=f"c{n}")
+        await fire_and_finish(rig, card)
+    last = await rig.card(title="last")
+    await rig.move(last, "em_revisao")
+    await rig.settle()
+
+    runs = await rig.runs(automation["id"])
+    assert sum(r["status"] == "succeeded" for r in runs) == 20
+    [skipped] = [r for r in runs if r["status"] == "skipped"]
+    assert (skipped["card_id"], skipped["failure_kind"]) == (last, "automation_rate_limited")
+    assert (await rig.store.get_automation(automation["id"]))["fire_count"] == 20
+
+
+@pytest.mark.asyncio
+async def test_fires_outside_the_hour_window_do_not_count_for_the_automation_cap(rig):
+    automation = await rig.automation()
+    for n in range(20):
+        await fire_and_finish(rig, await rig.card(title=f"c{n}"))
+    rig.clock.advance(3601)
+    fresh = await rig.card(title="fresh")
+    await rig.move(fresh, "em_revisao")
+    await rig.settle()
+
+    runs = await rig.runs(automation["id"])
+    assert not any(r["status"] == "skipped" for r in runs) and runs[-1]["card_id"] == fresh
+
+
+@pytest.mark.asyncio
+async def test_skipped_runs_do_not_count_for_the_automation_cap(rig):
+    automation = await rig.automation()
+    busy = await rig.card(title="busy")
+    for _ in range(3):
+        await fire_and_finish(rig, busy)
+    await rig.move(busy, "em_revisao")  # the 4th fire of the pair: skipped chain_rate_limited
+    await rig.settle()
+    for n in range(17):
+        await fire_and_finish(rig, await rig.card(title=f"c{n}"))
+    await rig.move(busy, "a_fazer")
+    await rig.settle()
+    last = await rig.card(title="last")
+    await rig.move(last, "em_revisao")  # 3 + 17 = 20 real fires; the skip does not count, so this one is the 21st
+    await rig.settle()
+
+    runs = await rig.runs(automation["id"])
+    assert sum(r["status"] == "succeeded" for r in runs) == 20
+    assert {r["failure_kind"] for r in runs if r["status"] == "skipped"} == {"chain_rate_limited", "automation_rate_limited"}
+    assert await rig.store.count_automation_event_fires(automation["id"], rig.clock() - 3600) == 20
 
 # -- rule 7: a fire that cannot run is visible ----------------------------------------------------------------------
 

@@ -471,6 +471,18 @@ class AutomationStore:
         )
         return rows[0][0]
 
+    async def count_automation_event_fires(self, automation_id: int, since: float) -> int:
+        """Event fires of the automation since `since`, whatever the card: the same rows `count_event_fires` counts."""
+        excluded = (*LIMIT_SKIP_KINDS, "card_gone")
+        marks = ",".join("?" for _ in excluded)
+        rows = await self._query(
+            "SELECT COUNT(*) FROM automation_runs WHERE automation_id = ? "
+            "AND trigger_source = 'card_event' AND created_at >= ? "
+            f"AND NOT (status = 'skipped' AND failure_kind IN ({marks}))",
+            (automation_id, since, *excluded),
+        )
+        return rows[0][0]
+
     async def count_backlog(self, automation_id: int) -> int:
         """Runs of the automation still waiting to run: `queued` and `waiting_retry` (the queue limit, RF07)."""
         rows = await self._query(

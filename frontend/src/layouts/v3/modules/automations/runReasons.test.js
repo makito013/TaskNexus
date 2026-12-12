@@ -26,7 +26,7 @@ describe('runReasons', () => {
   })
 
   it('reads the phase 2 codes of the backend list (the parser is not cut short by a comment)', () => {
-    expect(backendReasonCodes()).toEqual(expect.arrayContaining(['card_gone', 'card_left_column', 'chain_depth_exceeded', 'chain_rate_limited', 'queue_full']))
+    expect(backendReasonCodes()).toEqual(expect.arrayContaining(['card_gone', 'card_left_column', 'chain_depth_exceeded', 'chain_rate_limited', 'automation_rate_limited', 'queue_full']))
     expect(backendWarningCodes()).toHaveLength(8)
   })
 
@@ -39,6 +39,7 @@ describe('runReasons', () => {
     ['card_left_column', /card saiu da coluna/],
     ['chain_depth_exceeded', /4ª automação seguida/],
     ['chain_rate_limited', /3 disparos por hora/],
+    ['automation_rate_limited', /20 disparos por hora da automação/],
     ['queue_full', /20 execuções esperando/],
   ])('says why a run is skipped: %s', (code, expected) => {
     const reason = reasonFor({ status: 'skipped', failure_kind: code })
@@ -46,9 +47,9 @@ describe('runReasons', () => {
     expect(reason.hint).toBeTruthy()
   })
 
-  it('marks the three limits (not the routine skips) as a limit', () => {
-    const tones = Object.fromEntries(['card_gone', 'card_left_column', 'chain_depth_exceeded', 'chain_rate_limited', 'queue_full'].map((code) => [code, reasonFor({ failure_kind: code }).tone]))
-    expect(tones).toEqual({ card_gone: undefined, card_left_column: undefined, chain_depth_exceeded: 'limit', chain_rate_limited: 'limit', queue_full: 'limit' })
+  it('marks the four limits (not the routine skips) as a limit', () => {
+    const tones = Object.fromEntries(['card_gone', 'card_left_column', 'chain_depth_exceeded', 'chain_rate_limited', 'automation_rate_limited', 'queue_full'].map((code) => [code, reasonFor({ failure_kind: code }).tone]))
+    expect(tones).toEqual({ card_gone: undefined, card_left_column: undefined, chain_depth_exceeded: 'limit', chain_rate_limited: 'limit', automation_rate_limited: 'limit', queue_full: 'limit' })
   })
 
   it('takes the last failure of a waiting run from its newest attempt', () => {

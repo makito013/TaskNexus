@@ -29,9 +29,10 @@ MAX_ON_FINISH_CUSTOM_CHARS = 20_000
 EVENT_DELAY_SECONDS = 5.0  # a fired run waits this long, then the card is checked again before anything opens
 CHAIN_MAX_DEPTH = 3  # `chain_depth` is stored from 0: a run at depth 3 would be the 4th automation of a chain
 CHAIN_MAX_FIRES_PER_HOUR = 3  # per (automation, card), every event fire ("Run now" never counts)
+AUTOMATION_MAX_FIRES_PER_HOUR = 20  # per automation whatever the card: stops a loop that makes a new card each run
 EVENT_QUEUE_MAX = 20  # `queued` + `waiting_retry` per automation
 CHAIN_WINDOW_SECONDS = 3600.0
-LIMIT_SKIP_KINDS = ("chain_depth_exceeded", "chain_rate_limited", "queue_full")
+LIMIT_SKIP_KINDS = ("chain_depth_exceeded", "chain_rate_limited", "automation_rate_limited", "queue_full")
 RETRY_MAX_LIMITS = (0, 20, 6)  # (min, max, default)
 
 TRIGGER_EVENTS = ("created", "moved", "entered_column", "left_column", "field_changed")

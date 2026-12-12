@@ -109,7 +109,7 @@ def test_capabilities_lists_triggers_and_limits(env):
     assert body["limits"]["chain"] == {"max_depth": 3, "max_fires_per_hour": 3, "queue_max": 20, "event_delay_seconds": 5}
     assert body["limits"]["on_finish_custom_max_chars"] == {"claude": 20000, "codex": 4000}  # contingency C37
     assert body["limits"]["param_value_max_chars"] == 2000
-    assert {"card_gone", "card_left_column", "chain_depth_exceeded", "chain_rate_limited", "queue_full"} <= set(body["reason_codes"])
+    assert {"card_gone", "card_left_column", "chain_depth_exceeded", "chain_rate_limited", "automation_rate_limited", "queue_full"} <= set(body["reason_codes"])
     assert body["warning_codes"] == [
         "tools_denied", "retries_exhausted", "move_skipped", "on_finish_failed", "on_finish_interrupted",
         "on_finish_tools_denied", "notify_unavailable", "agent_switched",

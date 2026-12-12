@@ -84,7 +84,7 @@ async def test_queue_limit_is_per_automation(rig):
     for automation in (first, second):
         runs = await rig.runs(automation["id"])
         assert sum(r["status"] == "queued" for r in runs) == 20
-        assert sum(r["failure_kind"] == "queue_full" for r in runs) == 1
+        assert sum(r["failure_kind"] == "automation_rate_limited" for r in runs) == 1
 
 
 @pytest.mark.asyncio

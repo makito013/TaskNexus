@@ -9,8 +9,9 @@ queue. One task, `automation-triggers`, takes the events in order, matches them 
 3. the pair already has an active run: discarded, `dedup_discarded_count += 1`;
 4. too deep a chain: `skipped` `chain_depth_exceeded` (grouped);
 5. the pair fired 3 times in the last hour: `skipped` `chain_rate_limited` (grouped);
-6. the automation already has 20 runs waiting: `skipped` `queue_full` (grouped);
-7. / 8. `runner.enqueue_event`: a visible `failed` row, or a `queued` run due 5 s later.
+6. the automation fired 20 times in the last hour, whatever the card: `skipped` `automation_rate_limited` (grouped);
+7. the automation already has 20 runs waiting: `skipped` `queue_full` (grouped);
+8. / 9. `runner.enqueue_event`: a visible `failed` row, or a `queued` run due 5 s later.
 
 Only this task inserts event rows, so counting then inserting never races another event; the race with "Run now"
 is settled by the unique index of the pair. Logs hold ids, kinds and counts, never text of a card (RNF04).
@@ -26,7 +27,8 @@ from typing import Callable
 
 from ..card_events import CardChange
 from .models import (
-    CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, CHAIN_WINDOW_SECONDS, EVENT_QUEUE_MAX, TriggerContext,
+    AUTOMATION_MAX_FIRES_PER_HOUR, CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, CHAIN_WINDOW_SECONDS, EVENT_QUEUE_MAX,
+    TriggerContext,
 )
 from .runner import AutomationRunner, RunnerDeps, event_dedupe_key, new_run_values
 from .store import AutomationStore
@@ -167,6 +169,8 @@ class TriggerDispatcher:
             reason = "chain_depth_exceeded"
         elif await self.store.count_event_fires(automation_id, card_id, now - CHAIN_WINDOW_SECONDS) >= CHAIN_MAX_FIRES_PER_HOUR:
             reason = "chain_rate_limited"
+        elif await self.store.count_automation_event_fires(automation_id, now - CHAIN_WINDOW_SECONDS) >= AUTOMATION_MAX_FIRES_PER_HOUR:
+            reason = "automation_rate_limited"  # REST changes carry no chain depth, so a loop needs this cap
         elif await self.store.count_backlog(automation_id) >= EVENT_QUEUE_MAX:
             reason = "queue_full"
         else:
