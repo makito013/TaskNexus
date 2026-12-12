@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import VariablePalette from './VariablePalette.jsx'
@@ -111,5 +114,17 @@ describe('VariablePalette', () => {
   it('marks a stored column that does not exist any more', () => {
     setup({ params: [{ name: 'target', type: 'column', label: 'Destino', value: 'sumiu' }], columns: { status: 'ready', columns: [{ slug: 'review', label: 'Review' }] } })
     expect(screen.getByRole('option', { name: 'sumiu (não existe mais)' })).toBeTruthy()
+  })
+})
+
+describe('VariablePalette on a narrow screen', () => {
+  it('lets a long terminal token break inside its chip instead of passing the card', () => {
+    setup({ kind: 'terminal', triggerVariables: ['card.title', 'card.previous_column'], eventTrigger: true })
+    const chip = screen.getByText('$env:TN_CARD_PREVIOUS_COLUMN').closest('.v3-auto-varchip')
+    expect(chip).toBeTruthy()
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'Automations.css'), 'utf8')
+    expect(css).toMatch(/\.v3-auto-chips > li\s*\{[^}]*min-width:\s*0[^}]*max-width:\s*100%/)
+    expect(css).toMatch(/\.v3-auto-varchip\s*\{\s*max-width:\s*100%/)
+    expect(css).toMatch(/\.v3-auto-varchip > span\s*\{[^}]*overflow-wrap:\s*anywhere/)
   })
 })

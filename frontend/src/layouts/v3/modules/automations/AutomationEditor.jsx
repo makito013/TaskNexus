@@ -313,6 +313,7 @@ function EditorBody({ existing, capabilities }) {
           error={problemOf('command')}
           commandNote={commandNote}
           hasDescription={usesDescription}
+          triggerVariables={meta?.variables ?? null}
         />
         <VariablePalette
           variables={caps.variables}

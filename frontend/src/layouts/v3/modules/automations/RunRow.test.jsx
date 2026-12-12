@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
@@ -64,6 +67,18 @@ describe('RunRow', () => {
     const data = setup(run({ status: 'failed', failure_kind: 'timeout' }))
     fireEvent.click(screen.getByRole('button', { name: 'Rodar de novo' }))
     expect(data.openRunNow).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }), { cardId: 132, card: { id: 132, title: 'Corrigir login' } })
+  })
+
+  it('cuts a long card label with an ellipsis and keeps the whole label in title and aria-label', () => {
+    const longTitle = 'Corrigir login no Safari quando a sessão expira no meio do formulário de pagamento'
+    setup(run({ card: { id: 405, title: longTitle } }))
+    const chip = document.querySelector('.v3-auto-run__card')
+    expect(chip.getAttribute('title')).toContain(longTitle)
+    expect(chip.getAttribute('aria-label')).toBe(chip.getAttribute('title'))
+    expect(chip.querySelector('.v3-auto-run__card-text').textContent).toBe(chip.getAttribute('title'))
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'Automations.css'), 'utf8')
+    expect(css).toMatch(/\.v3-auto-run__card\s*\{[^}]*max-width:\s*100%[^}]*min-width:\s*0/)
+    expect(css).toMatch(/\.v3-auto-run__card-text\s*\{[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap/)
   })
 
   describe('phase 2', () => {

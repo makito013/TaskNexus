@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within, waitFor } from '@testing-library/react'
 import ActivityList from './ActivityList.jsx'
+import MobileMonitor from './MobileMonitor.jsx'
 import ChatPanel from './ChatPanel.jsx'
 import { isQueueRow, sortRows, waitingSummary, withRunDetails } from './activityModel.js'
 
@@ -68,6 +72,49 @@ describe('waiting row of the activity list', () => {
   it('has no actions button for a row that is not waiting', () => {
     renderList([runningRow('r')], { actions: actions(), notify: vi.fn() })
     expect(screen.queryByRole('button', { name: 'Ações' })).toBeNull()
+  })
+})
+
+describe('waiting row of the phone queue (360 px)', () => {
+  const longTitle = 'Revisar ao entrar em Revisão · #444 Corrigir login no Safari quando a sessão expira'
+  function renderPhone(rows, waiting) {
+    render(<MobileMonitor status="ready" rows={rows} onRetry={vi.fn()} onOpenChat={vi.fn()} onOpenProcess={vi.fn()} onSeeDenied={vi.fn()} waiting={waiting} />)
+  }
+
+  it('has its own Ações button, outside the row button, that opens the actions and Esc closes them returning the focus', async () => {
+    const wait = { actions: actions(), notify: vi.fn() }
+    renderPhone([waitingRow('w', { title: longTitle })], wait)
+    const toggle = screen.getByRole('button', { name: 'Ações' })
+    expect(toggle.closest('.v3-mon-phone-row')).toBeNull()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    toggle.focus()
+    fireEvent.click(toggle)
+    const panel = document.getElementById(toggle.getAttribute('aria-controls'))
+    const retry = within(panel).getByRole('button', { name: /Retentar agora/ })
+    expect(within(panel).getByRole('button', { name: /Cancelar/ })).toBeTruthy()
+    fireEvent.click(retry)
+    await waitFor(() => expect(wait.actions.retryNow).toHaveBeenCalled())
+    fireEvent.keyDown(retry, { key: 'Escape' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    await waitFor(() => expect(document.activeElement).toBe(toggle))
+    expect(screen.queryByRole('region', { name: /^Item / })).toBeNull()
+  })
+
+  it('has no Ações button for a row that is not waiting nor without the actions', () => {
+    renderPhone([runningRow('r')], { actions: actions(), notify: vi.fn() })
+    expect(screen.queryByRole('button', { name: 'Ações' })).toBeNull()
+    cleanup()
+    renderPhone([waitingRow('w')], null)
+    expect(screen.queryByRole('button', { name: 'Ações' })).toBeNull()
+  })
+
+  it('cuts a long title inside the row and keeps it whole in title', () => {
+    renderPhone([waitingRow('w', { title: longTitle })], { actions: actions(), notify: vi.fn() })
+    const title = document.querySelector('.v3-mon-phone-row .v3-mon-row__title')
+    expect(title.getAttribute('title')).toBe(longTitle)
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'Monitor.css'), 'utf8')
+    expect(css).toMatch(/\.v3-mon-phone-row > \*\s*\{\s*max-width:\s*100%/)
+    expect(css).toMatch(/\.v3-mon-row__title\s*\{[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap/)
   })
 })
 

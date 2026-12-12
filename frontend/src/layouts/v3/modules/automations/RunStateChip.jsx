@@ -15,13 +15,14 @@ function Glyph({ name }) {
   )
 }
 
-// The state of a run, always as text (colour and glyph only help). `status` is the server's status.
-export default function RunStateChip({ status }) {
+// The state of a run, always as text (colour and glyph only help). `status` is the server's status; `text` replaces the
+// state's own label when the chip already says it in other words ("2 em espera").
+export default function RunStateChip({ status, text = null }) {
   const { label, accent, glyph } = stateOf(status)
   return (
     <Chip tone="state" accent={accent ?? 'soon'} data-status={status}>
       {glyph ? <Glyph name={glyph} /> : null}
-      {label}
+      {text ?? label}
     </Chip>
   )
 }

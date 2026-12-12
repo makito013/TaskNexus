@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
+import WaitingActions from '../automations/WaitingActions.jsx'
 import { formatAgo } from '../automations/automationModel.js'
 import { ROW_FILTERS, agentLabel, filterRows, isWaitingRow, originLabel, rowKey, showsAutomationBadge } from './activityModel.js'
 import { formatClock } from '../automations/runReasons.js'
@@ -7,6 +8,50 @@ import ChainChip from './ChainChip.jsx'
 import ActivityStateChip from './ActivityStateChip.jsx'
 import ChatPanel from './ChatPanel.jsx'
 import TerminalPanel from './TerminalPanel.jsx'
+
+// One row of the phone queue: the whole-row button opens the item; a waiting run also gets its own "Ações" button
+// (Design 5) right below it, a sibling and never nested in the row button, that folds the waiting actions open in the
+// list. Esc inside the row closes them and gives the focus back to "Ações", as in the desktop queue.
+function PhoneRow({ row, now, waiting, onOpen }) {
+  const itemRef = useRef(null)
+  const [open, setOpen] = useState(false)
+  const waitingRow = isWaitingRow(row)
+  const withActions = waitingRow && Boolean(waiting)
+  const panelId = `v3-mon-phone-waiting-${String(rowKey(row)).replace(/[^A-Za-z0-9_-]/g, '_')}`
+  // The run stopped waiting (a new attempt began, or it was cancelled): its actions go away with it.
+  useEffect(() => {
+    if (!isWaitingRow(row)) setOpen(false)
+  }, [row])
+  const onKeyDown = (event) => {
+    if (event.key === 'Escape' && open) {
+      event.stopPropagation()
+      setOpen(false)
+      itemRef.current?.querySelector('[data-waiting-toggle]')?.focus()
+    }
+  }
+  const when = formatAgo(row.started_at ?? row.ended_at, now)
+  return (
+    <li ref={itemRef} className="v3-mon-phone-item" onKeyDown={onKeyDown}>
+      <button type="button" className="v3-mon-phone-row" onClick={onOpen}>
+        <ActivityStateChip row={row} />
+        <span className="v3-mon-row__title v3-type-body-sm" title={row.title}>{row.title}</span>
+        <span className="v3-type-caption v3-mon-muted">
+          {showsAutomationBadge(row) ? 'Automação · ' : ''}{originLabel(row)}
+          {waitingRow ? ` · Em espera${formatClock(row.next_attempt_at) ? ` · às ${formatClock(row.next_attempt_at)}` : ''}` : (when ? ` · ${when}` : '')}
+        </span>
+        <ChainChip row={row} />
+      </button>
+      {withActions ? (
+        <Button variant="text" size="sm" className="v3-mon-touch" data-waiting-toggle aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>Ações</Button>
+      ) : null}
+      {withActions && open ? (
+        <div id={panelId} className="v3-mon-row__actions">
+          <WaitingActions run={row} actions={waiting.actions} notify={waiting.notify} stacked />
+        </div>
+      ) : null}
+    </li>
+  )
+}
 
 // The phone (<= 767 px): no grid, no checkboxes, no "Fixar". The queue is a list of whole-row buttons, and a row opens
 // ONE item at a time with "Anterior" / "Próximo" over the filtered list. A manual terminal opens on its own screen.
@@ -76,22 +121,9 @@ export default function MobileMonitor({ status, rows, onRetry, onOpenChat, onOpe
   } else {
     list = (
       <ul className="v3-mon-rows v3-mon-rows--phone" aria-label="Itens da fila">
-        {visible.map((row) => {
-          const when = formatAgo(row.started_at ?? row.ended_at, now)
-          return (
-            <li key={rowKey(row)}>
-              <button type="button" className="v3-mon-phone-row" onClick={() => setOpenKey(rowKey(row))}>
-                <ActivityStateChip row={row} />
-                <span className="v3-mon-row__title v3-type-body-sm">{row.title}</span>
-                <span className="v3-type-caption v3-mon-muted">
-                  {showsAutomationBadge(row) ? 'Automação · ' : ''}{originLabel(row)}
-                  {isWaitingRow(row) ? ` · Em espera${formatClock(row.next_attempt_at) ? ` · às ${formatClock(row.next_attempt_at)}` : ''}` : (when ? ` · ${when}` : '')}
-                </span>
-                <ChainChip row={row} />
-              </button>
-            </li>
-          )
-        })}
+        {visible.map((row) => (
+          <PhoneRow key={rowKey(row)} row={row} now={now} waiting={waiting} onOpen={() => setOpenKey(rowKey(row))} />
+        ))}
       </ul>
     )
   }

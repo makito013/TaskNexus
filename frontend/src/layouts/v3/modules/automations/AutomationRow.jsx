@@ -70,14 +70,14 @@ export default function AutomationRow({ automation, onDelete, columnLabel = (slu
             aria-label={`${waiting} em espera de ${automation.name}. Ver execuções`}
             onClick={() => go(`/automations/runs?automation=${automation.id}&status=waiting_retry`)}
           >
-            <RunStateChip status="waiting_retry" />
-            {waiting} em espera
+            <RunStateChip status="waiting_retry" text={`${waiting} em espera`} />
           </Button>
         ) : null}
         {problems.length > 0 ? (
           <Chip tone="neutral" className="v3-auto-chip--warn"><DialogIcon name="alert" size={12} />Precisa de ajuste</Chip>
         ) : null}
-        {last ? (
+        {/* The last run is the one waiting: the "N em espera" chip above already says so, once. */}
+        {last && last.status === 'waiting_retry' && waiting > 0 ? null : last ? (
           <span className="v3-auto-row__last">
             <RunStateChip status={last.status} />
             <span className="v3-type-caption v3-auto-muted">{formatAgo(last.ended_at ?? last.started_at)}</span>

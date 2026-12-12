@@ -175,7 +175,12 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
       <div className="v3-auto-run__head">
         <RunStateChip status={run.status} />
         <span className="v3-auto-run__name v3-type-body-sm">{run.automation_name}</span>
-        {run.card ? <Chip tone="id" title={cardLabel(run)}>{cardLabel(run)}</Chip> : null}
+        {/* A long card title is cut with an ellipsis on a narrow screen; the whole label stays in title/aria-label. */}
+        {run.card ? (
+          <Chip tone="id" className="v3-auto-run__card" title={cardLabel(run)} aria-label={cardLabel(run)}>
+            <span className="v3-auto-run__card-text">{cardLabel(run)}</span>
+          </Chip>
+        ) : null}
         <Chip tone="neutral">{agentLabel(run.agent_kind)}</Chip>
         {run.permission_mode === 'approve_all' ? (
           <Chip tone="neutral" className="v3-auto-chip--warn"><DialogIcon name="alert" size={12} />Aprovar tudo</Chip>

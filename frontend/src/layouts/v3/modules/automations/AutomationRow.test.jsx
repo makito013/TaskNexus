@@ -41,6 +41,19 @@ describe('AutomationRow (phase 2)', () => {
     expect(screen.queryByText(/Nunca disparou|Disparou/)).toBeNull()
   })
 
+  it('says "em espera" once when the last run is the one waiting', () => {
+    setup(eventAutomation({ waiting_runs: 1, last_run: { id: 'r', status: 'waiting_retry', started_at: Date.now() / 1000 - 240 } }))
+    const row = document.querySelector('.v3-auto-row')
+    expect(row.textContent.match(/em espera/gi)).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /1 em espera de/ }).textContent).toBe('1 em espera')
+  })
+
+  it('keeps the last state chip when the last run is not the waiting one', () => {
+    setup(eventAutomation({ waiting_runs: 1, last_run: { id: 'r', status: 'succeeded', ended_at: Date.now() / 1000 - 60 } }))
+    expect(screen.getByText('Concluída')).toBeTruthy()
+    expect(screen.getByText('1 em espera')).toBeTruthy()
+  })
+
   it('shows the chip of what is waiting and opens the runs filtered', () => {
     const { data } = setup(eventAutomation({ waiting_runs: 2 }))
     fireEvent.click(screen.getByRole('button', { name: /2 em espera de Revisar ao entrar em Review/ }))

@@ -24,11 +24,26 @@ export function readingParts(command, kind, variables, params) {
   return parts
 }
 
+const PREVIOUS_COLUMN = 'card.previous_column'
+const PREVIOUS_COLUMN_EXAMPLE = 'example-previous-column'
+
+// The environment the terminal receives, as the server rendered it with example values, matched to the trigger (the
+// same rule as the palette): `card.previous_column` only exists for the move triggers, and the server renders the
+// preview without knowing the trigger, so its example line is added here for those triggers and dropped otherwise.
+//   triggerVariables: the names the chosen trigger gives (null = no filter)
+export function previewEnvEntries(env, variables, triggerVariables) {
+  const previousEnv = variables.find((variable) => variable.name === PREVIOUS_COLUMN)?.env ?? 'TN_CARD_PREVIOUS_COLUMN'
+  const entries = Object.entries(env).filter(([name]) => name !== previousEnv)
+  const given = triggerVariables ? triggerVariables.includes(PREVIOUS_COLUMN) : false
+  if (given) entries.push([previousEnv, env[previousEnv] ?? PREVIOUS_COLUMN_EXAMPLE])
+  return entries
+}
+
 // The field "O que o agente executa": a textarea (not a contenteditable with chips: that fails with the virtual keyboard
 // and with screen readers), the reading in Portuguese and "Como o agente recebe" (rendered by the server).
 //   preview: { status, preview } of useCommandPreview     error: the problem text of the field, if any
 const CommandField = forwardRef(function CommandField(
-  { value, onChange, kind, variables, params, preview, error, commandNote, hasDescription },
+  { value, onChange, kind, variables, params, preview, error, commandNote, hasDescription, triggerVariables = null },
   ref,
 ) {
   const parts = readingParts(value, kind, variables, params)
@@ -83,7 +98,7 @@ const CommandField = forwardRef(function CommandField(
         {preview?.preview?.text ? <pre className="v3-auto-pre v3-type-mono-sm">{preview.preview.text}</pre> : null}
         {preview?.preview?.env ? (
           <ul className="v3-auto-pre v3-type-mono-sm" aria-label="Variáveis de ambiente">
-            {Object.entries(preview.preview.env).map(([name, text]) => (
+            {previewEnvEntries(preview.preview.env, variables, triggerVariables).map(([name, text]) => (
               <li key={name}>{name}={String(text).length > 120 ? `${String(text).slice(0, 119)}…` : String(text)}</li>
             ))}
           </ul>
