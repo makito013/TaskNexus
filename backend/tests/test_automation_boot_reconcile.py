@@ -1,4 +1,4 @@
-"""The boot of phase 2 (ADR-AUT-17, contingency C51 without the final step of phase D; CA29, CA30): what a restart does
+"""The boot of phase 2 (ADR-AUT-17, contingency C51 with the final step of phase D; CA29, CA30): what a restart does
 to a run that was running, what it keeps waiting, how the due runs open afterwards, and the boot line. Real stores, fake
 executors, an injected clock."""
 from __future__ import annotations
@@ -93,6 +93,34 @@ async def test_running_whose_retries_are_used_up_becomes_interrupted(boot_rig):
     await restart(rig)
 
     assert (await rig.store.get_run(run["id"]))["status"] == "interrupted"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_asked", [False, True])
+async def test_running_with_main_outcome_ends_with_on_finish_interrupted(boot_rig, cancel_asked):
+    """Phase D (ADR-AUT-17, contingency C51): the main work was written when the server stopped during "Ao finalizar".
+    The run ends with that state and `on_finish_interrupted`, never retried (retries are left) and never `cancelled`
+    (a cancel asked during the final step stops only the step); the chat of the attempt is closed."""
+    rig = boot_rig
+    run = await running_run(rig, retry_max=3)
+    attempt = (await rig.store.attempts_of(run["id"]))[-1]
+    await rig.store.update_attempt(attempt["id"], status="succeeded", ended_at=rig.clock())
+    await rig.store.update_run(
+        run["id"], main_outcome="succeeded_with_warnings", on_finish_state="running",
+        warnings=[{"code": "tools_denied", "tools": ["Bash"]}],
+        **({"cancel_requested_at": rig.clock()} if cancel_asked else {}),
+    )
+
+    counts = await restart(rig)
+
+    row = await rig.store.get_run(run["id"])
+    assert counts == {"reconciled": 1, "waiting": 0, "queued": 0}
+    assert row["status"] == "succeeded_with_warnings" and row["on_finish_state"] == "interrupted"
+    assert row["warnings"] == [{"code": "tools_denied", "tools": ["Bash"]}, {"code": "on_finish_interrupted"}]
+    assert row["failure_kind"] is None and row["ended_at"] == rig.clock() and row["next_attempt_at"] is None
+    assert (await rig.store.attempts_of(run["id"]))[-1]["status"] == "succeeded"  # the main work is not rewritten
+    assert rig.executor.reconciled == [attempt["id"]]  # its chat is closed even though the attempt row was final
+    assert len(rig.executor.specs) == 1  # never retried
 
 
 @pytest.mark.asyncio

@@ -28,7 +28,9 @@ from .events import EventBus
 from .executors.base import (
     AttemptSpec, Closed, ExecutorRegistry, Failed, PreflightError, RateLimited, StartError, TurnEnded,
 )
+from .executors.pty import FOLLOWUP_MAX_CHARS
 from .models import ACTIVE_RUN_STATUSES, CHAIN_WINDOW_SECONDS, EVENT_DELAY_SECONDS, TriggerContext
+from .on_finish import SUCCESS_STATUSES, FinalStepIO, OnFinishStep, configured_steps
 from .store import ActivePairError, AutomationStore, DuplicateEventError
 
 logger = logging.getLogger(__name__)
@@ -87,6 +89,11 @@ class RunnerDeps:
     resolve_folder: Callable[[str, str], tuple[str, list[str]]]  # (cwd, add_dirs); raises when unavailable
     same_scope: Callable[[str, str], bool]
     project_exists: Callable[[str], bool]
+    # "Ao finalizar" (phase D). Without them the steps are skipped with a warning, never an error (contingency C48).
+    # `move_card_if_in(card_id, *, expected_status, status, ultima_atualizacao_por, cause)` is
+    # `CardStore.move_if_status`; `notify_run(run, status)` answers "sent", "quiet" or "unavailable".
+    move_card_if_in: Callable[..., Awaitable[str]] | None = None
+    notify_run: Callable[[dict, str], Awaitable[str]] | None = None
 
 
 @dataclass
@@ -112,6 +119,7 @@ class _Settlement:
     handle: Any = None
     written: bool = False  # the attempt has its final state in the table
     closed: bool = False  # the handle was closed (or its close was started)
+    final_step: bool = False  # the main work is written (`main_outcome`) and "Ao finalizar" started
 
 
 def new_run_values(automation: dict, trigger: TriggerContext, run_id: str, project_ref: str) -> dict:
@@ -172,7 +180,8 @@ class AutomationRunner:
     async def reconcile_on_boot(self) -> dict:
         """ADR-AUT-17: no attempt survives a restart. The live attempt of every `running` run becomes `interrupted`
         (it counts as a try), its chat leaves the policy and its process tree dies when it is still the same process.
-        The run then goes, in this order (contingency C51, without the final step of phase D): cancelled when a cancel
+        The run then goes, in this order (contingency C51): its main state plus `on_finish_interrupted` when the main
+        work was already written (`main_outcome`, phase D; never retried, never `cancelled`); cancelled when a cancel
         was asked; `waiting_retry` when its snapshot still has a retry for that failure; else `interrupted`. A snapshot
         of phase 1 has no `retry_max`: 0, it never retries on its own. `queued` and `waiting_retry` runs stay; the pump
         starts at once and opens the due ones within the limit of simultaneous runs.
@@ -197,6 +206,9 @@ class AutomationRunner:
         return counts
 
     async def _reconcile_running(self, run: dict) -> None:
+        if run.get("main_outcome"):
+            await self._reconcile_final_step(run)
+            return
         now = self._clock()
         attempts = await self.store.attempts_of(run["id"])
         live = False
@@ -223,6 +235,27 @@ class AutomationRunner:
             outcome, state = "interrupted", {"failure_kind": "server_restart", "ended_at": now}
         await self.store.update_run(run["id"], only_if=("running",), status=outcome, **state)
         logger.info("automation run %s after the restart: %s", run["id"], outcome)
+
+    async def _reconcile_final_step(self, run: dict) -> None:
+        """ADR-AUT-17: the main work was over and written when the server stopped during "Ao finalizar". The run ends
+        with that state and `on_finish_interrupted`; it is never retried, and a cancel asked during the step does not
+        turn it into `cancelled` (this branch is checked before the cancel of contingency C51: the main work is
+        done). The attempt's row is already final, but its chat or process tree may still be alive: it is closed."""
+        now = self._clock()
+        attempts = await self.store.attempts_of(run["id"])
+        for attempt in attempts:
+            if attempt["status"] in ("starting", "running"):
+                await self.store.update_attempt(
+                    attempt["id"], status="interrupted", error_kind="server_restart", ended_at=now,
+                )
+        if attempts:
+            await self._reconcile_attempt(attempts[-1])
+        warnings = [*(run["warnings"] or []), {"code": "on_finish_interrupted"}]
+        await self.store.update_run(
+            run["id"], only_if=("running",), status=run["main_outcome"], on_finish_state="interrupted",
+            warnings=warnings, ended_at=now,
+        )
+        logger.info("automation run %s after the restart: %s (final step interrupted)", run["id"], run["main_outcome"])
 
     async def _interrupt_unreconciled(self, run_id: str) -> None:
         """A run whose reconciliation raised still leaves `running` when the write is possible: `interrupted`."""
@@ -711,7 +744,7 @@ class AutomationRunner:
         try:
             outcome, handle = await self._execute(run, attempt, executor, queue)
             if outcome is not None:
-                await self._settle_attempt(run, attempt, outcome, handle, settlement)
+                await self._settle_attempt(run, attempt, outcome, handle, settlement, executor=executor, queue=queue)
         except asyncio.CancelledError:
             raise  # the shutdown: no final state, the next boot reconciles the run
         except Exception:  # noqa: BLE001
@@ -817,12 +850,14 @@ class AutomationRunner:
         asyncio.get_running_loop().call_later(CAPACITY_RETRY_SECONDS + 0.05, self.wake)
 
     async def _settle_attempt(self, run: dict, attempt: dict, outcome: _Outcome, handle,
-                              settlement: _Settlement | None = None) -> None:
-        """The end of an attempt (ADR-AUT-15, contract C13). The attempt gets its final state first. A success or a
-        cancel ends the run as in phase 1. A failure closes the attempt (the chat leaves the policy, the tree dies)
+                              settlement: _Settlement | None = None, *, executor=None,
+                              queue: asyncio.Queue | None = None) -> None:
+        """The end of an attempt (ADR-AUT-15, contract C13). The attempt gets its final state first. A success with
+        an "Ao finalizar" runs its final step before the run ends (ADR-AUT-16); a success without one, or a cancel,
+        ends the run as in phase 1. A failure closes the attempt (the chat leaves the policy, the tree dies)
         BEFORE the run waits, so a "retry now" never opens attempt 2 with attempt 1 still alive; then the run waits
         for a retry when the failure is retryable and a try is left, else it ends `failed` (with `retries_exhausted`
-        when retries were allowed and all were used).
+        when retries were allowed and all were used, and the notice of "Ao finalizar" when it has one).
 
         `settlement` records how far this got: an error after the attempt was written is recovered by
         `_recover_settlement`, which never rewrites the attempt nor opens a retry."""
@@ -830,6 +865,9 @@ class AutomationRunner:
         settlement.outcome, settlement.handle = outcome, handle
         await self._write_attempt(attempt, outcome)
         settlement.written = True
+        if outcome.run_status in SUCCESS_STATUSES and configured_steps(run["automation_snapshot"]):
+            await self._run_final_step(run, attempt, outcome, settlement, executor, queue if queue is not None else asyncio.Queue())
+            return
         if outcome.run_status != "failed":
             await self._end_run(run["id"], outcome)
             await self._close_settled(run["id"], settlement)
@@ -838,17 +876,104 @@ class AutomationRunner:
         current = await self.store.get_run(run["id"])
         if current is None:
             return
+        if current["cancel_requested_at"]:
+            # Contingency C45 and CA26: a cancel that met the failure (asked while the attempt closed, or queued
+            # behind its `Failed`) wins on both branches: never a wait, never `retries_exhausted`, never a notice.
+            await self._end_run(run["id"], _Outcome("cancelled", "cancelled", kind="user_cancelled"), current)
+            return
         retryable = retry_policy.is_retryable(attempt["agent_kind"], outcome.kind, outcome.api_error_status)
         tries = _count(current["attempt_count"])
         if self._has_retry_left(current, attempt["agent_kind"], outcome.kind, outcome.api_error_status, tries):
-            if current["cancel_requested_at"]:  # contingency C45: a cancel that met the failure never waits
-                await self._end_run(run["id"], _Outcome("cancelled", "cancelled", kind="user_cancelled"), current)
-            else:
-                await self._wait_for_retry(current, outcome)
+            await self._wait_for_retry(current, outcome)
             return
         retry_max = _count(current["automation_snapshot"].get("retry_max"))
         exhausted = [{"code": "retries_exhausted", "attempts": tries}] if retryable and retry_max > 0 else []
-        await self._end_run(run["id"], outcome, current, exhausted)
+        # CA26: a failed run (its retries used up included) only notifies; the notice goes before the final write so
+        # its mark lands in that same write (the push itself is sent in the background, after it).
+        notice = await self._on_finish().notify_only(current, outcome.run_status)
+        await self._end_run(
+            run["id"], outcome, current, [*exhausted, *notice.warnings],
+            **({"attention_at": notice.attention_at} if notice.attention_at is not None else {}),
+        )
+
+    def _on_finish(self) -> OnFinishStep:
+        # Built on each use: the deps are read as they are now (a test swaps them on a live runner).
+        return OnFinishStep(deps=self.deps, clock=self._clock)
+
+    async def _run_final_step(self, run: dict, attempt: dict, outcome: _Outcome, settlement: _Settlement, executor,
+                              queue: asyncio.Queue) -> None:
+        """ADR-AUT-16. (1) The main work is written: `main_outcome`, `on_finish_state='running'`, and the run stays
+        `running` (its slot and its pair stay held, so its own move never fires it again); (2) the custom text, the
+        close, the move and the notice; (3) the final write: the main state with every warning, never a retry."""
+        run_id = run["id"]
+        main = outcome.run_status
+        current = await self.store.get_run(run_id) or run
+        warnings = list(current.get("warnings") or [])
+        if outcome.denials:
+            warnings.append({"code": "tools_denied", "tools": list(outcome.denials)})
+        # The main turn's warnings go with `main_outcome`: a boot or a recovery during the final step closes the run
+        # from the row, and the reason of "with warnings" must already be there. The final write adds only the step's.
+        if not await self.store.update_run(
+            run_id, only_if=("running",), main_outcome=main, on_finish_state="running", warnings=warnings,
+        ):
+            # Someone else ended the run (it is no longer `running`): its state stands, no step runs on it.
+            logger.warning("automation run %s was no longer running when its final step would start", run_id)
+            await self._close_settled(run_id, settlement)
+            return
+        settlement.final_step = True
+        self.events.publish("run.updated", {"run_id": run_id})
+        current = {**current, "main_outcome": main}
+        io = FinalStepIO(
+            handle=settlement.handle, events=queue, cancel_marker=_CANCEL,
+            render_custom=lambda text: self._render_custom(current, text, executor),
+            close=lambda: self._close_after_final_turn(run_id, attempt["id"], settlement),
+            cancel_asked=lambda: self._cancel_requested(run_id),
+        )
+        result = await self._on_finish().run(current, main, io)
+        await self._close_settled(run_id, settlement)
+        fields = {"attention_at": result.attention_at} if result.attention_at is not None else {}
+        if not await self.store.update_run(
+            run_id, only_if=("running",), status=main, warnings=[*warnings, *result.warnings],
+            on_finish_state=result.state, ended_at=self._clock(), **fields,
+        ):
+            logger.warning("automation run %s was no longer running when its final step ended", run_id)
+            return
+        logger.info("automation run %s finished: %s (final step %s)", run_id, main, result.state)
+        self.events.publish("run.finished", {"run_id": run_id, "status": main})
+
+    async def _render_custom(self, run: dict, text: str, executor) -> str:
+        """The custom text as its agent gets it: rendered like the command (the card's values delimited), checked by
+        the executor's preflight (the size, the model, a slash command that must exist now) and, for codex, within
+        what its terminal takes. Raises the refusal."""
+        if executor is None:
+            raise AutomationError("capability_unsupported", "no executor for the final step")
+        snapshot = {**run["automation_snapshot"], "id": run["automation_id"], "command": text}
+        context = run["context"]
+        attempt_no = max(_count(run["attempt_count"]), 1)
+        spec = self._spec(snapshot, run["id"], "final-step", attempt_no, run["project_ref"], context, executor)
+        if executor.capabilities().agent_kind == "codex" and len(spec.prompt or "") > FOLLOWUP_MAX_CHARS:
+            raise AutomationError("prompt_too_long", f"the final step is at most {FOLLOWUP_MAX_CHARS} characters")
+        try:
+            await executor.preflight(spec)
+        except PreflightError as exc:
+            raise AutomationError(exc.code, exc.detail) from None
+        return spec.prompt if spec.prompt is not None else text
+
+    async def _close_after_final_turn(self, run_id: str, attempt_id: str, settlement: _Settlement) -> None:
+        """Before the attempt closes, a terminal's output tail is read again, so the attempt keeps the second turn
+        too (best effort: a tail that cannot be written never keeps the attempt open)."""
+        if not settlement.closed and settlement.handle is not None:
+            tail = _final_fields(settlement.handle).get("output_tail")
+            if tail is not None:
+                try:
+                    await self.store.update_attempt(attempt_id, output_tail=tail)
+                except Exception:  # noqa: BLE001
+                    logger.warning("automation run %s: the output tail of the final step was not kept", run_id)
+        await self._close_settled(run_id, settlement)
+
+    async def _cancel_requested(self, run_id: str) -> bool:
+        current = await self.store.get_run(run_id)
+        return bool(current and current["cancel_requested_at"])
 
     async def _close_settled(self, run_id: str, settlement: _Settlement) -> None:
         if settlement.handle is None or settlement.closed:
@@ -871,9 +996,11 @@ class AutomationRunner:
             outcome = settlement.outcome
             if not settlement.written:
                 await self._write_attempt(attempt, outcome)
+            # A final step that had started ends `failed`, never "running" on a finished run.
+            final_step = {"on_finish_state": "failed"} if settlement.final_step else {}
             if await self.store.update_run(
                 run_id, only_if=("running",), status=outcome.run_status, failure_kind=outcome.kind,
-                failure_detail=outcome.detail, ended_at=self._clock(),
+                failure_detail=outcome.detail, ended_at=self._clock(), **final_step,
             ):
                 logger.info("automation run %s finished after an error: %s", run_id, outcome.run_status)
                 self.events.publish("run.finished", {"run_id": run_id, "status": outcome.run_status})
@@ -912,9 +1039,9 @@ class AutomationRunner:
         await self._arm_wake()
 
     async def _end_run(self, run_id: str, outcome: _Outcome, current: dict | None = None,
-                       extra_warnings: list[dict] | tuple = ()) -> None:
+                       extra_warnings: list[dict] | tuple = (), **fields) -> None:
         """The final state of the run. The warnings already on the run (an `agent_switched` of a waiting run) are
-        kept; this attempt's are appended."""
+        kept; this attempt's are appended. `fields` are more columns of the same write (`attention_at`)."""
         if current is None:
             current = await self.store.get_run(run_id)
         warnings = list((current or {}).get("warnings") or [])
@@ -923,7 +1050,7 @@ class AutomationRunner:
         warnings.extend(extra_warnings)
         await self.store.update_run(
             run_id, only_if=("running",), status=outcome.run_status, failure_kind=outcome.kind,
-            failure_detail=outcome.detail, warnings=warnings, ended_at=self._clock(),
+            failure_detail=outcome.detail, warnings=warnings, ended_at=self._clock(), **fields,
         )
         logger.info("automation run %s finished: %s%s", run_id, outcome.run_status,
                     f" ({outcome.kind})" if outcome.kind else "")

@@ -1952,42 +1952,69 @@ async def _dispatch_push_for_session(session_key: str) -> bool:
     if _vapid_keys is None:
         return False
     try:
-        subscriptions = await push_store.list_all()
-        # The genuine no-op path under decision G-1: with the keypair
-        # generated at boot, "no keys" no longer happens — "nobody has
-        # enabled push on any device" does.
-        if not subscriptions:
-            return False
-
-        settings = await settings_store.get_notifications()
-        offset_minutes = current_utc_offset_minutes()
-        if is_within_quiet_hours(
-            enabled=settings["quiet_hours_enabled"],
-            start=settings["quiet_hours_start"],
-            end=settings["quiet_hours_end"],
-            now_epoch_seconds=time.time(),
-            utc_offset_minutes=offset_minutes,
-        ):
-            # Not marked as notified: the push was discarded, so the local
-            # sound decision stays entirely with the frontend (which applies
-            # the same window itself).
+        if await _push_gate() != "open":
+            # Quiet hours: not marked as notified, the push was discarded, so
+            # the local sound decision stays entirely with the frontend (which
+            # applies the same window itself).
             return False
 
         meta = await store.get_all_meta()
         payload = build_push_payload(session_key, meta.get(session_key, {}))
         await store.mark_push_notified(session_key)
-        task = asyncio.create_task(
-            send_push_to_all(payload, store=push_store, vapid_keys=_vapid_keys)
-        )
-        # Strong reference until completion (R-3) — asyncio itself only
-        # keeps a weak one, so an unreferenced task can be collected in
-        # flight and the push silently never leaves.
-        _push_tasks.add(task)
-        task.add_done_callback(_push_tasks.discard)
+        _send_push_in_background(payload)
         return True
     except Exception as exc:
         print(f"==> AVISO: falha ao disparar push para {session_key}: {exc!r}", flush=True)
         return False
+
+
+async def _push_gate() -> Literal["open", "quiet", "unavailable"]:
+    """Whether a push may leave now: "unavailable" with no keys or no
+    subscribed device, "quiet" inside the user's quiet hours."""
+    if _vapid_keys is None:
+        return "unavailable"
+    # The genuine no-op path under decision G-1: with the keypair generated at
+    # boot, "no keys" no longer happens — "nobody has enabled push on any
+    # device" does.
+    if not await push_store.list_all():
+        return "unavailable"
+    settings = await settings_store.get_notifications()
+    if is_within_quiet_hours(
+        enabled=settings["quiet_hours_enabled"],
+        start=settings["quiet_hours_start"],
+        end=settings["quiet_hours_end"],
+        now_epoch_seconds=time.time(),
+        utc_offset_minutes=current_utc_offset_minutes(),
+    ):
+        return "quiet"
+    return "open"
+
+
+def _send_push_in_background(payload: dict) -> None:
+    task = asyncio.create_task(
+        send_push_to_all(payload, store=push_store, vapid_keys=_vapid_keys)
+    )
+    # Strong reference until completion (R-3) — asyncio itself only keeps a
+    # weak one, so an unreferenced task can be collected in flight and the
+    # push silently never leaves.
+    _push_tasks.add(task)
+    task.add_done_callback(_push_tasks.discard)
+
+
+async def _dispatch_push(payload: dict) -> Literal["sent", "quiet", "unavailable"]:
+    """A push to every subscribed device, with the same quiet hours as the
+    end of a chat turn (decision T9, contingency C47): "sent" (scheduled),
+    "quiet" (discarded by the quiet hours) or "unavailable" (no keys, no
+    device, or a failure, which is logged and never raised)."""
+    try:
+        gate = await _push_gate()
+        if gate != "open":
+            return gate
+        _send_push_in_background(payload)
+        return "sent"
+    except Exception as exc:
+        print(f"==> AVISO: falha ao disparar push de automação: {exc!r}", flush=True)
+        return "unavailable"
 
 
 def _codex_notify_is_ignored(session_key: str, codex) -> bool:
@@ -3641,6 +3668,28 @@ def _automation_project_exists(project_ref: str) -> bool:
     return project is not None
 
 
+_AUTOMATION_PUSH_STATES = {
+    "succeeded": "concluída",
+    "succeeded_with_warnings": "concluída com avisos",
+    "failed": "falhou",
+}
+
+
+async def _automation_notify_run(run: dict, status: str) -> str:
+    """The notice of "Ao finalizar" (decision T9, CA28): the name of the
+    automation and the state, never a title or description of a card (RNF04).
+    The tag is the run, so a second notice of the same run replaces the first."""
+    run_id = run["id"]
+    name = str(run.get("automation_name") or "Automação")
+    payload = {
+        "tag": f"automation-run:{run_id}",
+        "title": f"Automação: {name}"[:120],
+        "body": f"Execução {_AUTOMATION_PUSH_STATES.get(status, status)}.",
+        "data": {"run_id": run_id, "url": f"/automations/runs?run={run_id}"},
+    }
+    return await _dispatch_push(payload)
+
+
 automation_deps = RunnerDeps(
     get_card=card_store.get,
     list_columns=card_store.list_columns,
@@ -3648,6 +3697,8 @@ automation_deps = RunnerDeps(
     resolve_folder=_automation_resolve_folder,
     same_scope=lambda a, b: same_workspace(a, b, workspace_store.snapshot),
     project_exists=_automation_project_exists,
+    move_card_if_in=card_store.move_if_status,
+    notify_run=_automation_notify_run,
 )
 automation_chat_executor = ChatExecutor(chat_service=chat_service, get_agent=_automation_agent)
 def _automation_notify_argv(token: str) -> list[str]:

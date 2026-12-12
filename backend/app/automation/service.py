@@ -465,6 +465,12 @@ class AutomationService:
         run = await self.runner.switch_agent(run_id, body.agent_id)
         return self._run_out(run, await self.store.attempts_of(run["id"]))
 
+    async def ack_run(self, run_id: str) -> None:
+        """"Marcar como vista": the mark of attention of the notice of "Ao finalizar" goes (CA28). Idempotent."""
+        if await self.store.get_run(run_id) is None:
+            raise AutomationError("run_not_found", "run not found")
+        await self.store.update_run(run_id, attention_at=None)
+
     async def agent_options(self, run_id: str) -> dict:
         """Every registered agent and whether the waiting run could move to it (decision T8): the same check as the
         switch, without the preflight, so the screen disables an option with the server's reason."""
@@ -483,6 +489,17 @@ class AutomationService:
             })
         return {"agents": options}
 
+    @staticmethod
+    def _run_progress(run: dict) -> dict:
+        """The phase 2 fields a run shows in the list of runs and in the monitor alike (contract C12). A snapshot
+        of phase 1 has no `retry_max`: it never retries (ADR-AUT-17)."""
+        return {
+            "attempt_count": run["attempt_count"], "retry_max": run["automation_snapshot"].get("retry_max", 0),
+            "next_attempt_at": run["next_attempt_at"], "chain_depth": run["chain_depth"],
+            "parent_run_id": run["parent_run_id"], "warnings": run["warnings"], "attention_at": run["attention_at"],
+            "main_outcome": run["main_outcome"], "on_finish_state": run["on_finish_state"],
+        }
+
     def _run_out(self, run: dict, attempts: list[dict]) -> dict:
         snapshot = run["automation_snapshot"]
         title = run["context"].get("values", {}).get("card.title")
@@ -491,16 +508,13 @@ class AutomationService:
             "status": run["status"], "trigger_source": run["trigger_source"], "card_id": run["card_id"],
             "card": {"id": run["card_id"], "title": title[:200] if title else None} if run["card_id"] is not None else None,
             "project_ref": run["project_ref"], "agent_kind": snapshot.get("agent_kind"),
-            "permission_mode": snapshot.get("permission_mode"), "attempt_count": run["attempt_count"],
-            "warnings": run["warnings"], "failure_kind": run["failure_kind"], "failure_detail": run["failure_detail"],
+            "permission_mode": snapshot.get("permission_mode"),
+            "failure_kind": run["failure_kind"], "failure_detail": run["failure_detail"],
             "queued_at": run["queued_at"], "started_at": run["started_at"], "ended_at": run["ended_at"],
             "cancel_requested_at": run["cancel_requested_at"],
-            # Phase 2 (contract C12). A snapshot of phase 1 has no `retry_max`: it never retries (ADR-AUT-17).
-            "retry_max": snapshot.get("retry_max", 0), "next_attempt_at": run["next_attempt_at"],
-            "chain_depth": run["chain_depth"], "parent_run_id": run["parent_run_id"],
+            # Phase 2 (contract C12).
+            **self._run_progress(run),
             "repeat_count": run["repeat_count"], "trigger_detail": run["trigger_detail"] or {},
-            "main_outcome": run["main_outcome"], "on_finish_state": run["on_finish_state"],
-            "attention_at": run["attention_at"],
             "attempts": [self._attempt_out(attempt) for attempt in attempts],
         }
 
@@ -620,6 +634,9 @@ class AutomationService:
                 failure_kind=run["failure_kind"], exit_code=latest["exit_code"] if latest else None,
                 max_duration_seconds=run["automation_snapshot"].get("max_duration_seconds"),
             )
+            # Phase 2, additive (carry-over of phase E): the waiting, the chain, the warnings and the attention of
+            # the run, the same values as `GET /api/automations/runs`.
+            row.update(self._run_progress(run))
             if run["status"] == "succeeded_with_warnings":
                 row["warning"] = "tools_denied"
             rows.append(row)

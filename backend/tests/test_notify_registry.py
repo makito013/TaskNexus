@@ -84,6 +84,18 @@ def test_once_pinned_only_the_same_thread_counts(events):
     assert ends == [real["thread-id"], real["thread-id"]]
 
 
+def test_second_turn_same_thread_is_delivered(events):
+    """Phase D (CA24): the custom step of "Ao finalizar" is a second turn of the pinned thread, and its `notify` (two
+    input messages, so never a first turn) ends it like the first one did."""
+    real, _, second = events
+    registry = NotifyRegistry()
+    entry, ends = _register(registry, real["input-messages"][0])
+
+    assert registry.deliver(entry.token, _block(real)) == "turn_end"
+    assert registry.deliver(entry.token, _block(second)) == "turn_end"
+    assert ends == [real["thread-id"], second["thread-id"]] and entry.thread_id == real["thread-id"]
+
+
 @pytest.mark.parametrize("token", [None, "", 42, "not-a-token"])
 def test_an_unknown_token_changes_nothing(events, token):
     real, _, _ = events

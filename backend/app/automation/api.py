@@ -93,6 +93,10 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
     async def switch_agent(run_id: str, request: Request):
         return await respond(lambda: _with_body(request, lambda raw: service.switch_agent(run_id, raw)))
 
+    @router.post("/api/automations/runs/{run_id}/ack")
+    async def ack_run(run_id: str):
+        return await respond(lambda: service.ack_run(run_id), 204)
+
     @router.get("/api/automations/runs/{run_id}/agent-options")
     async def agent_options(run_id: str):
         return await respond(lambda: service.agent_options(run_id))

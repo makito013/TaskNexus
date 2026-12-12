@@ -775,3 +775,81 @@ def test_new_routes_malformed_never_500(env):
             )
             assert response.status_code in (404, 405), (run_id, action, response.status_code)
     assert get_run(env, waiting["id"])["status"] == "waiting_retry"
+
+
+# -- phase D: "Ao finalizar" (ADR-AUT-16) and the mark of attention ---------------------------------------------------
+
+
+def test_a_claude_run_sends_its_custom_step_to_the_same_chat_then_moves_the_card(env):
+    """CA21/CA23 through the real chat service: the second turn goes to the same conversation and the run ends after
+    its second settle, with the card moved by the run."""
+    card = make_card(env, "Fix login")
+    automation = create(env, command="go {{card.id}}", on_finish={
+        "custom": "Responda só FEITO.", "move_to_column": "feito", "notify": False,
+    })
+
+    started = run(env, automation["id"], card_id=card).json()
+    final = wait_status(env, started["id"], "succeeded")
+
+    assert final["main_outcome"] == "succeeded" and final["on_finish_state"] == "done" and final["warnings"] == []
+    assert len(final["attempts"]) == 1 and env.engine.spawns == 1
+    assert env.engine.last.queries == [env.engine.last.queries[0], "Responda só FEITO."]
+    key = final["attempts"][0]["chat_session_key"]
+    row = env.sql("SELECT unattended_policy, permission_mode FROM chat_sessions WHERE session_key = ?", (key,))
+    assert row == [(None, "default")]  # closed after the second turn, back to a plain chat
+    cards = env.sql("SELECT status, ultima_atualizacao_por FROM cards WHERE id = ?", (card,))
+    assert cards == [("feito", f"automation:{started['id']}")]
+
+
+def test_ack_route(env, monkeypatch):
+    async def sent(payload):
+        return "sent"
+
+    monkeypatch.setattr(env.main, "_dispatch_push", sent)
+    started = run(env, create(env, command="go", on_finish={"notify": True})["id"]).json()
+    assert wait_status(env, started["id"], "succeeded")["attention_at"] is not None
+
+    response = env.client.post(f"/api/automations/runs/{started['id']}/ack")
+
+    assert response.status_code == 204 and response.content == b""
+    assert get_run(env, started["id"])["attention_at"] is None
+    ghost = env.client.post(f"/api/automations/runs/{'f' * 32}/ack")
+    assert (ghost.status_code, ghost.json()["code"]) == (404, "run_not_found")
+    for run_id in ["²", "..%2F..%2Fetc", "x" * 400]:
+        assert env.client.post(f"/api/automations/runs/{run_id}/ack").status_code in (404, 405)
+
+
+def test_ack_route_foreign_origin_refused(env, monkeypatch):
+    async def sent(payload):
+        return "sent"
+
+    monkeypatch.setattr(env.main, "_dispatch_push", sent)
+    started = run(env, create(env, command="go", on_finish={"notify": True})["id"]).json()
+    marked = wait_status(env, started["id"], "succeeded")["attention_at"]
+
+    response = env.client.post(
+        f"/api/automations/runs/{started['id']}/ack", headers={"origin": "https://evil.example"},
+    )
+
+    assert response.status_code == 403 and get_run(env, started["id"])["attention_at"] == marked
+
+
+def test_activity_rows_carry_the_waiting_the_chain_and_the_attention(env):
+    """Carry-over of phase E (additive): the monitor's run rows have the fields the screen used to join from the list
+    of runs; every field it had before is still there with the same value."""
+    waiting = waiting_run(env)
+
+    rows = env.client.get("/api/monitor/activity?source=automations").json()["rows"]
+
+    (row,) = [row for row in rows if row["id"] == waiting["id"]]
+    assert row["status"] == "waiting_retry" and row["kind"] == "run" and row["origin"] == "automation"
+    assert {key: row[key] for key in (
+        "attempt_count", "retry_max", "next_attempt_at", "chain_depth", "parent_run_id", "warnings", "attention_at",
+        "main_outcome", "on_finish_state",
+    )} == {key: waiting[key] for key in (
+        "attempt_count", "retry_max", "next_attempt_at", "chain_depth", "parent_run_id", "warnings", "attention_at",
+        "main_outcome", "on_finish_state",
+    )}
+    assert (row["attempt_count"], row["retry_max"], row["chain_depth"]) == (1, 1, 0)
+    assert row["next_attempt_at"] > time.time() + 30 and row["warnings"] == [] and row["attention_at"] is None
+    assert {"failure_kind", "exit_code", "max_duration_seconds", "refs", "card", "started_at", "ended_at"} <= set(row)

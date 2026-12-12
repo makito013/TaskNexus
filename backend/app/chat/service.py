@@ -349,6 +349,21 @@ class ChatService:
         if await self.chat_store.get_chat_session(key) is not None:
             await self.chat_store.update_chat_session(key, unattended_policy=None, permission_mode="default")
 
+    async def send_unattended_followup(self, key: str, text: str) -> None:
+        """The custom text of "Ao finalizar" as a second turn of an automation chat (ADR-AUT-16, contract C11).
+        Internal, with no route: the client's `send` stays refused during the run (`automation_running`). Only while
+        the row carries the policy and its runtime is alive: never a spawn or a resume to send it
+        (`followup_unavailable`). The same refusals as a message of the client: 1 to `MAX_SEND_CHARS` characters and
+        never a command the app handles itself. The runtime rearms its "settled" for this turn."""
+        row = await self.chat_store.get_chat_session(key)
+        runtime = self.manager.get(key)
+        if row is None or not row.get("unattended_policy") or runtime is None or not runtime.alive:
+            raise ChatError("followup_unavailable", "the automation chat is not running")
+        if not text or len(text) > MAX_SEND_CHARS:
+            raise ChatCommandError("invalid_frame", f"text must be 1 to {MAX_SEND_CHARS} characters")
+        await self._reject_ui_command(text)
+        await runtime.submit("followup", text=text)
+
     async def active_run_of(self, session_key: str | None) -> str | None:
         """The automation run a card write from this chat is attributed to (ADR-AUT-12): its `automation_run_id`
         while the run is active (the row still carries the policy), else None. After `end_unattended` the row keeps
