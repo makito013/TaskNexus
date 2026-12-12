@@ -4,6 +4,7 @@ session is not resolvable and its hook stays a no-op. Real app (`make_client`), 
 from __future__ import annotations
 
 import functools
+import sqlite3
 import uuid
 
 import pytest
@@ -151,3 +152,30 @@ def test_hook_refusals_are_unchanged_and_emit_nothing(env):
     assert bad_column.json()["success"] is False
     assert missing.json() == {"success": False, "error": "Card 9999 não existe ou foi removido"}
     assert events == []
+
+
+def test_update_delete_and_create_hook_refusals_emit_nothing(env):
+    client, main_mod, events = env
+    claude_id = _automation_session(client, main_mod)
+    card_id = _card(client, events)
+
+    update_missing = client.post("/api/hooks/cards/update", json={
+        "claude_session_id": claude_id, "card_id": 9999, "titulo": "Edited"})
+    update_bad_column = client.post("/api/hooks/cards/update", json={
+        "claude_session_id": claude_id, "card_id": card_id, "status": "nope"})
+    delete_missing = client.post("/api/hooks/cards/delete", json={"claude_session_id": claude_id, "card_id": 9999})
+    create_bad_column = client.post("/api/hooks/cards/create", json={
+        "claude_session_id": claude_id, "titulo": "From run", "status": "nope"})
+    create_unknown_session = client.post("/api/hooks/cards/create", json={
+        "claude_session_id": str(uuid.uuid4()), "titulo": "From nobody"})
+
+    for response in (update_missing, update_bad_column, delete_missing, create_bad_column):
+        assert response.status_code == 200 and response.json()["success"] is False, response.text
+    assert create_unknown_session.json() == {"status": "ok"}  # the silent no-op of an unknown session
+    assert events == []
+    conn = sqlite3.connect(main_mod.SESSIONS_DB)
+    try:
+        rows = conn.execute("SELECT id, titulo, status FROM cards WHERE deleted_at IS NULL").fetchall()
+    finally:
+        conn.close()
+    assert rows == [(card_id, "Card", "a_fazer")]  # nothing was written either

@@ -491,16 +491,18 @@ def test_ui_patch_without_change_and_reorder_in_same_column_emit_nothing(env):
     other = _api_card(client, events)
     assert client.patch(f"/api/cards/{card_id}", json={"titulo": "Card", "descricao": "x", "status": "a_fazer"}
                         ).status_code == 200
-    assert client.patch(f"/api/cards/{card_id}", json={}).status_code in (200, 400, 422)
-    client.post(f"/api/cards/{other}/move", json={"status": "a_fazer", "after_id": card_id})
+    assert client.patch(f"/api/cards/{card_id}", json={}).status_code == 200
+    moved = client.post(f"/api/cards/{other}/move", json={"status": "a_fazer", "after_id": card_id})
+    assert moved.status_code == 200, moved.text  # a refused move would also leave `events` empty
     assert events == []
 
 
 def test_ui_create_with_status_emits_created_with_to_column_and_no_cause(env):
     client, main_mod, events = env
-    client.post("/api/cards", json={"titulo": "N", "projeto_id": PROJECT, "status": "em_revisao"})
+    response = client.post("/api/cards", json={"titulo": "N", "projeto_id": PROJECT, "status": "em_revisao"})
+    assert response.status_code == 201, response.text
     [change] = events
-    assert (change.kind, change.to_column, change.cause_run_id, change.actor) == ("created", "em_revisao", None, change.actor)
+    assert (change.kind, change.to_column, change.cause_run_id, change.actor) == ("created", "em_revisao", None, "bruno")
 
 
 def test_every_card_store_call_in_main_passes_cause_explicitly():

@@ -34,12 +34,35 @@ def resolve_column(value: str, columns: list[dict]) -> str | None:
     return None
 
 
+def stored_param_values(params_spec: list[dict]) -> dict[str, str]:
+    """The values stored on the automation's parameters (an event run uses them; "Run now" starts from them)."""
+    return {spec["name"]: spec["value"] for spec in params_spec if spec.get("value")}
+
+
+def delimited_names(
+    values: dict[str, str], columns: list[dict], project_exists: Callable[[str], bool],
+) -> list[str]:
+    """The controlled variables whose value has the right format but names nothing that exists: they enter the prompt
+    as delimited data, like text a person typed. `card.previous_column` must be an existing column (RF04);
+    `card.project` must be a registered project (finding A-r1 of the phase 1 security review). Answered when the run
+    is queued and stored with it, so the render that runs again when the attempt starts stays pure."""
+    names = []
+    previous = values.get(catalog.PREVIOUS_COLUMN)
+    if previous is not None and previous not in {str(column["slug"]) for column in columns}:
+        names.append(catalog.PREVIOUS_COLUMN)
+    project = values.get("card.project")
+    if project is not None and not project_exists(project):
+        names.append("card.project")
+    return names
+
+
 def build_values(
     *, command: str, params_spec: list[dict], params_input: dict, card: dict | None, columns: list[dict],
-    run_id: str, now: datetime, project_exists: Callable[[str], bool],
+    run_id: str, now: datetime, project_exists: Callable[[str], bool], previous_column: str | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """`(values, param_types)` for a run. `values` holds every variable that has one; `param_types` maps each
-    declared parameter to its type (the render needs it to tell text from a vocabulary)."""
+    declared parameter to its type (the render needs it to tell text from a vocabulary). A parameter not typed in
+    `params_input` takes the value stored on the automation; `previous_column` is the column a moved card came from."""
     declared = {spec["name"]: spec for spec in params_spec}
     param_types = {name: spec["type"] for name, spec in declared.items()}
     used = templating.variables_used(command)
@@ -52,7 +75,10 @@ def build_values(
     values: dict[str, str] = {"trigger.date": now.date().isoformat(), "run.id": run_id}
     if card is not None:
         values.update(card_values(card))
-    for name, raw in params_input.items():
+        if previous_column:
+            values[catalog.PREVIOUS_COLUMN] = str(previous_column)
+    typed = {name: raw for name, raw in params_input.items() if str(raw).strip()}
+    for name, raw in {**stored_param_values(params_spec), **typed}.items():
         spec = declared.get(name)
         if spec is None:
             raise AutomationError("validation_error", f"unknown parameter: {name[:60]}", field=f"params.{name[:60]}")

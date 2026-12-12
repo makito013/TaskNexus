@@ -5,7 +5,8 @@ import sys
 import pytest
 
 from app.automation.codex_env import (
-    MAX_COMMAND_LINE_CHARS, check_command_line, codex_home, is_project_trusted, validate_codex_cmd,
+    MAX_COMMAND_LINE_CHARS, MAX_ENV_VALUE_UNITS, check_command_line, check_env_values, codex_home, is_project_trusted,
+    utf16_units, validate_codex_cmd,
 )
 from app.automation.executors.base import PreflightError
 
@@ -116,3 +117,26 @@ def test_the_command_line_limit_counts_the_quoting_windows_receives():
     # Quotes double their backslashes and gain an escape: the raw length alone would let this through.
     with pytest.raises(PreflightError):
         check_command_line(["node.exe", '\\"' * (MAX_COMMAND_LINE_CHARS // 3)])
+
+
+# -- UTF-16 units (phase 2, B5) ------------------------------------------------------------------------------------
+
+
+def test_command_line_counts_utf16_units_for_emoji():
+    emoji = "\U0001F600"  # one code point, two UTF-16 units: Windows counts the units
+    assert utf16_units(emoji) == 2 and utf16_units("a—b") == 3
+    fits_as_code_points = emoji * (MAX_COMMAND_LINE_CHARS // 2 - 20)
+    check_command_line(["node.exe", fits_as_code_points])
+    over_in_units = emoji * (MAX_COMMAND_LINE_CHARS // 2 + 10)  # fewer code points than the limit, more units
+    assert len(over_in_units) < MAX_COMMAND_LINE_CHARS
+    with pytest.raises(PreflightError) as refused:
+        check_command_line(["node.exe", over_in_units])
+    assert refused.value.code == "prompt_too_long"
+
+
+def test_env_value_over_32767_units_is_prompt_too_long():
+    check_env_values({"TN_CARD_TITLE": "x" * MAX_ENV_VALUE_UNITS, "TN_RUN_ID": "abc"})
+    with pytest.raises(PreflightError) as refused:
+        check_env_values({"TN_CARD_DESCRIPTION": "\U0001F600" * (MAX_ENV_VALUE_UNITS // 2 + 1)})
+    assert refused.value.code == "prompt_too_long" and "TN_CARD_DESCRIPTION" in refused.value.detail
+    assert MAX_ENV_VALUE_UNITS == 32767

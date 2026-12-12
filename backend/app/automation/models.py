@@ -22,6 +22,19 @@ PARAM_NAME_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 MAX_PARAMS = 10
 MAX_COMMAND_CHARS = 20_000
 MAX_NAME_CHARS = 80
+MAX_PARAM_VALUE_CHARS = 2_000  # finding G of the phase 1 security review
+MAX_ON_FINISH_CUSTOM_CHARS = 20_000
+
+# The limits of an event trigger (ADR-AUT-14, decision 1 = B of the gate).
+EVENT_DELAY_SECONDS = 5.0  # a fired run waits this long, then the card is checked again before anything opens
+CHAIN_MAX_DEPTH = 3  # `chain_depth` is stored from 0: a run at depth 3 would be the 4th automation of a chain
+CHAIN_MAX_FIRES_PER_HOUR = 3  # per (automation, card), every event fire ("Run now" never counts)
+EVENT_QUEUE_MAX = 20  # `queued` + `waiting_retry` per automation
+CHAIN_WINDOW_SECONDS = 3600.0
+LIMIT_SKIP_KINDS = ("chain_depth_exceeded", "chain_rate_limited", "queue_full")
+RETRY_MAX_LIMITS = (0, 20, 6)  # (min, max, default)
+
+TRIGGER_EVENTS = ("created", "moved", "entered_column", "left_column", "field_changed")
 
 
 class ParamInput(BaseModel):
@@ -30,6 +43,29 @@ class ParamInput(BaseModel):
     name: str = Field(pattern=PARAM_NAME_PATTERN)
     type: Literal["text", "column", "project"]
     label: str = Field(min_length=1, max_length=80)
+    # The stored value: what an event run uses (nobody types it) and what "Run now" starts from.
+    value: str | None = Field(default=None, max_length=MAX_PARAM_VALUE_CHARS)
+
+
+class TriggerConfig(BaseModel):
+    """`automations.trigger_config` (contract C9). `event` and `field` are plain text here on purpose: the service
+    names the refusal (`trigger_config_invalid`, `field_not_allowed`, `column_not_found`), not a generic error."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event: str = Field(max_length=40)
+    column: str | None = Field(default=None, max_length=80)
+    field: str | None = Field(default=None, max_length=40)
+
+
+class OnFinishInput(BaseModel):
+    """`automations.on_finish` (contract C12): stored and validated in phase B, run in phase D. `{}` is no step."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    notify: bool = False
+    move_to_column: str | None = Field(default=None, max_length=80)
+    custom: str | None = Field(default=None, min_length=1, max_length=MAX_ON_FINISH_CUSTOM_CHARS)
 
 
 def _lstrip_command(value: str) -> str:
@@ -58,6 +94,9 @@ class AutomationInput(BaseModel):
     max_duration_seconds: int | None = None
     idle_end_seconds: int | None = None
     enabled: bool = True
+    trigger_config: TriggerConfig | None = None  # required by `card_event`, ignored by `manual`
+    on_finish: OnFinishInput = Field(default_factory=OnFinishInput)
+    retry_max: int = RETRY_MAX_LIMITS[2]  # the range is checked by the service (`retry_max_out_of_range`)
 
     @field_validator("name")
     @classmethod
@@ -88,11 +127,22 @@ SqliteInt = Annotated[int, Field(ge=SQLITE_INT_MIN, le=SQLITE_INT_MAX)]
 
 
 
+ParamValue = Annotated[str, Field(max_length=MAX_PARAM_VALUE_CHARS)]
+
+
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     card_id: SqliteInt | None = None
-    params: dict[str, str] = Field(default_factory=dict)
+    params: dict[str, ParamValue] = Field(default_factory=dict)
+
+
+class SwitchAgentInput(BaseModel):
+    """The body of `POST /api/automations/runs/{id}/switch-agent` (phase C uses it)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str = Field(min_length=1, max_length=200)
 
 
 class PreviewRequest(BaseModel):
@@ -130,6 +180,8 @@ class TriggerContext:
     parent_run_id: str | None = None
     chain_depth: int = 0
     now_local: datetime | None = None
+    # {event, from_column, to_column, field, cause_run_id} of an event run; never text of the card.
+    trigger_detail: dict = field(default_factory=dict)
 
 
 def parse(model: type[BaseModel], raw: object) -> BaseModel:

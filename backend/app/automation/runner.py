@@ -18,6 +18,7 @@ from typing import Any, Awaitable, Callable
 
 from ..chat.errors import public_detail
 from ..process_tree import ProcessIdentity, kill_tree_if_same
+from . import catalog
 from . import context as run_context
 from . import templating
 from .errors import AutomationError
@@ -25,8 +26,8 @@ from .events import EventBus
 from .executors.base import (
     AttemptSpec, Closed, ExecutorRegistry, Failed, PreflightError, RateLimited, StartError, TurnEnded,
 )
-from .models import ACTIVE_RUN_STATUSES, TriggerContext
-from .store import ActivePairError, AutomationStore
+from .models import ACTIVE_RUN_STATUSES, CHAIN_WINDOW_SECONDS, EVENT_DELAY_SECONDS, TriggerContext
+from .store import ActivePairError, AutomationStore, DuplicateEventError
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,19 @@ START_TIMEOUT_SECONDS = 120.0
 CANCEL_CONFIRM_SECONDS = 15.0
 CAPACITY_RETRY_SECONDS = 5.0
 _CANCEL = object()  # put in the queue of an attempt by `cancel`
+# What the snapshot of a run freezes of its automation: a waiting run uses the command as it was when it fired.
+_SNAPSHOT_KEYS = (
+    "id", "name", "product", "command", "params", "agent_id", "agent_kind", "model", "folder_ref",
+    "use_card_folder", "permission_mode", "allowed_tools", "max_duration_seconds", "idle_end_seconds",
+    "trigger_config", "on_finish", "retry_max",
+)
+# The column triggers whose card must still be in the column it entered when the run opens (contract C10).
+_STAYS_IN_COLUMN = ("entered_column", "moved")
+
+
+def event_dedupe_key(event_id: str, automation_id: int) -> str:
+    """One run per (card event, automation): an event matches many automations, so the event id alone is not unique."""
+    return f"{event_id}:{automation_id}"
 
 
 def resolve_max_concurrent(raw: str | None, chat_max_processes: int) -> tuple[int, str | None]:
@@ -82,11 +96,24 @@ class _Outcome:
     attempt_fields: dict = field(default_factory=dict)  # what the handle reports at the end (PTY: tail, echo proof)
 
 
+def new_run_values(automation: dict, trigger: TriggerContext, run_id: str, project_ref: str) -> dict:
+    """The columns of a new run that come from its automation and its trigger."""
+    return {
+        "id": run_id, "automation_id": automation["id"], "automation_name": automation["name"],
+        "automation_snapshot": {key: automation.get(key) for key in _SNAPSHOT_KEYS},
+        "trigger_source": trigger.source, "trigger_event_id": trigger.event_id,
+        "chain_depth": trigger.chain_depth, "parent_run_id": trigger.parent_run_id,
+        "card_id": trigger.card_id, "project_ref": project_ref, "trigger_detail": dict(trigger.trigger_detail or {}),
+    }
+
+
 class AutomationRunner:
     def __init__(
         self, *, store: AutomationStore, registry: ExecutorRegistry, deps: RunnerDeps, events: EventBus | None = None,
         max_concurrent: int = DEFAULT_MAX_CONCURRENT, clock: Callable[[], float] = time.time,
         now_local: Callable[[], datetime] = datetime.now,
+        clock_monotonic: Callable[[], float] = time.monotonic,
+        schedule: Callable[[float, Callable[[], None]], Any] | None = None,
     ):
         self.store = store
         self.registry = registry
@@ -95,6 +122,10 @@ class AutomationRunner:
         self.max_concurrent = max_concurrent
         self._clock = clock
         self._now_local = now_local
+        self._clock_monotonic = clock_monotonic
+        # `loop.call_later` by default; a test injects its own to see the delay without waiting for it.
+        self._schedule = schedule
+        self._wake_timer = None
         self._wake = asyncio.Event()
         self._pump_task: asyncio.Task | None = None
         self._tasks: dict[str, asyncio.Task] = {}  # run id -> its attempt task
@@ -144,6 +175,9 @@ class AutomationRunner:
         marks them `interrupted`. The executors stop listening first, so the processes that close next report
         nothing."""
         self._stopping = True
+        if self._wake_timer is not None:
+            self._wake_timer.cancel()
+            self._wake_timer = None
         self.registry.shutdown()
         tasks = [task for task in [self._pump_task, *self._tasks.values()] if task is not None]
         for task in tasks:
@@ -164,38 +198,18 @@ class AutomationRunner:
         automation = await self.store.get_automation(automation_id)
         if automation is None:
             raise AutomationError("automation_not_found", "automation not found")
-        if not automation["enabled"]:
+        # The switch of an event automation turns its trigger off, not "Run now" (decision T3); a manual one that is
+        # off cannot run at all, as in phase 1.
+        if not automation["enabled"] and automation["trigger_type"] == "manual":
             raise AutomationError("automation_disabled", "the automation is turned off")
-        agent = self.deps.get_agent(automation["agent_id"])
-        if agent is None:
-            raise AutomationError("agent_unavailable", "the agent of this automation no longer exists")
-        executor = self._executor(agent)
+        executor = self._executor_of(automation)
         run_id = uuid.uuid4().hex
-
         card = await self._card(trigger.card_id)
-        project_ref = self._project_ref(automation, card)
-        values, param_types = run_context.build_values(
-            command=automation["command"], params_spec=automation["params"], params_input=trigger.params, card=card,
-            columns=await self.deps.list_columns(), run_id=run_id, now=trigger.now_local or self._now_local(),
-            project_exists=self.deps.project_exists,
-        )
-        spec = self._spec(automation, run_id, "preflight", 1, project_ref, values, param_types, executor)
-        try:
-            await executor.preflight(spec)
-        except PreflightError as exc:
-            raise AutomationError(exc.code, exc.detail) from None
-
-        snapshot = {key: automation[key] for key in (
-            "id", "name", "product", "command", "params", "agent_id", "agent_kind", "model", "folder_ref",
-            "use_card_folder", "permission_mode", "allowed_tools", "max_duration_seconds", "idle_end_seconds",
-        )}
+        project_ref, context = await self._prepare(automation, trigger, run_id, card, executor)
         try:
             run = await self.store.insert_run({
-                "id": run_id, "automation_id": automation_id, "automation_name": automation["name"],
-                "automation_snapshot": snapshot, "trigger_source": trigger.source, "trigger_event_id": trigger.event_id,
-                "chain_depth": trigger.chain_depth, "parent_run_id": trigger.parent_run_id,
-                "card_id": card["id"] if card else None, "project_ref": project_ref,
-                "context": {"values": values, "param_types": param_types},
+                **new_run_values(automation, trigger, run_id, project_ref), "context": context,
+                "card_id": card["id"] if card else None,
             })
         except ActivePairError:
             active = await self.store.active_run_of_pair(automation_id, card["id"]) if card else None
@@ -207,6 +221,102 @@ class AutomationRunner:
         self.events.publish("run.queued", {"run_id": run_id, "automation_id": automation_id})
         self.wake()
         return run
+
+    async def enqueue_event(self, automation: dict, ctx: TriggerContext) -> dict | None:
+        """The entry point of an event run (rules 7 and 8 of contract C9). Never raises: the dispatcher is one task
+        for every event, and nobody is there to receive an error. What it returns:
+
+        * the `queued` run, due `EVENT_DELAY_SECONDS` from now (the card is checked again when it opens);
+        * a visible `failed` row when the render or the preflight refuses it (a broken automation must not fail
+          forever unseen), or a `skipped` `card_gone` one when the card vanished before the event was handled;
+        * None when the event was already handled (same `dedupe_key`), the pair has an active run (counted in
+          `dedup_discarded_count`), or something unexpected failed (logged with ids only)."""
+        try:
+            return await self._enqueue_event(automation, ctx)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - one bad event never stops the dispatcher
+            logger.exception("automation %s: queuing the run of an event failed (card %s)", automation.get("id"), ctx.card_id)
+            return None
+
+    async def _enqueue_event(self, automation: dict, ctx: TriggerContext) -> dict | None:
+        dedupe_key = event_dedupe_key(ctx.event_id, automation["id"])
+        if await self.store.has_dedupe_key(dedupe_key):  # contingency C41: the same event twice is one run
+            return None
+        run_id = uuid.uuid4().hex
+        base = {
+            **new_run_values(automation, ctx, run_id, automation["folder_ref"]), "dedupe_key": dedupe_key,
+            "card_id": ctx.card_id,
+        }
+        try:
+            card = await self._card(ctx.card_id)
+        except AutomationError:  # contingency C40: deleted between the event and now; never counts as a fire
+            return await self.store.insert_skipped(
+                {**base, "failure_kind": "card_gone"}, group_window_start=self._clock() - CHAIN_WINDOW_SECONDS,
+            )
+        try:
+            executor = self._executor_of(automation)
+            project_ref, context = await self._prepare(automation, ctx, run_id, card, executor)
+        except AutomationError as exc:
+            return await self._insert_refused_event(automation, base, exc)
+        try:
+            run = await self.store.insert_run({
+                **base, "project_ref": project_ref, "context": context,
+                "next_attempt_at": self._clock() + EVENT_DELAY_SECONDS,
+            })
+        except ActivePairError:  # the pair got an active run since the dispatcher looked ("Run now" raced it)
+            await self.store.bump_dedup_discarded(automation["id"])
+            return None
+        except DuplicateEventError:
+            return None
+        await self.store.bump_fired(automation["id"], self._clock())
+        logger.info("automation run %s queued by an event (automation %s, card %s)", run_id, automation["id"], ctx.card_id)
+        self.events.publish("run.queued", {"run_id": run_id, "automation_id": automation["id"]})
+        await self._arm_wake()
+        return run
+
+    async def _insert_refused_event(self, automation: dict, base: dict, exc: AutomationError) -> dict | None:
+        """Rule 7 of C9: a fired run that cannot run is a `failed` row with its code (not retryable), and it counts as
+        a fire. No push: it never reached an attempt (ADR-AUT-17)."""
+        try:
+            run = await self.store.insert_run({
+                **base, "status": "failed", "failure_kind": exc.code, "failure_detail": public_detail(exc.message) or None,
+            })
+        except DuplicateEventError:
+            return None
+        await self.store.bump_fired(automation["id"], self._clock())
+        logger.info("automation run %s of an event refused: %s (automation %s)", run["id"], exc.code, automation["id"])
+        self.events.publish("run.finished", {"run_id": run["id"], "status": "failed"})
+        return run
+
+    def _executor_of(self, automation: dict):
+        agent = self.deps.get_agent(automation["agent_id"])
+        if agent is None:
+            raise AutomationError("agent_unavailable", "the agent of this automation no longer exists")
+        return self._executor(agent)
+
+    async def _prepare(self, automation: dict, trigger: TriggerContext, run_id: str, card: dict | None, executor) -> tuple[str, dict]:
+        """`(project_ref, context)` of a new run: the folder, the values of the variables and which of them enter as
+        delimited data, then the executor's preflight. Raises the refusal (`AutomationError`)."""
+        project_ref = self._project_ref(automation, card)
+        columns = await self.deps.list_columns()
+        detail = trigger.trigger_detail or {}
+        previous_column = detail.get("from_column") if detail.get("event") in catalog.MOVE_EVENTS else None
+        values, param_types = run_context.build_values(
+            command=automation["command"], params_spec=automation["params"], params_input=trigger.params, card=card,
+            columns=columns, run_id=run_id, now=trigger.now_local or self._now_local(),
+            project_exists=self.deps.project_exists, previous_column=previous_column,
+        )
+        context = {
+            "values": values, "param_types": param_types,
+            "delimited": run_context.delimited_names(values, columns, self.deps.project_exists),
+        }
+        spec = self._spec(automation, run_id, "preflight", 1, project_ref, context, executor)
+        try:
+            await executor.preflight(spec)
+        except PreflightError as exc:
+            raise AutomationError(exc.code, exc.detail) from None
+        return project_ref, context
 
     async def _card(self, card_id: int | None) -> dict | None:
         if card_id is None:
@@ -233,17 +343,20 @@ class AutomationRunner:
             raise AutomationError(exc.code, exc.detail) from None
 
     def _spec(self, automation: dict, run_id: str, attempt_id: str, attempt_no: int, project_ref: str,
-              values: dict, param_types: dict, executor) -> AttemptSpec:
+              context: dict, executor) -> AttemptSpec:
         try:
             cwd, add_dirs = self.deps.resolve_folder(project_ref, automation["agent_id"])
         except Exception:  # noqa: BLE001 - whatever the resolver says, the folder cannot be used
             raise AutomationError("folder_unavailable", "the folder of this run is unavailable") from None
         prompt = script = None
         extra_env: dict[str, str] = {}
+        values = context["values"]
         if executor.capabilities().template_mode == "env":
             script, extra_env = templating.render_terminal(automation["command"], values)
         else:
-            prompt = templating.render_inline(automation["command"], values, param_types).text
+            prompt = templating.render_inline(
+                automation["command"], values, context["param_types"], delimited=context.get("delimited", ()),
+            ).text
         policy = None
         if executor.capabilities().tool_allowlist:
             policy = {"mode": automation["permission_mode"], "allowed_tools": list(automation["allowed_tools"])}
@@ -287,16 +400,32 @@ class AutomationRunner:
             self._wake.clear()
             try:
                 await self._drain()
+                await self._arm_wake()
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - the pump outlives any one failure
                 logger.exception("automation runner: a pass of the queue failed")
 
+    async def _arm_wake(self) -> None:
+        """Decision T6: one timer, to the next run that becomes due (the 5 s of an event; the waits of phase C), so
+        it opens on time instead of on the next 15 s tick. Only a time still ahead is armed (contingency C42): a due run
+        that could not start waits for the end of a run, the requeue timer or the tick, never a timer of 0 s in a loop."""
+        if self._stopping:
+            return
+        due = await self.store.next_wake_at(self._clock())
+        if self._wake_timer is not None:
+            self._wake_timer.cancel()
+            self._wake_timer = None
+        if due is None:
+            return
+        schedule = self._schedule or asyncio.get_running_loop().call_later
+        self._wake_timer = schedule(due - self._clock(), self.wake)
+
     async def _drain(self) -> None:
         while not self._stopping and len(self._queues) < self.max_concurrent:
-            if time.monotonic() < self._hold_until:
+            if self._clock_monotonic() < self._hold_until:
                 return
-            run = await self.store.next_queued()
+            run = await self.store.next_queued(self._clock())
             if run is None:
                 return
             if run["cancel_requested_at"]:  # a cancel that raced a requeue: never open it again
@@ -333,12 +462,16 @@ class AutomationRunner:
 
     async def _open_attempt(self, run: dict, executor, queue: asyncio.Queue) -> None:
         run_id = run["id"]
+        reason = await self._revalidate(run)
+        if reason is not None:
+            await self._skip_on_open(run_id, reason)
+            return
         started = self._clock()
         if not await self.store.update_run(
             run_id, only_if=("queued",), status="running", started_at=run["started_at"] or started,
             attempt_count=run["attempt_count"] + 1,
         ):
-            del self._queues[run_id]  # cancelled while it waited
+            self._release_slot(run_id)  # cancelled while it waited
             return
         snapshot = run["automation_snapshot"]
         # An abandoned try keeps its number: the next one is numbered after every attempt the run has, not after the
@@ -347,6 +480,40 @@ class AutomationRunner:
         attempt = await self.store.insert_attempt(run_id, number, snapshot["agent_id"], snapshot["agent_kind"])
         self.events.publish("run.started", {"run_id": run_id})
         self._tasks[run_id] = asyncio.ensure_future(self._run_attempt(run, attempt, executor, queue))
+
+    def _release_slot(self, run_id: str) -> None:
+        """A claimed run that never got an attempt gives its slot back (contingency C39) and the pump looks again."""
+        self._queues.pop(run_id, None)
+        self.wake()
+
+    async def _revalidate(self, run: dict) -> str | None:
+        """Decision T10 (contract C10), before every attempt opens: the reason to skip it, or None. Any run of a card
+        needs the card alive (`card_gone`); an event run of a column trigger needs the card still where the event left
+        it (`card_left_column`): the 5 s wait lets a burst A->B->A settle and only the state at the end counts (CA09)."""
+        if run["card_id"] is None:
+            return None
+        card = await self.deps.get_card(run["card_id"])
+        if card is None or card.get("deleted_at") is not None:
+            return "card_gone"
+        if run["trigger_source"] != "card_event":
+            return None
+        config = run["automation_snapshot"].get("trigger_config") or {}
+        event = config.get("event")
+        detail = run["trigger_detail"] or {}
+        if event in _STAYS_IN_COLUMN or (event == "created" and config.get("column")):
+            if card["status"] != detail.get("to_column"):
+                return "card_left_column"
+        elif event == "left_column" and card["status"] == config.get("column"):
+            return "card_left_column"
+        return None
+
+    async def _skip_on_open(self, run_id: str, reason: str) -> None:
+        if await self.store.update_run(
+            run_id, only_if=("queued",), status="skipped", failure_kind=reason, ended_at=self._clock(),
+        ):
+            logger.info("automation run %s skipped when it opened: %s", run_id, reason)
+            self.events.publish("run.finished", {"run_id": run_id, "status": "skipped"})
+        self._release_slot(run_id)
 
     async def _fail_unclaimed(self, run_id: str) -> None:
         """The run was marked `running` but no attempt took it: it ends `failed`, best effort (the store may be the
@@ -415,10 +582,8 @@ class AutomationRunner:
     async def _start(self, run: dict, attempt: dict, executor, queue: asyncio.Queue):
         snapshot = run["automation_snapshot"]
         automation = {**snapshot, "id": run["automation_id"]}
-        ctx = run["context"]
         spec = self._spec(
-            automation, run["id"], attempt["id"], attempt["attempt_no"], run["project_ref"],
-            ctx["values"], ctx["param_types"], executor,
+            automation, run["id"], attempt["id"], attempt["attempt_no"], run["project_ref"], run["context"], executor,
         )
         try:
             return await asyncio.wait_for(executor.start(spec, queue.put_nowait), START_TIMEOUT_SECONDS)
@@ -471,8 +636,8 @@ class AutomationRunner:
         await self.store.update_run(
             run["id"], only_if=("running",), status="queued", attempt_count=run["attempt_count"],
         )
-        self._hold_until = time.monotonic() + CAPACITY_RETRY_SECONDS
-        # A little after the hold ends: a timer may fire a hair before `time.monotonic()` reaches it, and the pump
+        self._hold_until = self._clock_monotonic() + CAPACITY_RETRY_SECONDS
+        # A little after the hold ends: a timer may fire a hair before the monotonic clock reaches it, and the pump
         # would then see the hold still on and sleep until the next tick.
         asyncio.get_running_loop().call_later(CAPACITY_RETRY_SECONDS + 0.05, self.wake)
 

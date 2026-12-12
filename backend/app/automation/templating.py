@@ -51,6 +51,7 @@ _CONTROLLED_CHECKS = {
     "card.type": lambda value: value in CARD_TIPOS,
     "card.priority": lambda value: value in CARD_PRIORIDADES,
     "card.column": lambda value: _COLUMN_SLUG.fullmatch(value) is not None,
+    "card.previous_column": lambda value: _COLUMN_SLUG.fullmatch(value) is not None,
     "card.project": lambda value: _PROJECT_ID.fullmatch(value) is not None,
 }
 
@@ -89,10 +90,11 @@ def kind_of(name: str, param_types: dict[str, str]) -> str:
     return "free_text" if declared == "text" else "controlled"
 
 
-def enters_raw(name: str, value: str, param_types: dict[str, str]) -> bool:
+def enters_raw(name: str, value: str, param_types: dict[str, str], delimited: frozenset[str] = frozenset()) -> bool:
     """Whether a value goes into the prompt as it is: a controlled variable whose value passes the check of its
-    field. Everything else is delimited data."""
-    if kind_of(name, param_types) == "free_text":
+    field. Everything else is delimited data, and so is every name in `delimited`: the checks that need I/O (does
+    this column, this project exist?) ran when the run was queued and their answer is stored with the run."""
+    if name in delimited or kind_of(name, param_types) == "free_text":
         return False
     check = _CONTROLLED_CHECKS.get(name)
     return check is None or check(value)
@@ -103,10 +105,15 @@ def _limit(name: str, value: str) -> str:
     return value if len(value) <= limit else value[:limit] + " " + TRUNCATION_MARK
 
 
-def render_inline(command: str, values: dict[str, str], param_types: dict[str, str], nonce: str | None = None) -> Rendered:
+def render_inline(
+    command: str, values: dict[str, str], param_types: dict[str, str], nonce: str | None = None,
+    delimited: tuple[str, ...] | list[str] = (),
+) -> Rendered:
     """The prompt of a claude or codex run. Every variable used must have a value (the caller checked; a missing one
-    is a `variable_missing` here too). The first token of a slash command is never a variable."""
+    is a `variable_missing` here too). The first token of a slash command is never a variable. `delimited` names the
+    controlled variables whose value failed a check of the world when the run was queued (`context.delimited_names`)."""
     nonce = nonce or secrets.token_hex(8)
+    forced = frozenset(delimited)
     command = command.lstrip()  # a snapshot stored before the input was normalized
     used = variables_used(command)
     if command.startswith("/") and "{{" in catalog.first_token(command):
@@ -119,7 +126,7 @@ def render_inline(command: str, values: dict[str, str], param_types: dict[str, s
         value = values.get(name)
         if value is None or value == "":
             raise AutomationError("variable_missing", f"{{{{{name}}}}} has no value", field=name)
-        if not enters_raw(name, value, param_types):
+        if not enters_raw(name, value, param_types, forced):
             delimited = True
             field = name.split(".", 1)[1]
             return f'<card_data_{nonce} field="{field}">{_limit(name, value)}</card_data_{nonce}>'

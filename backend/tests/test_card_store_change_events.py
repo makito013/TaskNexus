@@ -276,21 +276,58 @@ async def test_failing_listener_keeps_return_and_commit(store, events, caplog):
 
 @pytest.mark.asyncio
 async def test_slow_listener_does_not_delay_mutator(store):
-    finished = asyncio.Event()
+    """No wall clock (robust under load): the listener's work waits on an event only the test sets, so the mutator
+    can only return while that work is still pending if it never waits for it."""
+    release, finished = asyncio.Event(), asyncio.Event()
 
     async def slow_work():
-        await asyncio.sleep(0.5)
+        await release.wait()
         finished.set()
 
-    store.add_change_listener(lambda change: asyncio.ensure_future(slow_work()))
     card_id = await _card(store)
+    store.add_change_listener(lambda change: asyncio.ensure_future(slow_work()))
 
-    loop = asyncio.get_running_loop()
-    started = loop.time()
-    await store.update(card_id, titulo="x", ultima_atualizacao_por="bruno")
-    assert loop.time() - started < 0.4
-    assert not finished.is_set()
-    await asyncio.wait_for(finished.wait(), 2)
+    updated = await store.update(card_id, titulo="x", ultima_atualizacao_por="bruno")
+
+    assert updated["titulo"] == "x" and not finished.is_set()
+    release.set()
+    await asyncio.wait_for(finished.wait(), 5)
+
+
+@pytest.mark.asyncio
+async def test_a_listener_never_changes_the_number_of_commits(tmp_path):
+    """CA02: the same writes commit the same number of times with and without listeners (one failing)."""
+
+    async def commits_of(path, listeners) -> int:
+        s = CardStore(db_path=str(path))
+        await s.initialize()
+        try:
+            for listener in listeners:
+                s.add_change_listener(listener)
+            count = 0
+            original = s._conn.commit
+
+            async def counting_commit():
+                nonlocal count
+                count += 1
+                await original()
+
+            s._conn.commit = counting_commit
+            card_id = await s.create(titulo="Card", projeto_id="proj-a", status="a_fazer")
+            await s.update(card_id, status="feito", titulo="y", ultima_atualizacao_por="bruno")
+            await s.move_card(card_id, status="a_fazer", ultima_atualizacao_por="bruno", cause=None)
+            await s.soft_delete(card_id)
+            return count
+        finally:
+            await s.close()
+
+    def broken(change):
+        raise RuntimeError("listener bug")
+
+    without = await commits_of(tmp_path / "without.db", [])
+    with_listeners = await commits_of(tmp_path / "with.db", [lambda change: None, broken])
+
+    assert without == with_listeners and without >= 4
 
 
 @pytest.mark.asyncio

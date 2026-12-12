@@ -37,6 +37,7 @@ from app.automation.notify_registry import NotifyRegistry
 from app.automation.runner import AutomationRunner, RunnerDeps, resolve_max_concurrent
 from app.automation.service import AutomationService
 from app.automation.store import AutomationStore
+from app.automation.triggers import TriggerDispatcher
 from app.chat.api import create_chat_router
 from app.request_guard import GuardPolicy, RequestGuardMiddleware
 from app.chat.engine import SpawnFailed
@@ -556,6 +557,17 @@ async def _seed_workspace_registry() -> None:
         print(f"==> AVISO: seed do cadastro de workspaces falhou: {exc!r}", flush=True)
 
 
+async def _automation_boot_line(reconciled: dict) -> str:
+    """The boot line of ADR-AUT-18 (b): the absolute path of the database the automations use, and what the boot found
+    in it. The live-proof script refuses an instance whose line names the production database."""
+    waiting = await automation_store.count_with_status("waiting_retry")
+    queued = await automation_store.count_with_status("queued")
+    return (
+        f"==> Automações: banco {os.path.abspath(automation_store.db_path)}; "
+        f"{int(reconciled.get('interrupted', 0))} reconciliadas; {waiting} em espera; {queued} na fila"
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     warn_if_session_env_inherited()
@@ -584,7 +596,11 @@ async def lifespan(app: FastAPI):
     # After the chat's own reconciliation: the runner closes the chats of the runs it interrupts.
     if _automation_max_concurrent_warning:
         print(f"==> AVISO: {_automation_max_concurrent_warning}", flush=True)
-    await automation_runner.reconcile_on_boot()
+    reconciled = await automation_runner.reconcile_on_boot()
+    # The evidence of ADR-AUT-18 (b), read by the live-proof script before it accepts the instance: print() (never
+    # logging, which production runs at `warning`) and before "Backend pronto" (contingency C28).
+    print(await _automation_boot_line(reconciled), flush=True)
+    trigger_dispatcher.start()
     # print(), não logging: --log-level warning (uso em produção, deploy.sh)
     # suprime até o banner "Uvicorn running on..." do próprio uvicorn, deixando
     # o terminal mudo do início ao fim mesmo quando tudo sobe certo — o que já
@@ -594,6 +610,11 @@ async def lifespan(app: FastAPI):
     # Primeiro o canal de hooks: ele serve o MESMO app, então uma requisição em
     # voo depois do close() dos stores bateria em conexão de banco fechada.
     await _stop_hook_loopback_listener()
+    # The dispatcher before the runner: no event may queue a run into a runner that is stopping.
+    try:
+        await trigger_dispatcher.shutdown()
+    except Exception as exc:  # noqa: BLE001
+        print(f"==> AVISO: o encerramento dos gatilhos das automações falhou: {exc!r}", flush=True)
     # Before the chats close: the runner stops listening, so the closes of a shutdown are not read as failures; the
     # runs stay `running` and the next boot marks them `interrupted` (contingency C14).
     try:
@@ -3658,6 +3679,12 @@ automation_runner = AutomationRunner(
     store=automation_store, registry=automation_registry, deps=automation_deps, events=automation_events,
     max_concurrent=automation_max_concurrent,
 )
+# Phase 2: card events fire automations. The listener only enqueues; the dispatcher's task starts in the lifespan,
+# after the runner's reconciliation, and stops before the runner (ADR-AUT-14, ADR-AUT-17).
+trigger_dispatcher = TriggerDispatcher(
+    store=automation_store, runner=automation_runner, deps=automation_deps, clock=time.time,
+)
+card_store.add_change_listener(trigger_dispatcher.on_card_change)
 
 
 async def _automation_commands_for(project_ref: str, agent_id: str) -> list[dict]:

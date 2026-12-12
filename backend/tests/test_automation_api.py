@@ -3,6 +3,7 @@ runner, the stores and the lifespan are the real ones."""
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 
 import pytest
@@ -67,7 +68,11 @@ def slash_review(env):
 def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the_reason_codes(env):
     body = env.client.get("/api/automations/capabilities").json()
 
-    assert set(body) == {"agents", "capabilities", "variables", "tools", "reason_codes"}
+    assert set(body) == {
+        "agents", "capabilities", "variables", "tools", "reason_codes",
+        # phase 2, additive (contract C12)
+        "triggers", "trigger_fields", "codex_lossy_chars_hint", "limits", "warning_codes",
+    }
     assert set(body["capabilities"]) == {"claude", "codex", "terminal"}
     claude = body["capabilities"]["claude"]
     assert claude["panel"] == "chat" and claude["template_mode"] == "inline_data"
@@ -81,6 +86,36 @@ def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the
     tools = {t["name"]: t for t in body["tools"]}
     assert tools["Agent"]["approve_all_default"] is False and tools["TaskStop"]["group"] == "shell"
     assert "rate_limited" in body["reason_codes"] and "turn_failed" in body["reason_codes"]
+
+
+def test_capabilities_lists_triggers_and_limits(env):
+    body = env.client.get("/api/automations/capabilities").json()
+
+    triggers = {t["event"]: t for t in body["triggers"]}
+    assert [t["event"] for t in body["triggers"]][0] == "manual"
+    assert set(triggers) == {"manual", "created", "moved", "entered_column", "left_column", "field_changed"}
+    assert (triggers["manual"]["needs"], triggers["manual"]["required"]) == (None, False)
+    assert (triggers["created"]["needs"], triggers["created"]["required"]) == ("column", False)
+    assert (triggers["entered_column"]["needs"], triggers["entered_column"]["required"]) == ("column", True)
+    assert (triggers["field_changed"]["needs"], triggers["field_changed"]["required"]) == ("field", True)
+    for event in ("moved", "entered_column", "left_column"):
+        assert "card.previous_column" in triggers[event]["variables"]
+    for event in ("manual", "created", "field_changed"):
+        assert "card.previous_column" not in triggers[event]["variables"]
+        assert {"card.title", "card.id", "card.column", "trigger.date", "run.id"} <= set(triggers[event]["variables"])
+    assert body["trigger_fields"] == ["titulo", "descricao", "tipo", "prioridade", "prazo", "projeto_id"]
+    assert body["codex_lossy_chars_hint"]["range"] == "outside U+0000-U+00FF" and "—" in body["codex_lossy_chars_hint"]["examples"]
+    assert body["limits"]["retry_max"] == {"min": 0, "max": 20, "default": 6}
+    assert body["limits"]["chain"] == {"max_depth": 3, "max_fires_per_hour": 3, "queue_max": 20, "event_delay_seconds": 5}
+    assert body["limits"]["on_finish_custom_max_chars"] == {"claude": 20000, "codex": 4000}  # contingency C37
+    assert body["limits"]["param_value_max_chars"] == 2000
+    assert {"card_gone", "card_left_column", "chain_depth_exceeded", "chain_rate_limited", "queue_full"} <= set(body["reason_codes"])
+    assert body["warning_codes"] == [
+        "tools_denied", "retries_exhausted", "move_skipped", "on_finish_failed", "on_finish_interrupted",
+        "on_finish_tools_denied", "notify_unavailable", "agent_switched",
+    ]
+    assert {"name": "card.previous_column", "label": "Coluna anterior do card", "source": "card", "kind": "controlled",
+            "env": "TN_CARD_PREVIOUS_COLUMN"} in body["variables"]
 
 
 def test_an_agent_of_a_kind_without_executor_is_listed_as_unavailable(env):
@@ -400,6 +435,57 @@ def test_list_runs_filters_and_pages(env):
     assert first["attempts"][0]["status"] == "succeeded" and first["agent_kind"] == "claude"
     assert env.client.get("/api/automations/runs?limit=abc").status_code == 422
     assert env.client.get("/api/automations/runs/ghost").status_code == 404
+
+
+PHASE2_RUN_FIELDS = {
+    "retry_max", "next_attempt_at", "chain_depth", "parent_run_id", "repeat_count", "trigger_detail", "main_outcome",
+    "on_finish_state", "attention_at",
+}
+
+
+def test_run_out_has_phase2_fields(env):
+    automation = create(env, command="go")
+    started = run(env, automation["id"]).json()
+    done = wait_status(env, started["id"], "succeeded")
+
+    assert PHASE2_RUN_FIELDS <= set(started) and PHASE2_RUN_FIELDS <= set(done)
+    assert done["retry_max"] == 6 and done["next_attempt_at"] is None and done["chain_depth"] == 0
+    assert done["parent_run_id"] is None and done["repeat_count"] == 0 and done["trigger_detail"] == {}
+    assert (done["main_outcome"], done["on_finish_state"], done["attention_at"]) == (None, None, None)
+    assert done["attempts"][0]["agent_id"] == "claude"
+    listed = env.client.get("/api/automations/runs").json()["runs"][0]
+    assert PHASE2_RUN_FIELDS <= set(listed)
+    fresh = env.client.get(f"/api/automations/{automation['id']}").json()
+    assert (fresh["fire_count"], fresh["last_fired_at"], fresh["dedup_discarded_count"]) == (0, None, 0)
+    assert fresh["waiting_runs"] == 0 and fresh["problems"] == [] and fresh["on_finish"] == {} and fresh["trigger_config"] == {}
+
+
+def test_runs_filter_accepts_waiting_and_skipped(env):
+    automation = create(env, command="go")
+    ids = []
+    for _ in range(3):
+        started = run(env, automation["id"]).json()
+        wait_status(env, started["id"], "succeeded")
+        ids.append(started["id"])
+    # Phase B has no path that writes `waiting_retry` (phase C); the rows are shaped by hand, the read is what is tested.
+    conn = sqlite3.connect(env.db)
+    try:
+        with conn:
+            conn.execute("UPDATE automation_runs SET status = 'waiting_retry', next_attempt_at = 1765303000.0 WHERE id = ?", (ids[0],))
+            conn.execute(
+                "UPDATE automation_runs SET status = 'skipped', failure_kind = 'chain_rate_limited', repeat_count = 4 "
+                "WHERE id = ?", (ids[1],),
+            )
+    finally:
+        conn.close()
+
+    waiting = env.client.get("/api/automations/runs?status=waiting_retry").json()["runs"]
+    skipped = env.client.get("/api/automations/runs?status=skipped").json()["runs"]
+
+    assert [r["id"] for r in waiting] == [ids[0]] and waiting[0]["next_attempt_at"] == 1765303000.0
+    assert [r["id"] for r in skipped] == [ids[1]]
+    assert (skipped[0]["failure_kind"], skipped[0]["repeat_count"]) == ("chain_rate_limited", 4)
+    assert env.client.get(f"/api/automations/{automation['id']}").json()["waiting_runs"] == 1
 
 
 def test_cancel_a_running_run_ends_cancelled_and_frees_the_chat(env):

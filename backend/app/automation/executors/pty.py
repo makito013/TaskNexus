@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .. import capabilities
-from ..codex_env import check_command_line, codex_home, is_project_trusted, validate_codex_cmd
+from ..codex_env import check_command_line, check_env_values, codex_home, is_project_trusted, validate_codex_cmd
 from ..notify_registry import NotifyEntry, NotifyRegistry, prompt_sha256
 from ...chat.agents import expanded_env
 from .base import (
@@ -91,6 +91,7 @@ class TerminalProfile:
             raise PreflightError("prompt_too_long", f"the command is at most {MAX_SCRIPT_CHARS} characters")
         argv = terminal_argv(shell, spec.script)
         check_command_line(argv)  # contingency C20: 8 000 emoji do not fit, 8 000 BMP characters do
+        check_env_values(spec.extra_env)  # each TN_* is one Windows environment variable
         return argv
 
     def launch(self, spec: AttemptSpec, agent, on_turn_end) -> Launch:
