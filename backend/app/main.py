@@ -2433,6 +2433,7 @@ async def create_card(body: CardCreateRequest):
             tipo=body.tipo,
             prazo=body.prazo,
             prioridade=body.prioridade,
+            cause=None,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -2461,6 +2462,7 @@ async def create_subcard(card_id: int, body: SubcardCreateRequest):
             tipo=body.tipo,
             prioridade=body.prioridade,
             parent_id=card_id,
+            cause=None,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -2477,6 +2479,7 @@ async def update_card(card_id: int, body: CardUpdateRequest):
         updated = await card_store.update(
             card_id,
             ultima_atualizacao_por="bruno",
+            cause=None,
             **body.model_dump(exclude_none=True),
         )
     except ValueError as e:
@@ -2544,6 +2547,7 @@ async def move_card(card_id: int, body: CardMoveRequest):
             after_id=body.after_id,
             before_id=body.before_id,
             ultima_atualizacao_por="bruno",
+            cause=None,
         )
     except UnknownColumnError as e:
         # ANTES do `except ValueError` — UnknownColumnError é subclasse dele, e
@@ -2573,7 +2577,7 @@ async def move_card(card_id: int, body: CardMoveRequest):
 
 @app.delete("/api/cards/{card_id}")
 async def delete_card(card_id: int):
-    result = await card_store.soft_delete(card_id)
+    result = await card_store.soft_delete(card_id, cause=None)
     return {"subcards_afetados": result["subcards_afetados"]}
 
 
@@ -2764,7 +2768,7 @@ async def preview_limpar_concluidos(projeto_id: str):
 
 @app.post("/api/cards/limpar-concluidos", response_model=LimparConcluidosResult)
 async def executar_limpar_concluidos(projeto_id: str):
-    result = await card_store.executar_limpar_concluidos(projeto_id)
+    result = await card_store.executar_limpar_concluidos(projeto_id, cause=None)
     imagens_com_falha = 0
     for affected_card_id, filename in result["filenames_apagados"]:
         try:
@@ -3017,6 +3021,7 @@ async def hook_cards_create(body: HookCardCreateRequest):
             session_key=session_key,
             tipo=body.tipo,
             prioridade=body.prioridade,
+            cause=await chat_service.active_run_of(session_key),
         )
     except ValueError as e:
         return {"success": False, "error": str(e)}
@@ -3045,7 +3050,10 @@ async def hook_cards_move(body: HookCardMoveRequest):
         return {"success": False, "error": status_erro}
 
     origem = f"agente:{agent_id}"
-    await card_store.update(body.card_id, status=body.novo_status, ultima_atualizacao_por=origem)
+    await card_store.update(
+        body.card_id, status=body.novo_status, ultima_atualizacao_por=origem,
+        cause=await chat_service.active_run_of(session_key),
+    )
     return {"success": True}
 
 
@@ -3099,6 +3107,7 @@ async def hook_cards_update(body: HookCardUpdateRequest):
     updated = await card_store.update(
         body.card_id,
         ultima_atualizacao_por=f"agente:{agent_id}",
+        cause=await chat_service.active_run_of(session_key),
         **campos,
     )
     if updated is None:
@@ -3127,7 +3136,9 @@ async def hook_cards_delete(body: HookCardDeleteRequest):
             "error": f"Card {body.card_id} pertence a outro cliente",
         }
 
-    result = await card_store.soft_delete(body.card_id)
+    result = await card_store.soft_delete(
+        body.card_id, cause=await chat_service.active_run_of(session_key)
+    )
     return {"success": True, "subcards_afetados": result["subcards_afetados"]}
 
 

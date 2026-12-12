@@ -349,6 +349,17 @@ class ChatService:
         if await self.chat_store.get_chat_session(key) is not None:
             await self.chat_store.update_chat_session(key, unattended_policy=None, permission_mode="default")
 
+    async def active_run_of(self, session_key: str | None) -> str | None:
+        """The automation run a card write from this chat is attributed to (ADR-AUT-12): its `automation_run_id`
+        while the run is active (the row still carries the policy), else None. After `end_unattended` the row keeps
+        the run id but a person continuing the chat is a person."""
+        if not session_key:
+            return None
+        row = await self.chat_store.get_chat_session(session_key)
+        if row is None or row.get("unattended_policy") is None:
+            return None
+        return row.get("automation_run_id")
+
     async def _refuse_during_run(self, key: str | None) -> None:
         """While a run is active its chat takes no command from a client (ADR-AUT-01, item 4)."""
         if key is None:
