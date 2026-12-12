@@ -127,6 +127,7 @@ async def rig(tmp_path):
         "params": [], "agent_id": "claude", "agent_kind": "claude", "model": None, "folder_ref": "proj",
         "use_card_folder": True, "permission_mode": "tool_list", "allowed_tools": ["Read"],
         "approve_all_confirmed_at": None, "max_duration_seconds": 3600, "idle_end_seconds": None, "enabled": True,
+        "retry_max": 0,  # phase 1 semantics: the first failure is final (the retries have their own tests)
     })
     rig = SimpleNamespace(store=store, executor=executor, runner=runner, automation=automation, events=seen, registry=registry)
     yield rig
@@ -532,7 +533,9 @@ async def test_boot_marks_a_running_run_interrupted_cleans_its_chat_and_keeps_th
 
     result = await fresh.reconcile_on_boot()
 
-    assert result == {"interrupted": 1}
+    # Phase 2 (ADR-AUT-17): the boot reports what it reconciled and what it left for the pump; a snapshot without
+    # `retry_max` (phase 1) still ends interrupted.
+    assert result == {"reconciled": 1, "waiting": 0, "queued": 1}
     row = await rig.store.get_run("r-running")
     assert row["status"] == "interrupted" and row["failure_kind"] == "server_restart" and row["ended_at"]
     old = (await rig.store.attempts_of("r-running"))[0]

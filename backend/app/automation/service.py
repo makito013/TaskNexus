@@ -14,7 +14,7 @@ from .errors import REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
     CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, EVENT_DELAY_SECONDS, EVENT_QUEUE_MAX, MAX_ON_FINISH_CUSTOM_CHARS,
     MAX_PARAM_VALUE_CHARS, RETRY_MAX_LIMITS, SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, AutomationInput,
-    EnabledInput, LayoutInput, PreviewRequest, RunRequest, TriggerConfig, TriggerContext, parse,
+    EnabledInput, LayoutInput, PreviewRequest, RunRequest, SwitchAgentInput, TriggerConfig, TriggerContext, parse,
 )
 from .runner import AutomationRunner, RunnerDeps
 from .store import AutomationStore
@@ -455,6 +455,33 @@ class AutomationService:
     async def cancel_run(self, run_id: str) -> dict:
         run = await self.runner.cancel(run_id)
         return {"status": run["status"]}
+
+    async def retry_now(self, run_id: str) -> dict:
+        run = await self.runner.retry_now(run_id)
+        return self._run_out(run, await self.store.attempts_of(run["id"]))
+
+    async def switch_agent(self, run_id: str, raw: object) -> dict:
+        body = parse(SwitchAgentInput, raw)
+        run = await self.runner.switch_agent(run_id, body.agent_id)
+        return self._run_out(run, await self.store.attempts_of(run["id"]))
+
+    async def agent_options(self, run_id: str) -> dict:
+        """Every registered agent and whether the waiting run could move to it (decision T8): the same check as the
+        switch, without the preflight, so the screen disables an option with the server's reason."""
+        run = await self.store.get_run(run_id)
+        if run is None:
+            raise AutomationError("run_not_found", "run not found")
+        snapshot = run["automation_snapshot"]
+        options = []
+        for agent in self._list_agents():
+            current = agent.id == snapshot.get("agent_id")
+            refusal = None if current else self.runner.switch_refusal(snapshot, agent)
+            options.append({
+                "id": agent.id, "name": agent.nome, "kind": agent.ia, "current": current,
+                "compatible": refusal is None,
+                "reason": refusal.code if refusal else None, "field": refusal.field if refusal else None,
+            })
+        return {"agents": options}
 
     def _run_out(self, run: dict, attempts: list[dict]) -> dict:
         snapshot = run["automation_snapshot"]

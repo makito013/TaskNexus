@@ -489,6 +489,19 @@ class AutomationStore:
         )
         return rows[0][0]
 
+    async def promote_due_retries(self, now: float) -> int:
+        """Every `waiting_retry` run that is due goes back to the queue (ADR-AUT-15). Its `queued_at` becomes the time
+        it was due, so the FIFO of the queue serves the runs in the order they became due, not in the order they were
+        first queued; `next_attempt_at` stays (already past, so `next_queued` takes it). One UPDATE: an action on a
+        waiting run (cancel, retry now, switch agent) and this promotion never both win. The number promoted."""
+        async with self._write():
+            cursor = await self._conn.execute(
+                "UPDATE automation_runs SET status = 'queued', queued_at = next_attempt_at, updated_at = ? "
+                "WHERE status = 'waiting_retry' AND next_attempt_at <= ?",
+                (self._clock(), now),
+            )
+            return cursor.rowcount
+
     async def get_run(self, run_id: str) -> dict | None:
         return await self._one("automation_runs", "SELECT * FROM automation_runs WHERE id = ?", (run_id,))
 

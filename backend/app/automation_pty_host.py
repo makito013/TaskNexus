@@ -210,15 +210,26 @@ class AutomationPtyHost:
             return
         hosted.killing = True
         try:
-            if hosted.pid:
-                await self._kill_tree(hosted.pid)
+            if hosted.pid and not await self._kill_tree_once(hosted):
+                # The fallback runs off the loop too (ADR-AUT-19): without it, the release below would leave the tree
+                # to `terminate()`, whose own taskkill runs synchronously on the loop (up to 3 s) while the root lives.
+                await self._kill_tree_once(hosted)
         except asyncio.CancelledError:
             logger.warning("automation terminal %s: the kill was cancelled; releasing the terminal now", attempt_id)
             raise
-        except Exception:  # noqa: BLE001 - the handles are released whatever taskkill says
-            logger.warning("automation terminal %s: killing the process tree failed", attempt_id, exc_info=True)
         finally:
             self._release(hosted)
+
+    async def _kill_tree_once(self, hosted: HostedPty) -> bool:
+        """One `taskkill /T` of the attempt's tree. False when it reported a failure (an explicit False or an error);
+        the handles are released whatever it says."""
+        try:
+            return await self._kill_tree(hosted.pid) is not False
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.warning("automation terminal %s: killing the process tree failed", hosted.attempt_id, exc_info=True)
+            return False
 
     def _release(self, hosted: HostedPty) -> None:
         try:

@@ -557,14 +557,14 @@ async def _seed_workspace_registry() -> None:
         print(f"==> AVISO: seed do cadastro de workspaces falhou: {exc!r}", flush=True)
 
 
-async def _automation_boot_line(reconciled: dict) -> str:
+def _automation_boot_line(reconciled: dict) -> str:
     """The boot line of ADR-AUT-18 (b): the absolute path of the database the automations use, and what the boot found
-    in it. The live-proof script refuses an instance whose line names the production database."""
-    waiting = await automation_store.count_with_status("waiting_retry")
-    queued = await automation_store.count_with_status("queued")
+    in it (the counts of `reconcile_on_boot`, taken before the pump started). The live-proof script refuses an instance
+    whose line names the production database."""
     return (
         f"==> Automações: banco {os.path.abspath(automation_store.db_path)}; "
-        f"{int(reconciled.get('interrupted', 0))} reconciliadas; {waiting} em espera; {queued} na fila"
+        f"{int(reconciled.get('reconciled', 0))} reconciliadas; {int(reconciled.get('waiting', 0))} em espera; "
+        f"{int(reconciled.get('queued', 0))} na fila"
     )
 
 
@@ -599,7 +599,7 @@ async def lifespan(app: FastAPI):
     reconciled = await automation_runner.reconcile_on_boot()
     # The evidence of ADR-AUT-18 (b), read by the live-proof script before it accepts the instance: print() (never
     # logging, which production runs at `warning`) and before "Backend pronto" (contingency C28).
-    print(await _automation_boot_line(reconciled), flush=True)
+    print(_automation_boot_line(reconciled), flush=True)
     trigger_dispatcher.start()
     # print(), não logging: --log-level warning (uso em produção, deploy.sh)
     # suprime até o banner "Uvicorn running on..." do próprio uvicorn, deixando

@@ -20,7 +20,9 @@ from ..chat.errors import public_detail
 from ..process_tree import ProcessIdentity, kill_tree_if_same
 from . import catalog
 from . import context as run_context
+from . import retry_policy
 from . import templating
+from .capabilities import check_snapshot_for_agent
 from .errors import AutomationError
 from .events import EventBus
 from .executors.base import (
@@ -36,6 +38,12 @@ TICK_SECONDS = 15.0
 START_TIMEOUT_SECONDS = 120.0
 CANCEL_CONFIRM_SECONDS = 15.0
 CAPACITY_RETRY_SECONDS = 5.0
+# How long closing an attempt (ending the chat's policy, killing the tree) may take before the run moves on: a failed
+# attempt is closed before its run waits for a retry, so a close that hangs must not keep the run `running` for good.
+CLOSE_TIMEOUT_SECONDS = 30.0
+# A cancel that keeps missing the state it read (a settle moved the run to `waiting_retry` between the two writes) looks
+# again this many times; the run is then terminal or it took one of the writes.
+_CANCEL_ROUNDS = 3
 _CANCEL = object()  # put in the queue of an attempt by `cancel`
 # What the snapshot of a run freezes of its automation: a waiting run uses the command as it was when it fired.
 _SNAPSHOT_KEYS = (
@@ -96,6 +104,16 @@ class _Outcome:
     attempt_fields: dict = field(default_factory=dict)  # what the handle reports at the end (PTY: tail, echo proof)
 
 
+@dataclass
+class _Settlement:
+    """How far the end of one attempt got, so an unexpected error midway never rewrites what was already decided."""
+
+    outcome: _Outcome | None = None
+    handle: Any = None
+    written: bool = False  # the attempt has its final state in the table
+    closed: bool = False  # the handle was closed (or its close was started)
+
+
 def new_run_values(automation: dict, trigger: TriggerContext, run_id: str, project_ref: str) -> dict:
     """The columns of a new run that come from its automation and its trigger."""
     return {
@@ -105,6 +123,19 @@ def new_run_values(automation: dict, trigger: TriggerContext, run_id: str, proje
         "chain_depth": trigger.chain_depth, "parent_run_id": trigger.parent_run_id,
         "card_id": trigger.card_id, "project_ref": project_ref, "trigger_detail": dict(trigger.trigger_detail or {}),
     }
+
+
+
+def _count(value: object) -> int:
+    """A counter or cap read from a stored row or snapshot (`retry_max`, `attempt_count`): 0 when it is not a
+    non-negative integer (a hand edit or an old bug never raises in the retry decision or the boot)."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return number if number >= 0 else 0
 
 
 class AutomationRunner:
@@ -126,6 +157,9 @@ class AutomationRunner:
         # `loop.call_later` by default; a test injects its own to see the delay without waiting for it.
         self._schedule = schedule
         self._wake_timer = None
+        # One `_arm_wake` at a time: two that interleave around the query could leave the timer of the older (staler)
+        # read armed, and a run due sooner would then wait for the 15 s tick.
+        self._arm_lock = asyncio.Lock()
         self._wake = asyncio.Event()
         self._pump_task: asyncio.Task | None = None
         self._tasks: dict[str, asyncio.Task] = {}  # run id -> its attempt task
@@ -136,24 +170,75 @@ class AutomationRunner:
     # -- life cycle -----------------------------------------------------------------------------------------
 
     async def reconcile_on_boot(self) -> dict:
-        """No attempt survives a restart: every `running` run becomes `interrupted` (it is never started again), the
-        chat of its attempt leaves the policy, and a terminal process of a previous boot dies when it is still the same
-        process. `queued` runs stay and run. Then the pump starts."""
-        interrupted = 0
+        """ADR-AUT-17: no attempt survives a restart. The live attempt of every `running` run becomes `interrupted`
+        (it counts as a try), its chat leaves the policy and its process tree dies when it is still the same process.
+        The run then goes, in this order (contingency C51, without the final step of phase D): cancelled when a cancel
+        was asked; `waiting_retry` when its snapshot still has a retry for that failure; else `interrupted`. A snapshot
+        of phase 1 has no `retry_max`: 0, it never retries on its own. `queued` and `waiting_retry` runs stay; the pump
+        starts at once and opens the due ones within the limit of simultaneous runs.
+
+        Returns `{reconciled, waiting, queued}` for the boot line, counted before the pump starts (a promotion right
+        after the start would otherwise move a run from one number to the other)."""
+        reconciled = 0
         for run in await self.store.runs_with_status("running"):
-            for attempt in await self.store.attempts_of(run["id"]):
-                if attempt["status"] in ("starting", "running"):
-                    await self._reconcile_attempt(attempt)
-                    await self.store.update_attempt(
-                        attempt["id"], status="interrupted", error_kind="server_restart", ended_at=self._clock()
-                    )
-            await self.store.update_run(
-                run["id"], only_if=("running",), status="interrupted", failure_kind="server_restart",
-                ended_at=self._clock(),
-            )
-            interrupted += 1
+            try:
+                await self._reconcile_running(run)
+            except Exception:  # noqa: BLE001 - one bad row never keeps the server down nor the other runs running
+                logger.exception("automation run %s could not be reconciled after the restart", run["id"])
+                await self._interrupt_unreconciled(run["id"])
+            reconciled += 1
+        counts = {
+            "reconciled": reconciled,
+            "waiting": await self.store.count_with_status("waiting_retry"),
+            "queued": await self.store.count_with_status("queued"),
+        }
         self.start()
-        return {"interrupted": interrupted}
+        self.wake()
+        return counts
+
+    async def _reconcile_running(self, run: dict) -> None:
+        now = self._clock()
+        attempts = await self.store.attempts_of(run["id"])
+        live = False
+        for attempt in attempts:
+            if attempt["status"] in ("starting", "running"):
+                live = True
+                await self._reconcile_attempt(attempt)
+                await self.store.update_attempt(
+                    attempt["id"], status="interrupted", error_kind="server_restart", ended_at=now
+                )
+        last = attempts[-1] if attempts else None
+        # The restart is the failure, unless the last attempt had already ended on its own before the run was settled
+        # (a stop between the two writes): then its own code decides, so a refusal is never retried by a restart.
+        if live or last is None or last["status"] == "abandoned":
+            kind, api_status = "server_restart", None
+        else:
+            kind, api_status = last["error_kind"], last["api_error_status"]
+        if run["cancel_requested_at"]:
+            outcome, state = "cancelled", {"failure_kind": "user_cancelled", "ended_at": now}
+        elif self._has_retry_left(run, run["automation_snapshot"].get("agent_kind"), kind, api_status, run["attempt_count"]):
+            outcome = "waiting_retry"
+            state = {"next_attempt_at": retry_policy.next_attempt_at(now, max(_count(run["attempt_count"]), 1))}
+        else:
+            outcome, state = "interrupted", {"failure_kind": "server_restart", "ended_at": now}
+        await self.store.update_run(run["id"], only_if=("running",), status=outcome, **state)
+        logger.info("automation run %s after the restart: %s", run["id"], outcome)
+
+    async def _interrupt_unreconciled(self, run_id: str) -> None:
+        """A run whose reconciliation raised still leaves `running` when the write is possible: `interrupted`."""
+        try:
+            await self.store.update_run(
+                run_id, only_if=("running",), status="interrupted", failure_kind="server_restart", ended_at=self._clock(),
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("automation run %s stays running: the interrupted state could not be written", run_id)
+
+    @staticmethod
+    def _has_retry_left(run: dict, agent_kind: str | None, kind: str | None, api_status: int | None, tries: int) -> bool:
+        """Contract C13: a retryable failure while `attempt_count - 1 < retry_max` (the snapshot's; 0 without one or
+        when it is not a number). A running run has used at least one try, whatever its counter says."""
+        retry_max = _count(run["automation_snapshot"].get("retry_max"))
+        return retry_policy.is_retryable(agent_kind or "", kind, api_status) and max(_count(tries), 1) - 1 < retry_max
 
     async def _reconcile_attempt(self, attempt: dict) -> None:
         identity = attempt.get("process_identity")
@@ -370,23 +455,106 @@ class AutomationRunner:
     # -- cancel -----------------------------------------------------------------------------------------------
 
     async def cancel(self, run_id: str) -> dict:
+        """A run that is not running (queued, waiting for a retry) ends `cancelled` in one write that also wins over
+        the promotion of the pump (contingency C46: a cancel always wins). A running one is asked to stop: the attempt
+        ends `cancelled` when its executor confirms (or after 15 s)."""
+        run = await self._require_run(run_id)
+        if run["status"] not in ACTIVE_RUN_STATUSES:
+            raise AutomationError("run_already_finished", "the run already finished")
+        for _ in range(_CANCEL_ROUNDS):
+            now = self._clock()
+            if await self.store.update_run(
+                run_id, only_if=("queued", "waiting_retry"), status="cancelled", failure_kind="user_cancelled",
+                ended_at=now, cancel_requested_at=now,
+            ):
+                self.events.publish("run.finished", {"run_id": run_id, "status": "cancelled"})
+                self.wake()
+                return await self.store.get_run(run_id)
+            if await self.store.update_run(run_id, only_if=("running",), cancel_requested_at=now):
+                queue = self._queues.get(run_id)
+                if queue is not None:
+                    queue.put_nowait(_CANCEL)
+                return await self.store.get_run(run_id)
+            # Neither state held: the run moved between the two writes (its attempt failed and it now waits, or it
+            # ended). Look again instead of answering 202 for a cancel that changed nothing.
+            run = await self.store.get_run(run_id)
+            if run is None or run["status"] not in ACTIVE_RUN_STATUSES:
+                return run
+        return await self.store.get_run(run_id)
+
+    async def _require_run(self, run_id: str) -> dict:
         run = await self.store.get_run(run_id)
         if run is None:
             raise AutomationError("run_not_found", "run not found")
-        if run["status"] not in ACTIVE_RUN_STATUSES:
-            raise AutomationError("run_already_finished", "the run already finished")
+        return run
+
+    # -- actions on a waiting run (RF10, ADR-AUT-15) -----------------------------------------------------------
+
+    async def retry_now(self, run_id: str) -> dict:
+        """The waiting run goes back to the queue now: it keeps its count of tries and takes its turn like any queued
+        run (never past the limit of simultaneous runs). `next_attempt_at` becomes now as well, or the queue would keep
+        waiting for the original time."""
+        await self._require_run(run_id)
         now = self._clock()
-        if run["status"] == "queued" and await self.store.update_run(
-            run_id, only_if=("queued",), status="cancelled", failure_kind="user_cancelled", ended_at=now,
-            cancel_requested_at=now,
+        if not await self.store.update_run(
+            run_id, only_if=("waiting_retry",), status="queued", queued_at=now, next_attempt_at=now,
         ):
-            self.events.publish("run.finished", {"run_id": run_id, "status": "cancelled"})
-            self.wake()
-            return await self.store.get_run(run_id)
-        await self.store.update_run(run_id, only_if=("running",), cancel_requested_at=now)
-        queue = self._queues.get(run_id)
-        if queue is not None:
-            queue.put_nowait(_CANCEL)
+            raise AutomationError("run_not_waiting", "the run is not waiting for a retry")
+        logger.info("automation run %s: retry now", run_id)
+        self.events.publish("run.queued", {"run_id": run_id})
+        self.wake()
+        return await self.store.get_run(run_id)
+
+    def switch_refusal(self, snapshot: dict, agent) -> AutomationError | None:
+        """Why the run of this snapshot cannot move to `agent` (decision T7, the same check as saving an automation),
+        or None. No preflight here: `agent-options` lists every agent without starting anything."""
+        if self.registry.get(getattr(agent, "ia", None)) is None:
+            return AutomationError(
+                "agent_kind_unsupported", f"agents of kind '{getattr(agent, 'ia', '')}' are not supported", field="agent_id",
+            )
+        try:
+            check_snapshot_for_agent(snapshot, agent.ia)
+        except AutomationError as exc:
+            return exc
+        return None
+
+    async def switch_agent(self, run_id: str, agent_id: str) -> dict:
+        """The next attempt of a waiting run uses another agent. Its frozen snapshot is checked against the target
+        (nothing of it is dropped to make it fit) and the target's preflight runs on it; then the snapshot names the
+        new agent (`model` only stays for a claude target), an `agent_switched` warning keeps where it came from, and
+        the time of the next attempt does not change."""
+        run = await self._require_run(run_id)
+        if run["status"] != "waiting_retry":
+            raise AutomationError("run_not_waiting", "the run is not waiting for a retry")
+        agent = self.deps.get_agent(agent_id)
+        if agent is None:
+            raise AutomationError("agent_unavailable", "this agent is not registered", field="agent_id")
+        snapshot = run["automation_snapshot"]
+        if agent_id == snapshot.get("agent_id"):
+            return run  # already the agent of the run: nothing to switch
+        refusal = self.switch_refusal(snapshot, agent)
+        if refusal is not None:
+            raise refusal
+        switched = {
+            **snapshot, "agent_id": agent_id, "agent_kind": agent.ia,
+            "model": snapshot.get("model") if agent.ia == "claude" else None,
+        }
+        executor = self.registry.get(agent.ia)
+        spec = self._spec(
+            {**switched, "id": run["automation_id"]}, run_id, "preflight", run["attempt_count"] + 1, run["project_ref"],
+            run["context"], executor,
+        )
+        try:
+            await executor.preflight(spec)
+        except PreflightError as exc:
+            raise AutomationError(exc.code, exc.detail, field="agent_id") from None
+        warnings = [*(run["warnings"] or []), {"code": "agent_switched", "from": snapshot.get("agent_id"), "to": agent_id}]
+        if not await self.store.update_run(
+            run_id, only_if=("waiting_retry",), automation_snapshot=switched, warnings=warnings,
+        ):
+            raise AutomationError("run_not_waiting", "the run is not waiting for a retry")
+        logger.info("automation run %s: agent switched", run_id)
+        self.events.publish("run.updated", {"run_id": run_id})
         return await self.store.get_run(run_id)
 
     # -- the pump ---------------------------------------------------------------------------------------------
@@ -410,18 +578,24 @@ class AutomationRunner:
         """Decision T6: one timer, to the next run that becomes due (the 5 s of an event; the waits of phase C), so
         it opens on time instead of on the next 15 s tick. Only a time still ahead is armed (contingency C42): a due run
         that could not start waits for the end of a run, the requeue timer or the tick, never a timer of 0 s in a loop."""
-        if self._stopping:
-            return
-        due = await self.store.next_wake_at(self._clock())
-        if self._wake_timer is not None:
-            self._wake_timer.cancel()
-            self._wake_timer = None
-        if due is None:
-            return
-        schedule = self._schedule or asyncio.get_running_loop().call_later
-        self._wake_timer = schedule(due - self._clock(), self.wake)
+        async with self._arm_lock:
+            if self._stopping:
+                return
+            due = await self.store.next_wake_at(self._clock())
+            if self._wake_timer is not None:
+                self._wake_timer.cancel()
+                self._wake_timer = None
+            if due is None:
+                return
+            schedule = self._schedule or asyncio.get_running_loop().call_later
+            self._wake_timer = schedule(due - self._clock(), self.wake)
 
     async def _drain(self) -> None:
+        if self._stopping:
+            return
+        # The waits that ended go back to the queue first, whatever the free slots: they then take their turn by the
+        # time they became due (ADR-AUT-15).
+        await self.store.promote_due_retries(self._clock())
         while not self._stopping and len(self._queues) < self.max_concurrent:
             if self._clock_monotonic() < self._hold_until:
                 return
@@ -533,17 +707,16 @@ class AutomationRunner:
 
     async def _run_attempt(self, run: dict, attempt: dict, executor, queue: asyncio.Queue) -> None:
         run_id = run["id"]
+        settlement = _Settlement()
         try:
             outcome, handle = await self._execute(run, attempt, executor, queue)
             if outcome is not None:
-                await self._finish(run, attempt, outcome)
-            if handle is not None:
-                await self._close_handle(run_id, handle)
+                await self._settle_attempt(run, attempt, outcome, handle, settlement)
         except asyncio.CancelledError:
-            raise  # the shutdown: no final state, the next boot says `interrupted`
+            raise  # the shutdown: no final state, the next boot reconciles the run
         except Exception:  # noqa: BLE001
             logger.exception("automation run %s: the attempt failed unexpectedly", run_id)
-            await self._finish(run, attempt, _Outcome("failed", "failed", kind="spawn_failed"))
+            await self._recover_settlement(run, attempt, settlement)
         finally:
             self._queues.pop(run_id, None)
             self._tasks.pop(run_id, None)
@@ -626,7 +799,9 @@ class AutomationRunner:
         if self._stopping:
             return
         try:
-            await handle.close()
+            await asyncio.wait_for(handle.close(), CLOSE_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning("automation run %s: closing the attempt did not end in time", run_id)
         except Exception:  # noqa: BLE001
             logger.exception("automation run %s: closing the attempt failed", run_id)
 
@@ -641,24 +816,118 @@ class AutomationRunner:
         # would then see the hold still on and sleep until the next tick.
         asyncio.get_running_loop().call_later(CAPACITY_RETRY_SECONDS + 0.05, self.wake)
 
-    async def _finish(self, run: dict, attempt: dict, outcome: _Outcome) -> None:
-        now = self._clock()
+    async def _settle_attempt(self, run: dict, attempt: dict, outcome: _Outcome, handle,
+                              settlement: _Settlement | None = None) -> None:
+        """The end of an attempt (ADR-AUT-15, contract C13). The attempt gets its final state first. A success or a
+        cancel ends the run as in phase 1. A failure closes the attempt (the chat leaves the policy, the tree dies)
+        BEFORE the run waits, so a "retry now" never opens attempt 2 with attempt 1 still alive; then the run waits
+        for a retry when the failure is retryable and a try is left, else it ends `failed` (with `retries_exhausted`
+        when retries were allowed and all were used).
+
+        `settlement` records how far this got: an error after the attempt was written is recovered by
+        `_recover_settlement`, which never rewrites the attempt nor opens a retry."""
+        settlement = settlement if settlement is not None else _Settlement()
+        settlement.outcome, settlement.handle = outcome, handle
+        await self._write_attempt(attempt, outcome)
+        settlement.written = True
+        if outcome.run_status != "failed":
+            await self._end_run(run["id"], outcome)
+            await self._close_settled(run["id"], settlement)
+            return
+        await self._close_settled(run["id"], settlement)
+        current = await self.store.get_run(run["id"])
+        if current is None:
+            return
+        retryable = retry_policy.is_retryable(attempt["agent_kind"], outcome.kind, outcome.api_error_status)
+        tries = _count(current["attempt_count"])
+        if self._has_retry_left(current, attempt["agent_kind"], outcome.kind, outcome.api_error_status, tries):
+            if current["cancel_requested_at"]:  # contingency C45: a cancel that met the failure never waits
+                await self._end_run(run["id"], _Outcome("cancelled", "cancelled", kind="user_cancelled"), current)
+            else:
+                await self._wait_for_retry(current, outcome)
+            return
+        retry_max = _count(current["automation_snapshot"].get("retry_max"))
+        exhausted = [{"code": "retries_exhausted", "attempts": tries}] if retryable and retry_max > 0 else []
+        await self._end_run(run["id"], outcome, current, exhausted)
+
+    async def _close_settled(self, run_id: str, settlement: _Settlement) -> None:
+        if settlement.handle is None or settlement.closed:
+            return
+        settlement.closed = True
+        await self._close_handle(run_id, settlement.handle)
+
+    async def _recover_settlement(self, run: dict, attempt: dict, settlement: _Settlement) -> None:
+        """An unexpected error while an attempt ended (a store write raising, e.g. `database is locked`). The handle
+        is closed in every case. With no outcome yet (the error came while the attempt ran), the attempt ends as a
+        failed start, as before. With an outcome, that outcome stands: the attempt is written with it when it was not
+        yet, and the run ends with it, never waiting for a retry (a success must not run again, a refusal must not
+        be retried). When even that write fails, the run stays `running` and the next boot reconciles it."""
+        run_id = run["id"]
+        await self._close_settled(run_id, settlement)
+        try:
+            if settlement.outcome is None:
+                await self._settle_attempt(run, attempt, _Outcome("failed", "failed", kind="spawn_failed"), None)
+                return
+            outcome = settlement.outcome
+            if not settlement.written:
+                await self._write_attempt(attempt, outcome)
+            if await self.store.update_run(
+                run_id, only_if=("running",), status=outcome.run_status, failure_kind=outcome.kind,
+                failure_detail=outcome.detail, ended_at=self._clock(),
+            ):
+                logger.info("automation run %s finished after an error: %s", run_id, outcome.run_status)
+                self.events.publish("run.finished", {"run_id": run_id, "status": outcome.run_status})
+        except Exception:  # noqa: BLE001
+            logger.exception("automation run %s: its end could not be recorded; the next boot reconciles it", run_id)
+
+    async def _write_attempt(self, attempt: dict, outcome: _Outcome) -> None:
         fields = dict(outcome.attempt_fields)
         if outcome.exit_code is not None or "exit_code" not in fields:
             fields["exit_code"] = outcome.exit_code
         await self.store.update_attempt(
             attempt["id"], status=outcome.attempt_status, error_kind=outcome.kind, error_detail=outcome.detail,
             api_error_status=outcome.api_error_status, resets_at=outcome.resets_at,
-            permission_denials=list(outcome.denials), ended_at=now, **fields,
+            permission_denials=list(outcome.denials), ended_at=self._clock(), **fields,
         )
-        warnings = [{"code": "tools_denied", "tools": list(outcome.denials)}] if outcome.denials else []
+
+    async def _wait_for_retry(self, run: dict, outcome: _Outcome) -> None:
+        """The run waits for its next attempt: the table wait of retry n, or just after the limit resets. Its
+        `failure_kind` stays empty while it waits (the reason lives on the attempt)."""
+        run_id = run["id"]
+        due = retry_policy.next_attempt_at(self._clock(), max(_count(run["attempt_count"]), 1), outcome.resets_at)
+        if not await self.store.update_run(run_id, only_if=("running",), status="waiting_retry", next_attempt_at=due):
+            return
+        logger.info("automation run %s waits for retry %s (%s)", run_id, run["attempt_count"], outcome.kind)
+        self.events.publish("run.waiting", {"run_id": run_id, "next_attempt_at": due})
+        # A cancel that landed between the read above and this write only marked `cancel_requested_at` on a running
+        # run: it is served here, before the run sits waiting (contingency C45).
+        current = await self.store.get_run(run_id)
+        if current is not None and current["cancel_requested_at"]:
+            now = self._clock()
+            if await self.store.update_run(
+                run_id, only_if=("waiting_retry",), status="cancelled", failure_kind="user_cancelled", ended_at=now,
+            ):
+                self.events.publish("run.finished", {"run_id": run_id, "status": "cancelled"})
+            return
+        await self._arm_wake()
+
+    async def _end_run(self, run_id: str, outcome: _Outcome, current: dict | None = None,
+                       extra_warnings: list[dict] | tuple = ()) -> None:
+        """The final state of the run. The warnings already on the run (an `agent_switched` of a waiting run) are
+        kept; this attempt's are appended."""
+        if current is None:
+            current = await self.store.get_run(run_id)
+        warnings = list((current or {}).get("warnings") or [])
+        if outcome.denials:
+            warnings.append({"code": "tools_denied", "tools": list(outcome.denials)})
+        warnings.extend(extra_warnings)
         await self.store.update_run(
-            run["id"], only_if=("running",), status=outcome.run_status, failure_kind=outcome.kind,
-            failure_detail=outcome.detail, warnings=warnings, ended_at=now,
+            run_id, only_if=("running",), status=outcome.run_status, failure_kind=outcome.kind,
+            failure_detail=outcome.detail, warnings=warnings, ended_at=self._clock(),
         )
-        logger.info("automation run %s finished: %s%s", run["id"], outcome.run_status,
+        logger.info("automation run %s finished: %s%s", run_id, outcome.run_status,
                     f" ({outcome.kind})" if outcome.kind else "")
-        self.events.publish("run.finished", {"run_id": run["id"], "status": outcome.run_status})
+        self.events.publish("run.finished", {"run_id": run_id, "status": outcome.run_status})
 
 
 class _RequeueRun(Exception):

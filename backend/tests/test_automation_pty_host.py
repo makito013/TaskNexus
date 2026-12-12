@@ -146,6 +146,42 @@ async def test_kill_still_releases_the_terminal_when_taskkill_fails():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["false", "raises"])
+async def test_kill_fallback_uses_kill_tree_async(first):
+    """ADR-AUT-19: when the first taskkill fails, the second try is the async one again (off the loop), before the
+    handles are released; `terminate()` (whose own taskkill would run on the loop) only comes after both."""
+    events = []
+
+    async def kill_tree(pid):
+        events.append(("kill_tree", pid))
+        if len(events) == 1:
+            if first == "raises":
+                raise RuntimeError("taskkill could not run")
+            return False
+        return True
+
+    host = AutomationPtyHost(process_factory=FakeProcess, kill_tree=kill_tree, identity_of=lambda pid: None)
+    hosted = host.spawn("a1", ["x"], tempfile.gettempdir())
+    hosted.proc.terminate = lambda: events.append(("terminate",))
+
+    await host.kill("a1")
+
+    assert events == [("kill_tree", 4321), ("kill_tree", 4321), ("terminate",)]
+    assert hosted.exited.is_set()
+
+
+@pytest.mark.asyncio
+async def test_a_kill_that_works_the_first_time_has_no_fallback():
+    events = []
+    host, _ = _host(events)
+    hosted = host.spawn("a1", ["x"], tempfile.gettempdir())
+
+    await host.kill("a1")
+
+    assert events == [("kill_tree", 4321)] and hosted.proc.terminated == 1
+
+
+@pytest.mark.asyncio
 async def test_a_dead_session_is_kept_for_the_retention_and_then_dropped():
     host, _ = _host(retention_seconds=0.05)
     hosted = host.spawn("a1", ["x"], tempfile.gettempdir())

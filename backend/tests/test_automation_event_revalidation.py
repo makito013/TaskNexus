@@ -155,3 +155,41 @@ async def test_skipped_runs_give_their_slot_back(rig):
     assert by_card[cards[5]]["status"] == "running"
     assert [spec.run_id for spec in rig.executor.specs] == [by_card[cards[5]]["id"]]
     assert rig.runner._queues.keys() == {by_card[cards[5]]["id"]}
+
+
+# -- carry-over of the phase B review: `created` with a column ------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moved_to,expected", [(None, "running"), ("feito", "skipped")])
+async def test_created_in_column_run_checks_the_card_is_still_in_that_column(rig, moved_to, expected):
+    """The `created` trigger with a column freezes the column the card was created in (`to_column`): the run opens only
+    when the card is still there after the wait; a card created there and moved away is skipped `card_left_column`."""
+    automation = await rig.automation(trigger_config={"event": "created", "column": "em_revisao"})
+    card = await rig.card(status="em_revisao")
+    await rig.settle()
+    [run] = await rig.runs(automation["id"])
+    assert run["trigger_detail"]["to_column"] == "em_revisao"
+    if moved_to:
+        await rig.move(card, moved_to)
+        await rig.settle()
+
+    await rig.open_due()
+
+    row = await rig.store.get_run(run["id"])
+    assert row["status"] == expected
+    assert row["failure_kind"] == (None if expected == "running" else "card_left_column")
+
+
+@pytest.mark.asyncio
+async def test_created_without_a_column_opens_wherever_the_card_went(rig):
+    automation = await rig.automation(trigger_config={"event": "created"})
+    card = await rig.card(status="a_fazer")
+    await rig.settle()
+    await rig.move(card, "feito")
+    await rig.settle()
+
+    await rig.open_due()
+
+    [run] = await rig.runs(automation["id"])
+    assert run["status"] == "running"

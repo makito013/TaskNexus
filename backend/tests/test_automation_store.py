@@ -200,3 +200,83 @@ async def test_writes_next_to_the_chat_store_never_fail_with_database_is_locked(
     finally:
         await chat.close()
         await automations.close()
+
+
+# -- phase 2: the windows of the limits and the promotion (carry-over of the phase B review, ADR-AUT-15) ------------
+
+
+class _Clock:
+    def __init__(self, now: float):
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest_asyncio.fixture
+async def clocked(tmp_path):
+    clock = _Clock(1_800_000_000.0)
+    s = AutomationStore(db_path=str(tmp_path / "w.db"), clock=clock)
+    await s.initialize()
+    automation = await s.create_automation(AUTOMATION)
+    yield s, clock, automation
+    await s.close()
+
+
+def _event_row(automation_id, card_id, **extra):
+    return run_row(automation_id, card_id, trigger_source="card_event", **extra)
+
+
+@pytest.mark.asyncio
+async def test_insert_skipped_groups_from_the_first_instant_of_the_window_and_not_before(clocked):
+    store, clock, automation = clocked
+    first = await store.insert_skipped(
+        _event_row(automation["id"], 1, failure_kind="chain_rate_limited"), group_window_start=clock.now - 3600,
+    )
+    created = first["created_at"]
+
+    clock.now = created + 3600  # the window [now - 3600, now] starts exactly at the first row: it still groups
+    grouped = await store.insert_skipped(
+        _event_row(automation["id"], 1, failure_kind="chain_rate_limited"), group_window_start=clock.now - 3600,
+    )
+    clock.now = created + 3600 + 0.001  # one instant later the first row is out of the window: a new row
+    fresh = await store.insert_skipped(
+        _event_row(automation["id"], 1, failure_kind="chain_rate_limited"), group_window_start=clock.now - 3600,
+    )
+
+    assert grouped["id"] == first["id"] and grouped["repeat_count"] == 1
+    assert fresh["id"] != first["id"] and fresh["repeat_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_count_event_fires_counts_a_fire_at_the_start_of_the_window_and_not_one_before(clocked):
+    store, clock, automation = clocked
+    at_edge = clock.now
+    await store.insert_run(_event_row(automation["id"], 1, status="failed", failure_kind="nonzero_exit"))
+    clock.now += 10
+    await store.insert_run(_event_row(automation["id"], 1, status="failed", failure_kind="nonzero_exit"))
+    await store.insert_skipped(_event_row(automation["id"], 1, failure_kind="queue_full"), group_window_start=0)
+
+    assert await store.count_event_fires(automation["id"], 1, since=at_edge) == 2  # inclusive start
+    assert await store.count_event_fires(automation["id"], 1, since=at_edge + 0.001) == 1
+    assert await store.count_event_fires(automation["id"], 1, since=clock.now + 0.001) == 0
+    assert await store.count_event_fires(automation["id"], 2, since=0) == 0  # another card
+
+
+@pytest.mark.asyncio
+async def test_promote_due_retries_moves_only_the_due_ones_with_their_due_time_as_queue_time(clocked):
+    store, clock, automation = clocked
+    due, edge, later = (run_row(automation["id"], n) for n in (1, 2, 3))
+    for row, wait in ((due, -30), (edge, 0), (later, 0.5)):
+        await store.insert_run(row)
+        await store.update_run(row["id"], status="waiting_retry", next_attempt_at=clock.now + wait)
+
+    promoted = await store.promote_due_retries(clock.now)
+
+    rows = {row["id"]: await store.get_run(row["id"]) for row in (due, edge, later)}
+    assert promoted == 2
+    assert rows[due["id"]]["status"] == rows[edge["id"]]["status"] == "queued"
+    assert rows[due["id"]]["queued_at"] == clock.now - 30 and rows[edge["id"]]["queued_at"] == clock.now
+    assert rows[later["id"]]["status"] == "waiting_retry"
+    assert (await store.next_queued(clock.now))["id"] == due["id"]  # the one due first goes first
+    assert await store.promote_due_retries(clock.now) == 0
