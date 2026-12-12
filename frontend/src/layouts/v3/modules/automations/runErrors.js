@@ -11,7 +11,9 @@ const REFUSALS = {
   automation_not_found: () => 'Esta automação não existe mais.',
   project_not_found: () => 'Esse projeto não está no cadastro.',
   column_not_found: (error) => (error.field ? 'Essa coluna não existe no Board. Escolha uma da lista.' : 'Coluna não encontrada.'),
-  variable_missing: (error) => `${error.field ? `O parâmetro “${String(error.field).replace(/^params\./, '')}”` : 'Uma variável'} está sem valor.`,
+  variable_missing: (error) => (error.field === 'card.previous_column'
+    ? 'Este comando usa a “Coluna anterior”, que só existe quando um card é movido de verdade. “Rodar agora” não tem essa informação.'
+    : `${error.field ? `O parâmetro “${String(error.field).replace(/^params\./, '')}”` : 'Uma variável'} está sem valor.`),
   codex_project_not_trusted: () => 'O codex ainda não confia na pasta deste projeto. Abra o codex nessa pasta uma vez, aceite a confiança e rode de novo.',
   codex_cmd_not_configured: () => 'Configure o agente codex na tela de Agentes: o comando precisa ser o caminho completo do node.exe seguido do caminho do codex.js.',
 }
@@ -29,7 +31,11 @@ const SAVE_REFUSALS = {
   validation_error: () => 'Confira este campo.',
   tool_unknown: () => 'O servidor não reconhece uma das ferramentas da lista.',
   tool_not_allowed: () => 'Uma das ferramentas da lista não pode ser liberada numa automação.',
-  capability_unsupported: () => 'Este agente não suporta o que foi escolhido aqui.',
+  capability_unsupported: (error) => {
+    if (error.field === 'on_finish.custom') return 'O terminal não tem comando personalizado.'
+    if (error.field === 'allowed_tools') return 'Este agente não aceita a lista de ferramentas.'
+    return 'Este agente não suporta o que foi escolhido aqui.'
+  },
   agent_unavailable: () => 'Este agente não está mais cadastrado.',
   agent_kind_unsupported: () => 'Este tipo de agente ainda não roda automações.',
   approve_all_not_confirmed: () => 'O Aprovar tudo precisa da confirmação.',
@@ -42,7 +48,14 @@ const SAVE_REFUSALS = {
   command_not_found: () => 'Esse comando não existe neste projeto.',
   command_not_dispatchable: () => 'Esse comando não é um que o TaskNexus executa.',
   model_not_allowed: () => 'Esse modelo não está liberado.',
-  trigger_unavailable: () => 'Só o disparo “Rodar agora” existe nesta versão.',
+  trigger_unavailable: () => 'O disparo por horário ainda não existe nesta versão.',
+  trigger_config_invalid: () => 'Escolha a coluna ou o campo que dispara a automação.',
+  column_not_found: () => 'Essa coluna não existe no Board. Escolha uma da lista.',
+  field_not_allowed: () => 'Esse campo não pode ser usado como gatilho.',
+  variable_not_available_for_trigger: () => 'Esta variável não existe neste gatilho. Remova-a do comando ou escolha um gatilho de movimento.',
+  param_value_required: () => 'Este parâmetro precisa de um valor guardado: a automação dispara sozinha e ninguém vai digitá-lo.',
+  on_finish_invalid: () => 'Confira o que acontece ao finalizar.',
+  retry_max_out_of_range: () => 'De 0 a 20.',
   automation_not_found: () => 'Esta automação não existe mais.',
 }
 

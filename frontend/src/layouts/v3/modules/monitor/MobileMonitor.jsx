@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { formatAgo } from '../automations/automationModel.js'
-import { ROW_FILTERS, agentLabel, filterRows, originLabel, rowKey, showsAutomationBadge } from './activityModel.js'
+import { ROW_FILTERS, agentLabel, filterRows, isWaitingRow, originLabel, rowKey, showsAutomationBadge } from './activityModel.js'
+import { formatClock } from '../automations/runReasons.js'
+import ChainChip from './ChainChip.jsx'
 import ActivityStateChip from './ActivityStateChip.jsx'
 import ChatPanel from './ChatPanel.jsx'
 import TerminalPanel from './TerminalPanel.jsx'
 
 // The phone (<= 767 px): no grid, no checkboxes, no "Fixar". The queue is a list of whole-row buttons, and a row opens
 // ONE item at a time with "Anterior" / "Próximo" over the filtered list. A manual terminal opens on its own screen.
-export default function MobileMonitor({ status, rows, onRetry, onOpenChat, onOpenProcess, onSeeDenied, markedKey = null }) {
+export default function MobileMonitor({ status, rows, onRetry, onOpenChat, onOpenProcess, onSeeDenied, markedKey = null, waiting = null }) {
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
   const [openKey, setOpenKey] = useState(markedKey)
@@ -24,7 +26,7 @@ export default function MobileMonitor({ status, rows, onRetry, onOpenChat, onOpe
     const caption = [originLabel(row), agentLabel(row.agent_kind)].filter(Boolean).join(' · ')
     let panel
     if (row.panel === 'terminal') {
-      panel = <TerminalPanel key={rowKey(row)} panelId={id} row={row} title={row.title} caption={caption} attemptId={row.refs?.attempt_id ?? null} agentName={agentLabel(row.agent_kind)} />
+      panel = <TerminalPanel key={rowKey(row)} panelId={id} row={row} title={row.title} caption={caption} attemptId={row.refs?.attempt_id ?? null} agentName={agentLabel(row.agent_kind)} waiting={waiting} />
     } else if (row.panel === 'chat') {
       panel = (
         <ChatPanel
@@ -34,6 +36,7 @@ export default function MobileMonitor({ status, rows, onRetry, onOpenChat, onOpe
           title={row.title}
           caption={caption}
           sessionKey={row.refs?.chat_session_key ?? null}
+          waiting={waiting}
           onOpenFull={() => onOpenChat(row.refs?.chat_session_key)}
           onSeeDenied={row.refs?.run_id ? () => onSeeDenied(row.refs.run_id) : null}
         />
@@ -80,7 +83,11 @@ export default function MobileMonitor({ status, rows, onRetry, onOpenChat, onOpe
               <button type="button" className="v3-mon-phone-row" onClick={() => setOpenKey(rowKey(row))}>
                 <ActivityStateChip row={row} />
                 <span className="v3-mon-row__title v3-type-body-sm">{row.title}</span>
-                <span className="v3-type-caption v3-mon-muted">{showsAutomationBadge(row) ? 'Automação · ' : ''}{originLabel(row)}{when ? ` · ${when}` : ''}</span>
+                <span className="v3-type-caption v3-mon-muted">
+                  {showsAutomationBadge(row) ? 'Automação · ' : ''}{originLabel(row)}
+                  {isWaitingRow(row) ? ` · Em espera${formatClock(row.next_attempt_at) ? ` · às ${formatClock(row.next_attempt_at)}` : ''}` : (when ? ` · ${when}` : '')}
+                </span>
+                <ChainChip row={row} />
               </button>
             </li>
           )

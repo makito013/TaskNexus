@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
-import { AGENT_KIND_LABELS } from './automationModel.js'
-import { agentById, agentChoiceReason, capsOfAgent, kindOfAgent } from './editorModel.js'
+import { AGENT_KIND_LABELS, TRIGGER_OPTION_LABELS, fieldLabel, onFinishPhrase, triggerWords } from './automationModel.js'
+import { agentById, agentChoiceReason, capsOfAgent, kindOfAgent, triggerMeta } from './editorModel.js'
 
-const WHEN_SOON = [
-  'Um card for criado', 'Um card for movido', 'Um card entrar numa coluna', 'Um card sair de uma coluna',
-  'Todo dia, num horário', 'A cada N horas', 'N dias antes do prazo do card',
-]
+// Triggers by time are phase 3: listed so the person sees what is coming, never offered.
+const WHEN_SOON = ['Todo dia, num horário', 'A cada N horas', 'N dias antes do prazo do card']
 
 function Gap({ id, field, value, danger, warn, expanded, controls, onClick, innerRef }) {
   return (
@@ -43,7 +41,8 @@ function Choice({ name, checked, disabled, label, note, onChange }) {
 // right below the card (it pushes the content; nothing floats), one at a time; Esc closes it and the focus goes back
 // to the gap. The gaps are the fields of the form, so this component writes through `onChange`.
 //   form, capabilities, projects [{ key, name }], onChange(patch), onAgentPick(agentId), onFocusCommand, onFocusField(id)
-export default function SentenceGaps({ form, capabilities, projects, problems, onChange, onAgentPick, onFocusField }) {
+//   columns: { status, columns: [{ slug, label }] } of the Board; onTrigger(event): the person chose another trigger
+export default function SentenceGaps({ form, capabilities, projects, columns, problems, onChange, onAgentPick, onTrigger, onFocusField }) {
   const [openGap, setOpenGap] = useState(null)
   const gapRefs = useRef({})
   const panelRef = useRef(null)
@@ -54,6 +53,17 @@ export default function SentenceGaps({ form, capabilities, projects, problems, o
   const project = projects.find((item) => item.key === form.folderRef)
   const approveAll = form.permissionMode === 'approve_all'
   const flagged = new Set(problems.map((problem) => problem.field))
+  const event = form.triggerEvent
+  const meta = triggerMeta(capabilities, event)
+  const words = triggerWords(event)
+  const boardColumns = columns?.columns ?? []
+  const columnLabel = (slug) => boardColumns.find((column) => column.slug === slug)?.label ?? slug
+  const columnGone = Boolean(form.triggerColumn) && columns?.status === 'ready' && !boardColumns.some((column) => column.slug === form.triggerColumn)
+  const finishText = onFinishPhrase({
+    notify: form.onFinish.notify,
+    move_to_column: form.onFinish.moveEnabled ? form.onFinish.moveColumn : null,
+    custom: form.onFinish.customEnabled && form.onFinish.custom.trim() ? form.onFinish.custom : null,
+  }, columnLabel) ?? 'não fazer nada'
 
   useEffect(() => {
     if (openGap) panelRef.current?.querySelector('input:not([disabled]), select')?.focus()
@@ -81,6 +91,18 @@ export default function SentenceGaps({ form, capabilities, projects, problems, o
   const timeValue = form.maxMinutes === '' ? (caps?.max_duration_required ? 'escolher…' : 'sem tempo definido') : `${form.maxMinutes} min`
   const verb = kind === 'terminal' ? 'rodar o comando abaixo' : 'executar o comando abaixo'
 
+  const pickTrigger = (next) => {
+    onTrigger(next)
+    setOpenGap(null)
+    const needs = triggerMeta(capabilities, next)?.needs
+    // The old choice of the column or field was dropped: the focus goes to the gap that now asks for one.
+    if (needs === 'column' || needs === 'field') window.setTimeout(() => document.getElementById(`v3-auto-gap-${needs}`)?.focus(), 0)
+    else window.setTimeout(() => gapRefs.current.when?.focus(), 0)
+  }
+  const columnValue = columnGone ? `“${form.triggerColumn}” (não existe mais)`
+    : event === 'created' ? (form.triggerColumn ? `na coluna ${columnLabel(form.triggerColumn)}` : 'em qualquer coluna')
+      : (form.triggerColumn ? columnLabel(form.triggerColumn) : 'escolher…')
+
   const gap = (key, field, value, extra = {}) => (
     <Gap
       id={`v3-auto-gap-${key}`}
@@ -98,7 +120,14 @@ export default function SentenceGaps({ form, capabilities, projects, problems, o
     <section className="v3-auto-card v3-auto-sentence" onKeyDown={onKeyDown}>
       <span className="v3-type-eyebrow">A regra, em uma frase</span>
       <div role="group" aria-label="A regra, em uma frase" className="v3-auto-sentence__text v3-type-body-lg">
-        <span>Quando</span>{gap('when', 'Quando', 'eu clicar em “Rodar agora”')}
+        <span>Quando</span>{gap('when', 'Quando', words.lead, { danger: flagged.has('trigger_config') || flagged.has('trigger_type') })}
+        {meta?.needs === 'column' ? (
+          <>
+            {words.connector ? <span>{words.connector}</span> : null}
+            {gap('column', 'Coluna', columnValue, { danger: flagged.has('trigger_config.column') || (meta.required && !form.triggerColumn), warn: columnGone })}
+          </>
+        ) : null}
+        {meta?.needs === 'field' ? gap('field', 'Campo', form.triggerField ? fieldLabel(form.triggerField) : 'escolher…', { danger: flagged.has('trigger_config.field') || !form.triggerField }) : null}
         <span>, no</span>{gap('product', 'Produto', 'Board')}
         <span>, o</span>{gap('agent', 'Agente', agentName ?? 'escolher…', { danger: !agent || flagged.has('agent_id') })}
         <span>vai, no projeto</span>
@@ -111,6 +140,8 @@ export default function SentenceGaps({ form, capabilities, projects, problems, o
         {gap('permissions', 'Permissões', permissionValue, { warn: approveAll && caps?.approve_all, danger: flagged.has('allowed_tools') })}
         <span>, por até</span>
         {gap('time', 'Tempo máximo', timeValue, { danger: flagged.has('max_duration_seconds') })}
+        <span>, e, ao terminar,</span>
+        {gap('finish', 'Ao terminar', finishText, { danger: flagged.has('on_finish.move_to_column') || flagged.has('on_finish.custom') })}
         <span>.</span>
       </div>
 
@@ -118,9 +149,55 @@ export default function SentenceGaps({ form, capabilities, projects, problems, o
         <div id="v3-auto-gap-panel" className="v3-auto-gap-panel" ref={panelRef} role="group" aria-label="Escolha">
           {openGap === 'when' ? (
             <div role="radiogroup" aria-label="Quando">
-              <Choice name="when" checked label="Eu clicar em “Rodar agora”" onChange={() => close()} />
+              {(capabilities.triggers?.length ? capabilities.triggers.map((item) => item.event) : ['manual']).map((item) => (
+                <Choice
+                  key={item}
+                  name="when"
+                  checked={item === event}
+                  label={TRIGGER_OPTION_LABELS[item] ?? item}
+                  onChange={() => pickTrigger(item)}
+                />
+              ))}
               {WHEN_SOON.map((label) => <Choice key={label} name="when" disabled label={label} note="em breve" onChange={() => {}} />)}
             </div>
+          ) : null}
+          {openGap === 'column' ? (
+            <div role="radiogroup" aria-label="Coluna">
+              {columns?.status === 'loading' ? <p className="v3-type-caption v3-auto-muted">Carregando as colunas…</p> : null}
+              {columns?.status === 'failed' ? <p className="v3-msg v3-msg--err" role="alert">Não consegui carregar as colunas do Board.</p> : null}
+              {event === 'created' ? (
+                <Choice name="trigger-column" checked={!form.triggerColumn} label="Qualquer coluna" onChange={() => { onChange({ triggerColumn: '' }); close() }} />
+              ) : null}
+              {columnGone ? (
+                <Choice name="trigger-column" checked label={`“${form.triggerColumn}” (não existe mais)`} note="Escolha outra coluna." onChange={() => {}} />
+              ) : null}
+              {boardColumns.map((column) => (
+                <Choice
+                  key={column.slug}
+                  name="trigger-column"
+                  checked={form.triggerColumn === column.slug}
+                  label={column.label}
+                  note={column.slug}
+                  onChange={() => { onChange({ triggerColumn: column.slug }); close() }}
+                />
+              ))}
+            </div>
+          ) : null}
+          {openGap === 'field' ? (
+            <div>
+              <div role="radiogroup" aria-label="Campo">
+                {(capabilities.trigger_fields ?? []).map((field) => (
+                  <Choice key={field} name="trigger-field" checked={form.triggerField === field} label={fieldLabel(field)} onChange={() => { onChange({ triggerField: field }); close() }} />
+                ))}
+              </div>
+              <p className="v3-type-caption v3-auto-muted">Para mudança de coluna, use “Um card entrar numa coluna”.</p>
+            </div>
+          ) : null}
+          {openGap === 'finish' ? (
+            <p className="v3-type-body-sm">
+              Os passos do ao finalizar ficam no cartão “Ao finalizar”, logo abaixo.{' '}
+              <button type="button" className="v3-auto-linkbtn" onClick={() => { close(false); onFocusField('v3-auto-f-onfinish') }}>Ir para o ao finalizar</button>
+            </p>
           ) : null}
           {openGap === 'product' ? (
             <div role="radiogroup" aria-label="Produto">

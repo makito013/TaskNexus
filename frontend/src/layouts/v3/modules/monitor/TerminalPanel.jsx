@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import TerminalFrame from '../chat/terminal/TerminalFrame.jsx'
-import { isEndedRun } from './activityModel.js'
+import { isEndedRun, isWaitingRow } from './activityModel.js'
 import PanelHeader from './PanelHeader.jsx'
 import ResultStrip from './ResultStrip.jsx'
+import WaitingBlock from './WaitingBlock.jsx'
 import TakeoverConfirm from './TakeoverConfirm.jsx'
 
 // The closes of the automation terminal socket (contract C4) that end it for good: never reconnect by itself.
@@ -60,7 +61,7 @@ function Blocked({ phase, onTakeover, onDecline, onRetry }) {
 // opening it where another device reads asks before taking it over. The panel never animates its size (fit() of xterm
 // measures the final size) and the process follows the size of the panel.
 //   attemptId: the attempt the socket attaches to (null while the run waits)
-export default function TerminalPanel({ panelId, row, title, caption, attemptId, agentName, onUnpin }) {
+export default function TerminalPanel({ panelId, row, title, caption, attemptId, agentName, onUnpin, waiting = null }) {
   const articleRef = useRef(null)
   const takeoverRef = useRef(false)
   const [mount, setMount] = useState(0)
@@ -112,9 +113,15 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
 
   const leave = () => articleRef.current?.querySelector('.v3-mon-panel__head button')?.focus()
 
+  const waitingRun = isWaitingRow(row)
   let body
-  if (!attemptId) {
-    body = <p className="v3-mon-panel__empty v3-type-body-sm">{row?.status === 'queued' ? 'Na fila. Esperando vaga para abrir o terminal.' : (row ? 'Este terminal não chegou a abrir.' : 'Este item saiu da fila.')}</p>
+  if (waitingRun) {
+    body = <WaitingBlock row={row} waiting={waiting} />
+  } else if (!attemptId) {
+    let text = row ? 'Este terminal não chegou a abrir.' : 'Este item saiu da fila.'
+    if (row?.status === 'queued') text = 'Na fila. Esperando vaga para abrir o terminal.'
+    else if (row?.status === 'running' && row.origin === 'automation') text = 'Nova tentativa começou. Abrindo o terminal…'
+    body = <p className="v3-mon-panel__empty v3-type-body-sm">{text}</p>
   } else if (phase === 'reading' || phase === 'lost') {
     body = (
       <div className="v3-mon-term">
@@ -150,7 +157,7 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
     <article ref={articleRef} className="v3-mon-panel v3-mon-panel--terminal" aria-labelledby={`${panelId}-title`}>
       <PanelHeader id={`${panelId}-title`} row={row} title={title} caption={caption} onUnpin={onUnpin} />
       <div className="v3-mon-panel__body v3-mon-panel__body--terminal">{body}</div>
-      {ended ? <ResultStrip row={row} exitCode={exitCode} /> : null}
+      {ended ? <ResultStrip row={row} exitCode={exitCode} actions={waiting?.actions} notify={waiting?.notify} /> : null}
       <p className="v3-mon-panel__foot v3-type-caption">F6 sai do terminal · Tamanho do painel = tamanho do terminal</p>
       {confirming ? (
         <TakeoverConfirm titleId={`${panelId}-takeover`} onConfirm={() => reopen(true)} onCancel={() => setConfirming(false)} />

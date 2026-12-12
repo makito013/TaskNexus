@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { formatAgo } from '../automations/automationModel.js'
 import {
-  MAX_PANELS, MAX_TERMINAL_PANELS, ROW_FILTERS, agentLabel, filterRows, isPinnable, oneRowPerKey, originLabel, rowKey, showsAutomationBadge,
+  MAX_PANELS, MAX_TERMINAL_PANELS, ROW_FILTERS, agentLabel, filterRows, isPinnable, isWaitingRow, oneRowPerKey, originLabel, rowKey, showsAutomationBadge, waitingSummary,
 } from './activityModel.js'
+import WaitingActions from '../automations/WaitingActions.jsx'
 import ActivityStateChip from './ActivityStateChip.jsx'
+import ChainChip from './ChainChip.jsx'
 
 // What the bar says when the marked rows do not fit the grid (nothing is pinned partially), or null when they fit.
 export function pinProblem({ selectedRows, pinnedCount, pinnedTerminals }) {
@@ -48,15 +50,30 @@ function SelectAll({ keys, selected, onChange }) {
   )
 }
 
-function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, now }) {
+function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, now, waiting }) {
   const key = rowKey(row)
   const itemRef = useRef(null)
+  const [open, setOpen] = useState(false)
+  const isWaiting = isWaitingRow(row) && Boolean(waiting)
+  const panelId = `v3-mon-waiting-${String(key).replace(/[^A-Za-z0-9_-]/g, '_')}`
+  const summary = isWaitingRow(row) ? waitingSummary(row) : null
+  // The row stopped waiting (a new attempt began, or it was cancelled): the panel of actions goes away with it.
+  useEffect(() => {
+    if (!isWaitingRow(row)) setOpen(false)
+  }, [row])
+  const onKeyDown = (event) => {
+    if (event.key === 'Escape' && open) {
+      event.stopPropagation()
+      setOpen(false)
+      itemRef.current?.querySelector('[data-waiting-toggle]')?.focus()
+    }
+  }
   useEffect(() => {
     if (marked) itemRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [marked])
   const when = formatAgo(row.started_at ?? row.ended_at, now)
   return (
-    <li ref={itemRef} className={`v3-mon-row${marked ? ' v3-mon-row--marked' : ''}`} data-key={key}>
+    <li ref={itemRef} className={`v3-mon-row${marked ? ' v3-mon-row--marked' : ''}${open ? ' v3-mon-row--open' : ''}`} data-key={key} onKeyDown={onKeyDown}>
       <div className="v3-mon-row__lead">
         {pinned ? (
           <span className="v3-mon-row__pinned v3-type-caption">Na grade</span>
@@ -73,17 +90,26 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
         </div>
         <p className="v3-mon-row__meta v3-type-caption">
           {showsAutomationBadge(row) ? <span className="v3-mon-badge">Automação</span> : null}
+          <ChainChip row={row} />
           <span>{originLabel(row)}</span>
           {row.agent_kind ? <span> · {agentLabel(row.agent_kind)}</span> : null}
-          {when ? <span> · {when}</span> : null}
+          {summary ? <span> · {summary}</span> : when ? <span> · {when}</span> : null}
         </p>
       </div>
       <div className="v3-mon-row__trail">
+        {isWaiting ? (
+          <Button variant="text" size="sm" className="v3-mon-touch" data-waiting-toggle aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>Ações</Button>
+        ) : null}
         {pinned ? <Button variant="text" size="sm" className="v3-mon-touch" aria-label={`Soltar ${row.title} da grade`} onClick={() => onUnpin(key)}>Soltar</Button> : null}
         {row.kind === 'process' && onOpenProcess ? (
           <Button variant="text" size="sm" className="v3-mon-touch" onClick={() => onOpenProcess(row)}>Abrir</Button>
         ) : null}
       </div>
+      {isWaiting && open ? (
+        <div id={panelId} className="v3-mon-row__actions">
+          <WaitingActions run={row} actions={waiting.actions} notify={waiting.notify} stacked />
+        </div>
+      ) : null}
     </li>
   )
 }
@@ -94,7 +120,7 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
 //   rows: already in the fixed order; pinnedKeys: Set of rowKey on the grid; markedKey: the row the address asked for
 //   onPin(rows) -> Promise<{ ok, code? }>; onUnpin(key); onOpenProcess(row)
 export default function ActivityList({
-  status, rows, error = null, pinnedKeys, pinnedTerminals, onPin, onUnpin, onRetry, onOpenProcess = null, markedKey = null,
+  status, rows, error = null, pinnedKeys, pinnedTerminals, onPin, onUnpin, onRetry, onOpenProcess = null, markedKey = null, waiting = null,
 }) {
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -186,6 +212,7 @@ export default function ActivityList({
               onToggle={toggle}
               onUnpin={onUnpin}
               onOpenProcess={onOpenProcess}
+              waiting={waiting}
             />
           )
         })}

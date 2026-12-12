@@ -7,7 +7,8 @@
 // A pinned panel (monitor_layouts): { kind: 'chat' | 'terminal', ref }. The grid of the automations pins a RUN
 // (`ref.run_id`, the attempt and the chat are read from the newest row at render time: a queued run has neither yet);
 // the grid of a project pins a CHAT (`ref.chat_session_key`).
-import { ATTENTION_STATUSES, stateOf as runStateOf } from '../automations/runStates.js'
+import { formatClock } from '../automations/runReasons.js'
+import { ATTENTION_STATUSES, hasPendingAttention, stateOf as runStateOf } from '../automations/runStates.js'
 
 export const MAX_TERMINAL_PANELS = 6
 export const MAX_PANELS = 12
@@ -34,21 +35,59 @@ export function rowState(row) {
 const ENDED_RUN = new Set(['succeeded', 'succeeded_with_warnings', 'failed', 'interrupted', 'cancelled', 'skipped'])
 export const isEndedRun = (row) => row?.kind === 'run' && ENDED_RUN.has(row.status)
 
-// Group of the fixed order: needs you, running, queued, asks for attention, the rest.
+// Group of the fixed order: needs you, running, queued, waiting, asks for attention, the rest.
 function groupOf(row) {
   if (row.status === 'awaiting_permission') return 0
   if (row.status === 'running') return 1
-  if (row.status === 'queued' || row.status === 'waiting_retry') return 2
-  if (row.kind === 'run' && ATTENTION_STATUSES.includes(row.status)) return 3
-  return 4
+  if (row.status === 'queued') return 2
+  if (row.status === 'waiting_retry') return 3
+  if (row.kind === 'run' && (ATTENTION_STATUSES.includes(row.status) || hasPendingAttention(row))) return 4
+  return 5
 }
 
 const recency = (row) => row.started_at ?? row.ended_at ?? 0
+const nextAttempt = (row) => row.next_attempt_at ?? Number.POSITIVE_INFINITY
 
-// The fixed order of the queue (only a change of state moves a row between groups); newest first inside a group, the id
-// breaks ties so the order never flickers between two polls.
+// The fixed order of the queue (only a change of state moves a row between groups); newest first inside a group (the
+// waiting ones: the earliest next attempt first), the id breaks ties so the order never flickers between two polls.
 export function sortRows(rows) {
-  return [...rows].sort((a, b) => groupOf(a) - groupOf(b) || recency(b) - recency(a) || String(a.id).localeCompare(String(b.id)))
+  return [...rows].sort((a, b) => {
+    const group = groupOf(a) - groupOf(b)
+    if (group) return group
+    if (a.status === 'waiting_retry' && b.status === 'waiting_retry' && nextAttempt(a) !== nextAttempt(b)) return nextAttempt(a) - nextAttempt(b)
+    return recency(b) - recency(a) || String(a.id).localeCompare(String(b.id))
+  })
+}
+
+export const isWaitingRow = (row) => row?.kind === 'run' && row.status === 'waiting_retry'
+
+// A skipped run never opened a chat or a terminal: it is for the list of runs, not for the queue.
+export const isQueueRow = (row) => !(row.kind === 'run' && row.status === 'skipped')
+
+// What the activity row does not carry (the attempts, the retry numbers, the chain, the notice) is read from the run of
+// the list of runs, joined by the run id. `details` is a Map (run id -> run).
+const RUN_DETAIL_FIELDS = [
+  'automation_name', 'card_id', 'agent_kind', 'attempt_count', 'retry_max', 'next_attempt_at', 'chain_depth', 'parent_run_id',
+  'warnings', 'attention_at', 'attempts', 'main_outcome', 'on_finish_state', 'queued_at',
+]
+export function withRunDetails(rows, details) {
+  if (!details || details.size === 0) return rows
+  return rows.map((row) => {
+    const detail = row.kind === 'run' ? details.get(row.id) : null
+    if (!detail) return row
+    const merged = { ...row }
+    for (const field of RUN_DETAIL_FIELDS) if (detail[field] !== undefined) merged[field] = detail[field]
+    // The failure of the last attempt: a waiting run keeps no `failure_kind` of its own.
+    if (!merged.failure_kind && detail.failure_kind) merged.failure_kind = detail.failure_kind
+    return merged
+  })
+}
+
+// "tentativa 2 de 3 às 14:30" of a waiting row, or null when the numbers did not arrive.
+export function waitingSummary(row) {
+  if (typeof row.attempt_count !== 'number' || typeof row.retry_max !== 'number') return null
+  const clock = formatClock(row.next_attempt_at)
+  return `tentativa ${row.attempt_count + 1} de ${row.retry_max + 1}${clock ? ` às ${clock}` : ''}`
 }
 
 export const ROW_FILTERS = [

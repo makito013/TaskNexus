@@ -3,6 +3,7 @@ import Button from '../../components/Button/Button.jsx'
 import Dialog from '../../components/Dialog/Dialog.jsx'
 import AutomationRow from './AutomationRow.jsx'
 import { useAutomationsData } from './AutomationsContext.jsx'
+import { useBoardColumns } from './useBoardColumns.js'
 
 function DeleteDialog({ automation, onClose }) {
   const { automations, toast } = useAutomationsData()
@@ -49,6 +50,9 @@ function DeleteDialog({ automation, onClose }) {
 export default function AutomationList() {
   const { automations, go } = useAutomationsData()
   const [toDelete, setToDelete] = useState(null)
+  const hasEvents = automations.automations.some((item) => item.trigger_type === 'card_event' || item.on_finish?.move_to_column)
+  const columns = useBoardColumns({ enabled: hasEvents })
+  const columnLabel = (slug) => columns.columns.find((column) => column.slug === slug)?.label ?? slug
 
   if (automations.automations.length === 0) {
     return (
@@ -64,7 +68,7 @@ export default function AutomationList() {
     <>
       <ul className="v3-auto-list" aria-label="Automações">
         {automations.automations.map((automation) => (
-          <AutomationRow key={automation.id} automation={automation} onDelete={() => setToDelete(automation)} />
+          <AutomationRow key={automation.id} automation={automation} columnLabel={columnLabel} onDelete={() => setToDelete(automation)} />
         ))}
       </ul>
       {toDelete ? <DeleteDialog automation={toDelete} onClose={() => setToDelete(null)} /> : null}
