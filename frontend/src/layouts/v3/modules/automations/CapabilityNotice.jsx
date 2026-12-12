@@ -16,6 +16,10 @@ export default function CapabilityNotice({ kind, agent }) {
             Configure o agente codex na tela de Agentes: o comando precisa ser o caminho completo do node.exe seguido do
             caminho do codex.js.
           </p>
+          <p>
+            No codex, as ferramentas de card do Escritório não funcionam dentro da automação. Para mover o card, use “Mover o
+            card para” em Ao finalizar.
+          </p>
         </div>
       </div>
     )

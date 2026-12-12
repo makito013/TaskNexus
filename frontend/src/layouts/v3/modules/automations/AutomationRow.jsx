@@ -8,12 +8,18 @@ import { agentLabel, formatAgo, permissionChip, summarySentence } from './automa
 
 // One automation of the list. The whole text is a button that opens the editor; the switch, "Rodar agora" and the
 // "Mais ações" disclosure are siblings of it (a button inside a button reads badly and breaks the keyboard).
-export default function AutomationRow({ automation, onDelete }) {
+//   columnLabel(slug): the name of a Board column (the trigger and the final move are stored by slug)
+export default function AutomationRow({ automation, onDelete, columnLabel = (slug) => slug }) {
   const { automations, go, openRunNow, toast } = useAutomationsData()
   const [menuOpen, setMenuOpen] = useState(false)
   const [blocked, setBlocked] = useState(false)
   const [switching, setSwitching] = useState(false)
   const off = !automation.enabled
+  const byEvent = automation.trigger_type === 'card_event'
+  // The switch of an automation that fires by itself only controls the automatic firing: "Rodar agora" stays open.
+  const blocksRun = off && !byEvent
+  const waiting = automation.waiting_runs ?? 0
+  const problems = automation.problems ?? []
   const permission = permissionChip(automation)
   const last = automation.last_run
 
@@ -29,7 +35,7 @@ export default function AutomationRow({ automation, onDelete }) {
   }
 
   const askDelete = () => {
-    if (automation.active_runs > 0) {
+    if (automation.active_runs > 0 || waiting > 0) {
       setBlocked(true)
       return
     }
@@ -43,11 +49,11 @@ export default function AutomationRow({ automation, onDelete }) {
         type="button"
         className="v3-auto-row__open"
         aria-label={`Editar ${automation.name}`}
-        title={summarySentence(automation)}
+        title={summarySentence(automation, columnLabel)}
         onClick={() => go(`/automations/${automation.id}`)}
       >
         <span className="v3-auto-row__name v3-type-body-sm">{automation.name}</span>
-        <span className="v3-auto-row__sentence v3-type-body-sm">{summarySentence(automation)}</span>
+        <span className="v3-auto-row__sentence v3-type-body-sm">{summarySentence(automation, columnLabel)}</span>
       </button>
 
       <div className="v3-auto-row__chips">
@@ -56,6 +62,21 @@ export default function AutomationRow({ automation, onDelete }) {
           {permission.tone === 'warn' ? <DialogIcon name="alert" size={12} /> : null}
           {permission.text}
         </Chip>
+        {waiting > 0 ? (
+          <Button
+            variant="text"
+            size="sm"
+            className="v3-auto-touch"
+            aria-label={`${waiting} em espera de ${automation.name}. Ver execuções`}
+            onClick={() => go(`/automations/runs?automation=${automation.id}&status=waiting_retry`)}
+          >
+            <RunStateChip status="waiting_retry" />
+            {waiting} em espera
+          </Button>
+        ) : null}
+        {problems.length > 0 ? (
+          <Chip tone="neutral" className="v3-auto-chip--warn"><DialogIcon name="alert" size={12} />Precisa de ajuste</Chip>
+        ) : null}
         {last ? (
           <span className="v3-auto-row__last">
             <RunStateChip status={last.status} />
@@ -83,9 +104,9 @@ export default function AutomationRow({ automation, onDelete }) {
           variant="secondary"
           size="sm"
           className="v3-auto-touch"
-          aria-disabled={off || undefined}
+          aria-disabled={blocksRun || undefined}
           aria-describedby={off ? `v3-auto-off-${automation.id}` : undefined}
-          onClick={() => { if (!off) openRunNow(automation) }}
+          onClick={() => { if (!blocksRun) openRunNow(automation) }}
         >
           Rodar agora
         </Button>
@@ -101,7 +122,31 @@ export default function AutomationRow({ automation, onDelete }) {
         </Button>
       </div>
 
-      {off ? <p id={`v3-auto-off-${automation.id}`} className="v3-auto-row__note v3-type-caption v3-auto-muted">Desligada. Ligue para rodar.</p> : null}
+      {byEvent ? (
+        <p className="v3-auto-row__note v3-type-caption v3-auto-muted">
+          {automation.fire_count > 0
+            ? `Disparou ${automation.fire_count} ${automation.fire_count === 1 ? 'vez' : 'vezes'}${automation.last_fired_at ? ` · último ${formatAgo(automation.last_fired_at)}` : ''}`
+            : 'Nunca disparou.'}
+          {automation.dedup_discarded_count > 0
+            ? ` · ${automation.dedup_discarded_count} ${automation.dedup_discarded_count === 1 ? 'evento descartado porque já havia execução ativa' : 'eventos descartados porque já havia execução ativa'}`
+            : ''}
+        </p>
+      ) : null}
+      {problems.length > 0 ? (
+        <p className="v3-msg v3-msg--warn v3-auto-row__note" role="status">
+          <DialogIcon name="alert" size={14} />
+          <span>
+            {problems.some((item) => item.field === 'trigger_config.column')
+              ? 'A coluna do gatilho foi apagada. Ela não dispara.'
+              : 'A coluna do “Mover o card para” foi apagada. O passo é pulado.'}
+          </span>
+        </p>
+      ) : null}
+      {off ? (
+        <p id={`v3-auto-off-${automation.id}`} className="v3-auto-row__note v3-type-caption v3-auto-muted">
+          {byEvent ? 'Desligada. Não dispara sozinha; “Rodar agora” roda uma vez.' : 'Desligada. Ligue para rodar.'}
+        </p>
+      ) : null}
 
       {menuOpen ? (
         <div id={`v3-auto-more-${automation.id}`} className="v3-auto-row__more" role="group" aria-label={`Mais ações de ${automation.name}`}>
@@ -114,8 +159,9 @@ export default function AutomationRow({ automation, onDelete }) {
         <p className="v3-msg v3-msg--warn v3-auto-row__note" role="alert">
           <DialogIcon name="alert" size={14} />
           <span>
-            Esta automação tem execução em andamento. Cancele-a ou espere terminar.{' '}
-            <Button variant="text" size="sm" onClick={() => go('/automations/runs')}>Ver execuções</Button>
+            {automation.active_runs > 0 ? 'Esta automação tem execução em andamento. Cancele-a ou espere terminar. ' : ''}
+            {waiting > 0 ? `Há ${waiting} em espera: cancele a espera para excluir. ` : ''}
+            <Button variant="text" size="sm" onClick={() => go(`/automations/runs?automation=${automation.id}`)}>Ver execuções</Button>
           </span>
         </p>
       ) : null}

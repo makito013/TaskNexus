@@ -1,17 +1,17 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { AutomationsProvider } from './AutomationsContext.jsx'
 import RunRow from './RunRow.jsx'
-import { automation, run } from './automationsFixtures.js'
+import { automation, eventAutomation, run, waitingRun } from './automationsFixtures.js'
 
 installDialogElementStub()
 afterEach(() => cleanup())
 
-function setup(item, { cancel = vi.fn().mockResolvedValue({}) } = {}) {
+function setup(item, { cancel = vi.fn().mockResolvedValue({}), extra = {}, automations = [automation()], otherRuns = [] } = {}) {
   const data = {
-    automations: { automations: [automation()] },
-    runs: { cancel, refetch: vi.fn() },
+    automations: { automations },
+    runs: { cancel, refetch: vi.fn(), retryNow: vi.fn().mockResolvedValue({}), switchAgent: vi.fn().mockResolvedValue({}), ack: vi.fn().mockResolvedValue(null), runs: otherRuns, ...extra },
     go: vi.fn(),
     openRunNow: vi.fn(),
     toast: { push: vi.fn() },
@@ -64,5 +64,167 @@ describe('RunRow', () => {
     const data = setup(run({ status: 'failed', failure_kind: 'timeout' }))
     fireEvent.click(screen.getByRole('button', { name: 'Rodar de novo' }))
     expect(data.openRunNow).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }), { cardId: 132, card: { id: 132, title: 'Corrigir login' } })
+  })
+
+  describe('phase 2', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('waiting row shows attempt n of m and absolute plus relative time', () => {
+      vi.useFakeTimers({ now: new Date(1765302400 * 1000) })
+      setup(waitingRun())
+      expect(screen.getByText(/^Tentativa 2 de 3 às \d{2}:\d{2} · em 10 min$/)).toBeTruthy()
+      expect(screen.getByText(/Última falha: Limite de uso do Claude atingido/)).toBeTruthy()
+      expect(screen.getByText(/Espera o limite do Claude voltar/)).toBeTruthy()
+    })
+
+    it('moves the relative time on every 30 seconds without announcing it', () => {
+      vi.useFakeTimers({ now: new Date(1765302400 * 1000) })
+      setup(waitingRun())
+      expect(screen.getByText(/em 10 min$/)).toBeTruthy()
+      act(() => { vi.advanceTimersByTime(5 * 60 * 1000) })
+      expect(screen.getByText(/em 5 min$/)).toBeTruthy()
+      expect(document.querySelector('[aria-live]')).toBeNull()
+    })
+
+    it('three actions only in waiting_retry', () => {
+      setup(waitingRun())
+      expect(screen.getByRole('button', { name: /Retentar agora a execução de Revisar card para o card #132/ })).toBeTruthy()
+      expect(screen.getByRole('button', { name: /Trocar o agente da execução/ })).toBeTruthy()
+      expect(screen.getByRole('button', { name: /Cancelar a espera da execução/ })).toBeTruthy()
+      cleanup()
+      for (const status of ['queued', 'running', 'failed', 'skipped', 'succeeded']) {
+        setup(run({ status, failure_kind: status === 'skipped' ? 'card_left_column' : null }))
+        expect(screen.queryByRole('button', { name: /Retentar agora/ })).toBeNull()
+        expect(screen.queryByRole('button', { name: /Trocar o agente/ })).toBeNull()
+        cleanup()
+      }
+    })
+
+    it('retry now updates row without reload', async () => {
+      const data = setup(waitingRun())
+      fireEvent.click(screen.getByRole('button', { name: /Retentar agora/ }))
+      await waitFor(() => expect(data.runs.retryNow).toHaveBeenCalledWith('run-wait'))
+      await waitFor(() => expect(data.toast.push).toHaveBeenCalledWith({ text: 'Entrou na fila. Roda assim que houver vaga.', kind: 'info' }))
+      expect(data.runs.refetch).not.toHaveBeenCalled()
+    })
+
+    it('cancel waiting has no dialog', async () => {
+      const data = setup(waitingRun())
+      fireEvent.click(screen.getByRole('button', { name: /Cancelar a espera/ }))
+      await waitFor(() => expect(data.runs.cancel).toHaveBeenCalledWith('run-wait'))
+      expect(document.querySelector('dialog')).toBeNull()
+      await waitFor(() => expect(data.toast.push).toHaveBeenCalledWith({ text: 'Espera cancelada.', kind: 'info' }))
+    })
+
+    it('409 shows toast and refetches', async () => {
+      const retryNow = vi.fn().mockRejectedValue(Object.assign(new Error('x'), { status: 409, code: 'run_not_waiting' }))
+      const data = setup(waitingRun(), { extra: { retryNow } })
+      fireEvent.click(screen.getByRole('button', { name: /Retentar agora/ }))
+      await waitFor(() => expect(data.toast.push).toHaveBeenCalledWith({ text: 'Esta execução já não está em espera.', kind: 'info' }))
+    })
+
+    it('says a network failure of an action and keeps the row', async () => {
+      const cancel = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+      const data = setup(waitingRun(), { cancel })
+      fireEvent.click(screen.getByRole('button', { name: /Cancelar a espera/ }))
+      await waitFor(() => expect(data.toast.push).toHaveBeenCalledWith({ text: 'Não consegui cancelar. Tente de novo.', kind: 'error' }))
+      expect(screen.getByRole('button', { name: /Retentar agora/ }).disabled).toBe(false)
+    })
+
+    it.each([
+      ['card_gone', /O card foi removido antes de a execução abrir/, false],
+      ['card_left_column', /O card saiu da coluna antes de a execução abrir/, false],
+      ['chain_depth_exceeded', /Cadeia parada: esta seria a 4ª automação seguida/, true],
+      ['chain_rate_limited', /Limite de 3 disparos por hora para este card nesta automação/, true],
+      ['queue_full', /Fila cheia: esta automação já tem 20 execuções esperando/, true],
+    ])('skipped shows reason text for each new code: %s', (code, text, limit) => {
+      setup(run({ status: 'skipped', failure_kind: code, parent_run_id: code === 'chain_depth_exceeded' ? 'parent-1' : null, chain_depth: 3 }))
+      expect(screen.getByText(text)).toBeTruthy()
+      expect(Boolean(document.querySelector('.v3-auto-run__limit'))).toBe(limit)
+      expect(screen.queryByRole('button', { name: 'Abrir no monitor' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Cancelar' })).toBeNull()
+    })
+
+    it('says how many times a skip repeated in the last hour', () => {
+      setup(run({ status: 'skipped', failure_kind: 'chain_rate_limited', repeat_count: 4 }))
+      expect(screen.getByText(/5 vezes na última hora/)).toBeTruthy()
+    })
+
+    it('chain chip only with parent', () => {
+      setup(run({ trigger_source: 'card_event', chain_depth: 0 }))
+      expect(screen.queryByText(/Cadeia/)).toBeNull()
+      cleanup()
+      setup(run({ trigger_source: 'card_event', chain_depth: 1, parent_run_id: 'p1' }), { otherRuns: [{ id: 'p1', automation_name: 'Triagem' }] })
+      expect(screen.getByText('Cadeia 2 de 3')).toBeTruthy()
+      expect(screen.getByText(/Disparada pela execução de Triagem/)).toBeTruthy()
+    })
+
+    it('says where an event run came from', () => {
+      setup(run({ trigger_source: 'card_event', trigger_detail: { event: 'entered_column', from_column: 'doing', to_column: 'review' } }), { })
+      expect(screen.getByText(/Automático · Entrou na coluna review · card #132/)).toBeTruthy()
+    })
+
+    it('attention chip and mark as seen calls ack', async () => {
+      const data = setup(run({ status: 'succeeded', attention_at: 1765300300, ended_at: 1765300300 }))
+      expect(screen.getByText('Pede sua atenção')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Marcar como vista' }))
+      await waitFor(() => expect(data.runs.ack).toHaveBeenCalledWith('run-1'))
+    })
+
+    it('clears the notice when the detail is opened', async () => {
+      const data = setup(run({ status: 'succeeded', attention_at: 1765300300, ended_at: 1765300300 }))
+      fireEvent.click(screen.getByRole('button', { name: 'Detalhes' }))
+      await waitFor(() => expect(data.runs.ack).toHaveBeenCalledTimes(1))
+    })
+
+    it('never asks for attention for a skipped run', () => {
+      setup(run({ status: 'skipped', failure_kind: 'queue_full', attention_at: 1765300300 }))
+      expect(screen.queryByText('Pede sua atenção')).toBeNull()
+    })
+
+    it('final step cancel asks confirmation', async () => {
+      const data = setup(run({ status: 'running', started_at: 1765300110, main_outcome: 'succeeded', on_finish_state: 'running' }))
+      expect(screen.getByText(/Trabalho principal: concluído\. Ao finalizar: rodando o comando personalizado/)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancelar o passo final' }))
+      expect(data.runs.cancel).not.toHaveBeenCalled()
+      expect(screen.getByText('Cancelar o ao finalizar?')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancelar o passo' }))
+      await waitFor(() => expect(data.runs.cancel).toHaveBeenCalledWith('run-1'))
+    })
+
+    it('writes the warnings of the run in view, not hidden in the detail', () => {
+      setup(run({
+        status: 'succeeded',
+        warnings: [{ code: 'move_skipped', reason: 'not_in_column' }, { code: 'on_finish_failed', step: 'custom' }, { code: 'notify_unavailable' }],
+      }))
+      const list = screen.getByRole('list', { name: 'Avisos' })
+      expect(list.textContent).toMatch(/Mover pulado: o card já tinha saído da coluna\./)
+      expect(list.textContent).toMatch(/Ao finalizar falhou: comando personalizado\./)
+      expect(list.textContent).toMatch(/Não havia aparelho para receber o aviso/)
+    })
+
+    it('shows the exhausted retries with the last failure and a way to edit', () => {
+      const data = setup(run({ status: 'failed', failure_kind: 'process_exited', attempt_count: 3, warnings: [{ code: 'retries_exhausted', attempts: 3 }] }))
+      expect(screen.getByText(/Tentativas esgotadas \(3\)\. Última falha: O processo do agente terminou antes da hora\./)).toBeTruthy()
+      expect(screen.queryAllByText(/O processo do agente terminou antes da hora/)).toHaveLength(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Editar a automação' }))
+      expect(data.go).toHaveBeenCalledWith('/automations/7')
+    })
+
+    it('lists what the final step did in the detail', () => {
+      setup(run({ status: 'succeeded', warnings: [{ code: 'move_skipped', reason: 'card_gone' }] }), {
+        automations: [eventAutomation({ id: 7, on_finish: { notify: true, move_to_column: 'teste' } })],
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Detalhes' }))
+      const block = screen.getByLabelText('Ao finalizar')
+      expect(block.textContent).toMatch(/Avisar.*feito/)
+      expect(block.textContent).toMatch(/Mover o card.*pulado: o card foi removido/)
+    })
+
+    it('says the version of the automation a waiting run keeps', () => {
+      setup(waitingRun())
+      fireEvent.click(screen.getByRole('button', { name: 'Detalhes' }))
+      expect(screen.getByText(/Roda a versão da automação de .* Editar a automação só vale para disparos novos/)).toBeTruthy()
+    })
   })
 })

@@ -18,7 +18,10 @@ vi.mock('../projects/useWorkspaceRegistry.js', () => ({
 vi.mock('../../../../services/api.js', () => ({ api: { fetchBoardColumns: vi.fn().mockResolvedValue([]) } }))
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { default: AutomationsScreen } = await import('./AutomationsScreen.jsx')
-const { CAPABILITIES, automation } = await import('./automationsFixtures.js')
+const { ToastContext } = await import('../../components/Toast/toastContext.js')
+const toast = { push: vi.fn(), dismiss: vi.fn() }
+const { api } = await import('../../../../services/api.js')
+const { BOARD_COLUMNS, CAPABILITIES, automation, eventAutomation } = await import('./automationsFixtures.js')
 
 installDialogElementStub()
 
@@ -28,6 +31,9 @@ const OPEN_CAPABILITIES = { ...CAPABILITIES, agents: CAPABILITIES.agents.map((ag
 beforeEach(() => {
   window.localStorage.clear()
   for (const fn of Object.values(automationsApi)) fn.mockReset()
+  toast.push.mockReset()
+  api.fetchBoardColumns.mockReset()
+  api.fetchBoardColumns.mockResolvedValue(BOARD_COLUMNS)
   automationsApi.fetchCapabilities.mockResolvedValue(OPEN_CAPABILITIES)
   automationsApi.fetchAutomations.mockResolvedValue([automation()])
   automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
@@ -38,7 +44,11 @@ afterEach(() => cleanup())
 
 function renderEditor(automationId = null) {
   const navigate = vi.fn()
-  render(<AutomationsScreen route={{ tab: 'editor', automationId }} navigate={navigate} search="" />)
+  render(
+    <ToastContext.Provider value={toast}>
+      <AutomationsScreen route={{ tab: 'editor', automationId }} navigate={navigate} search="" />
+    </ToastContext.Provider>,
+  )
   return { navigate }
 }
 
@@ -175,5 +185,163 @@ describe('AutomationEditor', () => {
     await screen.findByText('Não consegui carregar o que cada agente pode fazer.')
     fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
     await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+  })
+
+  describe('phase 2: fires by itself', () => {
+    const pickTrigger = (label) => {
+      fireEvent.click(gap('Quando'))
+      fireEvent.click(screen.getByRole('radio', { name: label }))
+    }
+
+    it('offers the triggers the server listed, and the ones of time as coming soon', async () => {
+      renderEditor()
+      await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+      fireEvent.click(gap('Quando'))
+      const group = screen.getByRole('radiogroup', { name: 'Quando' })
+      expect(within(group).getAllByRole('radio').filter((radio) => !radio.disabled).map((radio) => radio.closest('label').textContent)).toEqual([
+        'Eu clicar em “Rodar agora”', 'Um card for criado', 'Um card for movido', 'Um card entrar numa coluna', 'Um card sair de uma coluna',
+        'Um campo de um card mudar',
+      ])
+      expect(within(group).getByRole('radio', { name: /Todo dia/ }).disabled).toBe(true)
+    })
+
+    it('entered column requires a column gap, and starts the automation switched off', async () => {
+      renderEditor()
+      await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+      pickTrigger('Um card entrar numa coluna')
+      expect(gap('Coluna').textContent).toMatch(/escolher/)
+      await waitFor(() => expect(document.activeElement).toBe(gap('Coluna')))
+      expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false')
+      expect(screen.getByText(/Desligada\. Ligue para começar a disparar sozinha/)).toBeTruthy()
+      fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Evento' } })
+      fireEvent.change(screen.getByLabelText(/O que o agente executa/), { target: { value: 'do it' } })
+      fireEvent.click(gap('Projeto'))
+      fireEvent.change(screen.getByLabelText('Projeto base'), { target: { value: 'tasknexus' } })
+      fireEvent.click(gap('Permissões'))
+      fireEvent.click(screen.getByRole('checkbox', { name: /Read/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+      expect((await screen.findByRole('status', { name: 'Problemas' })).textContent).toMatch(/Escolha a coluna do gatilho/)
+      expect(automationsApi.createAutomation).not.toHaveBeenCalled()
+      fireEvent.click(gap('Coluna'))
+      fireEvent.click(await screen.findByRole('radio', { name: /Review/ }))
+      automationsApi.createAutomation.mockResolvedValue(eventAutomation({ id: 12 }))
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+      await waitFor(() => expect(automationsApi.createAutomation).toHaveBeenCalledTimes(1))
+      expect(automationsApi.createAutomation.mock.calls[0][0]).toMatchObject({
+        trigger_type: 'card_event', trigger_config: { event: 'entered_column', column: 'review' }, enabled: false, retry_max: 6,
+      })
+      await waitFor(() => expect(toast.push).toHaveBeenCalled())
+      const pushed = toast.push.mock.calls[0][0]
+      expect(pushed.text).toBe('Automação salva. Ela está desligada: ligue para começar a disparar.')
+      expect(pushed.action.label).toBe('Ligar')
+    })
+
+    it('field changed requires a field', async () => {
+      renderEditor()
+      await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+      pickTrigger('Um campo de um card mudar')
+      await waitFor(() => expect(document.activeElement).toBe(gap('Campo')))
+      fireEvent.click(gap('Campo'))
+      const fields = within(screen.getByRole('radiogroup', { name: 'Campo' })).getAllByRole('radio').map((radio) => radio.closest('label').textContent)
+      expect(fields).toEqual(['Título', 'Descrição', 'Tipo', 'Prioridade', 'Prazo', 'Projeto'])
+      fireEvent.click(screen.getByRole('radio', { name: 'Prioridade' }))
+      expect(gap('Campo').textContent).toMatch(/Prioridade/)
+    })
+
+    it('drops the old column without asking when the trigger changes', async () => {
+      renderEditor(9)
+      automationsApi.fetchAutomations.mockResolvedValue([eventAutomation()])
+      cleanup()
+      renderEditor(9)
+      await screen.findByRole('heading', { level: 1, name: 'Revisar ao entrar em Review' })
+      expect(gap('Coluna').textContent).toMatch(/Review/)
+      pickTrigger('Um card sair de uma coluna')
+      expect(gap('Coluna').textContent).toMatch(/escolher/)
+    })
+
+    it('keeps the order of the keyboard along the sentence', async () => {
+      renderEditor()
+      await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+      pickTrigger('Um card entrar numa coluna')
+      const sentence = screen.getByRole('group', { name: 'A regra, em uma frase' })
+      const order = [...sentence.querySelectorAll('button')].map((button) => button.getAttribute('aria-label').split(':')[0])
+      expect(order).toEqual(['Quando', 'Coluna', 'Produto', 'Agente', 'Projeto', 'Comando', 'Permissões', 'Tempo máximo', 'Ao terminar'])
+    })
+
+    it('shows the problem of a deleted trigger column as soon as the editor opens', async () => {
+      automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ trigger_config: { event: 'entered_column', column: 'apagada' }, problems: [{ code: 'column_not_found', field: 'trigger_config.column' }] })])
+      renderEditor(9)
+      await screen.findByRole('heading', { level: 1, name: 'Revisar ao entrar em Review' })
+      expect(screen.getByRole('status', { name: 'Precisa de ajuste' }).textContent).toMatch(/A coluna do gatilho foi apagada/)
+      expect(gap('Coluna').textContent).toMatch(/não existe mais/)
+    })
+
+    it('blocks a command that uses the previous column on a trigger that does not move a card', async () => {
+      automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ trigger_config: { event: 'created' }, command: 'veio de {{card.previous_column}}' })])
+      renderEditor(9)
+      await screen.findByRole('heading', { level: 1, name: 'Revisar ao entrar em Review' })
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+      expect((await screen.findByRole('status', { name: 'Problemas' })).textContent).toMatch(/“Coluna anterior” não existe neste gatilho/)
+      expect(automationsApi.updateAutomation).not.toHaveBeenCalled()
+      expect(screen.queryByRole('button', { name: /Coluna anterior do card/ })).toBeNull()
+      expect(screen.getByText(/só existe quando o gatilho é um movimento/)).toBeTruthy()
+    })
+
+    it('puts the refusal of a stored value on the parameter and moves the focus there', async () => {
+      const refusal = Object.assign(new Error('x'), { code: 'param_value_required', field: 'params.target', detail: 'x' })
+      automationsApi.updateAutomation.mockRejectedValue(refusal)
+      automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ command: 'go {{param.target}}', params: [{ name: 'target', type: 'text', label: 'Destino', value: 'ok' }] })])
+      renderEditor(9)
+      await screen.findByRole('heading', { level: 1, name: 'Revisar ao entrar em Review' })
+      fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Outro' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+      await waitFor(() => expect(document.activeElement).toBe(document.getElementById('v3-auto-param-value-target')))
+      expect((await screen.findByRole('status', { name: 'Problemas' })).textContent).toMatch(/precisa de um valor guardado/)
+    })
+
+    it('keeps "Rodar agora" open for a disabled automation that fires by itself', async () => {
+      automationsApi.fetchAutomations.mockResolvedValue([eventAutomation()])
+      renderEditor(9)
+      await screen.findByRole('heading', { level: 1, name: 'Revisar ao entrar em Review' })
+      expect(screen.getByRole('button', { name: 'Rodar agora' }).getAttribute('aria-disabled')).toBeNull()
+      expect(screen.getByText('Roda uma vez, mesmo desligada.')).toBeTruthy()
+    })
+
+    it('does not render the custom step for the terminal, and says why', async () => {
+      renderEditor(7)
+      await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+      expect(screen.getByRole('checkbox', { name: /comando personalizado/i })).toBeTruthy()
+      fireEvent.click(gap('Agente'))
+      fireEvent.click(screen.getByRole('radio', { name: /^Terminal/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'Trocar mesmo assim' }))
+      expect(screen.queryByRole('checkbox', { name: /comando personalizado/i })).toBeNull()
+      expect(screen.getByText('O terminal roda um comando só e não tem segundo passo.')).toBeTruthy()
+    })
+
+    it('shows the notice about the card tools for the codex', async () => {
+      renderEditor(7)
+      await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+      expect(screen.queryByText(/ferramentas de card do Escritório não funcionam/)).toBeNull()
+      fireEvent.click(gap('Agente'))
+      fireEvent.click(screen.getByRole('radio', { name: /^codex/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'Trocar mesmo assim' }))
+      expect(screen.getAllByText(/ferramentas de card do Escritório não funcionam/).length).toBeGreaterThan(0)
+    })
+
+    it('opens an automation of the phase 1 with zero extra attempts and explains the terminal', async () => {
+      renderEditor(7)
+      await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+      expect(screen.getByLabelText('Tentativas extras').value).toBe('0')
+      expect(screen.getByText(/Não tenta de novo/)).toBeTruthy()
+    })
+
+    it('shows the range of the server when the extra attempts are out of it', async () => {
+      renderEditor(7)
+      await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+      fireEvent.change(screen.getByLabelText('Tentativas extras'), { target: { value: '30' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+      await waitFor(() => expect(screen.getByLabelText('Tentativas extras').getAttribute('aria-invalid')).toBe('true'))
+      expect(screen.getAllByText('De 0 a 20.').length).toBeGreaterThan(0)
+    })
   })
 })

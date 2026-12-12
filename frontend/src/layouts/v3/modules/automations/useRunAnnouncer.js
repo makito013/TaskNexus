@@ -1,0 +1,50 @@
+import { useEffect, useRef, useState } from 'react'
+import { formatClock, reasonText } from './runReasons.js'
+
+export const ANNOUNCE_EVERY_MS = 2000
+// A run skipped by a limit is born skipped, with a new id: it is news only while it is fresh (an old one that came with
+// "load more" is not).
+const FRESH_SECONDS = 600
+const isFresh = (run) => {
+  const at = run.ended_at ?? run.started_at ?? run.queued_at
+  return typeof at !== 'number' || Date.now() / 1000 - at <= FRESH_SECONDS
+}
+
+function sentenceOf(run) {
+  const subject = `A execução de ${run.automation_name}${run.card_id != null ? ` (card #${run.card_id})` : ''}`
+  if (run.status === 'waiting_retry') {
+    const at = formatClock(run.next_attempt_at)
+    return `${subject} entrou em espera.${at ? ` Nova tentativa às ${at}.` : ''}`
+  }
+  return `${subject} foi pulada: ${reasonText(run.failure_kind).replace(/\.$/, '').toLocaleLowerCase('pt-BR')}.`
+}
+
+// What the ONE status region says when a run enters the wait or is skipped: at most one sentence every 2 s, the newest
+// wins. A run already waiting or skipped when the list first arrives is not news. Never a live region per row.
+export function useRunAnnouncer(runs, ready) {
+  const [text, setText] = useState('')
+  const previousRef = useRef(null)
+  const lastRef = useRef(0)
+  const pendingRef = useRef(null)
+  const timerRef = useRef(null)
+
+  useEffect(() => {
+    if (!ready) return
+    const previous = previousRef.current
+    previousRef.current = new Map(runs.map((run) => [run.id, run.status]))
+    if (!previous) return
+    const news = runs.filter((run) => (run.status === 'waiting_retry' || run.status === 'skipped') && (previous.has(run.id) ? previous.get(run.id) !== run.status : isFresh(run)))
+    if (news.length === 0) return
+    pendingRef.current = sentenceOf(news.at(-1))
+    const flush = () => {
+      timerRef.current = null
+      lastRef.current = Date.now()
+      setText(pendingRef.current)
+    }
+    const wait = ANNOUNCE_EVERY_MS - (Date.now() - lastRef.current)
+    if (wait <= 0) flush()
+    else if (!timerRef.current) timerRef.current = window.setTimeout(flush, wait)
+  }, [runs, ready])
+  useEffect(() => () => window.clearTimeout(timerRef.current), [])
+  return text
+}

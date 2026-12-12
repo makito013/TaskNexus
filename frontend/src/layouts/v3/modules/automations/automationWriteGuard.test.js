@@ -1,6 +1,6 @@
 // Guard of the writes of the module Automações. The api client of the module is imported ONLY by the hooks that own a
 // call (the two that write and the four that read), and the four that read never call a write of it (create, update,
-// enable, delete, run, cancel). Every other file renders what it is handed and calls what it is handed. No component fetches,
+// enable, delete, run, cancel, retry, switch, ack). Every other file renders what it is handed and calls what it is handed. No component fetches,
 // opens a socket, asks the browser, or touches web storage (only runsSeen.js may, for the "seen" mark of a device).
 //
 // The scanner is exported and a fixture battery proves it goes red (a source-reading test that never fails proves
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 export const WRITERS = ['useAutomations.js', 'useRuns.js']
-export const READERS = ['useCapabilities.js', 'useCardOptions.js', 'useCommandPreview.js', 'useReadyCommands.js', 'useBoardColumns.js']
+export const READERS = ['useCapabilities.js', 'useCardOptions.js', 'useCommandPreview.js', 'useReadyCommands.js', 'useBoardColumns.js', 'useAgentOptions.js']
 // The board columns come from the generic client (GET /api/board/columns), and only the hook that reads them may import it.
 const BOARD_API_OWNER = 'useBoardColumns.js'
 const API_OWNERS = [...WRITERS, ...READERS]
@@ -58,7 +58,7 @@ export function scanAutomationsSource(file, source) {
     if (banned) problems.push(`imports ${banned}`)
   }
 
-  if (READERS.includes(name) && /automationsApi\s*\.\s*(?:create|update|set|delete|run|cancel)\w*/.test(code)) {
+  if (READERS.includes(name) && /automationsApi\s*\.\s*(?:create|update|set|delete|run|cancel|retry|switch|ack)\w*/.test(code)) {
     problems.push('a reading hook calls a write')
   }
   if (/\bfetch\s*\(/.test(code)) problems.push('calls fetch( directly')
@@ -104,6 +104,7 @@ describe('write guard of modules/automations', () => {
     for (const writer of WRITERS) expect(readFileSync(path.join(HERE, writer), 'utf8')).toMatch(/services\/automationsApi\.js/)
     expect(readFileSync(path.join(HERE, 'useAutomations.js'), 'utf8')).toMatch(/createAutomation/)
     expect(readFileSync(path.join(HERE, 'useRuns.js'), 'utf8')).toMatch(/cancelRun/)
+    expect(readFileSync(path.join(HERE, 'useRuns.js'), 'utf8')).toMatch(/retryNow[\s\S]*switchAgent[\s\S]*ackRun/)
     expect(readFileSync(path.join(HERE, STORAGE_OWNER), 'utf8')).toMatch(/localStorage/)
   })
 })
@@ -148,6 +149,22 @@ describe('scanAutomationsSource (fixtures prove the detector goes red)', () => {
   it('a reading hook may not write', () => {
     const source = "import { automationsApi } from '../../../../services/automationsApi.js'\nautomationsApi.runNow(1)"
     expect(scan(source, 'useCardOptions.js')).not.toEqual([])
+  })
+
+  it.each([
+    ['retryNow', "automationsApi.retryNow('a')"],
+    ['switchAgent', "automationsApi.switchAgent('a', 'b')"],
+    ['ackRun', "automationsApi.ackRun('a')"],
+  ])('a reading hook may not call %s', (_name, call) => {
+    const source = `import { automationsApi } from '../../../../services/automationsApi.js'\n${call}`
+    expect(scan(source, 'useAgentOptions.js')).not.toEqual([])
+    expect(scan(source, 'useRuns.js')).toEqual([])
+    expect(scan(source, 'RunRow.jsx')).not.toEqual([])
+  })
+
+  it('the agent options reader reads and does not write', () => {
+    const source = "import { automationsApi } from '../../../../services/automationsApi.js'\nautomationsApi.fetchAgentOptions(id)"
+    expect(scan(source, 'useAgentOptions.js')).toEqual([])
   })
 
   it('only runsSeen.js may touch web storage', () => {

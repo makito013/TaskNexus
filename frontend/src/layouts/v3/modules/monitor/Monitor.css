@@ -122,6 +122,10 @@
   margin: auto; display: flex; flex-direction: column; align-items: center; gap: var(--v3-space-2);
   padding: var(--v3-space-5); background: var(--v3-surface-2); border-radius: var(--v3-radius-md); text-align: center;
 }
+.v3-mon-waiting { align-items: center; text-align: center; }
+.v3-mon-waiting .v3-auto-waiting { width: 100%; }
+.v3-mon-row__actions { grid-column: 1 / -1; padding: var(--v3-space-2) 0 var(--v3-space-1); }
+.v3-mon-result__line { margin: var(--v3-space-1) 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-2); }
 .v3-mon-panel__block-actions { display: flex; gap: var(--v3-space-2); }
 .v3-mon-panel__body--terminal { background: var(--v3-island); }
 .v3-mon-term { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }

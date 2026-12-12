@@ -1,4 +1,4 @@
-import { ATTENTION_STATUSES } from './runStates.js'
+import { ATTENTION_STATUSES, hasPendingAttention } from './runStates.js'
 
 // "Pedem atenção, não vistas": the mark of what this device has already seen, kept per device (the server has no such
 // field). The count is the runs that ended with a warning, failed or were interrupted AFTER the mark. The only file of
@@ -22,8 +22,9 @@ export function writeSeenAt(epochSeconds) {
   }
 }
 
+// A notice of the final step ("Me avisar") stays counted until the server clears it (`ack`), whatever this device saw.
 export function countUnseenAttention(runs, seenAt) {
-  return runs.filter((run) => ATTENTION_STATUSES.includes(run.status) && (run.ended_at ?? 0) > seenAt).length
+  return runs.filter((run) => (ATTENTION_STATUSES.includes(run.status) && (run.ended_at ?? 0) > seenAt) || hasPendingAttention(run)).length
 }
 
 // The newest `ended_at` among the runs that ask for attention (what "seen" is set to when the person opens the tab).

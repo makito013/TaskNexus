@@ -22,6 +22,15 @@ export function avatarInitials(updatedBy) {
   return (id || '?').slice(0, 2).toUpperCase()
 }
 
+const AUTOMATION_STAMP = 'automation:'
+export const isAutomationStamp = (updatedBy) => typeof updatedBy === 'string' && updatedBy.startsWith(AUTOMATION_STAMP)
+
+// "Última alteração feita por uma automação (execução 1a2b3c4d…)": the run id is cut to 8 characters, never shown whole.
+function automationTitle(updatedBy) {
+  const runId = updatedBy.slice(AUTOMATION_STAMP.length).slice(0, 8)
+  return runId ? `Última alteração feita por uma automação (execução ${runId}…)` : 'Última alteração feita por uma automação'
+}
+
 // The description as one line of plain text for the face: the Markdown marks
 // are dropped, never rendered (the face shows no HTML at all).
 export function plainDescription(markdown) {
@@ -53,6 +62,7 @@ export default function BoardCardFace({ card, registry, doneSlug, hideProject = 
   const pending = countPendingQuestions(card.questions)
   const overdue = isPrazoAtrasado(card.prazo, card.status, doneSlug, today)
   const description = plainDescription(card.descricao)
+  const automated = isAutomationStamp(card.ultima_atualizacao_por)
 
   const copyId = async () => {
     const ok = await copyTextToClipboard(String(card.id))
@@ -63,6 +73,7 @@ export default function BoardCardFace({ card, registry, doneSlug, hideProject = 
     card.prioridade ? `Prioridade ${CARD_PRIORIDADE_LABELS[card.prioridade]}` : null,
     card.prazo ? `prazo ${formatPrazo(card.prazo, today)}${overdue ? ', atrasado' : ''}` : null,
     pending > 0 ? pendingLabel(pending) : null,
+    automated ? 'Última alteração: automação' : null,
   ].filter(Boolean).join(', ')
   const summaryId = `board-card-${card.id}-summary`
 
@@ -108,13 +119,26 @@ export default function BoardCardFace({ card, registry, doneSlug, hideProject = 
       {summary && <span id={summaryId} className="v3-board-card__summary">{summary}</span>}
 
       <div className="v3-board-card__foot">
-        <span
-          className="v3-board-card__avatar v3-type-mono-sm"
-          title={card.ultima_atualizacao_por || 'bruno'}
-          aria-hidden="true"
-        >
-          {avatarInitials(card.ultima_atualizacao_por)}
-        </span>
+        {automated ? (
+          <span
+            className="v3-board-card__avatar v3-board-card__avatar--automation v3-type-mono-sm"
+            title={automationTitle(card.ultima_atualizacao_por)}
+            role="img"
+            aria-label="Última alteração: automação"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+              <path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z" fill="currentColor" />
+            </svg>
+          </span>
+        ) : (
+          <span
+            className="v3-board-card__avatar v3-type-mono-sm"
+            title={card.ultima_atualizacao_por || 'bruno'}
+            aria-hidden="true"
+          >
+            {avatarInitials(card.ultima_atualizacao_por)}
+          </span>
+        )}
         {card.prazo && (
           <span
             className={`v3-board-card__due v3-type-mono-sm${overdue ? ' v3-board-card__due--overdue' : ''}`}

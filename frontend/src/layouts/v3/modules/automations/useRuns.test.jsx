@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 
 vi.mock('../../../../services/automationsApi.js', () => ({
-  automationsApi: { fetchRuns: vi.fn(), cancelRun: vi.fn() },
+  automationsApi: { fetchRuns: vi.fn(), cancelRun: vi.fn(), retryNow: vi.fn(), switchAgent: vi.fn(), ackRun: vi.fn() },
 }))
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { useRuns, RUNS_POLL_MS } = await import('./useRuns.js')
@@ -18,6 +18,9 @@ beforeEach(() => {
   setVisibility('visible')
   automationsApi.fetchRuns.mockReset()
   automationsApi.cancelRun.mockReset()
+  automationsApi.retryNow.mockReset()
+  automationsApi.switchAgent.mockReset()
+  automationsApi.ackRun.mockReset()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -116,5 +119,48 @@ describe('useRuns', () => {
     await act(async () => { await result.current.cancel('a') })
     expect(automationsApi.cancelRun).toHaveBeenCalledWith('a')
     expect(automationsApi.fetchRuns).toHaveBeenCalledTimes(2)
+  })
+
+  it('actions call api and refresh', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [run('a', { status: 'waiting_retry' })], next_before: null })
+    automationsApi.retryNow.mockResolvedValue({ id: 'a', status: 'queued' })
+    automationsApi.switchAgent.mockResolvedValue({ id: 'a' })
+    automationsApi.ackRun.mockResolvedValue(null)
+    const { result } = renderHook(() => useRuns())
+    await act(async () => {})
+    const calls = () => automationsApi.fetchRuns.mock.calls.length
+    let before = calls()
+    await act(async () => { await result.current.retryNow('a') })
+    expect(automationsApi.retryNow).toHaveBeenCalledWith('a')
+    expect(calls()).toBe(before + 1)
+    before = calls()
+    await act(async () => { await result.current.switchAgent('a', 'claude-podesubir') })
+    expect(automationsApi.switchAgent).toHaveBeenCalledWith('a', 'claude-podesubir')
+    expect(calls()).toBe(before + 1)
+    before = calls()
+    await act(async () => { await result.current.ack('a') })
+    expect(automationsApi.ackRun).toHaveBeenCalledWith('a')
+    expect(calls()).toBe(before + 1)
+  })
+
+  it('reads the list again after a 409 and still rejects with the error', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [run('a', { status: 'waiting_retry' })], next_before: null })
+    const conflict = Object.assign(new Error('conflict'), { status: 409, code: 'run_not_waiting' })
+    automationsApi.retryNow.mockRejectedValue(conflict)
+    const { result } = renderHook(() => useRuns())
+    await act(async () => {})
+    const before = automationsApi.fetchRuns.mock.calls.length
+    await act(async () => { await expect(result.current.retryNow('a')).rejects.toBe(conflict) })
+    expect(automationsApi.fetchRuns.mock.calls.length).toBe(before + 1)
+  })
+
+  it('does not read again after a failure that is not a conflict', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
+    automationsApi.ackRun.mockRejectedValue(new TypeError('Failed to fetch'))
+    const { result } = renderHook(() => useRuns())
+    await act(async () => {})
+    const before = automationsApi.fetchRuns.mock.calls.length
+    await act(async () => { await expect(result.current.ack('a')).rejects.toThrow('Failed to fetch') })
+    expect(automationsApi.fetchRuns.mock.calls.length).toBe(before)
   })
 })

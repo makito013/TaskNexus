@@ -195,6 +195,31 @@ describe('plainDescription and avatarInitials', () => {
   })
 })
 
+describe('BoardCardFace: card last changed by an automation', () => {
+  const stamp = 'automation:0123456789abcdef0123456789abcdef'
+
+  it('renders the bolt with accessible text instead of the initials', () => {
+    const { container } = face({ ultima_atualizacao_por: stamp })
+    const avatar = screen.getByRole('img', { name: 'Última alteração: automação' })
+    expect(avatar.getAttribute('aria-hidden')).toBeNull()
+    expect(avatar.querySelector('svg')).toBeTruthy()
+    expect(container.textContent).not.toContain('AU')
+    expect(container.querySelector('article').getAttribute('aria-describedby')).toBeTruthy()
+    expect(container.querySelector('.v3-board-card__summary').textContent).toContain('Última alteração: automação')
+  })
+
+  it('never shows the whole run id', () => {
+    const { container } = face({ ultima_atualizacao_por: stamp })
+    expect(container.textContent).not.toContain('0123456789abcdef0123')
+    expect(screen.getByRole('img').getAttribute('title')).toBe('Última alteração feita por uma automação (execução 01234567…)')
+  })
+
+  it('keeps the initials for a person or an agent', () => {
+    face({ ultima_atualizacao_por: 'agente:claude' })
+    expect(screen.queryByRole('img')).toBeNull()
+  })
+})
+
 describe('BoardCardFace: same name for project and workspace', () => {
   it('shows the name once when the root project is called like its workspace', () => {
     const legacy = buildRegistryIndex({

@@ -32,7 +32,7 @@ const domId = (key) => `v3-mon-panel-${String(key).replace(/[^A-Za-z0-9_-]/g, '_
 // The live grid: the pinned panels in the order they were pinned, as many per row as this device chose (and the width
 // holds). A `<ul>` of `<li><article>`; no panel animates its size.
 //   panels: the pinned ones; rowsByKey: the rows of the activity by rowKey (a pinned item may have left the queue)
-export default function LiveGrid({ panels, rowsByKey, panelsPerRow, onPanelsPerRowChange, onUnpin, onOpenChat, onSeeDenied }) {
+export default function LiveGrid({ panels, rowsByKey, panelsPerRow, onPanelsPerRowChange, onUnpin, onOpenChat, onSeeDenied, waiting = null }) {
   const gridRef = useRef(null)
   const width = useWidth(gridRef)
   const columns = effectiveColumns(panelsPerRow, width)
@@ -72,6 +72,7 @@ export default function LiveGrid({ panels, rowsByKey, panelsPerRow, onPanelsPerR
                       title={title}
                       caption={caption}
                       attemptId={row?.refs?.attempt_id ?? null}
+                      waiting={waiting}
                       agentName={agentLabel(row?.agent_kind) || 'terminal'}
                       onUnpin={unpin}
                     />
@@ -82,6 +83,7 @@ export default function LiveGrid({ panels, rowsByKey, panelsPerRow, onPanelsPerR
                       title={title}
                       caption={caption}
                       sessionKey={row?.refs?.chat_session_key ?? panel.ref?.chat_session_key ?? null}
+                      waiting={waiting}
                       onUnpin={unpin}
                       onOpenFull={() => onOpenChat(row?.refs?.chat_session_key ?? panel.ref?.chat_session_key)}
                       onSeeDenied={row?.refs?.run_id ? () => onSeeDenied(row.refs.run_id) : null}

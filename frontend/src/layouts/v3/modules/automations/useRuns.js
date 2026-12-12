@@ -7,8 +7,8 @@ const PAGE = 50
 const tabVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 
 // The runs (GET /api/automations/runs), read again every 3 s while the tab is visible and once when it comes back.
-// One of the two files that write (cancel); see automationWriteGuard.test.js.
-//   -> { status, runs, error, hasMore, loadingMore, refetch, loadMore, cancel }
+// One of the two files that write (cancel, retryNow, switchAgent, ack); see automationWriteGuard.test.js.
+//   -> { status, runs, error, hasMore, loadingMore, refetch, loadMore, cancel, retryNow, switchAgent, ack }
 // The newest page is the one that is polled; older pages, once loaded, are kept and merged (a run is told by its id).
 export function useRuns() {
   const [state, setState] = useState({ status: 'loading', head: [], older: [], nextBefore: null, error: null })
@@ -18,8 +18,10 @@ export function useRuns() {
   const stateRef = useRef(state)
   stateRef.current = state
 
-  const readHead = useCallback(() => {
-    if (inFlightRef.current) return Promise.resolve()
+  // `force`: a read after an action. It does not wait for the one in flight (that one may have started before the action
+  // and would paint the old state): it takes the newest ticket, so the older answer is dropped.
+  const readHead = useCallback((force = false) => {
+    if (inFlightRef.current && !force) return Promise.resolve()
     inFlightRef.current = true
     latestRef.current += 1
     const ticket = latestRef.current
@@ -40,7 +42,7 @@ export function useRuns() {
         setState((current) => (current.status === 'ready' ? { ...current, error } : { ...current, status: 'failed', error }))
       },
     ).finally(() => {
-      inFlightRef.current = false
+      if (ticket === latestRef.current) inFlightRef.current = false
     })
   }, [])
 
@@ -79,13 +81,22 @@ export function useRuns() {
     ).finally(() => setLoadingMore(false))
   }, [])
 
-  const cancel = useCallback(
-    (runId) => automationsApi.cancelRun(runId).then((answer) => {
-      readHead()
+  // Every action on a run is followed by a read of the head: the row shows what the server now says, never a guess.
+  const act = useCallback(
+    (call) => call.then((answer) => {
+      readHead(true)
       return answer
+    }, (error) => {
+      // A 409 (the run is no longer waiting) means the list in memory is stale.
+      if (error?.status === 409) readHead(true)
+      throw error
     }),
     [readHead],
   )
+  const cancel = useCallback((runId) => act(automationsApi.cancelRun(runId)), [act])
+  const retryNow = useCallback((runId) => act(automationsApi.retryNow(runId)), [act])
+  const switchAgent = useCallback((runId, agentId) => act(automationsApi.switchAgent(runId, agentId)), [act])
+  const ack = useCallback((runId) => act(automationsApi.ackRun(runId)), [act])
 
   const runs = useMemo(() => {
     const seen = new Set(state.head.map((run) => run.id))
@@ -102,7 +113,10 @@ export function useRuns() {
       refetch: retry,
       loadMore,
       cancel,
+      retryNow,
+      switchAgent,
+      ack,
     }),
-    [state.status, state.error, state.nextBefore, runs, loadingMore, retry, loadMore, cancel],
+    [state.status, state.error, state.nextBefore, runs, loadingMore, retry, loadMore, cancel, retryNow, switchAgent, ack],
   )
 }

@@ -3,9 +3,10 @@ import Button from '../../components/Button/Button.jsx'
 import AgentBubble from '../chat/bubbles/AgentBubble.jsx'
 import SystemRow from '../chat/bubbles/SystemRow.jsx'
 import UserBubble from '../chat/bubbles/UserBubble.jsx'
-import { isEndedRun } from './activityModel.js'
+import { isEndedRun, isWaitingRow } from './activityModel.js'
 import PanelHeader from './PanelHeader.jsx'
 import ResultStrip from './ResultStrip.jsx'
+import WaitingBlock from './WaitingBlock.jsx'
 import { PANEL_EVENTS, useChatPanelFeed } from './useChatPanelFeed.js'
 import { useOnScreen } from './useOnScreen.js'
 
@@ -57,14 +58,21 @@ function Feed({ sessionKey, onScreen, title, agentName, onRetry }) {
 // A chat panel of the grid (Claude runs and chats of a project): the last 200 events, live while it is on screen, the
 // connection closed while it is not. Read only, also for a manual chat in phase 1 ("Abrir completo" answers).
 //   row: the row of the activity (null when it left the queue); sessionKey: the conversation (null while a run waits)
-export default function ChatPanel({ panelId, row, title, caption, sessionKey, agentName = 'Claude', onUnpin, onOpenFull, onSeeDenied }) {
+export default function ChatPanel({ panelId, row, title, caption, sessionKey, agentName = 'Claude', onUnpin, onOpenFull, onSeeDenied, waiting = null }) {
   const ref = useRef(null)
   const onScreen = useOnScreen(ref)
   const [retry, setRetry] = useState(0)
   const automation = row?.origin === 'automation'
+  // A run that waits keeps the ref of the failed attempt: no connection is opened for it.
+  const waitingRun = isWaitingRow(row)
+  const liveKey = waitingRun ? null : sessionKey
   let body
-  if (sessionKey) {
-    body = <Feed key={retry} sessionKey={sessionKey} onScreen={onScreen} title={title} agentName={agentName} onRetry={() => setRetry((n) => n + 1)} />
+  if (waitingRun) {
+    body = <WaitingBlock row={row} waiting={waiting} />
+  } else if (liveKey) {
+    body = <Feed key={retry} sessionKey={liveKey} onScreen={onScreen} title={title} agentName={agentName} onRetry={() => setRetry((n) => n + 1)} />
+  } else if (row?.status === 'running' && automation) {
+    body = <p className="v3-mon-panel__empty v3-type-body-sm">Nova tentativa começou. Abrindo o chat…</p>
   } else if (row?.status === 'queued') {
     body = <p className="v3-mon-panel__empty v3-type-body-sm">Na fila. Esperando vaga para abrir o chat.</p>
   } else {
@@ -72,9 +80,9 @@ export default function ChatPanel({ panelId, row, title, caption, sessionKey, ag
   }
   return (
     <article ref={ref} className="v3-mon-panel v3-mon-panel--chat" aria-labelledby={`${panelId}-title`}>
-      <PanelHeader id={`${panelId}-title`} row={row} title={title} caption={caption} onOpenFull={sessionKey ? onOpenFull : null} onUnpin={onUnpin} />
+      <PanelHeader id={`${panelId}-title`} row={row} title={title} caption={caption} onOpenFull={liveKey ? onOpenFull : null} onUnpin={onUnpin} />
       <div className="v3-mon-panel__body">{body}</div>
-      {row && isEndedRun(row) ? <ResultStrip row={row} onSeeDenied={onSeeDenied} /> : null}
+      {row && isEndedRun(row) ? <ResultStrip row={row} onSeeDenied={onSeeDenied} actions={waiting?.actions} notify={waiting?.notify} /> : null}
       <p className="v3-mon-panel__foot v3-type-caption">
         {automation ? 'Execução de automação: só acompanhamento.' : 'Só leitura. Abra completo para responder.'}
       </p>

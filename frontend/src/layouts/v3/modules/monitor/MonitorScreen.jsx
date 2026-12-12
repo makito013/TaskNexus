@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
-import { countTerminals, oneRowPerKey, panelKey, panelOf, rowKey, rowState, sortRows } from './activityModel.js'
+import {
+  countTerminals, isQueueRow, isWaitingRow, oneRowPerKey, panelKey, panelOf, rowKey, rowState, sortRows, waitingSummary, withRunDetails,
+} from './activityModel.js'
 import ActivityList from './ActivityList.jsx'
 import LiveGrid from './LiveGrid.jsx'
 import MobileMonitor from './MobileMonitor.jsx'
@@ -30,7 +32,10 @@ function useStateAnnouncer(rows, ready) {
     const changed = rows.filter((row) => previous.has(rowKey(row)) && previous.get(rowKey(row)) !== row.status)
     if (changed.length === 0) return
     const row = changed[changed.length - 1]
-    queueRef.current = `${row.title}: ${rowState(row).label.toLocaleLowerCase('pt-BR')}.`
+    const summary = isWaitingRow(row) ? waitingSummary(row) : null
+    queueRef.current = isWaitingRow(row)
+      ? `${row.title} entrou em espera.${summary ? ` Nova ${summary.replace(/^tentativa/, 'tentativa:')}.` : ''}`
+      : `${row.title}: ${rowState(row).label.toLocaleLowerCase('pt-BR')}.`
     const flush = () => {
       timerRef.current = null
       lastRef.current = Date.now()
@@ -50,14 +55,19 @@ function useStateAnnouncer(rows, ready) {
 //   markedKey: the row the address asked for ("Abrir no monitor" of a run): it starts selected and in view
 //   navigate: the shell's navigate (open a chat, a terminal, the runs)
 // Phone: a list and one item at a time (MobileMonitor). Tablet: the queue folds above the grid. Desktop: side by side.
-export default function MonitorScreen({ source, workspaceKey = null, markedKey = null, navigate }) {
+//   runDetails: Map run id -> run (what the activity row lacks); waiting: { actions, notify } of the runs (the actions of a
+//   run that waits), both only for the automations
+export default function MonitorScreen({ source, workspaceKey = null, markedKey = null, navigate, runDetails = null, waiting = null }) {
   const layoutId = source === 'project' ? `project:${workspaceKey}` : 'automations'
   const activity = useActivity({ source, workspaceKey })
   const layout = useMonitorLayout(layoutId)
   const [panelsPerRow, setPanelsPerRow] = usePanelsPerRow()
   const phone = useMediaQuery(PHONE_QUERY)
   const desktop = useMediaQuery(DESKTOP_QUERY)
-  const rows = useMemo(() => sortRows(oneRowPerKey(activity.rows)), [activity.rows])
+  const rows = useMemo(
+    () => sortRows(oneRowPerKey(withRunDetails(activity.rows.filter(isQueueRow), runDetails))),
+    [activity.rows, runDetails],
+  )
   const rowsByKey = useMemo(() => new Map(rows.map((row) => [rowKey(row), row])), [rows])
   const pinnedKeys = useMemo(() => new Set(layout.panels.map(panelKey)), [layout.panels])
   const announcement = useStateAnnouncer(rows, activity.status === 'ready')
@@ -81,6 +91,7 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
       onRetry={activity.refetch}
       onOpenProcess={openProcess}
       markedKey={markedKey}
+      waiting={waiting}
     />
   )
 
@@ -95,6 +106,7 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
         onOpenProcess={openProcess}
         onSeeDenied={seeDenied}
         markedKey={markedKey}
+        waiting={waiting}
       />
     )
   } else {
@@ -115,6 +127,7 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
         onUnpin={layout.unpin}
         onOpenChat={openChat}
         onSeeDenied={seeDenied}
+        waiting={waiting}
       />
     )
     // ONE tree for desktop and tablet (same elements in the same places): crossing 1280 px only folds the queue, it never
