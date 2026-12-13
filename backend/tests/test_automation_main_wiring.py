@@ -3,6 +3,8 @@ app's own `card_store`, the dispatcher's task lives while the app serves, it sta
 and it stops before the runner. Nothing here is assembled by hand: the app boots as in production (`make_client`)."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from registry_helpers import make_client, make_tree
@@ -106,3 +108,113 @@ def test_a_card_written_through_the_api_reaches_the_dispatcher(booted):
 
     assert response.status_code == 201 and moved.status_code == 200
     assert ("created", card_id) in seen and ("moved", card_id) in seen
+
+
+# -- phase 3: the time triggers in the lifespan (decision T12, CA07) --------------------------------------------------
+
+
+def _tree(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    make_tree(root)
+    return root
+
+
+def test_the_time_triggers_share_the_clock_and_the_card_listener_wakes_the_runner(booted):
+    _client, main_mod, _calls = booted
+
+    assert main_mod.automation_runner.time_triggers is main_mod.time_triggers
+    assert main_mod.time_triggers._clock is main_mod.automation_clock
+    assert main_mod._wake_scheduler_on_card_change in main_mod.card_store._listeners
+    original = main_mod.automation_clock.wall
+    main_mod.automation_clock.wall = lambda: 2_000_000_000.0
+    try:
+        assert main_mod.time_triggers._clock.now() == 2_000_000_000.0
+    finally:
+        main_mod.automation_clock.wall = original
+
+
+def test_lifespan_configures_zone_before_reconcile(tmp_path):
+    order = []
+
+    def before_boot(main_mod):
+        clock, runner = main_mod.automation_clock, main_mod.automation_runner
+        configure, reconcile, run_pass = clock.configure, runner.reconcile_on_boot, main_mod.time_triggers.run_pass
+
+        def spy_configure(name, *, strict=True):
+            order.append(("configure", strict))
+            return configure(name, strict=strict)
+
+        async def spy_reconcile():
+            order.append("reconcile")
+            return await reconcile()
+
+        async def spy_run_pass(now):
+            order.append("pass")
+            return await run_pass(now)
+
+        clock.configure = spy_configure
+        runner.reconcile_on_boot = spy_reconcile
+        main_mod.time_triggers.run_pass = spy_run_pass
+
+    with make_client(tmp_path, root=_tree(tmp_path), before_boot=before_boot):
+        pass
+
+    assert order[:2] == [("configure", False), "reconcile"]
+    assert "pass" not in order[:2]
+
+
+def test_boot_prints_zone_line_after_db_line(tmp_path, capsys):
+    with make_client(tmp_path, root=_tree(tmp_path)):
+        pass
+
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("==> ")]
+    db = next(i for i, line in enumerate(lines) if line.startswith("==> Automações: banco"))
+    zone = next(i for i, line in enumerate(lines) if line.startswith("==> Automações: fuso"))
+    ready = next(i for i, line in enumerate(lines) if line.startswith("==> Backend pronto"))
+    assert db < zone < ready
+    assert lines[zone].endswith("0 agendadas; 0 com problema")
+
+
+def test_invalid_stored_zone_does_not_break_boot(tmp_path, capsys):
+    from app.automation.store import AutomationStore
+
+    async def store_a_broken_zone():
+        store = AutomationStore(db_path=str(tmp_path / "sessions.db"))
+        await store.initialize()
+        await store.put_setting("timezone", "Mars/Olympus_Mons")
+        await store.close()
+
+    asyncio.run(store_a_broken_zone())
+
+    with make_client(tmp_path, root=_tree(tmp_path)) as (client, main_mod):
+        state = main_mod.automation_clock.zone()
+        info = client.get("/api/automations/schedule-info")
+
+    assert (state.status, state.name, state.source) == ("unknown_zone", "Mars/Olympus_Mons", "configured")
+    assert info.status_code == 200
+    out = capsys.readouterr().out
+    assert "==> Automações: fuso Mars/Olympus_Mons (configurado); aviso: fuso desconhecido" in out
+    assert "==> Backend pronto" in out
+
+
+def test_scheduler_stops_with_runner_shutdown(tmp_path):
+    passes = []
+
+    def before_boot(main_mod):
+        run_pass = main_mod.time_triggers.run_pass
+
+        async def spy_run_pass(now):
+            passes.append(now)
+            return await run_pass(now)
+
+        main_mod.time_triggers.run_pass = spy_run_pass
+
+    with make_client(tmp_path, root=_tree(tmp_path), before_boot=before_boot) as (_client, main_mod):
+        runner = main_mod.automation_runner
+        assert runner._pump_task is not None and not runner._pump_task.done()
+
+    seen = len(passes)
+    assert runner._pump_task is None and runner._stopping
+    asyncio.run(runner._run_time_pass())  # what the pump would do on a late wake-up: nothing once stopping
+    assert len(passes) == seen

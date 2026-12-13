@@ -49,6 +49,19 @@ def test_automation_package_never_reads_sessions_db_env():
     assert connects == [("store.py", "self._conn = await aiosqlite.connect(self.db_path)")]
 
 
+@pytest.mark.parametrize("name", ["scheduler.py", "clock.py", "schedule_rules.py"])
+def test_time_trigger_modules_open_no_database(name):
+    """Phase 3 (C9): the scheduler, the clock and the rules of a schedule reach the data only through the store and
+    the deps they are handed: no connection, no path of a database, no `SESSIONS_DB`."""
+    text = (AUTOMATION_PACKAGE / name).read_text(encoding="utf-8")
+
+    assert "SESSIONS_DB" not in text
+    assert "aiosqlite" not in text and "sqlite3" not in text
+    assert not re.search(r"\.db\b", text)
+    env_reads = [line.strip() for line in text.splitlines() if re.search(r"os\.(getenv|environ)", line)]
+    assert all(re.search(r"\bTZ\b", line) for line in env_reads), env_reads  # the clock reads TZ, nothing else
+
+
 def test_automation_store_requires_db_path():
     parameter = inspect.signature(AutomationStore.__init__).parameters["db_path"]
 

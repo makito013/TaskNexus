@@ -219,7 +219,8 @@ class AutomationService:
           of the old rule go (C70).
         - Saved on without a change of definition (a rename): the watermark stays, so an occurrence that falls during
           the edit is still caught by the next pass (decision A1); `next_fire_at` of a wall-clock kind is recomputed,
-          the anchor of an `interval` is kept (moving it would lose that occurrence and shift the chain).
+          the anchor of an `interval` is kept (moving it would lose that occurrence and shift the chain), and so is
+          `schedule_zone`.
 
         A `once` re-armed in the past is refused (`schedule_in_past`), only when the zone works (T11). `schedule_zone`
         is the zone of a wall-clock kind, never of an `interval` (C59)."""
@@ -243,6 +244,9 @@ class AutomationService:
             after = now
         else:
             after = max(now, previous["schedule_checked_at"] or now)
+            # The zone the stored schedule was computed with stays (carry-over of the phase B review): it is how the
+            # scheduler's pass sees a change of zone, and a rename must not hide one that happened since.
+            del state["schedule_zone"]
         automation_id = previous["id"] if previous is not None else 0  # only the instant is used, never the key
         if config.kind == "interval":
             if rearmed:

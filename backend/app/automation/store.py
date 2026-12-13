@@ -12,6 +12,7 @@ import contextlib
 import json
 import time
 import uuid
+from dataclasses import dataclass, field
 from typing import Callable
 
 import aiosqlite
@@ -191,6 +192,17 @@ _RUN_INSERT_OPTIONAL = {
     "next_attempt_at": None, "failure_kind": None, "failure_detail": None,
 }
 _INSERTABLE_RUN_STATUSES = ("queued", "failed", "skipped")
+
+
+@dataclass
+class SchedulePassResult:
+    """What `apply_schedule_pass` wrote: the runs inserted (`{id, status}`), the skipped rows (`{id, failure_kind,
+    repeat}`), the occurrences discarded by the pair rule, and whether the pass was stale (nothing written)."""
+
+    inserted: list[dict] = field(default_factory=list)
+    skipped: list[dict] = field(default_factory=list)
+    discarded: int = 0
+    stale: bool = False
 
 
 class ActivePairError(Exception):
@@ -499,6 +511,167 @@ class AutomationStore:
         )
         return {row["automation_id"]: row for row in rows}
 
+    async def existing_dedupe_keys(self, keys) -> set[str]:
+        """The keys among `keys` that a run already has (contingency C57: the scheduler skips them before any render or
+        preflight). In chunks, under the limit of SQLite variables."""
+        keys = list(dict.fromkeys(keys))
+        found: set[str] = set()
+        for start in range(0, len(keys), 500):
+            chunk = keys[start:start + 500]
+            marks = ",".join("?" for _ in chunk)
+            rows = await self._query(f"SELECT dedupe_key FROM automation_runs WHERE dedupe_key IN ({marks})", tuple(chunk))
+            found.update(row[0] for row in rows)
+        return found
+
+    async def has_active_schedule_run(self, automation_id: int) -> bool:
+        """Whether a run of a time trigger without a card is still active (the overlap rule, ADR-AUT-24)."""
+        rows = await self._query(
+            "SELECT 1 FROM automation_runs WHERE automation_id = ? AND card_id IS NULL AND trigger_source = 'schedule' "
+            "AND status IN ('queued','running','waiting_retry') LIMIT 1",
+            (automation_id,),
+        )
+        return bool(rows)
+
+    async def active_card_ids(self, automation_id: int) -> set[int]:
+        """The cards that have an active run of this automation (the pair rule), whatever fired it."""
+        rows = await self._query(
+            "SELECT card_id FROM automation_runs WHERE automation_id = ? AND card_id IS NOT NULL "
+            "AND status IN ('queued','running','waiting_retry')",
+            (automation_id,),
+        )
+        return {row[0] for row in rows}
+
+    async def apply_schedule_pass(
+        self, automation_id: int, *, expected_updated_at: float, runs: list[dict], skipped: list[dict],
+        pending_upserts: list[dict], pending_deletes: list[int], checked_at: float, next_fire_at: float | None,
+        zone: str | None, discarded: int = 0, group_window_start: float,
+    ) -> SchedulePassResult:
+        """What one pass of the scheduler decided for one automation, in ONE transaction (contract C16, ADR-AUT-20): a
+        crash anywhere rolls all of it back, and the logical key of each occurrence is the second barrier.
+
+        - Stale first (contingency C54): the automation gone, off, deleted, of another trigger or edited since it was
+          read (`updated_at` differs) makes the whole pass a no-op; the next pass evaluates it again.
+        - `runs` (`queued` or `failed`): a key that already exists is ignored; a queued run without a card while a
+          time run of the automation is active becomes a grouped `skipped previous_run_active`; a queued run of a card
+          whose pair is active is discarded (`dedup_discarded_count`). An `IntegrityError` of the insert is the last
+          barrier, caught around that insert only (C55): SQLite undoes the statement, the transaction goes on.
+        - `skipped`: grouped per (automation, card, reason) since `group_window_start`, the first row keeps its key.
+        - The pending occurrences of "N days before the due date", the watermark (never back, C60), `next_fire_at`,
+          `schedule_zone`, `fire_count` and `last_fired_at`. Never `updated_at`: it is the mark of the user's edits."""
+        result = SchedulePassResult()
+        now = self._clock()
+        async with self._write():
+            async with self._conn.execute(
+                "SELECT updated_at, enabled, deleted_at, trigger_type FROM automations WHERE id = ?", (automation_id,),
+            ) as cursor:
+                current = await cursor.fetchone()
+            if (
+                current is None or not current[1] or current[2] is not None or current[3] != "schedule"
+                or current[0] != expected_updated_at
+            ):
+                result.stale = True
+                return result
+            result.discarded = discarded
+            overlap_skips: list[dict] = []
+            for values in runs:
+                outcome = await self._insert_schedule_run(self._run_row(values, now))
+                if outcome == "inserted":
+                    result.inserted.append({"id": values["id"], "status": values.get("status", "queued")})
+                elif outcome == "discarded":
+                    result.discarded += 1
+                elif outcome == "overlap":
+                    overlap_skips.append({**values, "status": "skipped", "failure_kind": "previous_run_active",
+                                          "failure_detail": None, "next_attempt_at": None})
+            for values in [*skipped, *overlap_skips]:
+                key = values.get("dedupe_key")
+                if key is not None and await self._key_exists(key):
+                    continue
+                row = self._run_row({**values, "status": "skipped"}, now)
+                try:
+                    run_id, repeat = await self._insert_skipped_locked(row, group_window_start)
+                except aiosqlite.IntegrityError:  # the key landed in between: the occurrence was handled
+                    continue
+                result.skipped.append({"id": run_id, "failure_kind": values["failure_kind"], "repeat": repeat})
+            # Deletes before upserts: a card whose old pending occurrence went (its due date changed) may get a new one
+            # in the same pass.
+            for card_id in pending_deletes:
+                await self._conn.execute(
+                    "DELETE FROM automation_pending_occurrences WHERE automation_id = ? AND card_id = ?",
+                    (automation_id, card_id),
+                )
+            for pending in pending_upserts:
+                await self._conn.execute(
+                    "INSERT INTO automation_pending_occurrences "
+                    "(automation_id, card_id, occurrence_key, due_at, due_date, created_at) VALUES (?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(automation_id, card_id) DO UPDATE SET occurrence_key = excluded.occurrence_key, "
+                    "due_at = excluded.due_at, due_date = excluded.due_date",
+                    (automation_id, pending["card_id"], pending["occurrence_key"], pending["due_at"],
+                     pending["due_date"], now),
+                )
+            fired = len(result.inserted)
+            await self._conn.execute(
+                "UPDATE automations SET schedule_checked_at = MAX(COALESCE(schedule_checked_at, ?), ?), "
+                "next_fire_at = ?, schedule_zone = ?, fire_count = fire_count + ?, "
+                "last_fired_at = CASE WHEN ? > 0 THEN ? ELSE last_fired_at END, "
+                f"{_DEDUP_COLUMN} = {_DEDUP_COLUMN} + ? WHERE id = ?",
+                (checked_at, checked_at, next_fire_at, zone, fired, fired, checked_at, result.discarded, automation_id),
+            )
+        return result
+
+    async def _key_exists(self, key: str) -> bool:
+        async with self._conn.execute("SELECT 1 FROM automation_runs WHERE dedupe_key = ? LIMIT 1", (key,)) as cursor:
+            return await cursor.fetchone() is not None
+
+    async def _insert_schedule_run(self, row: dict) -> str:
+        """One run of a pass, inside its transaction: "inserted", "duplicate" (its key exists), "discarded" (the pair
+        is active) or "overlap" (a time run without a card is active). The checks run first; the unique indexes are
+        the last barrier, told apart by the columns SQLite names (decision T5)."""
+        if row["dedupe_key"] is not None and await self._key_exists(row["dedupe_key"]):
+            return "duplicate"
+        if row["status"] == "queued":
+            if row["card_id"] is None:
+                async with self._conn.execute(
+                    "SELECT 1 FROM automation_runs WHERE automation_id = ? AND card_id IS NULL "
+                    "AND trigger_source = 'schedule' AND status IN ('queued','running','waiting_retry') LIMIT 1",
+                    (row["automation_id"],),
+                ) as cursor:
+                    if await cursor.fetchone() is not None:
+                        return "overlap"
+            else:
+                async with self._conn.execute(
+                    "SELECT 1 FROM automation_runs WHERE automation_id = ? AND card_id = ? "
+                    "AND status IN ('queued','running','waiting_retry') LIMIT 1",
+                    (row["automation_id"], row["card_id"]),
+                ) as cursor:
+                    if await cursor.fetchone() is not None:
+                        return "discarded"
+        try:
+            await self._insert_row(row)
+        except aiosqlite.IntegrityError as exc:
+            message = str(exc)
+            if "automation_runs.dedupe_key" in message:
+                return "duplicate"
+            if "automation_runs.card_id" in message:
+                return "discarded"
+            if "automation_runs.automation_id" in message:
+                return "overlap"
+            raise
+        return "inserted"
+
+    async def touch_schedule_watermarks(self, items: list[tuple[int, float, float | None]], now: float) -> None:
+        """The watermark of every time automation a pass evaluated without writing anything else goes up to `now`, with
+        its recomputed `next_fire_at` (decision T6), in one transaction. Each item is `(id, updated_at read,
+        next_fire_at)`; an automation edited, turned off or deleted since the read is left alone (C54). Never
+        `updated_at`."""
+        if not items:
+            return
+        async with self._write():
+            await self._conn.executemany(
+                "UPDATE automations SET schedule_checked_at = MAX(COALESCE(schedule_checked_at, ?), ?), next_fire_at = ? "
+                "WHERE id = ? AND updated_at = ? AND enabled = 1 AND deleted_at IS NULL AND trigger_type = 'schedule'",
+                [(now, now, next_fire_at, automation_id, expected) for automation_id, expected, next_fire_at in items],
+            )
+
     async def get_setting(self, key: str) -> str | None:
         rows = await self._query("SELECT value FROM automation_settings WHERE key = ?", (key,))
         return rows[0][0] if rows else None
@@ -584,25 +757,29 @@ class AutomationStore:
         """A `skipped` run of a limit (ADR-AUT-14): when the same (automation, card, `failure_kind`) was already skipped
         since `group_window_start`, that row counts one more repeat instead of a new row, so a burst never grows the
         table without bound. Returns the row written."""
-        now = self._clock()
-        row = self._run_row({**values, "status": "skipped"}, now)
+        row = self._run_row({**values, "status": "skipped"}, self._clock())
         async with self._write():
-            async with self._conn.execute(
-                "SELECT id FROM automation_runs WHERE automation_id = ? AND card_id IS ? AND status = 'skipped' "
-                "AND failure_kind = ? AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                (row["automation_id"], row["card_id"], row["failure_kind"], group_window_start),
-            ) as cursor:
-                found = await cursor.fetchone()
-            if found is None:
-                await self._insert_row(row)
-                run_id = row["id"]
-            else:
-                run_id = found[0]
-                await self._conn.execute(
-                    "UPDATE automation_runs SET repeat_count = repeat_count + 1, updated_at = ? WHERE id = ?",
-                    (now, run_id),
-                )
+            run_id, _repeat = await self._insert_skipped_locked(row, group_window_start)
         return await self.get_run(run_id)
+
+    async def _insert_skipped_locked(self, row: dict, group_window_start: float) -> tuple[str, bool]:
+        """The body of `insert_skipped`, inside a write already open (decision T4: the scheduler's pass groups its
+        skipped rows in its own transaction). `(run id, whether it only counted a repeat)`; the first row of a group
+        keeps its `dedupe_key`, a repeat only adds to `repeat_count`."""
+        async with self._conn.execute(
+            "SELECT id FROM automation_runs WHERE automation_id = ? AND card_id IS ? AND status = 'skipped' "
+            "AND failure_kind = ? AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (row["automation_id"], row["card_id"], row["failure_kind"], group_window_start),
+        ) as cursor:
+            found = await cursor.fetchone()
+        if found is None:
+            await self._insert_row(row)
+            return row["id"], False
+        await self._conn.execute(
+            "UPDATE automation_runs SET repeat_count = repeat_count + 1, updated_at = ? WHERE id = ?",
+            (row["updated_at"], found[0]),
+        )
+        return found[0], True
 
     async def has_dedupe_key(self, dedupe_key: str) -> bool:
         rows = await self._query("SELECT 1 FROM automation_runs WHERE dedupe_key = ? LIMIT 1", (dedupe_key,))

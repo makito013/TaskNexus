@@ -528,9 +528,16 @@ def test_put_timezone_invalid_and_valid(sched):
     assert sched.sql("SELECT value FROM automation_settings WHERE key = 'timezone'") == [("America/New_York",)]
     assert sched.client.get("/api/automations/schedule-info").json()["timezone"]["name"] == "America/New_York"
 
+    # Back to automatic: the detected zone (fixed here, never the machine's) is the one in use (carry-over of the
+    # phase B review: the name and its origin, not just "some source").
+    sched.main.automation_clock._detect = lambda: ("Europe/Lisbon", "GMT Standard Time")
     back = sched.client.put("/api/automations/timezone", json={"name": None}).json()
-    assert back["timezone"]["source"] in ("detected", "none")
+    assert back["timezone"] == {
+        "name": "Europe/Lisbon", "source": "detected", "detected_windows_id": "GMT Standard Time", "status": "ok",
+        "offset_mismatch": back["timezone"]["offset_mismatch"],
+    }
     assert sched.sql("SELECT COUNT(*) FROM automation_settings") == [(0,)]
+    assert sched.client.get("/api/automations/schedule-info").json()["timezone"]["name"] == "Europe/Lisbon"
 
 
 def test_put_timezone_tzdata_missing(sched):
@@ -687,3 +694,45 @@ def test_new_routes_pass_request_guard(sched, method, path, body):
         assert response.status_code == 403, (headers, response.status_code)
     assert sched.sql("SELECT COUNT(*) FROM automation_settings") == [(0,)]
     assert sched.client.request(method, path, json=body).status_code == 200
+
+
+# -- carry-over of the phase B review (phase C) ---------------------------------------------------------------------
+
+
+def test_a_rename_after_a_zone_change_keeps_the_stored_zone_so_the_pass_sees_the_change(sched):
+    """Ressalva 1: a PUT that only renames, after the zone changed with no pass in between, keeps `schedule_zone`; the
+    next pass then takes the change-of-zone path (no run, no missed, the schedule recomputed on the new zone)."""
+    body = created(sched, trigger_config={"kind": "daily", "at": "09:00"})
+    assert sched.sql("SELECT schedule_zone FROM automations WHERE id = ?", (body["id"],)) == [("America/Sao_Paulo",)]
+    sched.main.automation_clock.configure("America/New_York")
+    sched.wall.at = NOW + 30
+    without = {key: value for key, value in DAILY.items() if key != "trigger_config"}
+
+    renamed = sched.client.put(f"/api/automations/{body['id']}", json={**without, "name": "Renamed"})
+
+    assert renamed.status_code == 200, renamed.text
+    assert sched.sql("SELECT schedule_zone FROM automations WHERE id = ?", (body["id"],)) == [("America/Sao_Paulo",)]
+    sched.client.portal.call(sched.main.time_triggers.run_pass, NOW + 30)
+    zone, checked, next_fire = sched.sql(
+        "SELECT schedule_zone, schedule_checked_at, next_fire_at FROM automations WHERE id = ?", (body["id"],),
+    )[0]
+    assert (zone, checked, next_fire) == ("America/New_York", NOW + 30, local(NY, 2026, 12, 13, 9, 0))  # 08:00 in NY now
+    assert sched.sql("SELECT COUNT(*) FROM automation_runs WHERE automation_id = ?", (body["id"],)) == [(0,)]
+
+
+def test_a_before_due_rename_recomputes_next_fire_at_from_the_cards_now(sched):
+    """Dívida of the phase B review: a PUT without a change of definition recomputes `next_fire_at` of a `before_due`
+    from the cards as they are now (a due date moved since the save)."""
+    card = due_card(sched, "2026-12-20")  # fires 2026-12-18 09:00
+    body = created(sched, command="Revise {{card.title}}", trigger_config={"kind": "before_due", "days_before": 2})
+    assert body["schedule"]["next_fire_at"] == local(SP, 2026, 12, 18, 9, 0)
+    write_sql(sched, "UPDATE cards SET prazo = ? WHERE id = ?", ("2026-12-17", card))  # now fires 2026-12-15 09:00
+    without = {key: value for key, value in DAILY.items() if key != "trigger_config"}
+
+    renamed = sched.client.put(
+        f"/api/automations/{body['id']}", json={**without, "name": "Renamed", "command": "Revise {{card.title}}"},
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    schedule = renamed.json()["schedule"]
+    assert schedule["next_fire_at"] == local(SP, 2026, 12, 15, 9, 0) and schedule["checked_at"] == NOW
