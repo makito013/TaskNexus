@@ -94,6 +94,27 @@ export const automationsApi = {
     return request(`/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' })
   },
 
+  // A run that waits for its next attempt: 202 with the run (`status: queued`); 404 `run_not_found`, 409 `run_not_waiting`.
+  retryNow(runId) {
+    return request(`/runs/${encodeURIComponent(runId)}/retry-now`, { method: 'POST' })
+  },
+
+  // Another agent for the rest of this run only: 200 with the run; 409 `run_not_waiting`; 422 `agent_unavailable`,
+  // `agent_kind_unsupported` or `capability_unsupported` (with `field`).
+  switchAgent(runId, agentId) {
+    return request(`/runs/${encodeURIComponent(runId)}/switch-agent`, jsonRequest('POST', { agent_id: agentId }))
+  },
+
+  // The agents a waiting run may move to: { agents: [{ id, name, kind, current, compatible, reason?, field? }] }.
+  fetchAgentOptions(runId, options) {
+    return request(`/runs/${encodeURIComponent(runId)}/agent-options`, {}, options)
+  },
+
+  // Clears the "pede atenção" mark of a run: 204.
+  ackRun(runId) {
+    return request(`/runs/${encodeURIComponent(runId)}/ack`, { method: 'POST' })
+  },
+
   // The cards of the picker: at most `limit` (the server caps it at 50), never the whole board. `q` is a title
   // fragment or "#132".
   fetchCardOptions({ q, limit = 20 } = {}, options) {

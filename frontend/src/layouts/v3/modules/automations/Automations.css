@@ -344,6 +344,10 @@
   cursor: pointer;
 }
 .v3-auto-varchip:hover { border-color: var(--v3-kan-deep); }
+/* A long variable token ($env:TN_CARD_PREVIOUS_COLUMN) breaks inside its chip instead of passing the card at 360 px. */
+.v3-auto-chips > li { min-width: 0; max-width: 100%; }
+.v3-auto-varchip { max-width: 100%; box-sizing: border-box; }
+.v3-auto-varchip > span { max-width: 100%; overflow-wrap: anywhere; }
 .v3-auto-palette-cmds { display: flex; flex-wrap: wrap; gap: var(--v3-space-2); }
 .v3-auto-newparam {
   display: flex;
@@ -416,6 +420,9 @@
 :root[data-layout="v3"][data-theme="dark"] .v3-auto-run--marked { border-color: var(--v3-kan-ink); box-shadow: 0 0 0 1px var(--v3-kan-ink); }
 .v3-auto-run__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-2) var(--v3-space-3); }
 .v3-auto-run__name { font-weight: 600; }
+/* The card chip never grows past its row (a long title on a 360 px screen): the text is cut with an ellipsis. */
+.v3-auto-run__card { max-width: 100%; min-width: 0; }
+.v3-auto-run__card-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v3-auto-run__chain { display: inline-block; width: 12px; height: 2px; background-color: var(--v3-line-strong); }
 .v3-auto-run p { margin: 0; }
 .v3-auto-run__reason { color: var(--v3-ink); }
@@ -425,6 +432,29 @@
 .v3-auto-run__facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .v3-auto-run__denials { display: flex; flex-direction: column; gap: var(--v3-space-1); }
 
+/* Phase 2: the trigger card, the final steps, the stored value of a parameter, the waiting rows. All in flow. */
+.v3-auto-trigger__switch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-2); }
+.v3-auto-trigger__more summary { display: flex; align-items: center; cursor: pointer; }
+.v3-auto-trigger__more ul { margin: 0; padding-left: var(--v3-space-5); }
+.v3-auto-onfinish { margin: 0; min-width: 0; }
+.v3-auto-onfinish legend { padding: 0 var(--v3-space-1); }
+.v3-auto-onfinish__step { display: flex; flex-direction: column; gap: var(--v3-space-2); }
+.v3-auto-onfinish__control { display: flex; flex-direction: column; gap: var(--v3-space-2); padding-left: var(--v3-space-5); }
+.v3-auto-onfinish__when { display: flex; flex-direction: column; gap: var(--v3-space-1); margin: 0; padding: var(--v3-space-3); border-radius: var(--v3-radius-md); background-color: var(--v3-surface-2); list-style: none; }
+.v3-auto-paramvalue { margin-top: var(--v3-space-1); }
+.v3-auto-paramvalue--missing .v3-input { border-style: dashed; border-color: var(--v3-danger-ink); }
+.v3-auto-waiting { display: flex; flex-direction: column; gap: var(--v3-space-2); min-width: 0; }
+.v3-auto-waiting--stacked .v3-auto-run__actions { flex-direction: column; align-items: stretch; }
+.v3-auto-run__wait { display: flex; flex-direction: column; gap: var(--v3-space-1); }
+.v3-auto-run__warnings { display: flex; flex-direction: column; gap: var(--v3-space-1); margin: 0; padding: 0; list-style: none; }
+.v3-auto-run__limit { display: flex; align-items: flex-start; gap: var(--v3-space-1); color: var(--v3-fin-ink); }
+.v3-auto-switchpanel { display: flex; flex-direction: column; gap: var(--v3-space-2); padding: var(--v3-space-3); border-radius: var(--v3-radius-md); background-color: var(--v3-surface-2); }
+.v3-auto-summary { display: flex; flex-direction: column; gap: var(--v3-space-1); }
+.v3-auto-summary summary { display: flex; align-items: center; cursor: pointer; min-height: var(--v3-control); }
+.v3-auto-summary ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--v3-space-1); }
+.v3-auto-runnotes { display: flex; flex-direction: column; gap: var(--v3-space-1); }
+
 @media (max-width: 760px) {
+  .v3-auto-run__actions > .v3-auto-touch { flex: 1 1 100%; }
   .v3-auto-row { grid-template-columns: minmax(0, 1fr); }
 }

@@ -1,0 +1,123 @@
+"""The second turn of an automation chat, the custom text of "Ao finalizar" (ADR-AUT-16, contract C11; CA23): it goes
+to the same conversation in the runtime's owner task, under the same policy, and the chat tells its observer that it
+is settled once more. Real runtime and store, scripted engine."""
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from app.chat import runtime as runtime_mod
+from app.chat.engine import UnattendedPolicy
+from app.chat.permissions import REASON_NOT_IN_ALLOWLIST
+from tests.chat_fakes import Rig, assistant_text, result_message
+from tests.test_chat_service_unattended import _call, _code, _create, _row
+from tests.test_chat_endpoints import env, wait_until  # noqa: F401  (fixture)
+
+CWD = "C:/work/proj" if os.name == "nt" else "/work/proj"
+OUTSIDE = "C:/elsewhere/a.txt" if os.name == "nt" else "/elsewhere/a.txt"
+
+
+@pytest.fixture
+def db(tmp_path):
+    return tmp_path / "chat.db"
+
+
+@pytest.fixture(autouse=True)
+def quick_settle_grace(monkeypatch):
+    monkeypatch.setattr(runtime_mod, "UNATTENDED_SETTLE_GRACE_SECONDS", 0.05)
+
+
+async def _settled_run(rig):
+    runtime = await rig.start(cwd=CWD, unattended=UnattendedPolicy(mode="tool_list", allowed_tools=("Read",), run_id="r"))
+    await runtime.submit("send", text="go", client_msg_id=None)
+    await rig.wait_for(lambda: rig.settled)
+    return runtime
+
+
+@pytest.mark.asyncio
+async def test_followup_goes_to_same_session_key(db):
+    async with Rig(db) as rig:
+        runtime = await _settled_run(rig)
+        await runtime.submit("followup", text="now the custom step")
+        await rig.wait_for(lambda: len(rig.settled) == 2)
+        process = rig.engine.last
+        users = await rig.events("message.user")
+
+    assert rig.engine.spawns == 1 and process.queries == ["go", "now the custom step"]
+    assert [key for key, _summary in rig.settled] == [rig.session_key, rig.session_key]
+    assert [event["payload"]["text"] for event in users] == ["go", "now the custom step"]
+
+
+@pytest.mark.asyncio
+async def test_followup_rearms_settled_once(db):
+    async with Rig(db) as rig:
+        runtime = await _settled_run(rig)
+        await runtime.submit("followup", text="again")
+        await rig.wait_for(lambda: len(rig.settled) == 2)
+        # A turn the CLI starts on its own after the second settle tells nothing more.
+        rig.engine.last.push(assistant_text("more", message_id="m9"), result_message())
+        await runtime.submit("check_settled")
+
+    assert len(rig.settled) == 2
+
+
+@pytest.mark.asyncio
+async def test_tool_outside_list_still_denied_in_second_turn(db):
+    async def deny_in_second_turn(process, text):
+        process._turns += 1
+        if text == "again":
+            decision = await process.ask_permission("Write", {"file_path": OUTSIDE, "content": "x"})
+            assert decision.behavior == "deny"
+        process.push(assistant_text("ok", message_id=f"msg-{process._turns}"), result_message())
+
+    async with Rig(db) as rig:
+        rig.engine.on_query = deny_in_second_turn
+        runtime = await _settled_run(rig)
+        gate = await rig.engine.last.callbacks.unattended_gate("Bash", {"command": "x"}, None)
+        await runtime.submit("followup", text="again")
+        await rig.wait_for(lambda: len(rig.settled) == 2)
+        denied = await rig.events("permission.auto_denied")
+
+    assert gate == ("deny", REASON_NOT_IN_ALLOWLIST)
+    # The denials of the second turn are its own: what was denied before it (here between the turns) never shows
+    # again in the custom step's warning.
+    assert rig.settled[1][1]["permission_denials"] == ["Write"]
+    assert [event["payload"]["tool_name"] for event in denied] == ["Bash", "Write"]
+
+
+def test_ws_send_refused_during_followup(env):
+    gate = {}
+
+    async def second_turn_waits(process, text):
+        process._turns += 1
+        if text == "the custom step":
+            gate["process"] = process  # the turn stays open until the test ends it
+            return
+        process.push(assistant_text("ok", message_id=f"msg-{process._turns}"), result_message())
+
+    env.engine.on_query = second_turn_waits
+    key, observer = _create(env)
+    wait_until(lambda: observer.settled)
+    service = env.main.chat_service
+    _call(env, service.send_unattended_followup, key, "the custom step")
+    wait_until(lambda: "process" in gate)
+
+    assert _code(lambda: _call(env, service.send, key, "hello")) == "automation_running"
+    assert _code(lambda: _call(env, service.set_permission_mode, key, "fullAccess")) == "automation_running"
+    env.client.portal.call(gate["process"].push, result_message())
+    wait_until(lambda: len(observer.settled) == 2)
+    assert env.engine.last.queries == ["run the automation", "the custom step"]
+
+
+def test_chat_back_to_default_after_close(env):
+    key, observer = _create(env, mode="approve_all")
+    wait_until(lambda: observer.settled)
+    service = env.main.chat_service
+    _call(env, service.send_unattended_followup, key, "the custom step")
+    wait_until(lambda: len(observer.settled) == 2)
+    _call(env, service.end_unattended, key, "run_finished")
+
+    assert _row(env, key)[2:] == (None, "default")
+    _call(env, service.send, key, "a person goes on")  # a plain chat again
+    assert env.engine.specs[-1].unattended is None

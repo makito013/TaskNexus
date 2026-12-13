@@ -11,6 +11,11 @@
   byte is `no_turn_end` (a turn that fails, e.g. a 429 of the service, sends no `notify`).
 
 `cancel` and `close` kill the whole process tree (`host.kill`). Logs hold ids and codes only (RNF05).
+
+The custom text of "Ao finalizar" (ADR-AUT-16, contract C11) reaches codex as typed input of a second turn: one line
+(line breaks become spaces, control characters go), written, then Enter in a second write a moment later
+(contingency C49: the TUI takes a burst of input that ends in Enter as a paste). The turn ends with the next `notify`
+of the pinned thread; the inactivity end counts again from the `send`. The terminal takes no second turn.
 """
 from __future__ import annotations
 
@@ -18,13 +23,15 @@ import asyncio
 import base64
 import logging
 import os
+import dataclasses
+import re
 import shutil
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .. import capabilities
-from ..codex_env import check_command_line, codex_home, is_project_trusted, validate_codex_cmd
+from ..codex_env import check_command_line, check_env_values, codex_home, is_project_trusted, validate_codex_cmd
 from ..notify_registry import NotifyEntry, NotifyRegistry, prompt_sha256
 from ...chat.agents import expanded_env
 from .base import (
@@ -41,6 +48,22 @@ TERMINAL_SHELLS = ("powershell.exe", "pwsh.exe")
 DEFAULT_IDLE_END_SECONDS = capabilities.IDLE_END_LIMITS["codex"][2]
 # A token of `secrets.token_urlsafe(32)` has 43 characters: the preflight measures the real command line with it.
 _PLACEHOLDER_TOKEN = "x" * 43
+# The second turn of codex (contingencies C37, C49): the longest text it takes, and the pause between the text and Enter.
+FOLLOWUP_MAX_CHARS = 4_000
+SUBMIT_GAP_SECONDS = 0.3
+_LINE_BREAKS = re.compile(r"\r\n|\r|\n")
+_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def followup_text(text: str) -> str:
+    """The custom text as one line of typed input: line breaks become spaces, C0/C1 control characters (and DEL)
+    go. Over `FOLLOWUP_MAX_CHARS`, or empty once cleaned, it is refused (`ValueError`), never cut."""
+    line = _CONTROLS.sub("", _LINE_BREAKS.sub(" ", text))
+    if not line.strip():
+        raise ValueError("the follow-up text is empty")
+    if len(line) > FOLLOWUP_MAX_CHARS:
+        raise ValueError(f"the follow-up text is over {FOLLOWUP_MAX_CHARS} characters")
+    return line
 
 
 # -- terminal -------------------------------------------------------------------------------------------------------
@@ -91,6 +114,7 @@ class TerminalProfile:
             raise PreflightError("prompt_too_long", f"the command is at most {MAX_SCRIPT_CHARS} characters")
         argv = terminal_argv(shell, spec.script)
         check_command_line(argv)  # contingency C20: 8 000 emoji do not fit, 8 000 BMP characters do
+        check_env_values(spec.extra_env)  # each TN_* is one Windows environment variable
         return argv
 
     def launch(self, spec: AttemptSpec, agent, on_turn_end) -> Launch:
@@ -178,7 +202,8 @@ class CodexProfile:
 
 class PtyHandle:
     def __init__(self, *, host, hosted, profile, launch: Launch, sink: Sink, idle_seconds: int | None,
-                 idle_poll_seconds: float):
+                 idle_poll_seconds: float, monotonic: Callable[[], float] = time.monotonic,
+                 submit_gap_seconds: float = SUBMIT_GAP_SECONDS):
         self._host = host
         self._hosted = hosted
         self._profile = profile
@@ -186,7 +211,12 @@ class PtyHandle:
         self._sink = sink
         self._idle_seconds = idle_seconds
         self._idle_poll_seconds = idle_poll_seconds
+        self._monotonic = monotonic  # the clock of the tee's `last_byte_at`
+        self._submit_gap_seconds = submit_gap_seconds
         self._silenced = False  # after cancel/close/shutdown nothing more reaches the runner
+        self.generation = 0  # the turn: 0 for the prompt of the argv, n after the n-th `send`
+        self._idle_since: float | None = None  # when the inactivity end started counting again (the last `send`)
+        self._idle_task: asyncio.Task | None = None
         self.on_closed: Callable[[PtyHandle], None] | None = None
         self.refs: dict[str, Any] = {
             "pty_key": hosted.key, "process_pid": hosted.pid, "process_identity": hosted.identity_ref(),
@@ -194,8 +224,7 @@ class PtyHandle:
         if launch.notify is not None:
             self.refs["prompt_sha256"] = launch.notify.prompt_sha256
         self._tasks: list[asyncio.Task] = [asyncio.ensure_future(self._watch_exit())]
-        if idle_seconds:
-            self._tasks.append(asyncio.ensure_future(self._watch_idle()))
+        self._arm_idle()
 
     @property
     def attempt_id(self) -> str:
@@ -210,21 +239,56 @@ class PtyHandle:
 
     async def _watch_exit(self) -> None:
         await self._hosted.exited.wait()
-        self.emit(self._profile.exit_event(self._hosted.exit_code))
+        # The process ending during the second turn is the end of that turn, not of the main one.
+        self.emit(dataclasses.replace(self._profile.exit_event(self._hosted.exit_code), generation=self.generation))
 
-    async def _watch_idle(self) -> None:
+    def _arm_idle(self) -> None:
+        if not self._idle_seconds:
+            return
+        self._idle_task = asyncio.ensure_future(self._watch_idle(self.generation))
+        self._tasks.append(self._idle_task)
+
+    async def _watch_idle(self, generation: int) -> None:
         """No byte in the tee for `idle_seconds`, counted only after the first byte (a TUI that has not drawn yet is
-        still starting). Polls the tee's clock instead of reading it: the executor is not a reader."""
+        still starting) or, for a second turn, from its `send`. Polls the tee's clock instead of reading it: the
+        executor is not a reader. The event carries the turn this watcher was armed for."""
         tee = self._hosted.tee
         while self._hosted.alive:
             await asyncio.sleep(self._idle_poll_seconds)
-            last = tee.last_byte_at  # time.monotonic() of the last byte
-            if last is not None and time.monotonic() - last >= self._idle_seconds:
-                self.emit(Failed(kind="no_turn_end", detail=f"no output for {self._idle_seconds} s"))
+            marks = [mark for mark in (tee.last_byte_at, self._idle_since) if mark is not None]
+            if marks and self._monotonic() - max(marks) >= self._idle_seconds:
+                self.emit(Failed(
+                    kind="no_turn_end", detail=f"no output for {self._idle_seconds} s", generation=generation,
+                ))
                 return
 
-    async def send(self, text: str) -> None:
-        raise CapabilityUnavailable("the follow-up step is not wired in phase 1")
+    def quiesce(self) -> None:
+        """Stop the inactivity watch of the turn before (contract C11): after the main turn ended it would report
+        `no_turn_end` while the second turn is still running. Idempotent."""
+        if self._idle_task is not None and not self._idle_task.done():
+            self._idle_task.cancel()
+        self._idle_task = None
+
+    async def send(self, text: str) -> int:
+        """The custom text as the next turn (contract C11, contingency C49): the text, then Enter in a second write
+        `submit_gap_seconds` later. The inactivity end counts again from here. Returns the generation of the turn;
+        `CapabilityUnavailable` for the terminal, `ValueError` for a text it refuses, `RuntimeError` when the
+        process is gone."""
+        if not capabilities.CAPABILITIES[self._profile.agent_kind].send_followup:
+            raise CapabilityUnavailable("the terminal takes no second turn")
+        line = followup_text(text)
+        if self._silenced or not self._hosted.alive:
+            raise RuntimeError("the terminal of the attempt is not running")
+        self.quiesce()
+        self.generation += 1
+        await self._hosted.write(line.encode("utf-8"))
+        await asyncio.sleep(self._submit_gap_seconds)
+        if not self._hosted.alive:
+            raise RuntimeError("the terminal of the attempt ended before Enter")
+        await self._hosted.write(b"\r")
+        self._idle_since = self._monotonic()
+        self._arm_idle()
+        return self.generation
 
     async def cancel(self, reason: str) -> None:
         self.silence()
@@ -262,12 +326,15 @@ class PtyHandle:
 
 
 class PtyExecutor:
-    def __init__(self, profile, *, host, get_agent: Callable[[str], Any], idle_poll_seconds: float = 5.0):
+    def __init__(self, profile, *, host, get_agent: Callable[[str], Any], idle_poll_seconds: float = 5.0,
+                 monotonic: Callable[[], float] = time.monotonic, submit_gap_seconds: float = SUBMIT_GAP_SECONDS):
         self.profile = profile
         self.agent_kind = profile.agent_kind
         self._host = host
         self._get_agent = get_agent
         self._idle_poll_seconds = idle_poll_seconds
+        self._monotonic = monotonic
+        self._submit_gap_seconds = submit_gap_seconds
         self._handles: set[PtyHandle] = set()
 
     def capabilities(self) -> ExecutorCapabilities:
@@ -297,7 +364,7 @@ class PtyExecutor:
         def on_turn_end(thread_id: str | None) -> None:
             handle = box.get("handle")
             if handle is not None:
-                handle.emit(TurnEnded(outcome="ok"))
+                handle.emit(TurnEnded(outcome="ok", generation=handle.generation))
 
         launch = self.profile.launch(spec, agent, on_turn_end)
         try:
@@ -311,6 +378,7 @@ class PtyExecutor:
         handle = PtyHandle(
             host=self._host, hosted=hosted, profile=self.profile, launch=launch, sink=sink,
             idle_seconds=self.profile.idle_seconds(spec), idle_poll_seconds=self._idle_poll_seconds,
+            monotonic=self._monotonic, submit_gap_seconds=self._submit_gap_seconds,
         )
         box["handle"] = handle
         self._handles.add(handle)

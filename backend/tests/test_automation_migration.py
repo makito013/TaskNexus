@@ -12,8 +12,9 @@ from app.conversation_store import ConversationStore
 TABLES = {"automations", "automation_runs", "automation_run_attempts", "monitor_layouts"}
 INDEXES = {
     "ux_automation_runs_active_pair", "ux_automation_runs_dedupe", "ix_automation_runs_status",
-    "ix_automation_runs_automation",
+    "ix_automation_runs_automation", "ix_automation_runs_wake",
 }
+PHASE2_RUN_COLUMNS = ("trigger_detail", "repeat_count", "main_outcome", "on_finish_state", "attention_at")
 
 
 def _legacy_db(path) -> None:
@@ -93,3 +94,117 @@ async def test_every_store_of_the_file_boots_twice_in_the_same_order_as_the_app(
 
     tables, indexes, _ = _schema(path)
     assert TABLES <= tables and INDEXES <= indexes and "chat_sessions" in tables
+
+
+# -- phase 2 (decision T1, contingency C34) ----------------------------------------------------------------------
+
+
+def _automation_values(name: str) -> dict:
+    return {
+        "name": name, "product": "board", "trigger_type": "manual", "command": "go", "params": [],
+        "agent_id": "claude", "agent_kind": "claude", "model": None, "folder_ref": "proj", "use_card_folder": True,
+        "permission_mode": "tool_list", "allowed_tools": ["Read"], "approve_all_confirmed_at": None,
+        "max_duration_seconds": 3600, "idle_end_seconds": None, "enabled": True,
+    }
+
+
+async def _phase1_db(path: str) -> None:
+    """A database as phase 1 left it: its tables without the phase 2 columns and index, and one automation whose
+    `retry_max` holds the schema default (6) phase 1 never wrote."""
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    await store.create_automation(_automation_values("phase 1"))
+    await store.close()
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute("DROP INDEX ix_automation_runs_wake")
+        for column in PHASE2_RUN_COLUMNS:
+            conn.execute(f"ALTER TABLE automation_runs DROP COLUMN {column}")
+        conn.execute("ALTER TABLE automations DROP COLUMN dedup_discarded_count")
+        conn.execute("UPDATE automations SET retry_max = 6")
+    conn.close()
+
+
+def _retry_max(path: str) -> dict:
+    conn = sqlite3.connect(path)
+    try:
+        return dict(conn.execute("SELECT name, retry_max FROM automations"))
+    finally:
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_phase1_database_gains_phase2_columns_idempotently(tmp_path):
+    path = str(tmp_path / "sessions.db")
+    await _phase1_db(path)
+    snapshots = []
+    for _ in range(2):
+        store = AutomationStore(db_path=path)
+        await store.initialize()
+        await store.close()
+        snapshots.append(_schema(path))
+
+    _, indexes, run_columns = snapshots[0]
+    assert set(PHASE2_RUN_COLUMNS) <= {c[1] for c in run_columns} and INDEXES <= indexes
+    assert snapshots[0] == snapshots[1]
+    conn = sqlite3.connect(path)
+    assert "dedup_discarded_count" in {r[1] for r in conn.execute("PRAGMA table_info(automations)")}
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_phase1_automations_get_retry_max_zero_once(tmp_path):
+    path = str(tmp_path / "sessions.db")
+    await _phase1_db(path)
+
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    created_after = await store.create_automation({**_automation_values("phase 2"), "retry_max": 6})
+    await store.close()
+    assert _retry_max(path) == {"phase 1": 0, "phase 2": 6}
+    assert created_after["retry_max"] == 6
+
+    store = AutomationStore(db_path=path)  # a second boot never resets again
+    await store.initialize()
+    await store.close()
+    assert _retry_max(path) == {"phase 1": 0, "phase 2": 6}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_reset_rolls_the_new_column_back_and_the_next_boot_does_both(tmp_path, monkeypatch):
+    path = str(tmp_path / "sessions.db")
+    await _phase1_db(path)
+
+    async def broken(self):
+        raise RuntimeError("crash between the column and the reset")
+
+    monkeypatch.setattr(AutomationStore, "_reset_phase1_retries", broken)
+    store = AutomationStore(db_path=path)
+    with pytest.raises(RuntimeError):
+        await store.initialize()
+    await store.close()
+    conn = sqlite3.connect(path)
+    assert "dedup_discarded_count" not in {r[1] for r in conn.execute("PRAGMA table_info(automations)")}
+    conn.close()
+    assert _retry_max(path) == {"phase 1": 6}
+
+    monkeypatch.undo()
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    await store.close()
+    assert _retry_max(path) == {"phase 1": 0}
+
+
+@pytest.mark.asyncio
+async def test_wake_index_exists(tmp_path):
+    path = str(tmp_path / "sessions.db")
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    await store.close()
+
+    conn = sqlite3.connect(path)
+    try:
+        columns = [r[2] for r in conn.execute("PRAGMA index_info(ix_automation_runs_wake)")]
+    finally:
+        conn.close()
+    assert columns == ["status", "next_attempt_at"]

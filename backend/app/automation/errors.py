@@ -5,7 +5,7 @@ from __future__ import annotations
 HTTP_STATUS = {
     "automation_not_found": 404, "run_not_found": 404, "layout_not_found": 404,
     "automation_disabled": 409, "run_already_active": 409, "automation_has_active_run": 409,
-    "run_already_finished": 409,
+    "run_already_finished": 409, "run_not_waiting": 409,
 }
 
 # Why a run failed or could not start; the client keeps one text per code (`runReasons.js`) and tests that the
@@ -17,6 +17,13 @@ REASON_CODES = (
     "column_not_found", "card_not_found", "card_out_of_scope", "folder_unavailable", "codex_project_not_trusted",
     "codex_cmd_not_configured", "terminal_shell_unsupported", "prompt_too_long", "run_already_active",
     "model_not_allowed", "agent_unavailable", "turn_failed", "agent_kind_unsupported",
+    # Phase 2: why an event run was skipped (ADR-AUT-14) or never reached its card again (revalidation).
+    "card_gone", "card_left_column", "chain_depth_exceeded", "chain_rate_limited", "automation_rate_limited", "queue_full",
+)
+# The codes of `automation_runs.warnings` (contract C12). Additive: the client keeps one text per code.
+WARNING_CODES = (
+    "tools_denied", "retries_exhausted", "move_skipped", "on_finish_failed", "on_finish_interrupted",
+    "on_finish_tools_denied", "notify_unavailable", "agent_switched",
 )
 
 

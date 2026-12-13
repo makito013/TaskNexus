@@ -1,12 +1,28 @@
+# The ONLY writer of the `cards` table (ADR-AUT-12). Every write reports what it changed through the change
+# funnel below (`add_change_listener`); code that writes `cards` anywhere else bypasses the funnel and no automation
+# ever sees that change. `tests/test_card_writes_single_owner.py` enforces it.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import inspect
+import logging
 import time
+from typing import Callable, Literal
 
 import aiosqlite
 
 from .board_columns import normalize_column_label, slugify_column_label
 from .board_positions import compute_insert_position, needs_rebalance
+from .card_events import (
+    CardChange,
+    ChangeListener,
+    change_for_create,
+    change_for_delete,
+    changes_for_update,
+)
+
+logger = logging.getLogger(__name__)
 
 # The four columns every pre-existing board had hard-coded. They are seeded
 # into `board_columns` on the first initialize() that finds the table empty —
@@ -26,6 +42,15 @@ _SEED_COLUMNS = (
 # untouched — rewriting it would re-orphan the cards — but the label has to be
 # something the user can read in the header and name in a conversation.
 _EMPTY_ORPHAN_LABEL = "(sem nome)"
+
+
+def _own_copy(change: CardChange) -> CardChange:
+    """The same event (same `event_id`) with shallow copies of its rows (the rows hold only scalars)."""
+    return dataclasses.replace(
+        change,
+        before=dict(change.before) if change.before is not None else None,
+        after=dict(change.after) if change.after is not None else None,
+    )
 
 
 def _orphan_column_label(status: str) -> str:
@@ -109,6 +134,39 @@ class CardStore:
         # without a reentrant lock, and the exposure is a momentarily optimistic
         # board that the next poll corrects — not lost or corrupted data.
         self._tx_lock = asyncio.Lock()
+        self._listeners: list[ChangeListener] = []
+
+    # -- change funnel (contract C8) -------------------------------------------------------------------------------
+    #
+    # Each mutator reads the row before and after its write INSIDE `_tx_lock`, and calls `_emit` right after leaving
+    # the `async with` block, with no `await` in between: concurrent writes are reported in commit order, after the
+    # commit, and never while the lock is held.
+
+    def add_change_listener(self, listener: ChangeListener) -> Callable[[], None]:
+        """Register a synchronous listener (it must only enqueue). Returns an idempotent unsubscribe."""
+        if inspect.iscoroutinefunction(listener) or inspect.iscoroutinefunction(
+            getattr(listener, "__call__", None)
+        ):
+            raise TypeError("a card change listener must be synchronous; it may only enqueue")
+        self._listeners.append(listener)
+
+        def unsubscribe() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return unsubscribe
+
+    def _emit(self, changes: list[CardChange]) -> None:
+        """A listener failure is logged (ids only, never card content) and never reaches the mutator. Each listener
+        gets its own shallow copy of the rows, so one listener mutating them cannot change what the next one sees."""
+        for change in changes:
+            for listener in tuple(self._listeners):  # a listener may unsubscribe from inside its callback
+                try:
+                    listener(_own_copy(change))
+                except Exception:  # noqa: BLE001 - a listener bug must not change the write's result
+                    logger.exception(
+                        "card change listener failed (card_id=%s kind=%s)", change.card_id, change.kind
+                    )
 
     async def initialize(self) -> None:
         self._conn = await aiosqlite.connect(self.db_path)
@@ -515,23 +573,25 @@ class CardStore:
     # been applied, and the agent's retry must not duplicate it.
     AGENT_CREATE_DEDUP_WINDOW_SECONDS = 120.0
 
-    async def create(self, titulo: str, **kwargs) -> int:
+    async def create(self, titulo: str, *, cause: str | None = None, **kwargs) -> int:
         """Cria um card de topo (parent_id=None) ou um subcard. See
         `_create_card` for the arguments and the projeto_id rules."""
-        card_id, _ = await self._create_card(titulo, **kwargs)
+        card_id, _ = await self._create_card(titulo, cause=cause, **kwargs)
         return card_id
 
     async def create_deduplicated(
-        self, titulo: str, *, session_key: str, **kwargs
+        self, titulo: str, *, session_key: str, cause: str | None = None, **kwargs
     ) -> tuple[int, bool]:
         """Same as `create`, but when a live card with the same session_key,
         titulo, projeto_id and parent_id was created within
         AGENT_CREATE_DEDUP_WINDOW_SECONDS, returns `(that_id, True)` without
-        inserting. Returns `(new_id, False)` otherwise."""
+        inserting (and without a change event). Returns `(new_id, False)`
+        otherwise."""
         return await self._create_card(
             titulo,
             session_key=session_key,
             dedup_window=self.AGENT_CREATE_DEDUP_WINDOW_SECONDS,
+            cause=cause,
             **kwargs,
         )
 
@@ -550,6 +610,7 @@ class CardStore:
         prazo: str | None = None,
         prioridade: str | None = None,
         dedup_window: float | None = None,
+        cause: str | None = None,
     ) -> tuple[int, bool]:
         """Cria um card de topo (parent_id=None) ou um subcard.
 
@@ -654,6 +715,8 @@ class CardStore:
                 ),
             )
             await self._conn.commit()
+            created = await self.get(cursor.lastrowid)
+        self._emit([change_for_create(created, cause=cause)])
         return cursor.lastrowid, False
 
     async def get(self, card_id: int) -> dict | None:
@@ -792,7 +855,7 @@ class CardStore:
         return result
 
     async def update(
-        self, card_id: int, *, ultima_atualizacao_por: str, **fields
+        self, card_id: int, *, ultima_atualizacao_por: str, cause: str | None = None, **fields
     ) -> dict | None:
         """PATCH genérico — serve card de topo e subcard indistintamente.
         Aceita titulo/descricao/status/tipo/prazo/projeto_id como chaves de
@@ -805,16 +868,45 @@ class CardStore:
         `ultima_atualizacao_por` é um argumento nomeado separado (não faz
         parte de `**fields`) porque toda atualização precisa setá-lo,
         diferente dos demais campos que são todos opcionais. Retorna o dict
-        atualizado, ou None se o id não existe ou já está soft-deletado."""
-        current = await self.get(card_id)
-        if current is None or current["deleted_at"] is not None:
-            return None
+        atualizado, ou None se o id não existe ou já está soft-deletado.
 
+        The row is read, validated, written and read back under `_tx_lock`, so
+        the change event's before/after describe exactly this write."""
+        async with self._tx_lock:
+            current = await self.get(card_id)
+            if current is None or current["deleted_at"] is not None:
+                return None
+            set_clauses, values, projeto_changing, new_projeto_id = self._update_clauses(
+                current, ultima_atualizacao_por, fields
+            )
+            await self._conn.execute(
+                f"UPDATE cards SET {', '.join(set_clauses)} WHERE id = ?",
+                [*values, card_id],
+            )
+            if projeto_changing:
+                # Subcards follow the parent. Includes soft-deleted ones so a
+                # later restore cannot resurrect them under the old project.
+                await self._conn.execute(
+                    "UPDATE cards SET projeto_id = ? WHERE parent_id = ?",
+                    (new_projeto_id, card_id),
+                )
+            await self._conn.commit()
+            updated = await self.get(card_id)
+        self._emit(changes_for_update(current, updated, actor=ultima_atualizacao_por, cause=cause))
+        return updated
+
+    def _update_clauses(
+        self, current: dict, ultima_atualizacao_por: str, fields: dict
+    ) -> tuple[list[str], list, bool, str | None]:
+        """SET clauses and bound values of `update` (without the trailing id),
+        whether the projeto_id is changing, and the new projeto_id. Raises the
+        same ValueErrors `update` always raised. Pure: no I/O, so it is safe
+        inside the lock."""
         # Reassigning the card to another client/project. Only a top-level
         # card can move: a subcard's projeto_id is always derived from its
         # parent (see `create`), so moving one on its own would split it from
         # the parent's board. The parent carries its subcards along instead,
-        # inside the same transaction below.
+        # inside the same transaction in `update`.
         new_projeto_id = fields.get("projeto_id")
         projeto_changing = False
         if new_projeto_id is not None:
@@ -868,22 +960,7 @@ class CardStore:
         values.append(now)
         set_clauses.append("ultima_atualizacao_por = ?")
         values.append(ultima_atualizacao_por)
-        values.append(card_id)
-
-        async with self._tx_lock:
-            await self._conn.execute(
-                f"UPDATE cards SET {', '.join(set_clauses)} WHERE id = ?",
-                values,
-            )
-            if projeto_changing:
-                # Subcards follow the parent. Includes soft-deleted ones so a
-                # later restore cannot resurrect them under the old project.
-                await self._conn.execute(
-                    "UPDATE cards SET projeto_id = ? WHERE parent_id = ?",
-                    (new_projeto_id, card_id),
-                )
-            await self._conn.commit()
-        return await self.get(card_id)
+        return set_clauses, values, projeto_changing, new_projeto_id
 
     # -- reposicionamento fino (task #43, fase 3) ---------------------------
 
@@ -1000,6 +1077,7 @@ class CardStore:
         after_id: int | None = None,
         before_id: int | None = None,
         ultima_atualizacao_por: str,
+        cause: str | None = None,
     ) -> dict | None:
         """Move a top-level card to `status`, landing it BETWEEN `after_id`
         (the card above) and `before_id` (the card below). Either anchor may be
@@ -1131,8 +1209,53 @@ class CardStore:
                 raise
             else:
                 await self._conn.commit()
+            moved = await self.get(card_id)
 
-        return await self.get(card_id)
+        # A reorder inside the same column reports nothing (no trigger field changed).
+        self._emit(changes_for_update(current, moved, actor=ultima_atualizacao_por, cause=cause))
+        return moved
+
+    async def move_if_status(
+        self,
+        card_id: int,
+        *,
+        expected_status: str,
+        status: str,
+        ultima_atualizacao_por: str,
+        cause: str | None,
+    ) -> Literal["moved", "not_in_column", "gone", "column_gone"]:
+        """The "move card" step of an automation (contract C8): move the card
+        to `status` only if it is still a live top-level card in
+        `expected_status`, decided under `_tx_lock`.
+
+        - "gone": the card does not exist or was deleted;
+        - "not_in_column": it is a subcard, or someone moved it meanwhile;
+        - "column_gone": the destination column was deleted (C33; the caller
+          validates first too, this closes the window in between);
+        - "moved": written (appended at the end of the destination, like
+          `update`), or already there — then nothing is written.
+        """
+        async with self._tx_lock:
+            current = await self.get(card_id)
+            if current is None or current["deleted_at"] is not None:
+                return "gone"
+            if current["parent_id"] is not None or current["status"] != expected_status:
+                return "not_in_column"
+            try:
+                await self._require_existing_column(status)
+            except UnknownColumnError:
+                return "column_gone"
+            if status == current["status"]:
+                return "moved"
+            await self._conn.execute(
+                f"UPDATE cards SET status = ?, board_position = {self._NEXT_POSITION_SQL}, "
+                "atualizado_em = ?, ultima_atualizacao_por = ? WHERE id = ?",
+                (status, status, time.time(), ultima_atualizacao_por, card_id),
+            )
+            await self._conn.commit()
+            moved = await self.get(card_id)
+        self._emit(changes_for_update(current, moved, actor=ultima_atualizacao_por, cause=cause))
+        return "moved"
 
     # -- colunas do board ---------------------------------------------------
     #
@@ -1434,19 +1557,23 @@ class CardStore:
 
         return {"slug": slug}
 
-    async def soft_delete(self, card_id: int) -> dict:
+    async def soft_delete(self, card_id: int, *, cause: str | None = None) -> dict:
         """Marca deleted_at=now. Se o card é de topo (parent_id IS NULL) e
         tem subcards ativos, cascade soft-delete neles também (um subcard
         não tem onde ser renderizado sem o pai visível). Soft-deletar um
         subcard individualmente não afeta o pai nem os irmãos. Retorna
-        {"card_id": card_id, "subcards_afetados": N}."""
+        {"card_id": card_id, "subcards_afetados": N}.
+
+        One `deleted` event, for the card itself and only when it was live;
+        the cascaded subcards report nothing (informative event, C8)."""
         now = time.time()
-        current = await self.get(card_id)
 
         # The whole cascade under one lock hold: the parent and its subcards
         # have to become invisible together, and the count returned has to
-        # describe what was actually written.
+        # describe what was actually written. The row is read under the same
+        # hold, so the event's "before" is the row this write replaced.
         async with self._tx_lock:
+            current = await self.get(card_id)
             subcards_afetados = 0
             if current is not None and current["parent_id"] is None:
                 async with self._conn.execute(
@@ -1466,6 +1593,9 @@ class CardStore:
                 (now, card_id),
             )
             await self._conn.commit()
+            deleted = await self.get(card_id)
+        if current is not None and current["deleted_at"] is None:
+            self._emit([change_for_delete(current, deleted, cause=cause)])
         return {"card_id": card_id, "subcards_afetados": subcards_afetados}
 
     async def count_active_subcards(self, card_id: int) -> int:
@@ -1747,7 +1877,9 @@ class CardStore:
             row = await cursor.fetchone()
         return {"cards": len(alvo), "imagens": row[0]}
 
-    async def executar_limpar_concluidos(self, projeto_id: str) -> dict:
+    async def executar_limpar_concluidos(
+        self, projeto_id: str, *, cause: str | None = None
+    ) -> dict:
         """Recalcula _selecionar_alvo_limpar de novo (não confia num preview
         anterior, que pode ter ficado desatualizado). Roda o DELETE de
         card_images + cards na mesma transação explícita (BEGIN/COMMIT via
@@ -1787,6 +1919,9 @@ class CardStore:
         # without it, a commit from a concurrent create()/update() lands in the
         # middle of this transaction and commits half of the deletion.
         async with self._tx_lock:
+            # Rows of the top-level cards read before the BEGIN, for their
+            # `deleted` events (subcards report nothing, C8).
+            deleted_parents = [await self.get(pai_id) for pai_id in pais_ids]
             await self._conn.execute("BEGIN")
             try:
                 await self._conn.execute(
@@ -1810,6 +1945,11 @@ class CardStore:
                 raise
             else:
                 await self._conn.commit()
+        self._emit([
+            change_for_delete(row, None, cause=cause)
+            for row in deleted_parents
+            if row is not None
+        ])
 
         return {
             "cards": len(alvo),

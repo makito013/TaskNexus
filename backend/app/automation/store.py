@@ -1,6 +1,10 @@
 """`AutomationStore`: the four tables of the automations, in `sessions.db` next to the other stores (own connection,
-WAL, `busy_timeout`, one lock for the writes: the same pattern as `ChatStore`). Columns of phases 2 and 3 exist
-already and stay empty or inert. Every `CREATE ... IF NOT EXISTS`: a second boot changes nothing (CA30)."""
+WAL, `busy_timeout`, one lock for the writes: the same pattern as `ChatStore`). Every `CREATE ... IF NOT EXISTS` and
+every column added by phase 2 only when missing: a second boot changes nothing (CA30, RNF08).
+
+The path of the database is always given (ADR-AUT-18): no component of the automations opens a database of its own
+or falls back to a default file. Every timestamp the store writes comes from the injected clock (contingency C36), so
+the hourly limits and the grouping window read the same time the tests drive."""
 from __future__ import annotations
 
 import asyncio
@@ -8,10 +12,11 @@ import contextlib
 import json
 import time
 import uuid
+from typing import Callable
 
 import aiosqlite
 
-from .models import ACTIVE_RUN_STATUSES
+from .models import ACTIVE_RUN_STATUSES, LIMIT_SKIP_KINDS
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS automations (
@@ -75,6 +80,8 @@ _SCHEMA = (
        WHERE dedupe_key IS NOT NULL""",
     "CREATE INDEX IF NOT EXISTS ix_automation_runs_status ON automation_runs(status, queued_at)",
     "CREATE INDEX IF NOT EXISTS ix_automation_runs_automation ON automation_runs(automation_id, created_at)",
+    # The one scheduler (ADR-AUT-15): the next run due, among the queued and the waiting ones.
+    "CREATE INDEX IF NOT EXISTS ix_automation_runs_wake ON automation_runs(status, next_attempt_at)",
     """CREATE TABLE IF NOT EXISTS automation_run_attempts (
         id TEXT PRIMARY KEY,
         run_id TEXT NOT NULL,
@@ -112,31 +119,57 @@ _SCHEMA = (
     )""",
 )
 
+# Phase 2 columns of `automation_runs`, added only when missing (`PRAGMA table_info` + `ALTER TABLE ADD COLUMN`).
+_RUN_COLUMNS_PHASE2 = {
+    "trigger_detail": "TEXT NOT NULL DEFAULT '{}'",  # {event, from_column, to_column, field, cause_run_id}
+    "repeat_count": "INTEGER NOT NULL DEFAULT 0",  # a grouped `skipped` row counts its repeats here
+    "main_outcome": "TEXT",
+    "on_finish_state": "TEXT",
+    "attention_at": "REAL",
+}
+# Its own migration (contingency C34): created together with the reset of the phase 1 retries, in one transaction.
+_DEDUP_COLUMN = "dedup_discarded_count"
+
 _JSON_COLUMNS = {
     "automations": ("trigger_config", "params", "allowed_tools", "on_finish"),
-    "automation_runs": ("automation_snapshot", "context", "warnings"),
+    "automation_runs": ("automation_snapshot", "context", "warnings", "trigger_detail"),
     "automation_run_attempts": ("permission_denials", "process_identity"),
     "monitor_layouts": ("panels",),
 }
 _BOOLEAN_COLUMNS = ("use_card_folder", "enabled", "prompt_echo_ok")
 _RUN_UPDATABLE = frozenset({
     "status", "attempt_count", "warnings", "failure_kind", "failure_detail", "started_at", "ended_at",
-    "cancel_requested_at", "next_attempt_at", "queued_at",
+    "cancel_requested_at", "next_attempt_at", "queued_at", "repeat_count", "main_outcome", "on_finish_state",
+    "attention_at", "automation_snapshot",
 })
 _ATTEMPT_UPDATABLE = frozenset({
     "status", "chat_session_key", "pty_key", "process_pid", "process_identity", "codex_thread_id", "prompt_sha256",
     "prompt_echo_ok", "exit_code", "error_kind", "error_detail", "api_error_status", "resets_at",
     "permission_denials", "output_tail", "ended_at",
 })
+# What an automation's POST/PUT writes. The counters (`fire_count`, `last_fired_at`, `dedup_discarded_count`) are not
+# here on purpose: a PUT never resets them (contingency C35).
 _AUTOMATION_COLUMNS = (
     "name", "product", "trigger_type", "command", "params", "agent_id", "agent_kind", "model", "folder_ref",
     "use_card_folder", "permission_mode", "allowed_tools", "approve_all_confirmed_at", "max_duration_seconds",
-    "idle_end_seconds", "enabled",
+    "idle_end_seconds", "enabled", "trigger_config", "on_finish", "retry_max",
 )
+# Columns a caller may leave out of `create_automation`: the table default applies ({}, {}, 6).
+_AUTOMATION_OPTIONAL = frozenset({"trigger_config", "on_finish", "retry_max"})
+# The fields `insert_run` takes besides the required ones, with their default.
+_RUN_INSERT_OPTIONAL = {
+    "trigger_event_id": None, "dedupe_key": None, "chain_depth": 0, "parent_run_id": None, "card_id": None,
+    "next_attempt_at": None, "failure_kind": None, "failure_detail": None,
+}
+_INSERTABLE_RUN_STATUSES = ("queued", "failed", "skipped")
 
 
 class ActivePairError(Exception):
     """The (automation, card) pair already has an active run."""
+
+
+class DuplicateEventError(Exception):
+    """A run with this `dedupe_key` exists: the same card event reached this automation twice."""
 
 
 def _row(table: str, row: aiosqlite.Row | None) -> dict | None:
@@ -157,8 +190,9 @@ def _dump(value) -> str:
 
 
 class AutomationStore:
-    def __init__(self, db_path: str = "sessions.db"):
+    def __init__(self, db_path: str, *, clock: Callable[[], float] = time.time):
         self.db_path = db_path
+        self._clock = clock
         self._conn: aiosqlite.Connection | None = None
         self._tx_lock = asyncio.Lock()
 
@@ -173,6 +207,36 @@ class AutomationStore:
         for statement in _SCHEMA:
             await self._conn.execute(statement)
         await self._conn.commit()
+        await self._add_dedup_column_and_reset_phase1_retries()
+        await self._add_missing_columns("automation_runs", _RUN_COLUMNS_PHASE2)
+
+    async def _columns(self, table: str) -> set[str]:
+        async with self._conn.execute(f"PRAGMA table_info({table})") as cursor:
+            return {row[1] for row in await cursor.fetchall()}
+
+    async def _add_missing_columns(self, table: str, columns: dict[str, str]) -> None:
+        """Add each column the table lacks (the pattern of `chat/store.py`); a column already there is left alone."""
+        existing = await self._columns(table)
+        missing = {name: ddl for name, ddl in columns.items() if name not in existing}
+        if not missing:
+            return
+        async with self._write():
+            for name, ddl in missing.items():
+                await self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+
+    async def _add_dedup_column_and_reset_phase1_retries(self) -> None:
+        """Decision T1 with contingency C34: the automations of phase 1 never wrote `retry_max`, so the schema default
+        (6) sits in every one of them; they keep the phase 1 meaning (no retry). The reset runs once, in the same
+        transaction that creates `dedup_discarded_count`, triggered only by that column being missing: a crash between
+        the two rolls both back and the next boot does it again; an automation created afterwards keeps its value."""
+        if _DEDUP_COLUMN in await self._columns("automations"):
+            return
+        async with self._write():
+            await self._conn.execute(f"ALTER TABLE automations ADD COLUMN {_DEDUP_COLUMN} INTEGER NOT NULL DEFAULT 0")
+            await self._reset_phase1_retries()
+
+    async def _reset_phase1_retries(self) -> None:
+        await self._conn.execute("UPDATE automations SET retry_max = 0")
 
     async def close(self) -> None:
         if self._conn:
@@ -212,11 +276,21 @@ class AutomationStore:
 
     # -- automations --------------------------------------------------------------------------------------
 
+    @staticmethod
+    def _automation_columns(values: dict, *, required: bool) -> dict:
+        """The writable columns present in `values`, with every JSON column serialized (contingency C35)."""
+        columns = {
+            name: values[name] for name in _AUTOMATION_COLUMNS
+            if name in values or (required and name not in _AUTOMATION_OPTIONAL)
+        }
+        for name in _JSON_COLUMNS["automations"]:
+            if name in columns:
+                columns[name] = _dump(columns[name])
+        return columns
+
     async def create_automation(self, values: dict) -> dict:
-        now = time.time()
-        columns = {name: values[name] for name in _AUTOMATION_COLUMNS}
-        for name in ("params", "allowed_tools"):
-            columns[name] = _dump(columns[name])
+        now = self._clock()
+        columns = self._automation_columns(values, required=True)
         columns["created_at"] = columns["updated_at"] = now
         names = ", ".join(columns)
         marks = ", ".join("?" for _ in columns)
@@ -236,12 +310,30 @@ class AutomationStore:
     async def list_automations(self) -> list[dict]:
         return await self._fetch("automations", "SELECT * FROM automations WHERE deleted_at IS NULL ORDER BY id")
 
+    async def event_automations(self) -> list[dict]:
+        """The automations a card event may fire: on, of the card_event trigger, not deleted."""
+        return await self._fetch(
+            "automations",
+            "SELECT * FROM automations WHERE enabled = 1 AND trigger_type = 'card_event' AND deleted_at IS NULL "
+            "ORDER BY id",
+        )
+
+    async def bump_dedup_discarded(self, automation_id: int) -> None:
+        async with self._write():
+            await self._conn.execute(
+                f"UPDATE automations SET {_DEDUP_COLUMN} = {_DEDUP_COLUMN} + 1 WHERE id = ?", (automation_id,)
+            )
+
+    async def bump_fired(self, automation_id: int, at: float) -> None:
+        async with self._write():
+            await self._conn.execute(
+                "UPDATE automations SET fire_count = fire_count + 1, last_fired_at = ? WHERE id = ?",
+                (at, automation_id),
+            )
+
     async def update_automation(self, automation_id: int, values: dict) -> dict | None:
-        columns = {name: values[name] for name in _AUTOMATION_COLUMNS if name in values}
-        for name in ("params", "allowed_tools"):
-            if name in columns:
-                columns[name] = _dump(columns[name])
-        columns["updated_at"] = time.time()
+        columns = self._automation_columns(values, required=False)
+        columns["updated_at"] = self._clock()
         assignments = ", ".join(f"{name} = ?" for name in columns)
         async with self._write():
             await self._conn.execute(
@@ -264,55 +356,163 @@ class AutomationStore:
             ) as cursor:
                 has_history = await cursor.fetchone() is not None
             if has_history:
+                now = self._clock()
                 await self._conn.execute(
                     "UPDATE automations SET deleted_at = ?, enabled = 0, updated_at = ? WHERE id = ?",
-                    (time.time(), time.time(), automation_id),
+                    (now, now, automation_id),
                 )
             else:
                 await self._conn.execute("DELETE FROM automations WHERE id = ?", (automation_id,))
         return True
 
     async def active_run_counts(self) -> dict[int, int]:
-        marks = ",".join("?" for _ in ACTIVE_RUN_STATUSES)
+        return await self.run_counts(*ACTIVE_RUN_STATUSES)
+
+    async def run_counts(self, *statuses: str) -> dict[int, int]:
+        """Runs in these states, per automation."""
+        marks = ",".join("?" for _ in statuses)
         rows = await self._query(
             f"SELECT automation_id, COUNT(*) AS n FROM automation_runs WHERE status IN ({marks}) GROUP BY automation_id",
-            ACTIVE_RUN_STATUSES,
+            statuses,
         )
         return {row["automation_id"]: row["n"] for row in rows}
 
+    async def count_with_status(self, *statuses: str) -> int:
+        marks = ",".join("?" for _ in statuses)
+        rows = await self._query(f"SELECT COUNT(*) FROM automation_runs WHERE status IN ({marks})", statuses)
+        return rows[0][0]
+
     async def last_runs(self) -> dict[int, dict]:
-        """The most recent run of each automation."""
+        """The most recent run of each automation. Ties of the timestamp (an injected clock, a coarse one) go to the
+        row inserted last (`rowid`), never to the random id."""
         rows = await self._fetch(
             "automation_runs",
-            "SELECT r.* FROM automation_runs r WHERE r.id = (SELECT id FROM automation_runs "
-            "WHERE automation_id = r.automation_id ORDER BY created_at DESC, id DESC LIMIT 1)",
+            "SELECT r.* FROM automation_runs r WHERE r.rowid = (SELECT rowid FROM automation_runs "
+            "WHERE automation_id = r.automation_id ORDER BY created_at DESC, rowid DESC LIMIT 1)",
         )
         return {row["automation_id"]: row for row in rows}
 
     # -- runs ------------------------------------------------------------------------------------------------
 
-    async def insert_run(self, values: dict) -> dict:
-        """Insert a queued run. `ActivePairError` when the (automation, card) pair already has an active one."""
-        now = time.time()
+    def _run_row(self, values: dict, now: float) -> dict:
+        status = values.get("status", "queued")
+        if status not in _INSERTABLE_RUN_STATUSES:
+            raise ValueError(f"a run is inserted queued, failed or skipped, not {status}")
         row = {
             "id": values["id"], "automation_id": values["automation_id"], "automation_name": values["automation_name"],
-            "automation_snapshot": _dump(values["automation_snapshot"]), "status": "queued",
-            "trigger_source": values["trigger_source"], "trigger_event_id": values.get("trigger_event_id"),
-            "dedupe_key": values.get("dedupe_key"), "chain_depth": values.get("chain_depth", 0),
-            "parent_run_id": values.get("parent_run_id"), "card_id": values.get("card_id"),
-            "project_ref": values["project_ref"], "context": _dump(values.get("context", {})),
+            "automation_snapshot": _dump(values["automation_snapshot"]), "status": status,
+            "trigger_source": values["trigger_source"], "project_ref": values["project_ref"],
+            "context": _dump(values.get("context", {})), "trigger_detail": _dump(values.get("trigger_detail", {})),
             "created_at": now, "queued_at": now, "updated_at": now,
+            # A run refused before it could run (a `failed` preflight of an event, a `skipped` limit) ends at once.
+            "ended_at": None if status == "queued" else now,
         }
+        row.update({name: values.get(name, default) for name, default in _RUN_INSERT_OPTIONAL.items()})
+        return row
+
+    async def _insert_row(self, row: dict) -> None:
         names = ", ".join(row)
         marks = ", ".join("?" for _ in row)
+        await self._conn.execute(f"INSERT INTO automation_runs ({names}) VALUES ({marks})", tuple(row.values()))
+
+    async def insert_run(self, values: dict) -> dict:
+        """Insert a run (`queued` unless `values["status"]` says `failed` or `skipped`). `ActivePairError` when the
+        (automation, card) pair already has an active one, `DuplicateEventError` when its `dedupe_key` exists."""
+        row = self._run_row(values, self._clock())
         try:
             async with self._write():
-                await self._conn.execute(f"INSERT INTO automation_runs ({names}) VALUES ({marks})", tuple(row.values()))
+                await self._insert_row(row)
         except aiosqlite.IntegrityError as exc:
             if "automation_runs.automation_id" in str(exc):
                 raise ActivePairError(str(exc)) from None
+            if "automation_runs.dedupe_key" in str(exc):
+                raise DuplicateEventError(str(exc)) from None
             raise
         return await self.get_run(values["id"])
+
+    async def insert_skipped(self, values: dict, group_window_start: float) -> dict:
+        """A `skipped` run of a limit (ADR-AUT-14): when the same (automation, card, `failure_kind`) was already skipped
+        since `group_window_start`, that row counts one more repeat instead of a new row, so a burst never grows the
+        table without bound. Returns the row written."""
+        now = self._clock()
+        row = self._run_row({**values, "status": "skipped"}, now)
+        async with self._write():
+            async with self._conn.execute(
+                "SELECT id FROM automation_runs WHERE automation_id = ? AND card_id IS ? AND status = 'skipped' "
+                "AND failure_kind = ? AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (row["automation_id"], row["card_id"], row["failure_kind"], group_window_start),
+            ) as cursor:
+                found = await cursor.fetchone()
+            if found is None:
+                await self._insert_row(row)
+                run_id = row["id"]
+            else:
+                run_id = found[0]
+                await self._conn.execute(
+                    "UPDATE automation_runs SET repeat_count = repeat_count + 1, updated_at = ? WHERE id = ?",
+                    (now, run_id),
+                )
+        return await self.get_run(run_id)
+
+    async def has_dedupe_key(self, dedupe_key: str) -> bool:
+        rows = await self._query("SELECT 1 FROM automation_runs WHERE dedupe_key = ? LIMIT 1", (dedupe_key,))
+        return bool(rows)
+
+    async def count_event_fires(self, automation_id: int, card_id: int, since: float) -> int:
+        """Event fires of the pair since `since` (the hourly limit, counted from the table so it survives a restart):
+        every `card_event` row, but the ones the limits themselves skipped and the ones whose card was already gone."""
+        excluded = (*LIMIT_SKIP_KINDS, "card_gone")
+        marks = ",".join("?" for _ in excluded)
+        rows = await self._query(
+            "SELECT COUNT(*) FROM automation_runs WHERE automation_id = ? AND card_id = ? "
+            "AND trigger_source = 'card_event' AND created_at >= ? "
+            f"AND NOT (status = 'skipped' AND failure_kind IN ({marks}))",
+            (automation_id, card_id, since, *excluded),
+        )
+        return rows[0][0]
+
+    async def count_automation_event_fires(self, automation_id: int, since: float) -> int:
+        """Event fires of the automation since `since`, whatever the card: the same rows `count_event_fires` counts."""
+        excluded = (*LIMIT_SKIP_KINDS, "card_gone")
+        marks = ",".join("?" for _ in excluded)
+        rows = await self._query(
+            "SELECT COUNT(*) FROM automation_runs WHERE automation_id = ? "
+            "AND trigger_source = 'card_event' AND created_at >= ? "
+            f"AND NOT (status = 'skipped' AND failure_kind IN ({marks}))",
+            (automation_id, since, *excluded),
+        )
+        return rows[0][0]
+
+    async def count_backlog(self, automation_id: int) -> int:
+        """Runs of the automation still waiting to run: `queued` and `waiting_retry` (the queue limit, RF07)."""
+        rows = await self._query(
+            "SELECT COUNT(*) FROM automation_runs WHERE automation_id = ? AND status IN ('queued', 'waiting_retry')",
+            (automation_id,),
+        )
+        return rows[0][0]
+
+    async def next_wake_at(self, after: float) -> float | None:
+        """The earliest `next_attempt_at` after `after` among the queued and waiting runs, else None. Only the future
+        one: an overdue run that could not start is woken by the end of a run or the tick (contingency C42)."""
+        rows = await self._query(
+            "SELECT MIN(next_attempt_at) FROM automation_runs WHERE status IN ('queued', 'waiting_retry') "
+            "AND next_attempt_at > ?",
+            (after,),
+        )
+        return rows[0][0]
+
+    async def promote_due_retries(self, now: float) -> int:
+        """Every `waiting_retry` run that is due goes back to the queue (ADR-AUT-15). Its `queued_at` becomes the time
+        it was due, so the FIFO of the queue serves the runs in the order they became due, not in the order they were
+        first queued; `next_attempt_at` stays (already past, so `next_queued` takes it). One UPDATE: an action on a
+        waiting run (cancel, retry now, switch agent) and this promotion never both win. The number promoted."""
+        async with self._write():
+            cursor = await self._conn.execute(
+                "UPDATE automation_runs SET status = 'queued', queued_at = next_attempt_at, updated_at = ? "
+                "WHERE status = 'waiting_retry' AND next_attempt_at <= ?",
+                (self._clock(), now),
+            )
+            return cursor.rowcount
 
     async def get_run(self, run_id: str) -> dict | None:
         return await self._one("automation_runs", "SELECT * FROM automation_runs WHERE id = ?", (run_id,))
@@ -348,7 +548,7 @@ class AutomationStore:
         marks = ",".join("?" for _ in statuses)
         return await self._fetch(
             "automation_runs",
-            f"SELECT * FROM automation_runs WHERE status IN ({marks}) ORDER BY queued_at, id", tuple(statuses),
+            f"SELECT * FROM automation_runs WHERE status IN ({marks}) ORDER BY queued_at, rowid", tuple(statuses),
         )
 
     async def recent_and_active_runs(self, since: float) -> list[dict]:
@@ -360,9 +560,15 @@ class AutomationStore:
             (*ACTIVE_RUN_STATUSES, since),
         )
 
-    async def next_queued(self) -> dict | None:
+    async def next_queued(self, now: float | None = None) -> dict | None:
+        """The oldest queued run that is due: no `next_attempt_at` (a manual run) or one that has passed (the 5 s
+        wait of an event, ADR-AUT-14). Equal `queued_at` go in insertion order (`rowid`), never by the random id.
+        `now` defaults to the store's clock."""
         return await self._one(
-            "automation_runs", "SELECT * FROM automation_runs WHERE status = 'queued' ORDER BY queued_at, id LIMIT 1"
+            "automation_runs",
+            "SELECT * FROM automation_runs WHERE status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "
+            "ORDER BY queued_at, rowid LIMIT 1",
+            (self._clock() if now is None else now,),
         )
 
     async def update_run(self, run_id: str, only_if: tuple[str, ...] | None = None, **fields) -> bool:
@@ -372,9 +578,10 @@ class AutomationStore:
         if unknown:
             raise ValueError(f"cannot update automation_runs columns: {sorted(unknown)}")
         values = dict(fields)
-        if "warnings" in values:
-            values["warnings"] = _dump(values["warnings"])
-        values["updated_at"] = time.time()
+        for name in ("warnings", "automation_snapshot"):
+            if name in values:
+                values[name] = _dump(values[name])
+        values["updated_at"] = self._clock()
         assignments = ", ".join(f"{name} = ?" for name in values)
         query = f"UPDATE automation_runs SET {assignments} WHERE id = ?"
         params = [*values.values(), run_id]
@@ -393,7 +600,7 @@ class AutomationStore:
             await self._conn.execute(
                 "INSERT INTO automation_run_attempts (id, run_id, attempt_no, agent_id, agent_kind, status, started_at) "
                 "VALUES (?, ?, ?, ?, ?, 'starting', ?)",
-                (attempt_id, run_id, attempt_no, agent_id, agent_kind, time.time()),
+                (attempt_id, run_id, attempt_no, agent_id, agent_kind, self._clock()),
             )
         return await self.get_attempt(attempt_id)
 
@@ -442,7 +649,7 @@ class AutomationStore:
         return await self._one("monitor_layouts", "SELECT * FROM monitor_layouts WHERE id = ?", (layout_id,))
 
     async def put_layout(self, layout_id: str, name: str, source: str, workspace_key: str | None, panels: list) -> dict:
-        now = time.time()
+        now = self._clock()
         async with self._write():
             await self._conn.execute(
                 "INSERT INTO monitor_layouts (id, name, source, workspace_key, panels, created_at, updated_at) "

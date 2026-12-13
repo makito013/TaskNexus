@@ -12,6 +12,7 @@ import tomllib
 from .executors.base import PreflightError
 
 MAX_COMMAND_LINE_CHARS = 30_000
+MAX_ENV_VALUE_UNITS = 32_767
 _NODE_NAMES = ("node.exe",) if sys.platform == "win32" else ("node", "node.exe")
 
 CODEX_CMD_HELP = (
@@ -68,8 +69,23 @@ def is_project_trusted(cwd: str, home: str) -> bool:
     )
 
 
+def utf16_units(text: str) -> int:
+    """How long Windows sees a string: its limits count UTF-16 code units, and a character outside the BMP (an
+    emoji) takes two of them."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def check_command_line(argv: list[str]) -> None:
-    """The command line Windows will receive (`list2cmdline`) stays under the limit, with room to spare below the
-    32 767 characters of `CreateProcess`; otherwise `prompt_too_long` before anything starts."""
-    if len(subprocess.list2cmdline(argv)) > MAX_COMMAND_LINE_CHARS:
+    """The command line Windows will receive (`list2cmdline`) stays under the limit, in UTF-16 units, with room to
+    spare below the 32 767 of `CreateProcess`; otherwise `prompt_too_long` before anything starts (a limit counted in
+    Python characters let an emoji-heavy prompt through and the start failed as a retryable `spawn_failed`)."""
+    if utf16_units(subprocess.list2cmdline(argv)) > MAX_COMMAND_LINE_CHARS:
         raise PreflightError("prompt_too_long", f"the command line is over {MAX_COMMAND_LINE_CHARS} characters")
+
+
+def check_env_values(env: dict[str, str]) -> None:
+    """Each environment value of a run (`TN_*`) fits the 32 767 UTF-16 units Windows allows for one variable;
+    otherwise `prompt_too_long` before anything starts."""
+    for name, value in env.items():
+        if utf16_units(value) > MAX_ENV_VALUE_UNITS:
+            raise PreflightError("prompt_too_long", f"the value of {name} is over {MAX_ENV_VALUE_UNITS} characters")

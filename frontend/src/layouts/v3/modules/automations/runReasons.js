@@ -11,7 +11,9 @@ const minutesOf = (seconds) => (typeof seconds === 'number' && seconds > 0 ? Mat
 
 // Each entry: (context) => { text, hint?, action? }.
 //   context: { run, attempt, automation }  (attempt = the last one; automation may be undefined)
-//   action: 'view_run' | 'edit_automation' | 'open_chat' | 'codex_setup' (the row decides how to render it)
+//   action: 'view_run' | 'view_parent' | 'view_waiting' | 'edit_automation' | 'open_chat' | 'codex_setup' (the row decides
+//           how to render it)
+//   tone: 'limit' for a limit of the event triggers (shown with the alert glyph), absent for routine
 const REASONS = {
   rate_limited: ({ attempt }) => {
     const at = formatClock(attempt?.resets_at)
@@ -66,6 +68,31 @@ const REASONS = {
   agent_unavailable: () => ({ text: 'O agente desta automação não está mais cadastrado.', hint: 'Escolha outro agente na automação.', action: 'edit_automation' }),
   turn_failed: () => ({ text: 'O agente terminou a conversa com erro.', hint: 'Abra o chat para ver o que aconteceu.', action: 'open_chat' }),
   agent_kind_unsupported: () => ({ text: 'Este tipo de agente ainda não roda automações.', hint: 'Escolha o Claude na automação.', action: 'edit_automation' }),
+  // Phase 2: why a run an event fired was skipped (it never opened a chat).
+  card_gone: () => ({ text: 'O card foi removido antes de a execução abrir.', hint: 'Nada foi feito.' }),
+  card_left_column: () => ({ text: 'O card saiu da coluna antes de a execução abrir.', hint: 'Nada foi feito.' }),
+  chain_depth_exceeded: () => ({
+    text: 'Cadeia parada: esta seria a 4ª automação seguida.',
+    hint: 'O limite de 3 evita laços entre automações.',
+    action: 'view_parent',
+    tone: 'limit',
+  }),
+  chain_rate_limited: () => ({
+    text: 'Limite de 3 disparos por hora para este card nesta automação.',
+    hint: 'Volta a disparar passada a hora. “Rodar agora” não conta.',
+    tone: 'limit',
+  }),
+  automation_rate_limited: () => ({
+    text: 'Limite de 20 disparos por hora da automação.',
+    hint: 'Volta a disparar passada a hora. “Rodar agora” não conta.',
+    tone: 'limit',
+  }),
+  queue_full: () => ({
+    text: 'Fila cheia: esta automação já tem 20 execuções esperando.',
+    hint: 'Cancele algumas esperas ou espere terminar.',
+    action: 'view_waiting',
+    tone: 'limit',
+  }),
 }
 
 const UNKNOWN = { text: 'Falhou por um motivo que não consegui identificar.', hint: 'Abra o chat para ver o que aconteceu.', action: 'open_chat' }
@@ -94,6 +121,15 @@ function columnName(run) {
 
 export const REASON_CODES_WITH_TEXT = Object.keys(REASONS)
 
+// The reason of the LAST attempt of a run that waits for another (the run has no `failure_kind` while it waits): the
+// same table, so a new reason of the server enters by one line.
+export function lastFailureReason(run, automation = null) {
+  const attempt = run?.attempts?.at(-1) ?? null
+  const code = run?.failure_kind ?? attempt?.error_kind ?? null
+  if (!code) return null
+  return reasonFor({ ...run, failure_kind: code }, { attempt, automation })
+}
+
 // -> { text, hint, action } for a failed or refused run; null for a run that carries no reason.
 export function reasonFor(run, { attempt = null, automation = null } = {}) {
   const code = run?.failure_kind
@@ -108,7 +144,66 @@ export function reasonText(code) {
   return (REASONS[code] ?? (() => UNKNOWN))({}).text
 }
 
-// -- what was denied (a run that ended "com avisos") -------------------------------------------------------------
+// -- the warnings of a run (contract C12 `warnings`) ---------------------------------------------------------------
+
+const STEP_NAMES = { notify: 'avisar', move: 'mover o card', custom: 'comando personalizado' }
+const MOVE_SKIP_REASONS = {
+  not_in_column: 'o card já tinha saído da coluna',
+  card_gone: 'o card foi removido',
+  column_gone: 'a coluna de destino não existe mais',
+  user_cancelled: 'a execução foi cancelada',
+  step_failed: 'um passo anterior falhou',
+}
+
+// One text per warning code of the server (WARNING_CODES of backend/app/automation/errors.py). `tools_denied` is not
+// here: the list "O que foi negado" of the row owns it. Each entry: (warning, { run, agentName }) -> { text, hint?, tone? }.
+const WARNINGS = {
+  retries_exhausted: (warning, { run }) => {
+    const last = lastFailureReason({ ...run, failure_kind: run?.failure_kind ?? run?.attempts?.at(-1)?.error_kind ?? null })
+    const count = typeof warning.attempts === 'number' ? warning.attempts : run?.attempt_count
+    return {
+      text: `Tentativas esgotadas${count ? ` (${count})` : ''}.${last ? ` Última falha: ${last.text}` : ''}`,
+      hint: 'Use “Rodar de novo” ou aumente as tentativas extras na automação.',
+      action: 'edit_automation',
+    }
+  },
+  agent_switched: (warning, { agentName }) => ({
+    text: `Agente trocado de ${agentName(warning.from)} para ${agentName(warning.to)} nesta execução.`,
+  }),
+  move_skipped: (warning) => {
+    const why = MOVE_SKIP_REASONS[warning.reason]
+    return { text: why ? `Mover pulado: ${why}.` : 'Mover pulado.' }
+  },
+  on_finish_failed: (warning) => {
+    const step = STEP_NAMES[warning.step] ?? null
+    return {
+      text: step ? `Ao finalizar falhou: ${step}.` : 'Ao finalizar falhou.',
+      hint: 'O trabalho principal terminou normalmente e não foi repetido.',
+      tone: 'limit',
+    }
+  },
+  on_finish_interrupted: () => ({ text: 'O servidor reiniciou durante o ao finalizar. O trabalho principal já tinha terminado.' }),
+  on_finish_tools_denied: (warning) => {
+    const count = Array.isArray(warning.tools) ? warning.tools.length : (typeof warning.count === 'number' ? warning.count : null)
+    return { text: count ? `O comando personalizado teve ${count} ${count === 1 ? 'ação negada' : 'ações negadas'}.` : 'O comando personalizado teve ações negadas.' }
+  },
+  notify_unavailable: () => ({ text: 'Não havia aparelho para receber o aviso. O resultado está aqui.' }),
+}
+
+export const WARNING_CODES_WITH_TEXT = [...Object.keys(WARNINGS), 'tools_denied']
+
+// The lines of the warnings of a run, in the order the server gave them. `agentName(id)` shows an agent by name.
+export function warningLines(run, { agentName = (id) => id ?? 'agente' } = {}) {
+  const lines = []
+  for (const warning of run?.warnings ?? []) {
+    const build = WARNINGS[warning?.code]
+    if (!build) continue
+    lines.push({ code: warning.code, hint: null, action: null, tone: null, ...build(warning, { run, agentName }) })
+  }
+  return lines
+}
+
+// -- what was denied (a run that ended "com avisos")  -------------------------------------------------------------
 
 // The server keeps only the NAMES of the denied tools (`permission_denials` of an attempt is a list of strings, and
 // `warnings` is `{ code: 'tools_denied', tools: [...] }`): the target and the motive of each denial are not recorded

@@ -933,6 +933,23 @@ class ChatRuntime:
             if isinstance(name, str):
                 self._note_denial(name)
 
+    async def _cmd_followup(self, text: str) -> None:
+        """A second turn of the automation chat, the custom text of "Ao finalizar" (ADR-AUT-16, contract C11). In
+        the owner task, BEFORE the text goes: the settled of the main turn is forgotten (so this turn's end tells the
+        observer once more), with its summary and its denials (the step reports its own), and a settle check still
+        pending from the main turn is dropped. Then the same path as a message; the policy and its gate are
+        untouched."""
+        if self.spec.unattended is None:
+            raise ChatCommandError("followup_unavailable", "this conversation is not an automation chat")
+        if self._settle_timer is not None and not self._settle_timer.done():
+            self._settle_timer.cancel()
+        self._settle_timer = None
+        self._settled_told = False
+        self._unattended_turn_ended = False
+        self._last_turn = {}
+        self._run_denials = []
+        await self._cmd_send(text)
+
     def _note_denial(self, tool_name: str) -> None:
         tool_name = "Agent" if tool_name == "Task" else tool_name  # the hook says `Agent`, the result says `Task`
         if tool_name not in self._run_denials:

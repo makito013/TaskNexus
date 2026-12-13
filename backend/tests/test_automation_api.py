@@ -3,6 +3,7 @@ runner, the stores and the lifespan are the real ones."""
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 
 import pytest
@@ -67,7 +68,11 @@ def slash_review(env):
 def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the_reason_codes(env):
     body = env.client.get("/api/automations/capabilities").json()
 
-    assert set(body) == {"agents", "capabilities", "variables", "tools", "reason_codes"}
+    assert set(body) == {
+        "agents", "capabilities", "variables", "tools", "reason_codes",
+        # phase 2, additive (contract C12)
+        "triggers", "trigger_fields", "codex_lossy_chars_hint", "limits", "warning_codes",
+    }
     assert set(body["capabilities"]) == {"claude", "codex", "terminal"}
     claude = body["capabilities"]["claude"]
     assert claude["panel"] == "chat" and claude["template_mode"] == "inline_data"
@@ -81,6 +86,36 @@ def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the
     tools = {t["name"]: t for t in body["tools"]}
     assert tools["Agent"]["approve_all_default"] is False and tools["TaskStop"]["group"] == "shell"
     assert "rate_limited" in body["reason_codes"] and "turn_failed" in body["reason_codes"]
+
+
+def test_capabilities_lists_triggers_and_limits(env):
+    body = env.client.get("/api/automations/capabilities").json()
+
+    triggers = {t["event"]: t for t in body["triggers"]}
+    assert [t["event"] for t in body["triggers"]][0] == "manual"
+    assert set(triggers) == {"manual", "created", "moved", "entered_column", "left_column", "field_changed"}
+    assert (triggers["manual"]["needs"], triggers["manual"]["required"]) == (None, False)
+    assert (triggers["created"]["needs"], triggers["created"]["required"]) == ("column", False)
+    assert (triggers["entered_column"]["needs"], triggers["entered_column"]["required"]) == ("column", True)
+    assert (triggers["field_changed"]["needs"], triggers["field_changed"]["required"]) == ("field", True)
+    for event in ("moved", "entered_column", "left_column"):
+        assert "card.previous_column" in triggers[event]["variables"]
+    for event in ("manual", "created", "field_changed"):
+        assert "card.previous_column" not in triggers[event]["variables"]
+        assert {"card.title", "card.id", "card.column", "trigger.date", "run.id"} <= set(triggers[event]["variables"])
+    assert body["trigger_fields"] == ["titulo", "descricao", "tipo", "prioridade", "prazo", "projeto_id"]
+    assert body["codex_lossy_chars_hint"]["range"] == "outside U+0000-U+00FF" and "—" in body["codex_lossy_chars_hint"]["examples"]
+    assert body["limits"]["retry_max"] == {"min": 0, "max": 20, "default": 6}
+    assert body["limits"]["chain"] == {"max_depth": 3, "max_fires_per_hour": 3, "queue_max": 20, "event_delay_seconds": 5}
+    assert body["limits"]["on_finish_custom_max_chars"] == {"claude": 20000, "codex": 4000}  # contingency C37
+    assert body["limits"]["param_value_max_chars"] == 2000
+    assert {"card_gone", "card_left_column", "chain_depth_exceeded", "chain_rate_limited", "automation_rate_limited", "queue_full"} <= set(body["reason_codes"])
+    assert body["warning_codes"] == [
+        "tools_denied", "retries_exhausted", "move_skipped", "on_finish_failed", "on_finish_interrupted",
+        "on_finish_tools_denied", "notify_unavailable", "agent_switched",
+    ]
+    assert {"name": "card.previous_column", "label": "Coluna anterior do card", "source": "card", "kind": "controlled",
+            "env": "TN_CARD_PREVIOUS_COLUMN"} in body["variables"]
 
 
 def test_an_agent_of_a_kind_without_executor_is_listed_as_unavailable(env):
@@ -268,7 +303,8 @@ def test_the_failure_is_decided_by_is_error_and_never_by_assistant_error_alone(e
 
 def test_a_rate_limit_is_a_failed_run_with_the_time_it_resets(env):
     env.engine.on_query = reply(result_message(is_error=True, subtype="success", api_error_status=429))
-    started = run(env, create(env, command="limit")["id"]).json()
+    # retry_max 0: the phase 1 meaning (no retry); the wait for the reset has its own test (CA15).
+    started = run(env, create(env, command="limit", retry_max=0)["id"]).json()
 
     final = wait_status(env, started["id"], "failed")
     assert final["failure_kind"] == "rate_limited" and final["attempts"][0]["api_error_status"] is None
@@ -400,6 +436,57 @@ def test_list_runs_filters_and_pages(env):
     assert first["attempts"][0]["status"] == "succeeded" and first["agent_kind"] == "claude"
     assert env.client.get("/api/automations/runs?limit=abc").status_code == 422
     assert env.client.get("/api/automations/runs/ghost").status_code == 404
+
+
+PHASE2_RUN_FIELDS = {
+    "retry_max", "next_attempt_at", "chain_depth", "parent_run_id", "repeat_count", "trigger_detail", "main_outcome",
+    "on_finish_state", "attention_at",
+}
+
+
+def test_run_out_has_phase2_fields(env):
+    automation = create(env, command="go")
+    started = run(env, automation["id"]).json()
+    done = wait_status(env, started["id"], "succeeded")
+
+    assert PHASE2_RUN_FIELDS <= set(started) and PHASE2_RUN_FIELDS <= set(done)
+    assert done["retry_max"] == 6 and done["next_attempt_at"] is None and done["chain_depth"] == 0
+    assert done["parent_run_id"] is None and done["repeat_count"] == 0 and done["trigger_detail"] == {}
+    assert (done["main_outcome"], done["on_finish_state"], done["attention_at"]) == (None, None, None)
+    assert done["attempts"][0]["agent_id"] == "claude"
+    listed = env.client.get("/api/automations/runs").json()["runs"][0]
+    assert PHASE2_RUN_FIELDS <= set(listed)
+    fresh = env.client.get(f"/api/automations/{automation['id']}").json()
+    assert (fresh["fire_count"], fresh["last_fired_at"], fresh["dedup_discarded_count"]) == (0, None, 0)
+    assert fresh["waiting_runs"] == 0 and fresh["problems"] == [] and fresh["on_finish"] == {} and fresh["trigger_config"] == {}
+
+
+def test_runs_filter_accepts_waiting_and_skipped(env):
+    automation = create(env, command="go")
+    ids = []
+    for _ in range(3):
+        started = run(env, automation["id"]).json()
+        wait_status(env, started["id"], "succeeded")
+        ids.append(started["id"])
+    # Phase B has no path that writes `waiting_retry` (phase C); the rows are shaped by hand, the read is what is tested.
+    conn = sqlite3.connect(env.db)
+    try:
+        with conn:
+            conn.execute("UPDATE automation_runs SET status = 'waiting_retry', next_attempt_at = 1765303000.0 WHERE id = ?", (ids[0],))
+            conn.execute(
+                "UPDATE automation_runs SET status = 'skipped', failure_kind = 'chain_rate_limited', repeat_count = 4 "
+                "WHERE id = ?", (ids[1],),
+            )
+    finally:
+        conn.close()
+
+    waiting = env.client.get("/api/automations/runs?status=waiting_retry").json()["runs"]
+    skipped = env.client.get("/api/automations/runs?status=skipped").json()["runs"]
+
+    assert [r["id"] for r in waiting] == [ids[0]] and waiting[0]["next_attempt_at"] == 1765303000.0
+    assert [r["id"] for r in skipped] == [ids[1]]
+    assert (skipped[0]["failure_kind"], skipped[0]["repeat_count"]) == ("chain_rate_limited", 4)
+    assert env.client.get(f"/api/automations/{automation['id']}").json()["waiting_runs"] == 1
 
 
 def test_cancel_a_running_run_ends_cancelled_and_frees_the_chat(env):
@@ -546,3 +633,223 @@ def test_a_foreign_origin_is_refused_on_every_mutating_route(env, method, url):
 
     assert response.status_code == 403
     assert env.client.get("/api/automations").json() == []
+
+
+# -- phase C: a run waiting for a retry and its actions (RF10, CA18, T13) -------------------------------------------
+
+
+def waiting_run(env, **overrides):
+    """A run whose first attempt hit the limit (429, retryable) and now waits about 60 s for retry 1."""
+    env.engine.on_query = reply(result_message(is_error=True, subtype="success", api_error_status=429))
+    started = run(env, create(env, command="limit", retry_max=1, **overrides)["id"]).json()
+    return wait_status(env, started["id"], "waiting_retry")
+
+
+def add_agents(env):
+    env.add_agent(id="claude-alt", nome="Alt")
+    env.add_agent(id="codex", nome="Codex", ia="codex", cmd=["codex"])
+
+
+def test_retry_now_route_202_and_409(env):
+    waiting = waiting_run(env)
+    assert waiting["failure_kind"] is None and waiting["next_attempt_at"] > time.time() + 30
+    assert waiting["attempts"][0]["error_kind"] == "rate_limited"
+    env.engine.on_query = reply(assistant_text("ok"), result_message())
+
+    response = env.client.post(f"/api/automations/runs/{waiting['id']}/retry-now")
+
+    assert response.status_code == 202
+    assert response.json()["status"] == "queued" and response.json()["attempt_count"] == 1
+    final = wait_status(env, waiting["id"], "succeeded")
+    assert final["attempt_count"] == 2 and final["warnings"] == []
+    keys = [attempt["chat_session_key"] for attempt in final["attempts"]]
+    assert len(set(keys)) == 2  # every attempt has its own chat
+    again = env.client.post(f"/api/automations/runs/{waiting['id']}/retry-now")
+    assert (again.status_code, again.json()["code"]) == (409, "run_not_waiting")
+    ghost = env.client.post(f"/api/automations/runs/{'f' * 32}/retry-now")
+    assert (ghost.status_code, ghost.json()["code"]) == (404, "run_not_found")
+
+
+def test_switch_agent_route_errors(env):
+    add_agents(env)
+    waiting = waiting_run(env)
+    url = f"/api/automations/runs/{waiting['id']}/switch-agent"
+
+    to_codex = env.client.post(url, json={"agent_id": "codex"})
+    ghost = env.client.post(url, json={"agent_id": "nobody"})
+    switched = env.client.post(url, json={"agent_id": "claude-alt"})
+
+    assert (to_codex.status_code, to_codex.json()["code"], to_codex.json()["field"]) == (
+        422, "capability_unsupported", "allowed_tools",
+    )
+    assert (ghost.status_code, ghost.json()["code"], ghost.json()["field"]) == (422, "agent_unavailable", "agent_id")
+    assert switched.status_code == 200
+    body = switched.json()
+    assert body["status"] == "waiting_retry" and body["next_attempt_at"] == waiting["next_attempt_at"]
+    assert body["warnings"] == [{"code": "agent_switched", "from": "claude", "to": "claude-alt"}]
+    env.client.post(f"/api/automations/runs/{waiting['id']}/cancel")
+    late = env.client.post(url, json={"agent_id": "claude"})
+    assert (late.status_code, late.json()["code"]) == (409, "run_not_waiting")
+
+
+def test_agent_options_route(env):
+    add_agents(env)
+    waiting = waiting_run(env)
+
+    response = env.client.get(f"/api/automations/runs/{waiting['id']}/agent-options")
+
+    assert response.status_code == 200
+    options = {option["id"]: option for option in response.json()["agents"]}
+    assert options["claude"] == {"id": "claude", "name": "A", "kind": "claude", "current": True, "compatible": True,
+                                 "reason": None, "field": None}
+    assert options["claude-alt"]["compatible"] is True and options["claude-alt"]["current"] is False
+    assert options["codex"] == {"id": "codex", "name": "Codex", "kind": "codex", "current": False, "compatible": False,
+                                "reason": "capability_unsupported", "field": "allowed_tools"}
+    assert env.client.get(f"/api/automations/runs/{'f' * 32}/agent-options").status_code == 404
+    assert env.engine.spawns == 1  # listing the options starts nothing
+
+
+def test_agent_options_marks_incompatible_with_reason(env):
+    add_agents(env)
+    env.add_agent(id="bash", nome="Bash", ia="terminal", cmd=["no-such-shell-here"])
+    env.add_agent(id="agy", nome="Agy", ia="agy", cmd=["agy"])
+    waiting = waiting_run(env, permission_mode="tool_list", allowed_tools=["Read"])
+
+    options = {
+        option["id"]: option
+        for option in env.client.get(f"/api/automations/runs/{waiting['id']}/agent-options").json()["agents"]
+    }
+
+    def verdict(agent_id):
+        option = options[agent_id]
+        return option["compatible"], option["reason"], option["field"]
+
+    assert verdict("claude") == (True, None, None) and options["claude"]["current"] is True
+    assert verdict("claude-alt") == (True, None, None)
+    assert verdict("codex") == (False, "capability_unsupported", "allowed_tools")  # a tool list never leaves claude
+    assert verdict("bash") == (False, "capability_unsupported", "agent_id")  # a terminal never trades places
+    assert verdict("agy") == (False, "agent_kind_unsupported", "agent_id")
+
+
+def test_cancel_waiting_route(env):
+    waiting = waiting_run(env)
+
+    response = env.client.post(f"/api/automations/runs/{waiting['id']}/cancel")
+
+    assert (response.status_code, response.json()) == (202, {"status": "cancelled"})
+    final = get_run(env, waiting["id"])
+    assert final["status"] == "cancelled" and final["failure_kind"] == "user_cancelled" and final["ended_at"]
+    again = env.client.post(f"/api/automations/runs/{waiting['id']}/cancel")
+    assert (again.status_code, again.json()["code"]) == (409, "run_already_finished")
+
+
+@pytest.mark.parametrize("action", ["retry-now", "switch-agent", "cancel"])
+def test_new_routes_refuse_foreign_origin(env, action):
+    waiting = waiting_run(env)
+
+    response = env.client.post(
+        f"/api/automations/runs/{waiting['id']}/{action}", json={"agent_id": "claude"},
+        headers={"origin": "https://evil.example"},
+    )
+
+    assert response.status_code == 403
+    assert get_run(env, waiting["id"])["status"] == "waiting_retry"
+
+
+def test_new_routes_malformed_never_500(env):
+    waiting = waiting_run(env)
+    switch = f"/api/automations/runs/{waiting['id']}/switch-agent"
+    bodies = [
+        b"not json", b"[]", b"{}", b'{"agent_id": 5}', b'{"agent_id": null}', b'{"agent_id": ""}',
+        json.dumps({"agent_id": "a" * 201}).encode(), json.dumps({"agent_id": "claude", "extra": 1}).encode(),
+        json.dumps({"agent_id": "‮\U0001f600\x00"}).encode(), b"",
+    ]
+    for body in bodies:
+        response = env.client.post(switch, content=body, headers={"content-type": "application/json"})
+        assert response.status_code == 422, (body, response.text)
+        assert response.json()["code"] in ("validation_error", "agent_unavailable"), body
+    for run_id in ["²", "%C2%B2", "..%2F..%2Fetc", "x" * 400, "' OR 1=1 --"]:
+        for method, action in (("post", "retry-now"), ("post", "switch-agent"), ("get", "agent-options"), ("post", "cancel")):
+            response = env.client.request(
+                method.upper(), f"/api/automations/runs/{run_id}/{action}", json={"agent_id": "claude"},
+            )
+            assert response.status_code in (404, 405), (run_id, action, response.status_code)
+    assert get_run(env, waiting["id"])["status"] == "waiting_retry"
+
+
+# -- phase D: "Ao finalizar" (ADR-AUT-16) and the mark of attention ---------------------------------------------------
+
+
+def test_a_claude_run_sends_its_custom_step_to_the_same_chat_then_moves_the_card(env):
+    """CA21/CA23 through the real chat service: the second turn goes to the same conversation and the run ends after
+    its second settle, with the card moved by the run."""
+    card = make_card(env, "Fix login")
+    automation = create(env, command="go {{card.id}}", on_finish={
+        "custom": "Responda só FEITO.", "move_to_column": "feito", "notify": False,
+    })
+
+    started = run(env, automation["id"], card_id=card).json()
+    final = wait_status(env, started["id"], "succeeded")
+
+    assert final["main_outcome"] == "succeeded" and final["on_finish_state"] == "done" and final["warnings"] == []
+    assert len(final["attempts"]) == 1 and env.engine.spawns == 1
+    assert env.engine.last.queries == [env.engine.last.queries[0], "Responda só FEITO."]
+    key = final["attempts"][0]["chat_session_key"]
+    row = env.sql("SELECT unattended_policy, permission_mode FROM chat_sessions WHERE session_key = ?", (key,))
+    assert row == [(None, "default")]  # closed after the second turn, back to a plain chat
+    cards = env.sql("SELECT status, ultima_atualizacao_por FROM cards WHERE id = ?", (card,))
+    assert cards == [("feito", f"automation:{started['id']}")]
+
+
+def test_ack_route(env, monkeypatch):
+    async def sent(payload):
+        return "sent"
+
+    monkeypatch.setattr(env.main, "_dispatch_push", sent)
+    started = run(env, create(env, command="go", on_finish={"notify": True})["id"]).json()
+    assert wait_status(env, started["id"], "succeeded")["attention_at"] is not None
+
+    response = env.client.post(f"/api/automations/runs/{started['id']}/ack")
+
+    assert response.status_code == 204 and response.content == b""
+    assert get_run(env, started["id"])["attention_at"] is None
+    ghost = env.client.post(f"/api/automations/runs/{'f' * 32}/ack")
+    assert (ghost.status_code, ghost.json()["code"]) == (404, "run_not_found")
+    for run_id in ["²", "..%2F..%2Fetc", "x" * 400]:
+        assert env.client.post(f"/api/automations/runs/{run_id}/ack").status_code in (404, 405)
+
+
+def test_ack_route_foreign_origin_refused(env, monkeypatch):
+    async def sent(payload):
+        return "sent"
+
+    monkeypatch.setattr(env.main, "_dispatch_push", sent)
+    started = run(env, create(env, command="go", on_finish={"notify": True})["id"]).json()
+    marked = wait_status(env, started["id"], "succeeded")["attention_at"]
+
+    response = env.client.post(
+        f"/api/automations/runs/{started['id']}/ack", headers={"origin": "https://evil.example"},
+    )
+
+    assert response.status_code == 403 and get_run(env, started["id"])["attention_at"] == marked
+
+
+def test_activity_rows_carry_the_waiting_the_chain_and_the_attention(env):
+    """Carry-over of phase E (additive): the monitor's run rows have the fields the screen used to join from the list
+    of runs; every field it had before is still there with the same value."""
+    waiting = waiting_run(env)
+
+    rows = env.client.get("/api/monitor/activity?source=automations").json()["rows"]
+
+    (row,) = [row for row in rows if row["id"] == waiting["id"]]
+    assert row["status"] == "waiting_retry" and row["kind"] == "run" and row["origin"] == "automation"
+    assert {key: row[key] for key in (
+        "attempt_count", "retry_max", "next_attempt_at", "chain_depth", "parent_run_id", "warnings", "attention_at",
+        "main_outcome", "on_finish_state",
+    )} == {key: waiting[key] for key in (
+        "attempt_count", "retry_max", "next_attempt_at", "chain_depth", "parent_run_id", "warnings", "attention_at",
+        "main_outcome", "on_finish_state",
+    )}
+    assert (row["attempt_count"], row["retry_max"], row["chain_depth"]) == (1, 1, 0)
+    assert row["next_attempt_at"] > time.time() + 30 and row["warnings"] == [] and row["attention_at"] is None
+    assert {"failure_kind", "exit_code", "max_duration_seconds", "refs", "card", "started_at", "ended_at"} <= set(row)

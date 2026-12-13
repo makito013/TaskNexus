@@ -2,22 +2,91 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { REASON_CODES_WITH_TEXT, denialsOf, reasonFor, reasonText } from './runReasons.js'
+import { REASON_CODES_WITH_TEXT, WARNING_CODES_WITH_TEXT, denialsOf, lastFailureReason, reasonFor, reasonText, warningLines } from './runReasons.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ERRORS_PY = path.resolve(HERE, '../../../../../../backend/app/automation/errors.py')
 
-function backendReasonCodes() {
+// The codes of a tuple of errors.py. The tuple ends at a `)` that starts a line: a `)` inside a comment (the phase 2
+// comment "(ADR-AUT-14)") must not cut the list short, and a code inside a comment is not a code.
+function backendCodes(name) {
   const source = readFileSync(ERRORS_PY, 'utf8')
-  const block = /REASON_CODES\s*=\s*\(([\s\S]*?)\)/.exec(source)
-  return [...block[1].matchAll(/"([a-z_]+)"/g)].map((match) => match[1])
+  const block = new RegExp(`${name}\\s*=\\s*\\(([\\s\\S]*?)\\n\\)`).exec(source)
+  const code = block[1].replace(/#.*$/gm, '')
+  return [...code.matchAll(/"([a-z_]+)"/g)].map((match) => match[1])
 }
+const backendReasonCodes = () => backendCodes('REASON_CODES')
+const backendWarningCodes = () => backendCodes('WARNING_CODES')
 
 describe('runReasons', () => {
   it('has a text for every reason code the backend can answer', () => {
     const codes = backendReasonCodes()
     expect(codes.length).toBeGreaterThan(20)
     expect(codes.filter((code) => !REASON_CODES_WITH_TEXT.includes(code))).toEqual([])
+  })
+
+  it('reads the phase 2 codes of the backend list (the parser is not cut short by a comment)', () => {
+    expect(backendReasonCodes()).toEqual(expect.arrayContaining(['card_gone', 'card_left_column', 'chain_depth_exceeded', 'chain_rate_limited', 'automation_rate_limited', 'queue_full']))
+    expect(backendWarningCodes()).toHaveLength(8)
+  })
+
+  it('has a text for every warning code the backend can answer', () => {
+    expect(backendWarningCodes().filter((code) => !WARNING_CODES_WITH_TEXT.includes(code))).toEqual([])
+  })
+
+  it.each([
+    ['card_gone', /card foi removido/],
+    ['card_left_column', /card saiu da coluna/],
+    ['chain_depth_exceeded', /4ª automação seguida/],
+    ['chain_rate_limited', /3 disparos por hora/],
+    ['automation_rate_limited', /20 disparos por hora da automação/],
+    ['queue_full', /20 execuções esperando/],
+  ])('says why a run is skipped: %s', (code, expected) => {
+    const reason = reasonFor({ status: 'skipped', failure_kind: code })
+    expect(reason.text).toMatch(expected)
+    expect(reason.hint).toBeTruthy()
+  })
+
+  it('marks the four limits (not the routine skips) as a limit', () => {
+    const tones = Object.fromEntries(['card_gone', 'card_left_column', 'chain_depth_exceeded', 'chain_rate_limited', 'automation_rate_limited', 'queue_full'].map((code) => [code, reasonFor({ failure_kind: code }).tone]))
+    expect(tones).toEqual({ card_gone: undefined, card_left_column: undefined, chain_depth_exceeded: 'limit', chain_rate_limited: 'limit', automation_rate_limited: 'limit', queue_full: 'limit' })
+  })
+
+  it('takes the last failure of a waiting run from its newest attempt', () => {
+    const run = { status: 'waiting_retry', failure_kind: null, attempts: [{ error_kind: 'nonzero_exit', exit_code: 3 }] }
+    expect(lastFailureReason(run).text).toBe('Terminou com código 3.')
+    expect(lastFailureReason({ attempts: [] })).toBeNull()
+  })
+
+  it('writes the lines of the warnings, and reads a warning without detail', () => {
+    const run = {
+      failure_kind: 'process_exited',
+      attempt_count: 3,
+      warnings: [
+        { code: 'retries_exhausted', attempts: 3 },
+        { code: 'agent_switched', from: 'a', to: 'b' },
+        { code: 'move_skipped', reason: 'not_in_column' },
+        { code: 'move_skipped' },
+        { code: 'on_finish_failed', step: 'custom' },
+        { code: 'on_finish_interrupted' },
+        { code: 'on_finish_tools_denied', tools: ['Bash', 'Write'] },
+        { code: 'notify_unavailable' },
+        { code: 'tools_denied', tools: ['Bash'] },
+        { code: 'a_code_nobody_knows' },
+      ],
+    }
+    const lines = warningLines(run, { agentName: (id) => ({ a: 'Claude', b: 'codex' })[id] })
+    expect(lines.map((line) => line.text)).toEqual([
+      'Tentativas esgotadas (3). Última falha: O processo do agente terminou antes da hora.',
+      'Agente trocado de Claude para codex nesta execução.',
+      'Mover pulado: o card já tinha saído da coluna.',
+      'Mover pulado.',
+      'Ao finalizar falhou: comando personalizado.',
+      'O servidor reiniciou durante o ao finalizar. O trabalho principal já tinha terminado.',
+      'O comando personalizado teve 2 ações negadas.',
+      'Não havia aparelho para receber o aviso. O resultado está aqui.',
+    ])
+    expect(lines.find((line) => line.code === 'on_finish_failed').hint).toMatch(/não foi repetido/)
   })
 
   it('answers the unknown text for a code it does not know', () => {

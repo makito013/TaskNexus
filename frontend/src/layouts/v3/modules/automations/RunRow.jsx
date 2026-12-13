@@ -5,29 +5,42 @@ import Dialog, { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
 import { useAutomationsData } from './AutomationsContext.jsx'
 import RunStateChip from './RunStateChip.jsx'
-import { agentLabel, cardLabel, formatAgo, formatDuration } from './automationModel.js'
-import { denialsOf, reasonFor } from './runReasons.js'
-import { canCancel } from './runStates.js'
+import WaitingActions from './WaitingActions.jsx'
+import { agentLabel, cardLabel, describeTrigger, formatAgo, formatDuration, formatIn } from './automationModel.js'
+import { finalStepRunning, onFinishRows } from './onFinishModel.js'
+import { denialsOf, formatClock, lastFailureReason, reasonFor, warningLines } from './runReasons.js'
+import { canCancel, hasPendingAttention } from './runStates.js'
+import { useNow } from './useNow.js'
 
-const REASON_ACTIONS = { view_run: 'Ver a execução', edit_automation: 'Editar a automação', codex_setup: 'Configurar o codex' }
+const REASON_ACTIONS = {
+  view_run: 'Ver a execução', view_parent: 'Ver a execução', view_waiting: 'Ver execuções em espera',
+  edit_automation: 'Editar a automação', codex_setup: 'Configurar o codex',
+}
+const CHAIN_MAX_FALLBACK = 3
 
-function CancelDialog({ run, busy, onClose, onConfirm }) {
+function CancelDialog({ run, busy, finalStep, onClose, onConfirm }) {
   return (
     <Dialog
       open
       size="narrow"
-      title="Cancelar esta execução?"
+      title={finalStep ? 'Cancelar o ao finalizar?' : 'Cancelar esta execução?'}
       titleId={`v3-auto-cancel-${run.id}`}
       onClose={onClose}
       footer={(
         <>
           <span className="v3-dialog__footer-spacer" />
           <Button data-autofocus variant="secondary" onClick={onClose} disabled={busy}>Voltar</Button>
-          <Button variant="primary" className="v3-auto-danger" onClick={onConfirm} disabled={busy}>{busy ? 'Cancelando…' : 'Cancelar execução'}</Button>
+          <Button variant="primary" className="v3-auto-danger" onClick={onConfirm} disabled={busy}>
+            {busy ? 'Cancelando…' : (finalStep ? 'Cancelar o passo' : 'Cancelar execução')}
+          </Button>
         </>
       )}
     >
-      <p className="v3-type-body-sm">O agente para agora. O que ele já alterou não é desfeito.</p>
+      <p className="v3-type-body-sm">
+        {finalStep
+          ? 'O trabalho principal já terminou e fica como concluído. Só o passo final para.'
+          : 'O agente para agora. O que ele já alterou não é desfeito.'}
+      </p>
     </Dialog>
   )
 }
@@ -55,17 +68,29 @@ function Denials({ run, automation, go }) {
   )
 }
 
+function dayAndHour(epochSeconds) {
+  if (typeof epochSeconds !== 'number') return null
+  const date = new Date(epochSeconds * 1000)
+  return `${date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}, ${formatClock(epochSeconds)}`
+}
+
 // One run of the list. The detail is a disclosure; a run that ended "com avisos" opens by itself (never hidden), and
-// so does the one a link marked (`marked`).
-export default function RunRow({ run, marked = false }) {
-  const { automations, runs, go, openRunNow, toast } = useAutomationsData()
+// so does the one a link marked (`marked`). A run that waits shows its next attempt and the three actions; a skipped one
+// says why it was skipped and has no chat.
+//   columnLabel(slug): the name of a Board column (the origin of an event says it by slug)
+export default function RunRow({ run, marked = false, columnLabel = (slug) => slug }) {
+  const { automations, runs, go, openRunNow, toast, capabilities } = useAutomationsData()
   const automation = automations.automations.find((item) => item.id === run.automation_id) ?? null
   const attempt = run.attempts?.at(-1) ?? null
   const warned = run.status === 'succeeded_with_warnings'
+  const waiting = run.status === 'waiting_retry'
+  const skipped = run.status === 'skipped'
   const [open, setOpen] = useState(warned || marked)
   const [confirming, setConfirming] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const rowRef = useRef(null)
+  const ackedRef = useRef(false)
+  const now = useNow(waiting)
 
   useEffect(() => {
     if (marked) {
@@ -77,11 +102,41 @@ export default function RunRow({ run, marked = false }) {
     if (warned) setOpen(true)
   }, [warned])
 
-  const reason = reasonFor(run, { attempt, automation })
+  const agents = capabilities?.data?.agents ?? []
+  const agentName = (id) => {
+    const found = agents.find((item) => item.id === id)
+    return found ? agentLabel(found.kind, found.name) : (id ?? 'agente')
+  }
+  const chainMax = capabilities?.data?.limits?.chain?.max_depth ?? CHAIN_MAX_FALLBACK
+  const pending = hasPendingAttention(run)
+  const parent = run.parent_run_id ? runs.runs?.find((item) => item.id === run.parent_run_id) ?? null : null
+
+  const ack = () => runs.ack(run.id).catch(() => toast.push({ text: 'Não consegui marcar como vista.', kind: 'error' }))
+  // Opening the detail (or the chat, or the monitor) from the row counts as seeing the notice.
+  const seen = () => {
+    if (pending && !ackedRef.current) {
+      ackedRef.current = true
+      ack()
+    }
+  }
+  useEffect(() => {
+    if (!pending) ackedRef.current = false
+  }, [pending])
+
+  const warnings = warningLines(run, { agentName })
+  const exhausted = warnings.some((line) => line.code === 'retries_exhausted')
+  // The line of retries_exhausted already says the last failure: the reason of the run would repeat it.
+  const reason = exhausted ? null : reasonFor(run, { attempt, automation })
+  const lastFailure = waiting ? lastFailureReason(run, automation) : null
   const duration = run.started_at && run.ended_at ? formatDuration(run.ended_at - run.started_at) : null
   const started = run.started_at ?? run.queued_at
   const chatKey = attempt?.chat_session_key ?? null
-  const canRerun = Boolean(automation) && run.card_id != null && ['failed', 'cancelled', 'interrupted'].includes(run.status)
+  const canRerun = Boolean(automation) && run.card_id != null
+    && (['failed', 'cancelled', 'interrupted'].includes(run.status) || (skipped && run.failure_kind !== 'card_gone'))
+  const origin = run.trigger_source === 'manual' ? 'Rodar agora' : ['Automático', describeTrigger(run.trigger_detail, columnLabel)].filter(Boolean).join(' · ')
+  const finalRunning = finalStepRunning(run)
+  const finishRows = onFinishRows(run, automation?.on_finish, columnLabel)
+  const nextClock = formatClock(run.next_attempt_at)
 
   const doCancel = async () => {
     setCancelling(true)
@@ -107,56 +162,127 @@ export default function RunRow({ run, marked = false }) {
 
   const act = (action) => {
     if (action === 'view_run') go(`/automations/runs?run=${encodeURIComponent(run.id)}`)
+    else if (action === 'view_parent' && run.parent_run_id) go(`/automations/runs?run=${encodeURIComponent(run.parent_run_id)}`)
+    else if (action === 'view_waiting') go(`/automations/runs?automation=${run.automation_id}&status=waiting_retry`)
     else if (action === 'edit_automation' && automation) go(`/automations/${automation.id}`)
     else if (action === 'open_chat' && chatKey) go(chatPath(chatKey))
   }
-  const reasonAction = reason?.action && REASON_ACTIONS[reason.action] && (reason.action !== 'edit_automation' || automation) ? reason.action : null
+  const usable = (action) => action && REASON_ACTIONS[action] && (action !== 'edit_automation' || automation) && (action !== 'view_parent' || run.parent_run_id)
+  const reasonAction = usable(reason?.action) ? reason.action : null
 
   return (
     <li ref={rowRef} className={`v3-auto-run${marked ? ' v3-auto-run--marked' : ''}`} data-run-id={run.id} aria-current={marked ? 'true' : undefined}>
       <div className="v3-auto-run__head">
         <RunStateChip status={run.status} />
         <span className="v3-auto-run__name v3-type-body-sm">{run.automation_name}</span>
-        {run.card ? <Chip tone="id" title={cardLabel(run)}>{cardLabel(run)}</Chip> : null}
+        {/* A long card title is cut with an ellipsis on a narrow screen; the whole label stays in title/aria-label. */}
+        {run.card ? (
+          <Chip tone="id" className="v3-auto-run__card" title={cardLabel(run)} aria-label={cardLabel(run)}>
+            <span className="v3-auto-run__card-text">{cardLabel(run)}</span>
+          </Chip>
+        ) : null}
         <Chip tone="neutral">{agentLabel(run.agent_kind)}</Chip>
         {run.permission_mode === 'approve_all' ? (
           <Chip tone="neutral" className="v3-auto-chip--warn"><DialogIcon name="alert" size={12} />Aprovar tudo</Chip>
         ) : null}
-        {/* Reserved for the chain of phase 2 ("Cadeia 1/3"): empty, so the layout does not move when it arrives. */}
-        <span className="v3-auto-run__chain" aria-hidden="true" />
+        {pending ? <Chip tone="neutral" className="v3-auto-chip--warn"><DialogIcon name="alert" size={12} />Pede sua atenção</Chip> : null}
+        {/* The slot of the chain: filled only when a run of an event has a parent. */}
+        <span className="v3-auto-run__chain">
+          {run.parent_run_id ? (
+            <Chip tone="neutral" title={`Automação seguida da cadeia. A de número ${chainMax + 1} é pulada.`}>
+              {`Cadeia ${(run.chain_depth ?? 0) + 1} de ${chainMax}`}
+            </Chip>
+          ) : null}
+        </span>
       </div>
 
       <p className="v3-type-caption v3-auto-muted">
-        {run.trigger_source === 'manual' ? 'Rodar agora' : 'Automático'}
-        {started ? ` · ${run.started_at ? 'início' : 'na fila'} ${formatAgo(started)}` : ''}
+        {origin}
+        {run.card_id != null && run.trigger_source !== 'manual' ? ` · card #${run.card_id}` : ''}
+        {started && !skipped ? ` · ${run.started_at ? 'início' : 'na fila'} ${formatAgo(started)}` : ''}
         {duration ? ` · ${duration}` : ''}
+        {skipped && run.repeat_count > 0 ? ` · ${run.repeat_count + 1} vezes na última hora` : ''}
       </p>
-
-      {reason ? (
-        <p className="v3-auto-run__reason v3-type-body-sm">
-          {reason.text}
-          {reason.hint ? <span className="v3-type-caption v3-auto-muted"> {reason.hint}</span> : null}
-          {reasonAction ? (
-            <>
-              {' '}
-              <Button variant="text" size="sm" onClick={() => act(reasonAction)}>{REASON_ACTIONS[reasonAction]}</Button>
-            </>
-          ) : null}
+      {run.parent_run_id ? (
+        <p className="v3-type-caption v3-auto-muted">
+          {parent ? `Disparada pela execução de ${parent.automation_name}` : 'Disparada por outra execução da cadeia'}
+          {' '}
+          <Button variant="text" size="sm" onClick={() => act('view_parent')}>Ver a execução</Button>
         </p>
       ) : null}
 
+      {waiting ? (
+        <div className="v3-auto-run__wait">
+          <p className="v3-type-body-sm">
+            {`Tentativa ${(run.attempt_count ?? 0) + 1} de ${(run.retry_max ?? 0) + 1}`}
+            {nextClock ? ` às ${nextClock} · ${formatIn(run.next_attempt_at, now)}` : ''}
+          </p>
+          {lastFailure ? (
+            <p className="v3-type-caption v3-auto-muted">
+              {`Última falha: ${lastFailure.text}`}
+              {attempt?.resets_at ? ' Espera o limite do Claude voltar.' : ''}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {finalRunning ? (
+        <p className="v3-type-body-sm">Trabalho principal: concluído. Ao finalizar: rodando o comando personalizado…</p>
+      ) : null}
+
+      {reason ? (
+        <p className={`v3-auto-run__reason v3-type-body-sm${reason.tone === 'limit' ? ' v3-auto-run__limit' : ''}`}>
+          {reason.tone === 'limit' ? <DialogIcon name="alert" size={14} /> : null}
+          <span>
+            {reason.text}
+            {reason.hint ? <span className="v3-type-caption v3-auto-muted"> {reason.hint}</span> : null}
+            {reasonAction ? (
+              <>
+                {' '}
+                <Button variant="text" size="sm" onClick={() => act(reasonAction)}>{REASON_ACTIONS[reasonAction]}</Button>
+              </>
+            ) : null}
+          </span>
+        </p>
+      ) : null}
+
+      {warnings.length > 0 ? (
+        <ul className="v3-auto-run__warnings" aria-label="Avisos">
+          {warnings.map((line, index) => (
+            <li key={`${line.code}:${index}`} className={`v3-type-body-sm${line.tone === 'limit' ? ' v3-auto-run__limit' : ''}`}>
+              {line.tone === 'limit' ? <DialogIcon name="alert" size={14} /> : null}
+              <span>
+                {line.text}
+                {line.hint ? <span className="v3-type-caption v3-auto-muted"> {line.hint}</span> : null}
+                {line.action === 'edit_automation' && automation ? (
+                  <>
+                    {' '}
+                    <Button variant="text" size="sm" onClick={() => act('edit_automation')}>Editar a automação</Button>
+                  </>
+                ) : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <WaitingActions run={run} actions={runs} notify={(text, kind) => toast.push({ text, kind })} />
+
       <div className="v3-auto-run__actions">
-        {canCancel(run) ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={askCancel} disabled={cancelling}>Cancelar</Button> : null}
-        <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => go(`/automations/activity?run=${encodeURIComponent(run.id)}`)}>Abrir no monitor</Button>
-        {chatKey ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => go(chatPath(chatKey))}>Abrir chat</Button> : null}
+        {canCancel(run) && !waiting ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={askCancel} disabled={cancelling}>{finalRunning ? 'Cancelar o passo final' : 'Cancelar'}</Button> : null}
+        {skipped ? null : (
+          <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => { seen(); go(`/automations/activity?run=${encodeURIComponent(run.id)}`) }}>Abrir no monitor</Button>
+        )}
+        {chatKey ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => { seen(); go(chatPath(chatKey)) }}>Abrir chat</Button> : null}
         {canRerun ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => openRunNow(automation, { cardId: run.card_id, card: run.card })}>Rodar de novo</Button> : null}
+        {pending ? <Button variant="text" size="sm" className="v3-auto-touch" onClick={ack}>Marcar como vista</Button> : null}
         <Button
           variant="text"
           size="sm"
           className="v3-auto-touch"
           aria-expanded={open}
           aria-controls={`v3-auto-run-detail-${run.id}`}
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => { if (!open) seen(); setOpen((value) => !value) }}
         >
           {open ? 'Ocultar detalhes' : 'Detalhes'}
         </Button>
@@ -165,6 +291,16 @@ export default function RunRow({ run, marked = false }) {
       {open ? (
         <div id={`v3-auto-run-detail-${run.id}`} className="v3-auto-run__detail">
           {warned ? <Denials run={run} automation={automation} go={go} /> : null}
+          {waiting ? (
+            <p className="v3-type-caption v3-auto-muted">
+              {`Roda a versão da automação de ${dayAndHour(run.queued_at) ?? 'quando disparou'}. Editar a automação só vale para disparos novos.`}
+            </p>
+          ) : null}
+          {finishRows.length > 0 ? (
+            <dl className="v3-auto-run__facts v3-type-caption" aria-label="Ao finalizar">
+              {finishRows.map((row) => <FactRow key={row.label} label={row.label} value={row.value} />)}
+            </dl>
+          ) : null}
           <dl className="v3-auto-run__facts v3-type-caption">
             <dt>Id</dt><dd className="v3-type-mono-sm">{run.id}</dd>
             {run.project_ref ? <><dt>Projeto</dt><dd>{run.project_ref}</dd></> : null}
@@ -173,7 +309,16 @@ export default function RunRow({ run, marked = false }) {
         </div>
       ) : null}
 
-      {confirming ? <CancelDialog run={run} busy={cancelling} onClose={() => setConfirming(false)} onConfirm={doCancel} /> : null}
+      {confirming ? <CancelDialog run={run} busy={cancelling} finalStep={finalRunning} onClose={() => setConfirming(false)} onConfirm={doCancel} /> : null}
     </li>
+  )
+}
+
+function FactRow({ label, value }) {
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </>
   )
 }

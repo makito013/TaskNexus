@@ -13,7 +13,7 @@ const { api } = await import('../../../../services/api.js')
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { AutomationsProvider } = await import('./AutomationsContext.jsx')
 const { default: RunNowDialog } = await import('./RunNowDialog.jsx')
-const { automation, run } = await import('./automationsFixtures.js')
+const { automation, eventAutomation, run } = await import('./automationsFixtures.js')
 
 installDialogElementStub()
 beforeEach(() => {
@@ -22,10 +22,10 @@ beforeEach(() => {
 })
 afterEach(() => cleanup())
 
-function setup(item, { runNow = vi.fn().mockResolvedValue(run()), initialCard = null } = {}) {
+function setup(item, { runNow = vi.fn().mockResolvedValue(run()), initialCard = null, runs = [] } = {}) {
   const props = { onClose: vi.fn(), onCreated: vi.fn(), onViewRun: vi.fn() }
   render(
-    <AutomationsProvider value={{ automations: { runNow } }}>
+    <AutomationsProvider value={{ automations: { runNow }, runs: { runs } }}>
       <RunNowDialog automation={item} initialCard={initialCard} {...props} />
     </AutomationsProvider>,
   )
@@ -85,5 +85,44 @@ describe('RunNowDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
     await waitFor(() => expect(screen.queryByText(/Não consegui carregar as colunas do Board/)).toBeNull())
     expect(screen.getByRole('option', { name: 'Todo' })).toBeTruthy()
+  })
+
+  it('stored values prefilled and editable', async () => {
+    api.fetchBoardColumns.mockReset().mockResolvedValue([{ slug: 'review', label: 'Review' }, { slug: 'teste', label: 'Teste' }])
+    const item = eventAutomation({
+      command: 'go {{param.target}} {{param.note}}',
+      params: [{ name: 'target', type: 'column', label: 'Destino', value: 'teste' }, { name: 'note', type: 'text', label: 'Nota', value: 'ok' }],
+    })
+    const { runNow } = setup(item)
+    expect(screen.getByLabelText('Nota').value).toBe('ok')
+    await screen.findByRole('option', { name: 'Teste' })
+    expect(screen.getByLabelText('Destino').value).toBe('teste')
+    expect(screen.getByText('Valor guardado na automação. Mudar aqui vale só para esta execução.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Nota'), { target: { value: 'outra' } })
+    fireEvent.click(runButton())
+    await waitFor(() => expect(runNow).toHaveBeenCalledWith(9, { params: { target: 'teste', note: 'outra' } }))
+  })
+
+  it('previous column blocks with message', () => {
+    const { runNow } = setup(eventAutomation({ command: 'veio de {{card.previous_column}}' }), { initialCard: { id: 132, title: 'T', column: 'Todo' } })
+    expect(screen.getByRole('alert').textContent).toMatch(/“Coluna anterior”, que só existe quando um card é movido de verdade/)
+    expect(runButton().getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(runButton())
+    expect(runNow).not.toHaveBeenCalled()
+  })
+
+  it('disabled event automation can run now, and says it does not count in the limit', async () => {
+    const { runNow, onCreated } = setup(eventAutomation({ enabled: false, command: 'report {{trigger.date}}' }))
+    expect(screen.getByText('“Rodar agora” não conta no limite de 3 por hora.')).toBeTruthy()
+    fireEvent.click(runButton())
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(runNow).toHaveBeenCalledWith(9, { params: {} })
+  })
+
+  it('says the pair is taken by a run that waits', async () => {
+    const conflict = Object.assign(new Error('x'), { code: 'run_already_active', body: { run_id: 'w1' } })
+    setup(automation(), { runNow: vi.fn().mockRejectedValue(conflict), initialCard: { id: 132, title: 'T', column: 'Todo' }, runs: [{ id: 'w1', status: 'waiting_retry' }] })
+    fireEvent.click(runButton())
+    await waitFor(() => expect(screen.getByText(/Já existe uma execução desta automação para o card #132, em espera\./)).toBeTruthy())
   })
 })

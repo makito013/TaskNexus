@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import VariablePalette from './VariablePalette.jsx'
@@ -7,6 +10,7 @@ afterEach(() => cleanup())
 const VARIABLES = [
   { name: 'card.title', label: 'Título do card', env: 'TN_CARD_TITLE', source: 'card' },
   { name: 'trigger.date', label: 'Data do disparo', env: 'TN_TRIGGER_DATE', source: 'trigger' },
+  { name: 'card.previous_column', label: 'Coluna anterior do card', env: 'TN_CARD_PREVIOUS_COLUMN', source: 'card' },
 ]
 
 function setup(extra = {}) {
@@ -22,6 +26,7 @@ function setup(extra = {}) {
     onInsertCommand: vi.fn(),
     onAddParam: vi.fn(),
     onRemoveParam: vi.fn(),
+    onParamValue: vi.fn(),
     ...extra,
   }
   render(<VariablePalette {...props} />)
@@ -76,5 +81,50 @@ describe('VariablePalette', () => {
     cleanup()
     setup({ showCommands: false })
     expect(screen.getByText(/Comandos prontos só valem para o Claude/)).toBeTruthy()
+  })
+
+  it('chips filtered by trigger', () => {
+    setup({ triggerVariables: ['card.title', 'trigger.date'] })
+    expect(screen.queryByRole('button', { name: /Coluna anterior/ })).toBeNull()
+    expect(screen.getByText(/só existe quando o gatilho é um movimento/)).toBeTruthy()
+    cleanup()
+    setup({ triggerVariables: ['card.title', 'card.previous_column'] })
+    expect(screen.getByRole('button', { name: /Coluna anterior/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Data do disparo/ })).toBeNull()
+  })
+
+  it('param value required for event automation', () => {
+    const param = { name: 'target', type: 'text', label: 'Destino', value: '' }
+    const props = setup({ params: [param], eventTrigger: true, usedParams: ['target'], problemOf: (field) => (field === 'params.target' ? 'O parâmetro “Destino” precisa de um valor.' : undefined) })
+    expect(screen.getByLabelText('Valor de Destino (obrigatório)').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('O parâmetro “Destino” precisa de um valor.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Valor de Destino (obrigatório)'), { target: { value: 'teste' } })
+    expect(props.onParamValue).toHaveBeenCalledWith('target', 'teste')
+  })
+
+  it('does not call the value of a manual automation required, and stores a column by slug', () => {
+    const param = { name: 'target', type: 'column', label: 'Destino', value: 'review' }
+    const props = setup({ params: [param], columns: { status: 'ready', columns: [{ slug: 'review', label: 'Review' }, { slug: 'teste', label: 'Teste' }] }, usedParams: ['target'] })
+    expect(screen.getByLabelText('Valor de Destino')).toBeTruthy()
+    expect(screen.getByLabelText('Valor de Destino').value).toBe('review')
+    fireEvent.change(screen.getByLabelText('Valor de Destino'), { target: { value: 'teste' } })
+    expect(props.onParamValue).toHaveBeenCalledWith('target', 'teste')
+  })
+
+  it('marks a stored column that does not exist any more', () => {
+    setup({ params: [{ name: 'target', type: 'column', label: 'Destino', value: 'sumiu' }], columns: { status: 'ready', columns: [{ slug: 'review', label: 'Review' }] } })
+    expect(screen.getByRole('option', { name: 'sumiu (não existe mais)' })).toBeTruthy()
+  })
+})
+
+describe('VariablePalette on a narrow screen', () => {
+  it('lets a long terminal token break inside its chip instead of passing the card', () => {
+    setup({ kind: 'terminal', triggerVariables: ['card.title', 'card.previous_column'], eventTrigger: true })
+    const chip = screen.getByText('$env:TN_CARD_PREVIOUS_COLUMN').closest('.v3-auto-varchip')
+    expect(chip).toBeTruthy()
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'Automations.css'), 'utf8')
+    expect(css).toMatch(/\.v3-auto-chips > li\s*\{[^}]*min-width:\s*0[^}]*max-width:\s*100%/)
+    expect(css).toMatch(/\.v3-auto-varchip\s*\{\s*max-width:\s*100%/)
+    expect(css).toMatch(/\.v3-auto-varchip > span\s*\{[^}]*overflow-wrap:\s*anywhere/)
   })
 })

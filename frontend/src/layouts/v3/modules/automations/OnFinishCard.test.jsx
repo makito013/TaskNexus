@@ -1,0 +1,79 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import OnFinishCard from './OnFinishCard.jsx'
+import { BOARD_COLUMNS, CAPABILITIES } from './automationsFixtures.js'
+import { emptyForm } from './editorModel.js'
+
+afterEach(() => cleanup())
+
+const capabilities = CAPABILITIES
+
+function setup({ kind = 'claude', form = {}, problem = () => undefined } = {}) {
+  const base = emptyForm(capabilities)
+  const merged = { ...base, ...form, onFinish: { ...base.onFinish, ...(form.onFinish ?? {}) } }
+  const props = {
+    form: merged,
+    capabilities,
+    kind,
+    agentCaps: capabilities.capabilities[kind],
+    columns: { status: 'ready', columns: BOARD_COLUMNS },
+    problem,
+    onChange: vi.fn(),
+  }
+  render(<OnFinishCard {...props} />)
+  return props
+}
+
+describe('OnFinishCard', () => {
+  it('steps come from agent capabilities', () => {
+    setup({ kind: 'claude' })
+    expect(screen.getByRole('checkbox', { name: /Me avisar/ })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: /Mover o card para/ })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: /comando personalizado/ })).toBeTruthy()
+    cleanup()
+    setup({ kind: 'terminal' })
+    expect(screen.getByRole('checkbox', { name: /Me avisar/ })).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: /comando personalizado/ })).toBeNull()
+    expect(screen.getByText('O terminal roda um comando só e não tem segundo passo.')).toBeTruthy()
+  })
+
+  it('move requires a column', () => {
+    const props = setup({ form: { onFinish: { moveEnabled: true, moveColumn: '' } }, problem: (field) => (field === 'on_finish.move_to_column' ? 'Escolha a coluna para onde o card vai.' : undefined) })
+    expect(screen.getByLabelText('Coluna de destino').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('Escolha a coluna para onde o card vai.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Coluna de destino'), { target: { value: 'teste' } })
+    expect(props.onChange).toHaveBeenCalledWith({ onFinish: expect.objectContaining({ moveColumn: 'teste' }) })
+  })
+
+  it('when-each-step-runs list is always visible', () => {
+    setup()
+    const list = screen.getByRole('list', { name: 'Quando cada passo roda' })
+    expect(list.textContent).toMatch(/Falhou.*só avisa/)
+    expect(list.textContent).toMatch(/Cancelada por você: nada acontece/)
+  })
+
+  it('names the characters the codex loses and warns about line breaks', () => {
+    setup({ kind: 'codex', form: { onFinish: { customEnabled: true, custom: 'Resumo — “ok” …' } } })
+    expect(screen.getByText(/perde estes caracteres.*— “ ” …/)).toBeTruthy()
+    expect(screen.getByText(/quebras de linha viram espaço/)).toBeTruthy()
+  })
+
+  it('shows no lossy warning for Latin-1 accents and none for Claude', () => {
+    setup({ kind: 'codex', form: { onFinish: { customEnabled: true, custom: 'Responda só FEITO, ação concluída' } } })
+    expect(screen.queryByText(/perde estes caracteres/)).toBeNull()
+    cleanup()
+    setup({ kind: 'claude', form: { onFinish: { customEnabled: true, custom: 'Resumo — ok' } } })
+    expect(screen.queryByText(/perde estes caracteres/)).toBeNull()
+    expect(screen.queryByText(/quebras de linha/)).toBeNull()
+  })
+
+  it('counts the characters near the limit of the kind', () => {
+    setup({ kind: 'codex', form: { onFinish: { customEnabled: true, custom: 'a'.repeat(3700) } } })
+    expect(screen.getByText(/3\.700 de 4\.000 caracteres/)).toBeTruthy()
+  })
+
+  it('warns when the card is moved to the column that fires the automation', () => {
+    setup({ form: { triggerEvent: 'entered_column', triggerColumn: 'review', onFinish: { moveEnabled: true, moveColumn: 'review' } } })
+    expect(screen.getByText(/disparada pela coluna que você escolheu/)).toBeTruthy()
+  })
+})

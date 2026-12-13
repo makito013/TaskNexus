@@ -18,15 +18,20 @@ from typing import Any, Awaitable, Callable
 
 from ..chat.errors import public_detail
 from ..process_tree import ProcessIdentity, kill_tree_if_same
+from . import catalog
 from . import context as run_context
+from . import retry_policy
 from . import templating
+from .capabilities import check_snapshot_for_agent
 from .errors import AutomationError
 from .events import EventBus
 from .executors.base import (
     AttemptSpec, Closed, ExecutorRegistry, Failed, PreflightError, RateLimited, StartError, TurnEnded,
 )
-from .models import ACTIVE_RUN_STATUSES, TriggerContext
-from .store import ActivePairError, AutomationStore
+from .executors.pty import FOLLOWUP_MAX_CHARS
+from .models import ACTIVE_RUN_STATUSES, CHAIN_WINDOW_SECONDS, EVENT_DELAY_SECONDS, TriggerContext
+from .on_finish import SUCCESS_STATUSES, FinalStepIO, OnFinishStep, configured_steps
+from .store import ActivePairError, AutomationStore, DuplicateEventError
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +40,26 @@ TICK_SECONDS = 15.0
 START_TIMEOUT_SECONDS = 120.0
 CANCEL_CONFIRM_SECONDS = 15.0
 CAPACITY_RETRY_SECONDS = 5.0
+# How long closing an attempt (ending the chat's policy, killing the tree) may take before the run moves on: a failed
+# attempt is closed before its run waits for a retry, so a close that hangs must not keep the run `running` for good.
+CLOSE_TIMEOUT_SECONDS = 30.0
+# A cancel that keeps missing the state it read (a settle moved the run to `waiting_retry` between the two writes) looks
+# again this many times; the run is then terminal or it took one of the writes.
+_CANCEL_ROUNDS = 3
 _CANCEL = object()  # put in the queue of an attempt by `cancel`
+# What the snapshot of a run freezes of its automation: a waiting run uses the command as it was when it fired.
+_SNAPSHOT_KEYS = (
+    "id", "name", "product", "command", "params", "agent_id", "agent_kind", "model", "folder_ref",
+    "use_card_folder", "permission_mode", "allowed_tools", "max_duration_seconds", "idle_end_seconds",
+    "trigger_config", "on_finish", "retry_max",
+)
+# The column triggers whose card must still be in the column it entered when the run opens (contract C10).
+_STAYS_IN_COLUMN = ("entered_column", "moved")
+
+
+def event_dedupe_key(event_id: str, automation_id: int) -> str:
+    """One run per (card event, automation): an event matches many automations, so the event id alone is not unique."""
+    return f"{event_id}:{automation_id}"
 
 
 def resolve_max_concurrent(raw: str | None, chat_max_processes: int) -> tuple[int, str | None]:
@@ -65,6 +89,11 @@ class RunnerDeps:
     resolve_folder: Callable[[str, str], tuple[str, list[str]]]  # (cwd, add_dirs); raises when unavailable
     same_scope: Callable[[str, str], bool]
     project_exists: Callable[[str], bool]
+    # "Ao finalizar" (phase D). Without them the steps are skipped with a warning, never an error (contingency C48).
+    # `move_card_if_in(card_id, *, expected_status, status, ultima_atualizacao_por, cause)` is
+    # `CardStore.move_if_status`; `notify_run(run, status)` answers "sent", "quiet" or "unavailable".
+    move_card_if_in: Callable[..., Awaitable[str]] | None = None
+    notify_run: Callable[[dict, str], Awaitable[str]] | None = None
 
 
 @dataclass
@@ -82,11 +111,48 @@ class _Outcome:
     attempt_fields: dict = field(default_factory=dict)  # what the handle reports at the end (PTY: tail, echo proof)
 
 
+@dataclass
+class _Settlement:
+    """How far the end of one attempt got, so an unexpected error midway never rewrites what was already decided."""
+
+    outcome: _Outcome | None = None
+    handle: Any = None
+    written: bool = False  # the attempt has its final state in the table
+    closed: bool = False  # the handle was closed (or its close was started)
+    final_step: bool = False  # the main work is written (`main_outcome`) and "Ao finalizar" started
+
+
+def new_run_values(automation: dict, trigger: TriggerContext, run_id: str, project_ref: str) -> dict:
+    """The columns of a new run that come from its automation and its trigger."""
+    return {
+        "id": run_id, "automation_id": automation["id"], "automation_name": automation["name"],
+        "automation_snapshot": {key: automation.get(key) for key in _SNAPSHOT_KEYS},
+        "trigger_source": trigger.source, "trigger_event_id": trigger.event_id,
+        "chain_depth": trigger.chain_depth, "parent_run_id": trigger.parent_run_id,
+        "card_id": trigger.card_id, "project_ref": project_ref, "trigger_detail": dict(trigger.trigger_detail or {}),
+    }
+
+
+
+def _count(value: object) -> int:
+    """A counter or cap read from a stored row or snapshot (`retry_max`, `attempt_count`): 0 when it is not a
+    non-negative integer (a hand edit or an old bug never raises in the retry decision or the boot)."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return number if number >= 0 else 0
+
+
 class AutomationRunner:
     def __init__(
         self, *, store: AutomationStore, registry: ExecutorRegistry, deps: RunnerDeps, events: EventBus | None = None,
         max_concurrent: int = DEFAULT_MAX_CONCURRENT, clock: Callable[[], float] = time.time,
         now_local: Callable[[], datetime] = datetime.now,
+        clock_monotonic: Callable[[], float] = time.monotonic,
+        schedule: Callable[[float, Callable[[], None]], Any] | None = None,
     ):
         self.store = store
         self.registry = registry
@@ -95,6 +161,13 @@ class AutomationRunner:
         self.max_concurrent = max_concurrent
         self._clock = clock
         self._now_local = now_local
+        self._clock_monotonic = clock_monotonic
+        # `loop.call_later` by default; a test injects its own to see the delay without waiting for it.
+        self._schedule = schedule
+        self._wake_timer = None
+        # One `_arm_wake` at a time: two that interleave around the query could leave the timer of the older (staler)
+        # read armed, and a run due sooner would then wait for the 15 s tick.
+        self._arm_lock = asyncio.Lock()
         self._wake = asyncio.Event()
         self._pump_task: asyncio.Task | None = None
         self._tasks: dict[str, asyncio.Task] = {}  # run id -> its attempt task
@@ -105,24 +178,100 @@ class AutomationRunner:
     # -- life cycle -----------------------------------------------------------------------------------------
 
     async def reconcile_on_boot(self) -> dict:
-        """No attempt survives a restart: every `running` run becomes `interrupted` (it is never started again), the
-        chat of its attempt leaves the policy, and a terminal process of a previous boot dies when it is still the same
-        process. `queued` runs stay and run. Then the pump starts."""
-        interrupted = 0
+        """ADR-AUT-17: no attempt survives a restart. The live attempt of every `running` run becomes `interrupted`
+        (it counts as a try), its chat leaves the policy and its process tree dies when it is still the same process.
+        The run then goes, in this order (contingency C51): its main state plus `on_finish_interrupted` when the main
+        work was already written (`main_outcome`, phase D; never retried, never `cancelled`); cancelled when a cancel
+        was asked; `waiting_retry` when its snapshot still has a retry for that failure; else `interrupted`. A snapshot
+        of phase 1 has no `retry_max`: 0, it never retries on its own. `queued` and `waiting_retry` runs stay; the pump
+        starts at once and opens the due ones within the limit of simultaneous runs.
+
+        Returns `{reconciled, waiting, queued}` for the boot line, counted before the pump starts (a promotion right
+        after the start would otherwise move a run from one number to the other)."""
+        reconciled = 0
         for run in await self.store.runs_with_status("running"):
-            for attempt in await self.store.attempts_of(run["id"]):
-                if attempt["status"] in ("starting", "running"):
-                    await self._reconcile_attempt(attempt)
-                    await self.store.update_attempt(
-                        attempt["id"], status="interrupted", error_kind="server_restart", ended_at=self._clock()
-                    )
-            await self.store.update_run(
-                run["id"], only_if=("running",), status="interrupted", failure_kind="server_restart",
-                ended_at=self._clock(),
-            )
-            interrupted += 1
+            try:
+                await self._reconcile_running(run)
+            except Exception:  # noqa: BLE001 - one bad row never keeps the server down nor the other runs running
+                logger.exception("automation run %s could not be reconciled after the restart", run["id"])
+                await self._interrupt_unreconciled(run["id"])
+            reconciled += 1
+        counts = {
+            "reconciled": reconciled,
+            "waiting": await self.store.count_with_status("waiting_retry"),
+            "queued": await self.store.count_with_status("queued"),
+        }
         self.start()
-        return {"interrupted": interrupted}
+        self.wake()
+        return counts
+
+    async def _reconcile_running(self, run: dict) -> None:
+        if run.get("main_outcome"):
+            await self._reconcile_final_step(run)
+            return
+        now = self._clock()
+        attempts = await self.store.attempts_of(run["id"])
+        live = False
+        for attempt in attempts:
+            if attempt["status"] in ("starting", "running"):
+                live = True
+                await self._reconcile_attempt(attempt)
+                await self.store.update_attempt(
+                    attempt["id"], status="interrupted", error_kind="server_restart", ended_at=now
+                )
+        last = attempts[-1] if attempts else None
+        # The restart is the failure, unless the last attempt had already ended on its own before the run was settled
+        # (a stop between the two writes): then its own code decides, so a refusal is never retried by a restart.
+        if live or last is None or last["status"] == "abandoned":
+            kind, api_status = "server_restart", None
+        else:
+            kind, api_status = last["error_kind"], last["api_error_status"]
+        if run["cancel_requested_at"]:
+            outcome, state = "cancelled", {"failure_kind": "user_cancelled", "ended_at": now}
+        elif self._has_retry_left(run, run["automation_snapshot"].get("agent_kind"), kind, api_status, run["attempt_count"]):
+            outcome = "waiting_retry"
+            state = {"next_attempt_at": retry_policy.next_attempt_at(now, max(_count(run["attempt_count"]), 1))}
+        else:
+            outcome, state = "interrupted", {"failure_kind": "server_restart", "ended_at": now}
+        await self.store.update_run(run["id"], only_if=("running",), status=outcome, **state)
+        logger.info("automation run %s after the restart: %s", run["id"], outcome)
+
+    async def _reconcile_final_step(self, run: dict) -> None:
+        """ADR-AUT-17: the main work was over and written when the server stopped during "Ao finalizar". The run ends
+        with that state and `on_finish_interrupted`; it is never retried, and a cancel asked during the step does not
+        turn it into `cancelled` (this branch is checked before the cancel of contingency C51: the main work is
+        done). The attempt's row is already final, but its chat or process tree may still be alive: it is closed."""
+        now = self._clock()
+        attempts = await self.store.attempts_of(run["id"])
+        for attempt in attempts:
+            if attempt["status"] in ("starting", "running"):
+                await self.store.update_attempt(
+                    attempt["id"], status="interrupted", error_kind="server_restart", ended_at=now,
+                )
+        if attempts:
+            await self._reconcile_attempt(attempts[-1])
+        warnings = [*(run["warnings"] or []), {"code": "on_finish_interrupted"}]
+        await self.store.update_run(
+            run["id"], only_if=("running",), status=run["main_outcome"], on_finish_state="interrupted",
+            warnings=warnings, ended_at=now,
+        )
+        logger.info("automation run %s after the restart: %s (final step interrupted)", run["id"], run["main_outcome"])
+
+    async def _interrupt_unreconciled(self, run_id: str) -> None:
+        """A run whose reconciliation raised still leaves `running` when the write is possible: `interrupted`."""
+        try:
+            await self.store.update_run(
+                run_id, only_if=("running",), status="interrupted", failure_kind="server_restart", ended_at=self._clock(),
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("automation run %s stays running: the interrupted state could not be written", run_id)
+
+    @staticmethod
+    def _has_retry_left(run: dict, agent_kind: str | None, kind: str | None, api_status: int | None, tries: int) -> bool:
+        """Contract C13: a retryable failure while `attempt_count - 1 < retry_max` (the snapshot's; 0 without one or
+        when it is not a number). A running run has used at least one try, whatever its counter says."""
+        retry_max = _count(run["automation_snapshot"].get("retry_max"))
+        return retry_policy.is_retryable(agent_kind or "", kind, api_status) and max(_count(tries), 1) - 1 < retry_max
 
     async def _reconcile_attempt(self, attempt: dict) -> None:
         identity = attempt.get("process_identity")
@@ -144,6 +293,9 @@ class AutomationRunner:
         marks them `interrupted`. The executors stop listening first, so the processes that close next report
         nothing."""
         self._stopping = True
+        if self._wake_timer is not None:
+            self._wake_timer.cancel()
+            self._wake_timer = None
         self.registry.shutdown()
         tasks = [task for task in [self._pump_task, *self._tasks.values()] if task is not None]
         for task in tasks:
@@ -164,38 +316,18 @@ class AutomationRunner:
         automation = await self.store.get_automation(automation_id)
         if automation is None:
             raise AutomationError("automation_not_found", "automation not found")
-        if not automation["enabled"]:
+        # The switch of an event automation turns its trigger off, not "Run now" (decision T3); a manual one that is
+        # off cannot run at all, as in phase 1.
+        if not automation["enabled"] and automation["trigger_type"] == "manual":
             raise AutomationError("automation_disabled", "the automation is turned off")
-        agent = self.deps.get_agent(automation["agent_id"])
-        if agent is None:
-            raise AutomationError("agent_unavailable", "the agent of this automation no longer exists")
-        executor = self._executor(agent)
+        executor = self._executor_of(automation)
         run_id = uuid.uuid4().hex
-
         card = await self._card(trigger.card_id)
-        project_ref = self._project_ref(automation, card)
-        values, param_types = run_context.build_values(
-            command=automation["command"], params_spec=automation["params"], params_input=trigger.params, card=card,
-            columns=await self.deps.list_columns(), run_id=run_id, now=trigger.now_local or self._now_local(),
-            project_exists=self.deps.project_exists,
-        )
-        spec = self._spec(automation, run_id, "preflight", 1, project_ref, values, param_types, executor)
-        try:
-            await executor.preflight(spec)
-        except PreflightError as exc:
-            raise AutomationError(exc.code, exc.detail) from None
-
-        snapshot = {key: automation[key] for key in (
-            "id", "name", "product", "command", "params", "agent_id", "agent_kind", "model", "folder_ref",
-            "use_card_folder", "permission_mode", "allowed_tools", "max_duration_seconds", "idle_end_seconds",
-        )}
+        project_ref, context = await self._prepare(automation, trigger, run_id, card, executor)
         try:
             run = await self.store.insert_run({
-                "id": run_id, "automation_id": automation_id, "automation_name": automation["name"],
-                "automation_snapshot": snapshot, "trigger_source": trigger.source, "trigger_event_id": trigger.event_id,
-                "chain_depth": trigger.chain_depth, "parent_run_id": trigger.parent_run_id,
-                "card_id": card["id"] if card else None, "project_ref": project_ref,
-                "context": {"values": values, "param_types": param_types},
+                **new_run_values(automation, trigger, run_id, project_ref), "context": context,
+                "card_id": card["id"] if card else None,
             })
         except ActivePairError:
             active = await self.store.active_run_of_pair(automation_id, card["id"]) if card else None
@@ -207,6 +339,102 @@ class AutomationRunner:
         self.events.publish("run.queued", {"run_id": run_id, "automation_id": automation_id})
         self.wake()
         return run
+
+    async def enqueue_event(self, automation: dict, ctx: TriggerContext) -> dict | None:
+        """The entry point of an event run (rules 7 and 8 of contract C9). Never raises: the dispatcher is one task
+        for every event, and nobody is there to receive an error. What it returns:
+
+        * the `queued` run, due `EVENT_DELAY_SECONDS` from now (the card is checked again when it opens);
+        * a visible `failed` row when the render or the preflight refuses it (a broken automation must not fail
+          forever unseen), or a `skipped` `card_gone` one when the card vanished before the event was handled;
+        * None when the event was already handled (same `dedupe_key`), the pair has an active run (counted in
+          `dedup_discarded_count`), or something unexpected failed (logged with ids only)."""
+        try:
+            return await self._enqueue_event(automation, ctx)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - one bad event never stops the dispatcher
+            logger.exception("automation %s: queuing the run of an event failed (card %s)", automation.get("id"), ctx.card_id)
+            return None
+
+    async def _enqueue_event(self, automation: dict, ctx: TriggerContext) -> dict | None:
+        dedupe_key = event_dedupe_key(ctx.event_id, automation["id"])
+        if await self.store.has_dedupe_key(dedupe_key):  # contingency C41: the same event twice is one run
+            return None
+        run_id = uuid.uuid4().hex
+        base = {
+            **new_run_values(automation, ctx, run_id, automation["folder_ref"]), "dedupe_key": dedupe_key,
+            "card_id": ctx.card_id,
+        }
+        try:
+            card = await self._card(ctx.card_id)
+        except AutomationError:  # contingency C40: deleted between the event and now; never counts as a fire
+            return await self.store.insert_skipped(
+                {**base, "failure_kind": "card_gone"}, group_window_start=self._clock() - CHAIN_WINDOW_SECONDS,
+            )
+        try:
+            executor = self._executor_of(automation)
+            project_ref, context = await self._prepare(automation, ctx, run_id, card, executor)
+        except AutomationError as exc:
+            return await self._insert_refused_event(automation, base, exc)
+        try:
+            run = await self.store.insert_run({
+                **base, "project_ref": project_ref, "context": context,
+                "next_attempt_at": self._clock() + EVENT_DELAY_SECONDS,
+            })
+        except ActivePairError:  # the pair got an active run since the dispatcher looked ("Run now" raced it)
+            await self.store.bump_dedup_discarded(automation["id"])
+            return None
+        except DuplicateEventError:
+            return None
+        await self.store.bump_fired(automation["id"], self._clock())
+        logger.info("automation run %s queued by an event (automation %s, card %s)", run_id, automation["id"], ctx.card_id)
+        self.events.publish("run.queued", {"run_id": run_id, "automation_id": automation["id"]})
+        await self._arm_wake()
+        return run
+
+    async def _insert_refused_event(self, automation: dict, base: dict, exc: AutomationError) -> dict | None:
+        """Rule 7 of C9: a fired run that cannot run is a `failed` row with its code (not retryable), and it counts as
+        a fire. No push: it never reached an attempt (ADR-AUT-17)."""
+        try:
+            run = await self.store.insert_run({
+                **base, "status": "failed", "failure_kind": exc.code, "failure_detail": public_detail(exc.message) or None,
+            })
+        except DuplicateEventError:
+            return None
+        await self.store.bump_fired(automation["id"], self._clock())
+        logger.info("automation run %s of an event refused: %s (automation %s)", run["id"], exc.code, automation["id"])
+        self.events.publish("run.finished", {"run_id": run["id"], "status": "failed"})
+        return run
+
+    def _executor_of(self, automation: dict):
+        agent = self.deps.get_agent(automation["agent_id"])
+        if agent is None:
+            raise AutomationError("agent_unavailable", "the agent of this automation no longer exists")
+        return self._executor(agent)
+
+    async def _prepare(self, automation: dict, trigger: TriggerContext, run_id: str, card: dict | None, executor) -> tuple[str, dict]:
+        """`(project_ref, context)` of a new run: the folder, the values of the variables and which of them enter as
+        delimited data, then the executor's preflight. Raises the refusal (`AutomationError`)."""
+        project_ref = self._project_ref(automation, card)
+        columns = await self.deps.list_columns()
+        detail = trigger.trigger_detail or {}
+        previous_column = detail.get("from_column") if detail.get("event") in catalog.MOVE_EVENTS else None
+        values, param_types = run_context.build_values(
+            command=automation["command"], params_spec=automation["params"], params_input=trigger.params, card=card,
+            columns=columns, run_id=run_id, now=trigger.now_local or self._now_local(),
+            project_exists=self.deps.project_exists, previous_column=previous_column,
+        )
+        context = {
+            "values": values, "param_types": param_types,
+            "delimited": run_context.delimited_names(values, columns, self.deps.project_exists),
+        }
+        spec = self._spec(automation, run_id, "preflight", 1, project_ref, context, executor)
+        try:
+            await executor.preflight(spec)
+        except PreflightError as exc:
+            raise AutomationError(exc.code, exc.detail) from None
+        return project_ref, context
 
     async def _card(self, card_id: int | None) -> dict | None:
         if card_id is None:
@@ -233,17 +461,20 @@ class AutomationRunner:
             raise AutomationError(exc.code, exc.detail) from None
 
     def _spec(self, automation: dict, run_id: str, attempt_id: str, attempt_no: int, project_ref: str,
-              values: dict, param_types: dict, executor) -> AttemptSpec:
+              context: dict, executor) -> AttemptSpec:
         try:
             cwd, add_dirs = self.deps.resolve_folder(project_ref, automation["agent_id"])
         except Exception:  # noqa: BLE001 - whatever the resolver says, the folder cannot be used
             raise AutomationError("folder_unavailable", "the folder of this run is unavailable") from None
         prompt = script = None
         extra_env: dict[str, str] = {}
+        values = context["values"]
         if executor.capabilities().template_mode == "env":
             script, extra_env = templating.render_terminal(automation["command"], values)
         else:
-            prompt = templating.render_inline(automation["command"], values, param_types).text
+            prompt = templating.render_inline(
+                automation["command"], values, context["param_types"], delimited=context.get("delimited", ()),
+            ).text
         policy = None
         if executor.capabilities().tool_allowlist:
             policy = {"mode": automation["permission_mode"], "allowed_tools": list(automation["allowed_tools"])}
@@ -257,23 +488,106 @@ class AutomationRunner:
     # -- cancel -----------------------------------------------------------------------------------------------
 
     async def cancel(self, run_id: str) -> dict:
+        """A run that is not running (queued, waiting for a retry) ends `cancelled` in one write that also wins over
+        the promotion of the pump (contingency C46: a cancel always wins). A running one is asked to stop: the attempt
+        ends `cancelled` when its executor confirms (or after 15 s)."""
+        run = await self._require_run(run_id)
+        if run["status"] not in ACTIVE_RUN_STATUSES:
+            raise AutomationError("run_already_finished", "the run already finished")
+        for _ in range(_CANCEL_ROUNDS):
+            now = self._clock()
+            if await self.store.update_run(
+                run_id, only_if=("queued", "waiting_retry"), status="cancelled", failure_kind="user_cancelled",
+                ended_at=now, cancel_requested_at=now,
+            ):
+                self.events.publish("run.finished", {"run_id": run_id, "status": "cancelled"})
+                self.wake()
+                return await self.store.get_run(run_id)
+            if await self.store.update_run(run_id, only_if=("running",), cancel_requested_at=now):
+                queue = self._queues.get(run_id)
+                if queue is not None:
+                    queue.put_nowait(_CANCEL)
+                return await self.store.get_run(run_id)
+            # Neither state held: the run moved between the two writes (its attempt failed and it now waits, or it
+            # ended). Look again instead of answering 202 for a cancel that changed nothing.
+            run = await self.store.get_run(run_id)
+            if run is None or run["status"] not in ACTIVE_RUN_STATUSES:
+                return run
+        return await self.store.get_run(run_id)
+
+    async def _require_run(self, run_id: str) -> dict:
         run = await self.store.get_run(run_id)
         if run is None:
             raise AutomationError("run_not_found", "run not found")
-        if run["status"] not in ACTIVE_RUN_STATUSES:
-            raise AutomationError("run_already_finished", "the run already finished")
+        return run
+
+    # -- actions on a waiting run (RF10, ADR-AUT-15) -----------------------------------------------------------
+
+    async def retry_now(self, run_id: str) -> dict:
+        """The waiting run goes back to the queue now: it keeps its count of tries and takes its turn like any queued
+        run (never past the limit of simultaneous runs). `next_attempt_at` becomes now as well, or the queue would keep
+        waiting for the original time."""
+        await self._require_run(run_id)
         now = self._clock()
-        if run["status"] == "queued" and await self.store.update_run(
-            run_id, only_if=("queued",), status="cancelled", failure_kind="user_cancelled", ended_at=now,
-            cancel_requested_at=now,
+        if not await self.store.update_run(
+            run_id, only_if=("waiting_retry",), status="queued", queued_at=now, next_attempt_at=now,
         ):
-            self.events.publish("run.finished", {"run_id": run_id, "status": "cancelled"})
-            self.wake()
-            return await self.store.get_run(run_id)
-        await self.store.update_run(run_id, only_if=("running",), cancel_requested_at=now)
-        queue = self._queues.get(run_id)
-        if queue is not None:
-            queue.put_nowait(_CANCEL)
+            raise AutomationError("run_not_waiting", "the run is not waiting for a retry")
+        logger.info("automation run %s: retry now", run_id)
+        self.events.publish("run.queued", {"run_id": run_id})
+        self.wake()
+        return await self.store.get_run(run_id)
+
+    def switch_refusal(self, snapshot: dict, agent) -> AutomationError | None:
+        """Why the run of this snapshot cannot move to `agent` (decision T7, the same check as saving an automation),
+        or None. No preflight here: `agent-options` lists every agent without starting anything."""
+        if self.registry.get(getattr(agent, "ia", None)) is None:
+            return AutomationError(
+                "agent_kind_unsupported", f"agents of kind '{getattr(agent, 'ia', '')}' are not supported", field="agent_id",
+            )
+        try:
+            check_snapshot_for_agent(snapshot, agent.ia)
+        except AutomationError as exc:
+            return exc
+        return None
+
+    async def switch_agent(self, run_id: str, agent_id: str) -> dict:
+        """The next attempt of a waiting run uses another agent. Its frozen snapshot is checked against the target
+        (nothing of it is dropped to make it fit) and the target's preflight runs on it; then the snapshot names the
+        new agent (`model` only stays for a claude target), an `agent_switched` warning keeps where it came from, and
+        the time of the next attempt does not change."""
+        run = await self._require_run(run_id)
+        if run["status"] != "waiting_retry":
+            raise AutomationError("run_not_waiting", "the run is not waiting for a retry")
+        agent = self.deps.get_agent(agent_id)
+        if agent is None:
+            raise AutomationError("agent_unavailable", "this agent is not registered", field="agent_id")
+        snapshot = run["automation_snapshot"]
+        if agent_id == snapshot.get("agent_id"):
+            return run  # already the agent of the run: nothing to switch
+        refusal = self.switch_refusal(snapshot, agent)
+        if refusal is not None:
+            raise refusal
+        switched = {
+            **snapshot, "agent_id": agent_id, "agent_kind": agent.ia,
+            "model": snapshot.get("model") if agent.ia == "claude" else None,
+        }
+        executor = self.registry.get(agent.ia)
+        spec = self._spec(
+            {**switched, "id": run["automation_id"]}, run_id, "preflight", run["attempt_count"] + 1, run["project_ref"],
+            run["context"], executor,
+        )
+        try:
+            await executor.preflight(spec)
+        except PreflightError as exc:
+            raise AutomationError(exc.code, exc.detail, field="agent_id") from None
+        warnings = [*(run["warnings"] or []), {"code": "agent_switched", "from": snapshot.get("agent_id"), "to": agent_id}]
+        if not await self.store.update_run(
+            run_id, only_if=("waiting_retry",), automation_snapshot=switched, warnings=warnings,
+        ):
+            raise AutomationError("run_not_waiting", "the run is not waiting for a retry")
+        logger.info("automation run %s: agent switched", run_id)
+        self.events.publish("run.updated", {"run_id": run_id})
         return await self.store.get_run(run_id)
 
     # -- the pump ---------------------------------------------------------------------------------------------
@@ -287,16 +601,38 @@ class AutomationRunner:
             self._wake.clear()
             try:
                 await self._drain()
+                await self._arm_wake()
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - the pump outlives any one failure
                 logger.exception("automation runner: a pass of the queue failed")
 
-    async def _drain(self) -> None:
-        while not self._stopping and len(self._queues) < self.max_concurrent:
-            if time.monotonic() < self._hold_until:
+    async def _arm_wake(self) -> None:
+        """Decision T6: one timer, to the next run that becomes due (the 5 s of an event; the waits of phase C), so
+        it opens on time instead of on the next 15 s tick. Only a time still ahead is armed (contingency C42): a due run
+        that could not start waits for the end of a run, the requeue timer or the tick, never a timer of 0 s in a loop."""
+        async with self._arm_lock:
+            if self._stopping:
                 return
-            run = await self.store.next_queued()
+            due = await self.store.next_wake_at(self._clock())
+            if self._wake_timer is not None:
+                self._wake_timer.cancel()
+                self._wake_timer = None
+            if due is None:
+                return
+            schedule = self._schedule or asyncio.get_running_loop().call_later
+            self._wake_timer = schedule(due - self._clock(), self.wake)
+
+    async def _drain(self) -> None:
+        if self._stopping:
+            return
+        # The waits that ended go back to the queue first, whatever the free slots: they then take their turn by the
+        # time they became due (ADR-AUT-15).
+        await self.store.promote_due_retries(self._clock())
+        while not self._stopping and len(self._queues) < self.max_concurrent:
+            if self._clock_monotonic() < self._hold_until:
+                return
+            run = await self.store.next_queued(self._clock())
             if run is None:
                 return
             if run["cancel_requested_at"]:  # a cancel that raced a requeue: never open it again
@@ -333,12 +669,16 @@ class AutomationRunner:
 
     async def _open_attempt(self, run: dict, executor, queue: asyncio.Queue) -> None:
         run_id = run["id"]
+        reason = await self._revalidate(run)
+        if reason is not None:
+            await self._skip_on_open(run_id, reason)
+            return
         started = self._clock()
         if not await self.store.update_run(
             run_id, only_if=("queued",), status="running", started_at=run["started_at"] or started,
             attempt_count=run["attempt_count"] + 1,
         ):
-            del self._queues[run_id]  # cancelled while it waited
+            self._release_slot(run_id)  # cancelled while it waited
             return
         snapshot = run["automation_snapshot"]
         # An abandoned try keeps its number: the next one is numbered after every attempt the run has, not after the
@@ -347,6 +687,40 @@ class AutomationRunner:
         attempt = await self.store.insert_attempt(run_id, number, snapshot["agent_id"], snapshot["agent_kind"])
         self.events.publish("run.started", {"run_id": run_id})
         self._tasks[run_id] = asyncio.ensure_future(self._run_attempt(run, attempt, executor, queue))
+
+    def _release_slot(self, run_id: str) -> None:
+        """A claimed run that never got an attempt gives its slot back (contingency C39) and the pump looks again."""
+        self._queues.pop(run_id, None)
+        self.wake()
+
+    async def _revalidate(self, run: dict) -> str | None:
+        """Decision T10 (contract C10), before every attempt opens: the reason to skip it, or None. Any run of a card
+        needs the card alive (`card_gone`); an event run of a column trigger needs the card still where the event left
+        it (`card_left_column`): the 5 s wait lets a burst A->B->A settle and only the state at the end counts (CA09)."""
+        if run["card_id"] is None:
+            return None
+        card = await self.deps.get_card(run["card_id"])
+        if card is None or card.get("deleted_at") is not None:
+            return "card_gone"
+        if run["trigger_source"] != "card_event":
+            return None
+        config = run["automation_snapshot"].get("trigger_config") or {}
+        event = config.get("event")
+        detail = run["trigger_detail"] or {}
+        if event in _STAYS_IN_COLUMN or (event == "created" and config.get("column")):
+            if card["status"] != detail.get("to_column"):
+                return "card_left_column"
+        elif event == "left_column" and card["status"] == config.get("column"):
+            return "card_left_column"
+        return None
+
+    async def _skip_on_open(self, run_id: str, reason: str) -> None:
+        if await self.store.update_run(
+            run_id, only_if=("queued",), status="skipped", failure_kind=reason, ended_at=self._clock(),
+        ):
+            logger.info("automation run %s skipped when it opened: %s", run_id, reason)
+            self.events.publish("run.finished", {"run_id": run_id, "status": "skipped"})
+        self._release_slot(run_id)
 
     async def _fail_unclaimed(self, run_id: str) -> None:
         """The run was marked `running` but no attempt took it: it ends `failed`, best effort (the store may be the
@@ -366,17 +740,16 @@ class AutomationRunner:
 
     async def _run_attempt(self, run: dict, attempt: dict, executor, queue: asyncio.Queue) -> None:
         run_id = run["id"]
+        settlement = _Settlement()
         try:
             outcome, handle = await self._execute(run, attempt, executor, queue)
             if outcome is not None:
-                await self._finish(run, attempt, outcome)
-            if handle is not None:
-                await self._close_handle(run_id, handle)
+                await self._settle_attempt(run, attempt, outcome, handle, settlement, executor=executor, queue=queue)
         except asyncio.CancelledError:
-            raise  # the shutdown: no final state, the next boot says `interrupted`
+            raise  # the shutdown: no final state, the next boot reconciles the run
         except Exception:  # noqa: BLE001
             logger.exception("automation run %s: the attempt failed unexpectedly", run_id)
-            await self._finish(run, attempt, _Outcome("failed", "failed", kind="spawn_failed"))
+            await self._recover_settlement(run, attempt, settlement)
         finally:
             self._queues.pop(run_id, None)
             self._tasks.pop(run_id, None)
@@ -415,10 +788,8 @@ class AutomationRunner:
     async def _start(self, run: dict, attempt: dict, executor, queue: asyncio.Queue):
         snapshot = run["automation_snapshot"]
         automation = {**snapshot, "id": run["automation_id"]}
-        ctx = run["context"]
         spec = self._spec(
-            automation, run["id"], attempt["id"], attempt["attempt_no"], run["project_ref"],
-            ctx["values"], ctx["param_types"], executor,
+            automation, run["id"], attempt["id"], attempt["attempt_no"], run["project_ref"], run["context"], executor,
         )
         try:
             return await asyncio.wait_for(executor.start(spec, queue.put_nowait), START_TIMEOUT_SECONDS)
@@ -461,7 +832,9 @@ class AutomationRunner:
         if self._stopping:
             return
         try:
-            await handle.close()
+            await asyncio.wait_for(handle.close(), CLOSE_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning("automation run %s: closing the attempt did not end in time", run_id)
         except Exception:  # noqa: BLE001
             logger.exception("automation run %s: closing the attempt failed", run_id)
 
@@ -471,29 +844,217 @@ class AutomationRunner:
         await self.store.update_run(
             run["id"], only_if=("running",), status="queued", attempt_count=run["attempt_count"],
         )
-        self._hold_until = time.monotonic() + CAPACITY_RETRY_SECONDS
-        # A little after the hold ends: a timer may fire a hair before `time.monotonic()` reaches it, and the pump
+        self._hold_until = self._clock_monotonic() + CAPACITY_RETRY_SECONDS
+        # A little after the hold ends: a timer may fire a hair before the monotonic clock reaches it, and the pump
         # would then see the hold still on and sleep until the next tick.
         asyncio.get_running_loop().call_later(CAPACITY_RETRY_SECONDS + 0.05, self.wake)
 
-    async def _finish(self, run: dict, attempt: dict, outcome: _Outcome) -> None:
-        now = self._clock()
+    async def _settle_attempt(self, run: dict, attempt: dict, outcome: _Outcome, handle,
+                              settlement: _Settlement | None = None, *, executor=None,
+                              queue: asyncio.Queue | None = None) -> None:
+        """The end of an attempt (ADR-AUT-15, contract C13). The attempt gets its final state first. A success with
+        an "Ao finalizar" runs its final step before the run ends (ADR-AUT-16); a success without one, or a cancel,
+        ends the run as in phase 1. A failure closes the attempt (the chat leaves the policy, the tree dies)
+        BEFORE the run waits, so a "retry now" never opens attempt 2 with attempt 1 still alive; then the run waits
+        for a retry when the failure is retryable and a try is left, else it ends `failed` (with `retries_exhausted`
+        when retries were allowed and all were used, and the notice of "Ao finalizar" when it has one).
+
+        `settlement` records how far this got: an error after the attempt was written is recovered by
+        `_recover_settlement`, which never rewrites the attempt nor opens a retry."""
+        settlement = settlement if settlement is not None else _Settlement()
+        settlement.outcome, settlement.handle = outcome, handle
+        await self._write_attempt(attempt, outcome)
+        settlement.written = True
+        if outcome.run_status in SUCCESS_STATUSES and configured_steps(run["automation_snapshot"]):
+            await self._run_final_step(run, attempt, outcome, settlement, executor, queue if queue is not None else asyncio.Queue())
+            return
+        if outcome.run_status != "failed":
+            await self._end_run(run["id"], outcome)
+            await self._close_settled(run["id"], settlement)
+            return
+        await self._close_settled(run["id"], settlement)
+        current = await self.store.get_run(run["id"])
+        if current is None:
+            return
+        if current["cancel_requested_at"]:
+            # Contingency C45 and CA26: a cancel that met the failure (asked while the attempt closed, or queued
+            # behind its `Failed`) wins on both branches: never a wait, never `retries_exhausted`, never a notice.
+            await self._end_run(run["id"], _Outcome("cancelled", "cancelled", kind="user_cancelled"), current)
+            return
+        retryable = retry_policy.is_retryable(attempt["agent_kind"], outcome.kind, outcome.api_error_status)
+        tries = _count(current["attempt_count"])
+        if self._has_retry_left(current, attempt["agent_kind"], outcome.kind, outcome.api_error_status, tries):
+            await self._wait_for_retry(current, outcome)
+            return
+        retry_max = _count(current["automation_snapshot"].get("retry_max"))
+        exhausted = [{"code": "retries_exhausted", "attempts": tries}] if retryable and retry_max > 0 else []
+        # CA26: a failed run (its retries used up included) only notifies; the notice goes before the final write so
+        # its mark lands in that same write (the push itself is sent in the background, after it).
+        notice = await self._on_finish().notify_only(current, outcome.run_status)
+        await self._end_run(
+            run["id"], outcome, current, [*exhausted, *notice.warnings],
+            **({"attention_at": notice.attention_at} if notice.attention_at is not None else {}),
+        )
+
+    def _on_finish(self) -> OnFinishStep:
+        # Built on each use: the deps are read as they are now (a test swaps them on a live runner).
+        return OnFinishStep(deps=self.deps, clock=self._clock)
+
+    async def _run_final_step(self, run: dict, attempt: dict, outcome: _Outcome, settlement: _Settlement, executor,
+                              queue: asyncio.Queue) -> None:
+        """ADR-AUT-16. (1) The main work is written: `main_outcome`, `on_finish_state='running'`, and the run stays
+        `running` (its slot and its pair stay held, so its own move never fires it again); (2) the custom text, the
+        close, the move and the notice; (3) the final write: the main state with every warning, never a retry."""
+        run_id = run["id"]
+        main = outcome.run_status
+        current = await self.store.get_run(run_id) or run
+        warnings = list(current.get("warnings") or [])
+        if outcome.denials:
+            warnings.append({"code": "tools_denied", "tools": list(outcome.denials)})
+        # The main turn's warnings go with `main_outcome`: a boot or a recovery during the final step closes the run
+        # from the row, and the reason of "with warnings" must already be there. The final write adds only the step's.
+        if not await self.store.update_run(
+            run_id, only_if=("running",), main_outcome=main, on_finish_state="running", warnings=warnings,
+        ):
+            # Someone else ended the run (it is no longer `running`): its state stands, no step runs on it.
+            logger.warning("automation run %s was no longer running when its final step would start", run_id)
+            await self._close_settled(run_id, settlement)
+            return
+        settlement.final_step = True
+        self.events.publish("run.updated", {"run_id": run_id})
+        current = {**current, "main_outcome": main}
+        io = FinalStepIO(
+            handle=settlement.handle, events=queue, cancel_marker=_CANCEL,
+            render_custom=lambda text: self._render_custom(current, text, executor),
+            close=lambda: self._close_after_final_turn(run_id, attempt["id"], settlement),
+            cancel_asked=lambda: self._cancel_requested(run_id),
+        )
+        result = await self._on_finish().run(current, main, io)
+        await self._close_settled(run_id, settlement)
+        fields = {"attention_at": result.attention_at} if result.attention_at is not None else {}
+        if not await self.store.update_run(
+            run_id, only_if=("running",), status=main, warnings=[*warnings, *result.warnings],
+            on_finish_state=result.state, ended_at=self._clock(), **fields,
+        ):
+            logger.warning("automation run %s was no longer running when its final step ended", run_id)
+            return
+        logger.info("automation run %s finished: %s (final step %s)", run_id, main, result.state)
+        self.events.publish("run.finished", {"run_id": run_id, "status": main})
+
+    async def _render_custom(self, run: dict, text: str, executor) -> str:
+        """The custom text as its agent gets it: rendered like the command (the card's values delimited), checked by
+        the executor's preflight (the size, the model, a slash command that must exist now) and, for codex, within
+        what its terminal takes. Raises the refusal."""
+        if executor is None:
+            raise AutomationError("capability_unsupported", "no executor for the final step")
+        snapshot = {**run["automation_snapshot"], "id": run["automation_id"], "command": text}
+        context = run["context"]
+        attempt_no = max(_count(run["attempt_count"]), 1)
+        spec = self._spec(snapshot, run["id"], "final-step", attempt_no, run["project_ref"], context, executor)
+        if executor.capabilities().agent_kind == "codex" and len(spec.prompt or "") > FOLLOWUP_MAX_CHARS:
+            raise AutomationError("prompt_too_long", f"the final step is at most {FOLLOWUP_MAX_CHARS} characters")
+        try:
+            await executor.preflight(spec)
+        except PreflightError as exc:
+            raise AutomationError(exc.code, exc.detail) from None
+        return spec.prompt if spec.prompt is not None else text
+
+    async def _close_after_final_turn(self, run_id: str, attempt_id: str, settlement: _Settlement) -> None:
+        """Before the attempt closes, a terminal's output tail is read again, so the attempt keeps the second turn
+        too (best effort: a tail that cannot be written never keeps the attempt open)."""
+        if not settlement.closed and settlement.handle is not None:
+            tail = _final_fields(settlement.handle).get("output_tail")
+            if tail is not None:
+                try:
+                    await self.store.update_attempt(attempt_id, output_tail=tail)
+                except Exception:  # noqa: BLE001
+                    logger.warning("automation run %s: the output tail of the final step was not kept", run_id)
+        await self._close_settled(run_id, settlement)
+
+    async def _cancel_requested(self, run_id: str) -> bool:
+        current = await self.store.get_run(run_id)
+        return bool(current and current["cancel_requested_at"])
+
+    async def _close_settled(self, run_id: str, settlement: _Settlement) -> None:
+        if settlement.handle is None or settlement.closed:
+            return
+        settlement.closed = True
+        await self._close_handle(run_id, settlement.handle)
+
+    async def _recover_settlement(self, run: dict, attempt: dict, settlement: _Settlement) -> None:
+        """An unexpected error while an attempt ended (a store write raising, e.g. `database is locked`). The handle
+        is closed in every case. With no outcome yet (the error came while the attempt ran), the attempt ends as a
+        failed start, as before. With an outcome, that outcome stands: the attempt is written with it when it was not
+        yet, and the run ends with it, never waiting for a retry (a success must not run again, a refusal must not
+        be retried). When even that write fails, the run stays `running` and the next boot reconciles it."""
+        run_id = run["id"]
+        await self._close_settled(run_id, settlement)
+        try:
+            if settlement.outcome is None:
+                await self._settle_attempt(run, attempt, _Outcome("failed", "failed", kind="spawn_failed"), None)
+                return
+            outcome = settlement.outcome
+            if not settlement.written:
+                await self._write_attempt(attempt, outcome)
+            # A final step that had started ends `failed`, never "running" on a finished run.
+            final_step = {"on_finish_state": "failed"} if settlement.final_step else {}
+            if await self.store.update_run(
+                run_id, only_if=("running",), status=outcome.run_status, failure_kind=outcome.kind,
+                failure_detail=outcome.detail, ended_at=self._clock(), **final_step,
+            ):
+                logger.info("automation run %s finished after an error: %s", run_id, outcome.run_status)
+                self.events.publish("run.finished", {"run_id": run_id, "status": outcome.run_status})
+        except Exception:  # noqa: BLE001
+            logger.exception("automation run %s: its end could not be recorded; the next boot reconciles it", run_id)
+
+    async def _write_attempt(self, attempt: dict, outcome: _Outcome) -> None:
         fields = dict(outcome.attempt_fields)
         if outcome.exit_code is not None or "exit_code" not in fields:
             fields["exit_code"] = outcome.exit_code
         await self.store.update_attempt(
             attempt["id"], status=outcome.attempt_status, error_kind=outcome.kind, error_detail=outcome.detail,
             api_error_status=outcome.api_error_status, resets_at=outcome.resets_at,
-            permission_denials=list(outcome.denials), ended_at=now, **fields,
+            permission_denials=list(outcome.denials), ended_at=self._clock(), **fields,
         )
-        warnings = [{"code": "tools_denied", "tools": list(outcome.denials)}] if outcome.denials else []
+
+    async def _wait_for_retry(self, run: dict, outcome: _Outcome) -> None:
+        """The run waits for its next attempt: the table wait of retry n, or just after the limit resets. Its
+        `failure_kind` stays empty while it waits (the reason lives on the attempt)."""
+        run_id = run["id"]
+        due = retry_policy.next_attempt_at(self._clock(), max(_count(run["attempt_count"]), 1), outcome.resets_at)
+        if not await self.store.update_run(run_id, only_if=("running",), status="waiting_retry", next_attempt_at=due):
+            return
+        logger.info("automation run %s waits for retry %s (%s)", run_id, run["attempt_count"], outcome.kind)
+        self.events.publish("run.waiting", {"run_id": run_id, "next_attempt_at": due})
+        # A cancel that landed between the read above and this write only marked `cancel_requested_at` on a running
+        # run: it is served here, before the run sits waiting (contingency C45).
+        current = await self.store.get_run(run_id)
+        if current is not None and current["cancel_requested_at"]:
+            now = self._clock()
+            if await self.store.update_run(
+                run_id, only_if=("waiting_retry",), status="cancelled", failure_kind="user_cancelled", ended_at=now,
+            ):
+                self.events.publish("run.finished", {"run_id": run_id, "status": "cancelled"})
+            return
+        await self._arm_wake()
+
+    async def _end_run(self, run_id: str, outcome: _Outcome, current: dict | None = None,
+                       extra_warnings: list[dict] | tuple = (), **fields) -> None:
+        """The final state of the run. The warnings already on the run (an `agent_switched` of a waiting run) are
+        kept; this attempt's are appended. `fields` are more columns of the same write (`attention_at`)."""
+        if current is None:
+            current = await self.store.get_run(run_id)
+        warnings = list((current or {}).get("warnings") or [])
+        if outcome.denials:
+            warnings.append({"code": "tools_denied", "tools": list(outcome.denials)})
+        warnings.extend(extra_warnings)
         await self.store.update_run(
-            run["id"], only_if=("running",), status=outcome.run_status, failure_kind=outcome.kind,
-            failure_detail=outcome.detail, warnings=warnings, ended_at=now,
+            run_id, only_if=("running",), status=outcome.run_status, failure_kind=outcome.kind,
+            failure_detail=outcome.detail, warnings=warnings, ended_at=self._clock(), **fields,
         )
-        logger.info("automation run %s finished: %s%s", run["id"], outcome.run_status,
+        logger.info("automation run %s finished: %s%s", run_id, outcome.run_status,
                     f" ({outcome.kind})" if outcome.kind else "")
-        self.events.publish("run.finished", {"run_id": run["id"], "status": outcome.run_status})
+        self.events.publish("run.finished", {"run_id": run_id, "status": outcome.run_status})
 
 
 class _RequeueRun(Exception):

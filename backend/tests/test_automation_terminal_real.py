@@ -117,3 +117,80 @@ async def test_a_native_program_waiting_for_stdin_is_killed_with_its_tree_at_the
     finally:
         await handle.close()
         await host.shutdown()
+
+
+# -- phase 2 (C): how the real ends are classified for a retry (contract C13) --------------------------------------
+
+
+async def _runner_rig(tmp_path):
+    from app.automation.events import EventBus
+    from app.automation.executors.base import ExecutorRegistry
+    from app.automation.runner import AutomationRunner
+    from app.automation.store import AutomationStore
+    from tests.test_automation_runner import make_deps
+
+    store = AutomationStore(db_path=str(tmp_path / "real.db"))
+    await store.initialize()
+    host = AutomationPtyHost()
+    registry = ExecutorRegistry()
+    registry.register(PtyExecutor(TerminalProfile(), host=host, get_agent=lambda _id: AGENT))
+    deps = make_deps(get_agent=lambda agent_id: AGENT if agent_id == "pwsh" else None,
+                     resolve_folder=lambda ref, agent_id: (tempfile.gettempdir(), []))
+    runner = AutomationRunner(store=store, registry=registry, deps=deps, events=EventBus(), max_concurrent=1)
+    runner.start()
+    automation_base = {
+        "name": "Real", "product": "board", "trigger_type": "manual", "params": [], "agent_id": "pwsh",
+        "agent_kind": "terminal", "model": None, "folder_ref": "proj", "use_card_folder": False,
+        "permission_mode": "tool_list", "allowed_tools": [], "approve_all_confirmed_at": None,
+        "max_duration_seconds": 60, "idle_end_seconds": None, "enabled": True, "retry_max": 2,
+    }
+    return SimpleNamespace(store=store, host=host, runner=runner, automation_base=automation_base)
+
+
+async def _settled(store, run_id, timeout=30.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        run = await store.get_run(run_id)
+        if run["status"] not in ("queued", "running"):
+            return run
+        await asyncio.sleep(0.2)
+    raise AssertionError("the run did not settle in time")
+
+
+@pytest.mark.asyncio
+async def test_exit_3_is_classified_retryable(tmp_path):
+    from app.automation.models import TriggerContext
+
+    rig = await _runner_rig(tmp_path)
+    try:
+        automation = await rig.store.create_automation({**rig.automation_base, "command": "exit 3"})
+        run = await rig.runner.enqueue(automation["id"], TriggerContext(source="manual"))
+        settled = await _settled(rig.store, run["id"])
+        attempt = (await rig.store.attempts_of(run["id"]))[0]
+        assert settled["status"] == "waiting_retry" and settled["next_attempt_at"] - time.time() > 30
+        assert attempt["error_kind"] == "nonzero_exit" and attempt["exit_code"] == 3
+    finally:
+        await rig.runner.shutdown()
+        await rig.host.shutdown()
+        await rig.store.close()
+
+
+@pytest.mark.asyncio
+async def test_pause_timeout_is_not_retryable(tmp_path, monkeypatch):
+    from app.automation.models import TriggerContext
+    from tests.test_automation_pty_executor import _shrink_wait_for
+
+    monkeypatch.setattr(asyncio, "wait_for", _shrink_wait_for(asyncio.wait_for, 60, 3.0))
+    rig = await _runner_rig(tmp_path)
+    try:
+        automation = await rig.store.create_automation({**rig.automation_base, "command": "cmd /c pause"})
+        run = await rig.runner.enqueue(automation["id"], TriggerContext(source="manual"))
+        settled = await _settled(rig.store, run["id"])
+        assert settled["status"] == "failed" and settled["failure_kind"] == "timeout"
+        assert settled["warnings"] == [] and settled["next_attempt_at"] is None
+        attempt = (await rig.store.attempts_of(run["id"]))[0]
+        assert process_identity(attempt["process_pid"]) is None  # the tree died at the time limit
+    finally:
+        await rig.runner.shutdown()
+        await rig.host.shutdown()
+        await rig.store.close()

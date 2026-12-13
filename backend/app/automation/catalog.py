@@ -20,10 +20,14 @@ _VARIABLES = (
     ("card.priority", "Prioridade do card", "card", "controlled"),
     ("card.due_date", "Prazo do card", "card", "controlled"),
     ("card.project", "Projeto do card", "card", "controlled"),
+    ("card.previous_column", "Coluna anterior do card", "card", "controlled"),
     ("trigger.date", "Data do disparo", "trigger", "controlled"),
     ("run.id", "Id da execução", "run", "controlled"),
 )
 PARAM_PREFIX = "param."
+PREVIOUS_COLUMN = "card.previous_column"
+# The trigger events that move a card between columns: only they give `card.previous_column` a value (RF04).
+MOVE_EVENTS = ("moved", "entered_column", "left_column")
 
 
 def env_name(variable: str) -> str:
@@ -40,6 +44,15 @@ def variables() -> list[dict]:
 
 FIXED_VARIABLES = {name: kind for name, _label, _source, kind in _VARIABLES}
 CARD_VARIABLES = frozenset(name for name in FIXED_VARIABLES if name.startswith("card."))
+_ALWAYS = tuple(name for name in FIXED_VARIABLES if name != PREVIOUS_COLUMN)
+# The fixed variables each trigger gives a value to (`manual` is "Run now"). A command that uses one its trigger never
+# fills is refused when the automation is saved (`variable_not_available_for_trigger`), never at run time.
+VARIABLES_BY_TRIGGER = {
+    "manual": _ALWAYS,
+    "created": _ALWAYS,
+    "field_changed": _ALWAYS,
+    **{event: (*_ALWAYS, PREVIOUS_COLUMN) for event in MOVE_EVENTS},
+}
 
 # (name, group, label in Portuguese). `approve_all_default` is whether "approve everything" already approves it.
 _TOOLS = (

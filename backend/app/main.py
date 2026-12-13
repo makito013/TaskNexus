@@ -37,6 +37,7 @@ from app.automation.notify_registry import NotifyRegistry
 from app.automation.runner import AutomationRunner, RunnerDeps, resolve_max_concurrent
 from app.automation.service import AutomationService
 from app.automation.store import AutomationStore
+from app.automation.triggers import TriggerDispatcher
 from app.chat.api import create_chat_router
 from app.request_guard import GuardPolicy, RequestGuardMiddleware
 from app.chat.engine import SpawnFailed
@@ -556,6 +557,17 @@ async def _seed_workspace_registry() -> None:
         print(f"==> AVISO: seed do cadastro de workspaces falhou: {exc!r}", flush=True)
 
 
+def _automation_boot_line(reconciled: dict) -> str:
+    """The boot line of ADR-AUT-18 (b): the absolute path of the database the automations use, and what the boot found
+    in it (the counts of `reconcile_on_boot`, taken before the pump started). The live-proof script refuses an instance
+    whose line names the production database."""
+    return (
+        f"==> Automações: banco {os.path.abspath(automation_store.db_path)}; "
+        f"{int(reconciled.get('reconciled', 0))} reconciliadas; {int(reconciled.get('waiting', 0))} em espera; "
+        f"{int(reconciled.get('queued', 0))} na fila"
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     warn_if_session_env_inherited()
@@ -584,7 +596,11 @@ async def lifespan(app: FastAPI):
     # After the chat's own reconciliation: the runner closes the chats of the runs it interrupts.
     if _automation_max_concurrent_warning:
         print(f"==> AVISO: {_automation_max_concurrent_warning}", flush=True)
-    await automation_runner.reconcile_on_boot()
+    reconciled = await automation_runner.reconcile_on_boot()
+    # The evidence of ADR-AUT-18 (b), read by the live-proof script before it accepts the instance: print() (never
+    # logging, which production runs at `warning`) and before "Backend pronto" (contingency C28).
+    print(_automation_boot_line(reconciled), flush=True)
+    trigger_dispatcher.start()
     # print(), não logging: --log-level warning (uso em produção, deploy.sh)
     # suprime até o banner "Uvicorn running on..." do próprio uvicorn, deixando
     # o terminal mudo do início ao fim mesmo quando tudo sobe certo — o que já
@@ -594,6 +610,11 @@ async def lifespan(app: FastAPI):
     # Primeiro o canal de hooks: ele serve o MESMO app, então uma requisição em
     # voo depois do close() dos stores bateria em conexão de banco fechada.
     await _stop_hook_loopback_listener()
+    # The dispatcher before the runner: no event may queue a run into a runner that is stopping.
+    try:
+        await trigger_dispatcher.shutdown()
+    except Exception as exc:  # noqa: BLE001
+        print(f"==> AVISO: o encerramento dos gatilhos das automações falhou: {exc!r}", flush=True)
     # Before the chats close: the runner stops listening, so the closes of a shutdown are not read as failures; the
     # runs stay `running` and the next boot marks them `interrupted` (contingency C14).
     try:
@@ -1931,42 +1952,69 @@ async def _dispatch_push_for_session(session_key: str) -> bool:
     if _vapid_keys is None:
         return False
     try:
-        subscriptions = await push_store.list_all()
-        # The genuine no-op path under decision G-1: with the keypair
-        # generated at boot, "no keys" no longer happens — "nobody has
-        # enabled push on any device" does.
-        if not subscriptions:
-            return False
-
-        settings = await settings_store.get_notifications()
-        offset_minutes = current_utc_offset_minutes()
-        if is_within_quiet_hours(
-            enabled=settings["quiet_hours_enabled"],
-            start=settings["quiet_hours_start"],
-            end=settings["quiet_hours_end"],
-            now_epoch_seconds=time.time(),
-            utc_offset_minutes=offset_minutes,
-        ):
-            # Not marked as notified: the push was discarded, so the local
-            # sound decision stays entirely with the frontend (which applies
-            # the same window itself).
+        if await _push_gate() != "open":
+            # Quiet hours: not marked as notified, the push was discarded, so
+            # the local sound decision stays entirely with the frontend (which
+            # applies the same window itself).
             return False
 
         meta = await store.get_all_meta()
         payload = build_push_payload(session_key, meta.get(session_key, {}))
         await store.mark_push_notified(session_key)
-        task = asyncio.create_task(
-            send_push_to_all(payload, store=push_store, vapid_keys=_vapid_keys)
-        )
-        # Strong reference until completion (R-3) — asyncio itself only
-        # keeps a weak one, so an unreferenced task can be collected in
-        # flight and the push silently never leaves.
-        _push_tasks.add(task)
-        task.add_done_callback(_push_tasks.discard)
+        _send_push_in_background(payload)
         return True
     except Exception as exc:
         print(f"==> AVISO: falha ao disparar push para {session_key}: {exc!r}", flush=True)
         return False
+
+
+async def _push_gate() -> Literal["open", "quiet", "unavailable"]:
+    """Whether a push may leave now: "unavailable" with no keys or no
+    subscribed device, "quiet" inside the user's quiet hours."""
+    if _vapid_keys is None:
+        return "unavailable"
+    # The genuine no-op path under decision G-1: with the keypair generated at
+    # boot, "no keys" no longer happens — "nobody has enabled push on any
+    # device" does.
+    if not await push_store.list_all():
+        return "unavailable"
+    settings = await settings_store.get_notifications()
+    if is_within_quiet_hours(
+        enabled=settings["quiet_hours_enabled"],
+        start=settings["quiet_hours_start"],
+        end=settings["quiet_hours_end"],
+        now_epoch_seconds=time.time(),
+        utc_offset_minutes=current_utc_offset_minutes(),
+    ):
+        return "quiet"
+    return "open"
+
+
+def _send_push_in_background(payload: dict) -> None:
+    task = asyncio.create_task(
+        send_push_to_all(payload, store=push_store, vapid_keys=_vapid_keys)
+    )
+    # Strong reference until completion (R-3) — asyncio itself only keeps a
+    # weak one, so an unreferenced task can be collected in flight and the
+    # push silently never leaves.
+    _push_tasks.add(task)
+    task.add_done_callback(_push_tasks.discard)
+
+
+async def _dispatch_push(payload: dict) -> Literal["sent", "quiet", "unavailable"]:
+    """A push to every subscribed device, with the same quiet hours as the
+    end of a chat turn (decision T9, contingency C47): "sent" (scheduled),
+    "quiet" (discarded by the quiet hours) or "unavailable" (no keys, no
+    device, or a failure, which is logged and never raised)."""
+    try:
+        gate = await _push_gate()
+        if gate != "open":
+            return gate
+        _send_push_in_background(payload)
+        return "sent"
+    except Exception as exc:
+        print(f"==> AVISO: falha ao disparar push de automação: {exc!r}", flush=True)
+        return "unavailable"
 
 
 def _codex_notify_is_ignored(session_key: str, codex) -> bool:
@@ -2433,6 +2481,7 @@ async def create_card(body: CardCreateRequest):
             tipo=body.tipo,
             prazo=body.prazo,
             prioridade=body.prioridade,
+            cause=None,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -2461,6 +2510,7 @@ async def create_subcard(card_id: int, body: SubcardCreateRequest):
             tipo=body.tipo,
             prioridade=body.prioridade,
             parent_id=card_id,
+            cause=None,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -2477,6 +2527,7 @@ async def update_card(card_id: int, body: CardUpdateRequest):
         updated = await card_store.update(
             card_id,
             ultima_atualizacao_por="bruno",
+            cause=None,
             **body.model_dump(exclude_none=True),
         )
     except ValueError as e:
@@ -2544,6 +2595,7 @@ async def move_card(card_id: int, body: CardMoveRequest):
             after_id=body.after_id,
             before_id=body.before_id,
             ultima_atualizacao_por="bruno",
+            cause=None,
         )
     except UnknownColumnError as e:
         # ANTES do `except ValueError` — UnknownColumnError é subclasse dele, e
@@ -2573,7 +2625,7 @@ async def move_card(card_id: int, body: CardMoveRequest):
 
 @app.delete("/api/cards/{card_id}")
 async def delete_card(card_id: int):
-    result = await card_store.soft_delete(card_id)
+    result = await card_store.soft_delete(card_id, cause=None)
     return {"subcards_afetados": result["subcards_afetados"]}
 
 
@@ -2764,7 +2816,7 @@ async def preview_limpar_concluidos(projeto_id: str):
 
 @app.post("/api/cards/limpar-concluidos", response_model=LimparConcluidosResult)
 async def executar_limpar_concluidos(projeto_id: str):
-    result = await card_store.executar_limpar_concluidos(projeto_id)
+    result = await card_store.executar_limpar_concluidos(projeto_id, cause=None)
     imagens_com_falha = 0
     for affected_card_id, filename in result["filenames_apagados"]:
         try:
@@ -3017,6 +3069,7 @@ async def hook_cards_create(body: HookCardCreateRequest):
             session_key=session_key,
             tipo=body.tipo,
             prioridade=body.prioridade,
+            cause=await chat_service.active_run_of(session_key),
         )
     except ValueError as e:
         return {"success": False, "error": str(e)}
@@ -3045,7 +3098,10 @@ async def hook_cards_move(body: HookCardMoveRequest):
         return {"success": False, "error": status_erro}
 
     origem = f"agente:{agent_id}"
-    await card_store.update(body.card_id, status=body.novo_status, ultima_atualizacao_por=origem)
+    await card_store.update(
+        body.card_id, status=body.novo_status, ultima_atualizacao_por=origem,
+        cause=await chat_service.active_run_of(session_key),
+    )
     return {"success": True}
 
 
@@ -3099,6 +3155,7 @@ async def hook_cards_update(body: HookCardUpdateRequest):
     updated = await card_store.update(
         body.card_id,
         ultima_atualizacao_por=f"agente:{agent_id}",
+        cause=await chat_service.active_run_of(session_key),
         **campos,
     )
     if updated is None:
@@ -3127,7 +3184,9 @@ async def hook_cards_delete(body: HookCardDeleteRequest):
             "error": f"Card {body.card_id} pertence a outro cliente",
         }
 
-    result = await card_store.soft_delete(body.card_id)
+    result = await card_store.soft_delete(
+        body.card_id, cause=await chat_service.active_run_of(session_key)
+    )
     return {"success": True, "subcards_afetados": result["subcards_afetados"]}
 
 
@@ -3609,6 +3668,28 @@ def _automation_project_exists(project_ref: str) -> bool:
     return project is not None
 
 
+_AUTOMATION_PUSH_STATES = {
+    "succeeded": "concluída",
+    "succeeded_with_warnings": "concluída com avisos",
+    "failed": "falhou",
+}
+
+
+async def _automation_notify_run(run: dict, status: str) -> str:
+    """The notice of "Ao finalizar" (decision T9, CA28): the name of the
+    automation and the state, never a title or description of a card (RNF04).
+    The tag is the run, so a second notice of the same run replaces the first."""
+    run_id = run["id"]
+    name = str(run.get("automation_name") or "Automação")
+    payload = {
+        "tag": f"automation-run:{run_id}",
+        "title": f"Automação: {name}"[:120],
+        "body": f"Execução {_AUTOMATION_PUSH_STATES.get(status, status)}.",
+        "data": {"run_id": run_id, "url": f"/automations/runs?run={run_id}"},
+    }
+    return await _dispatch_push(payload)
+
+
 automation_deps = RunnerDeps(
     get_card=card_store.get,
     list_columns=card_store.list_columns,
@@ -3616,6 +3697,8 @@ automation_deps = RunnerDeps(
     resolve_folder=_automation_resolve_folder,
     same_scope=lambda a, b: same_workspace(a, b, workspace_store.snapshot),
     project_exists=_automation_project_exists,
+    move_card_if_in=card_store.move_if_status,
+    notify_run=_automation_notify_run,
 )
 automation_chat_executor = ChatExecutor(chat_service=chat_service, get_agent=_automation_agent)
 def _automation_notify_argv(token: str) -> list[str]:
@@ -3647,6 +3730,12 @@ automation_runner = AutomationRunner(
     store=automation_store, registry=automation_registry, deps=automation_deps, events=automation_events,
     max_concurrent=automation_max_concurrent,
 )
+# Phase 2: card events fire automations. The listener only enqueues; the dispatcher's task starts in the lifespan,
+# after the runner's reconciliation, and stops before the runner (ADR-AUT-14, ADR-AUT-17).
+trigger_dispatcher = TriggerDispatcher(
+    store=automation_store, runner=automation_runner, deps=automation_deps, clock=time.time,
+)
+card_store.add_change_listener(trigger_dispatcher.on_card_change)
 
 
 async def _automation_commands_for(project_ref: str, agent_id: str) -> list[dict]:

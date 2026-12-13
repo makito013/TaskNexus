@@ -392,6 +392,7 @@ async def _automation(store, agent_id, command, max_duration=60):
         "folder_ref": "proj", "use_card_folder": False, "permission_mode": "tool_list", "allowed_tools": [],
         "approve_all_confirmed_at": None, "max_duration_seconds": max_duration,
         "idle_end_seconds": None if agent_id == "pwsh" else 60, "enabled": True,
+        "retry_max": 0,  # phase 1 semantics: the first failure is final (the retries have their own tests)
     })
 
 

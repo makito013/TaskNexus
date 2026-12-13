@@ -19,11 +19,32 @@ describe('automationsApi routes', () => {
     ['fetchCardOptions', [{ q: '#132' }], 'GET', '/api/automations/card-options?q=%23132&limit=20'],
     ['fetchCardOptions', [{}], 'GET', '/api/automations/card-options?limit=20'],
     ['fetchCommands', [{ folderRef: 'a/b', agentId: 'claude-main' }], 'GET', '/api/automations/commands?folder_ref=a%2Fb&agent_id=claude-main'],
+    ['fetchAgentOptions', ['3f9c'], 'GET', '/api/automations/runs/3f9c/agent-options'],
+    ['retryNow', ['3f9c'], 'POST', '/api/automations/runs/3f9c/retry-now'],
+    ['ackRun', ['3f9c'], 'POST', '/api/automations/runs/3f9c/ack'],
+    ['switchAgent', ['3f9c', 'claude-podesubir'], 'POST', '/api/automations/runs/3f9c/switch-agent'],
   ])('%s %j asks %s %s', async (method, args, verb, url) => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
     await automationsApi[method](...args)
     expect(spy.mock.calls[0][0]).toBe(url)
     expect(spy.mock.calls[0][1]?.method ?? 'GET').toBe(verb)
+  })
+
+  it('new routes hit the right urls and carry the body they must', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    await automationsApi.switchAgent('a/b', 'claude-podesubir')
+    await automationsApi.retryNow('a/b')
+    expect(spy.mock.calls.map(([url, init]) => [url, init.method, init.body])).toEqual([
+      ['/api/automations/runs/a%2Fb/switch-agent', 'POST', '{"agent_id":"claude-podesubir"}'],
+      ['/api/automations/runs/a%2Fb/retry-now', 'POST', undefined],
+    ])
+  })
+
+  it('reads the 204 of the ack as no body and a 409 as an error with its code', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: true, status: 204, json: async () => { throw new SyntaxError('empty') } })
+    await expect(automationsApi.ackRun('x')).resolves.toBeNull()
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse({ code: 'run_not_waiting', detail: 'not waiting' }, { ok: false, status: 409 }))
+    await expect(automationsApi.retryNow('x')).rejects.toMatchObject({ status: 409, code: 'run_not_waiting' })
   })
 
   it('sends the writes as JSON with the right verb', async () => {

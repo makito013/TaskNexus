@@ -1,20 +1,24 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
-import Dialog from '../../components/Dialog/Dialog.jsx'
+import Dialog, { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
 import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
 import { useAutomationsData } from './AutomationsContext.jsx'
 import CapabilityNotice from './CapabilityNotice.jsx'
 import CommandField from './CommandField.jsx'
+import OnFinishCard from './OnFinishCard.jsx'
+import RetryField from './RetryField.jsx'
 import SentenceGaps from './SentenceGaps.jsx'
 import ToolPermissionList from './ToolPermissionList.jsx'
+import TriggerCard from './TriggerCard.jsx'
 import VariablePalette from './VariablePalette.jsx'
 import { AGENT_KIND_LABELS, hasBrokenVariable, secondsToMinutes } from './automationModel.js'
 import {
-  FIELD_IDS, FIELD_LABELS, agentById, applyAgentChange, capsOfAgent, emptyForm, formFromAutomation, isDirty, kindOfAgent,
-  lossesOnAgentChange, toInput, validateForm,
+  agentById, applyAgentChange, applyTrigger, capsOfAgent, emptyForm, fieldIdFor, fieldLabelFor, formFromAutomation, isDirty,
+  isEventTrigger, kindOfAgent, lossesOnAgentChange, toInput, requiredParamNames, triggerMeta, validateForm,
 } from './editorModel.js'
 import { describeSaveRefusal } from './runErrors.js'
+import { useBoardColumns } from './useBoardColumns.js'
 import { useCommandPreview } from './useCommandPreview.js'
 import { useReadyCommands } from './useReadyCommands.js'
 
@@ -48,6 +52,13 @@ function Blocked({ title, children, action }) {
 
 const focusById = (id) => document.getElementById(id)?.focus()
 
+// What the server says is wrong with an automation that was saved (a column that was deleted since), in words. Shown
+// when the editor opens, not only when the person saves.
+const OPEN_PROBLEMS = {
+  'trigger_config.column': 'A coluna do gatilho foi apagada. A automação não dispara até você escolher outra.',
+  'on_finish.move_to_column': 'A coluna do “Mover o card para” foi apagada. Escolha outra.',
+}
+
 function EditorBody({ existing, capabilities }) {
   const { automations, go, openRunNow, toast } = useAutomationsData()
   const startForm = useMemo(() => (existing ? formFromAutomation(existing) : emptyForm(capabilities.data)), [existing, capabilities.data])
@@ -62,6 +73,7 @@ function EditorBody({ existing, capabilities }) {
   const commandRef = useRef(null)
   const caps = capabilities.data
   const registry = useWorkspaceRegistry()
+  const columns = useBoardColumns({ enabled: true })
 
   const setForm = useCallback((patch) => {
     setServerProblems([])
@@ -89,8 +101,11 @@ function EditorBody({ existing, capabilities }) {
   const preview = useCommandPreview({ agentId: form.agentId, command: form.command, params: previewParams, enabled: previewable })
 
   const clientProblems = useMemo(
-    () => validateForm(form, caps, { commands: !form.useCardFolder && commandsState.status === 'ready' ? commandsState.commands : null }),
-    [form, caps, commandsState],
+    () => validateForm(form, caps, {
+      commands: !form.useCardFolder && commandsState.status === 'ready' ? commandsState.commands : null,
+      columns: columns.status === 'ready' ? columns.columns : null,
+    }),
+    [form, caps, commandsState, columns.status, columns.columns],
   )
   const problems = useMemo(() => [...clientProblems, ...serverProblems], [clientProblems, serverProblems])
   const shown = showProblems ? problems : serverProblems
@@ -123,6 +138,10 @@ function EditorBody({ existing, capabilities }) {
     })
   }, [])
 
+  const isNew = !saved
+  const eventTrigger = isEventTrigger(form.triggerEvent)
+  const pickTrigger = (event) => setForm(applyTrigger(form, event, { isNew }))
+
   const pickAgent = (agentId) => {
     if (agentId === form.agentId) return
     const lost = lossesOnAgentChange(form, caps, agentId)
@@ -136,7 +155,7 @@ function EditorBody({ existing, capabilities }) {
 
   const focusFirst = (list) => {
     const field = list[0]?.field
-    window.setTimeout(() => focusById(FIELD_IDS[field] ?? 'v3-auto-f-name'), 0)
+    window.setTimeout(() => focusById(fieldIdFor(field)), 0)
   }
 
   const save = async () => {
@@ -156,7 +175,21 @@ function EditorBody({ existing, capabilities }) {
       setFormState(next)
       setSaved(answer)
       setShowProblems(false)
-      toast.push({ text: 'Automação salva.', kind: 'info' })
+      if (answer.trigger_type === 'card_event' && !answer.enabled) {
+        toast.push({
+          text: 'Automação salva. Ela está desligada: ligue para começar a disparar.',
+          kind: 'info',
+          action: { label: 'Ligar', onSelect: () => automations.setEnabled(answer.id, true).then((updated) => {
+            // The server turned it on: the form and the saved copy follow, or the next save would turn it off again.
+            const enabled = updated?.enabled ?? true
+            setSaved((current) => (current && current.id === answer.id ? { ...current, enabled } : current))
+            setInitial((current) => ({ ...current, enabled }))
+            setFormState((current) => ({ ...current, enabled }))
+          }).catch(() => toast.push({ text: 'Não consegui ligar a automação.', kind: 'error' })) },
+        })
+      } else {
+        toast.push({ text: answer.trigger_type === 'card_event' ? 'Automação salva. Dispara a partir de agora.' : 'Automação salva.', kind: 'info' })
+      }
       if (wasNew) go(`/automations/${answer.id}`)
     } catch (error) {
       const refusal = describeSaveRefusal(error)
@@ -173,8 +206,17 @@ function EditorBody({ existing, capabilities }) {
     else go('/automations')
   }
 
-  const canRun = Boolean(saved) && !dirty && saved.enabled
-  const runHint = !saved ? 'Salve para rodar' : dirty ? 'Salve para rodar' : !saved.enabled ? 'Desligada. Ligue na lista para rodar.' : null
+  // The switch of an automation that fires by itself only controls the automatic firing: "Rodar agora" stays open.
+  const savedByEvent = saved?.trigger_type === 'card_event'
+  const canRun = Boolean(saved) && !dirty && (saved.enabled || savedByEvent)
+  const runHint = !saved ? 'Salve para rodar'
+    : dirty ? 'Salve para rodar'
+      : !saved.enabled ? (savedByEvent ? 'Roda uma vez, mesmo desligada.' : 'Desligada. Ligue na lista para rodar.')
+        : null
+  const meta = triggerMeta(caps, form.triggerEvent)
+  const usedParams = requiredParamNames(form, kind)
+  const projectName = projects.find((item) => item.key === form.folderRef)?.label ?? null
+  const openProblems = (saved?.problems ?? []).filter((item) => OPEN_PROBLEMS[item.field])
   const limits = agentCaps?.limits?.max_duration_seconds
   const idleLimits = agentCaps?.limits?.idle_end_seconds
   const commandNote = agentCaps?.slash_commands && form.command.trimStart().startsWith('/') && form.useCardFolder
@@ -220,18 +262,32 @@ function EditorBody({ existing, capabilities }) {
         form={form}
         capabilities={caps}
         projects={projects}
+        columns={columns}
         problems={shown}
         onChange={setForm}
         onAgentPick={pickAgent}
+        onTrigger={pickTrigger}
         onFocusField={focusById}
       />
+
+      {openProblems.length > 0 ? (
+        <ul className="v3-auto-problems" role="status" aria-label="Precisa de ajuste">
+          {openProblems.map((item) => (
+            <li key={item.field} className="v3-msg v3-msg--warn">
+              <DialogIcon name="alert" size={14} />
+              <button type="button" className="v3-auto-linkbtn" onClick={() => focusById(fieldIdFor(item.field))}>{fieldLabelFor(item.field)}</button>
+              : {OPEN_PROBLEMS[item.field]}
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       {showProblems && problems.length > 0 ? (
         <ul className="v3-auto-problems" role="status" aria-live="polite" aria-label="Problemas">
           {problems.map((problem, index) => (
             <li key={`${problem.field}:${index}`} className="v3-msg v3-msg--err">
-              <button type="button" className="v3-auto-linkbtn" onClick={() => focusById(FIELD_IDS[problem.field] ?? 'v3-auto-f-name')}>
-                {FIELD_LABELS[problem.field] ?? problem.field}
+              <button type="button" className="v3-auto-linkbtn" onClick={() => focusById(fieldIdFor(problem.field))}>
+                {fieldLabelFor(problem.field)}
               </button>
               : {problem.message}
             </li>
@@ -257,6 +313,7 @@ function EditorBody({ existing, capabilities }) {
           error={problemOf('command')}
           commandNote={commandNote}
           hasDescription={usesDescription}
+          triggerVariables={meta?.variables ?? null}
         />
         <VariablePalette
           variables={caps.variables}
@@ -268,12 +325,22 @@ function EditorBody({ existing, capabilities }) {
           showCommands={Boolean(agentCaps?.slash_commands)}
           onInsert={insertAtCursor}
           onInsertCommand={insertReadyCommand}
-          onAddParam={(param) => setForm({ params: [...form.params, param] })}
+          onAddParam={(param) => setForm({ params: [...form.params, { ...param, value: '' }] })}
           onRemoveParam={(name) => setForm({ params: form.params.filter((param) => param.name !== name) })}
+          triggerVariables={meta?.variables ?? null}
+          eventTrigger={eventTrigger}
+          columns={columns}
+          projects={projects}
+          usedParams={usedParams}
+          problemOf={problemOf}
+          onParamValue={(name, value) => setForm({ params: form.params.map((param) => (param.name === name ? { ...param, value } : param)) })}
         />
       </div>
 
       <div className="v3-auto-cards">
+        {eventTrigger ? (
+          <TriggerCard capabilities={caps} enabled={form.enabled} onEnabledChange={(enabled) => setForm({ enabled })} projectName={projectName} />
+        ) : null}
         <section className="v3-auto-card" aria-label="Agente executor">
           <h2 className="v3-type-label">Agente executor</h2>
           <p className="v3-type-body-sm">
@@ -351,9 +418,27 @@ function EditorBody({ existing, capabilities }) {
           ) : null}
         </section>
 
+        <RetryField
+          value={form.retryMax}
+          kind={kind}
+          capabilities={caps}
+          error={problemOf('retry_max')}
+          onChange={(retryMax) => setForm({ retryMax })}
+        />
+
+        <OnFinishCard
+          form={form}
+          capabilities={caps}
+          kind={kind}
+          agentCaps={agentCaps}
+          columns={columns}
+          problem={problemOf}
+          onChange={setForm}
+        />
+
         <section className="v3-auto-card v3-auto-card--soon" aria-label="Em breve">
           <h2 className="v3-type-label">Em breve</h2>
-          <p className="v3-type-body-sm v3-auto-muted">Ao finalizar: continuar no mesmo chat ou abrir outra automação.</p>
+          <p className="v3-type-body-sm v3-auto-muted">Disparo por horário: todo dia, a cada N horas e N dias antes do prazo do card.</p>
         </section>
       </div>
 

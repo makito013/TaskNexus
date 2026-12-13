@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { applyAgentChange, emptyForm, lossesOnAgentChange, toInput, validateForm } from './editorModel.js'
-import { CAPABILITIES } from './automationsFixtures.js'
+import {
+  applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, lossyChars, toInput, triggerMeta, validateForm,
+} from './editorModel.js'
+import { CAPABILITIES, automation, eventAutomation } from './automationsFixtures.js'
 
 const caps = {
   ...CAPABILITIES,
@@ -53,5 +55,133 @@ describe('editorModel', () => {
 
   it('sends an empty time as null for Claude', () => {
     expect(toInput(filled(), caps).max_duration_seconds).toBeNull()
+  })
+
+  it('reads the trigger options from the capabilities of the server', () => {
+    expect(caps.triggers.map((item) => item.event)).toContain('field_changed')
+    expect(triggerMeta(caps, 'entered_column')).toMatchObject({ needs: 'column', required: true })
+    expect(triggerMeta(caps, 'created')).toMatchObject({ needs: 'column', required: false })
+    expect(triggerMeta(caps, 'nothing')).toBeNull()
+  })
+
+  it('makes previous_column a blocking problem on a trigger that is not a move', () => {
+    const form = applyTrigger(filled({ command: 'from {{card.previous_column}}' }), 'created', { isNew: true })
+    const fields = validateForm(form, caps).map((problem) => [problem.field, problem.message])
+    expect(fields).toEqual([['command', expect.stringMatching(/Coluna anterior.*não existe neste gatilho/)]])
+    const moved = applyTrigger(form, 'moved', { isNew: true })
+    expect(validateForm(moved, caps)).toEqual([])
+  })
+
+  it('also finds the previous column of a terminal command', () => {
+    const form = applyAgentChange(filled(), caps, 'pwsh')
+    const created = applyTrigger({ ...form, command: 'echo $env:TN_CARD_PREVIOUS_COLUMN' }, 'created', { isNew: true })
+    expect(validateForm(created, caps).map((problem) => problem.field)).toEqual(['command'])
+  })
+
+  it('starts an event automation switched off, and a manual one switched on', () => {
+    const form = emptyForm(caps)
+    expect(form.enabled).toBe(true)
+    const event = applyTrigger(form, 'entered_column', { isNew: true })
+    expect(event).toMatchObject({ enabled: false, triggerEvent: 'entered_column', triggerColumn: '', triggerField: '' })
+    expect(applyTrigger(event, 'manual', { isNew: true }).enabled).toBe(true)
+    expect(applyTrigger({ ...form, enabled: true }, 'moved', { isNew: false }).enabled).toBe(true)
+  })
+
+  it('asks for the column of an entering trigger and the field of a field trigger', () => {
+    const entered = applyTrigger(filled(), 'entered_column', { isNew: true })
+    expect(validateForm(entered, caps).map((problem) => problem.field)).toEqual(['trigger_config.column'])
+    expect(validateForm({ ...entered, triggerColumn: 'review' }, caps)).toEqual([])
+    const created = applyTrigger(filled(), 'created', { isNew: true })
+    expect(validateForm(created, caps)).toEqual([])
+    const changed = applyTrigger(filled(), 'field_changed', { isNew: true })
+    expect(validateForm(changed, caps).map((problem) => problem.field)).toEqual(['trigger_config.field'])
+  })
+
+  it('flags a trigger column that no longer exists on the Board', () => {
+    const form = { ...applyTrigger(filled(), 'entered_column', { isNew: true }), triggerColumn: 'gone' }
+    const problems = validateForm(form, caps, { columns: [{ slug: 'review', label: 'Review' }] })
+    expect(problems[0]).toMatchObject({ field: 'trigger_config.column', message: expect.stringMatching(/foi apagada/) })
+  })
+
+  it('needs a stored value for every parameter an event automation uses', () => {
+    const base = { ...applyTrigger(filled({ command: 'go {{param.target}}' }), 'moved', { isNew: true }), params: [{ name: 'target', type: 'column', label: 'Destino', value: '' }] }
+    expect(validateForm(base, caps).map((problem) => problem.field)).toEqual(['params.target'])
+    const withValue = { ...base, params: [{ ...base.params[0], value: 'teste' }] }
+    expect(validateForm(withValue, caps)).toEqual([])
+    expect(validateForm(withValue, caps, { columns: [{ slug: 'review', label: 'Review' }] })[0].message).toMatch(/não existe mais/)
+    // a manual automation asks for the value when it runs, not here
+    expect(validateForm({ ...base, triggerEvent: 'manual' }, caps)).toEqual([])
+  })
+
+  it('keeps the range of the extra attempts the server gave', () => {
+    expect(emptyForm(caps).retryMax).toBe('6')
+    expect(validateForm({ ...filled(), retryMax: '21' }, caps)[0]).toMatchObject({ field: 'retry_max', message: 'De 0 a 20.' })
+    expect(validateForm({ ...filled(), retryMax: '' }, caps)[0].field).toBe('retry_max')
+    expect(validateForm({ ...filled(), retryMax: '1.5' }, caps)[0].field).toBe('retry_max')
+    expect(validateForm({ ...filled(), retryMax: '0' }, caps)).toEqual([])
+  })
+
+  it('opens an automation of phase 1 with retry_max zero, and keeps what the server stored', () => {
+    const phase1 = automation()
+    delete phase1.retry_max
+    delete phase1.trigger_config
+    delete phase1.on_finish
+    const form = formFromAutomation(phase1)
+    expect(form).toMatchObject({ retryMax: '0', triggerEvent: 'manual', triggerColumn: '' })
+    expect(form.onFinish).toMatchObject({ notify: false, moveEnabled: false, customEnabled: false })
+    expect(formFromAutomation(eventAutomation())).toMatchObject({ retryMax: '1', triggerEvent: 'entered_column', triggerColumn: 'review', enabled: false })
+  })
+
+  it('lists the characters the codex loses, up to six distinct ones', () => {
+    expect(lossyChars('café — “ok” … • € ✓ → — —')).toEqual(['—', '“', '”', '…', '•', '€'])
+    expect(lossyChars('só ç ã é')).toEqual([])
+    expect(lossyChars('ok 😀 🚀')).toEqual(['emoji'])
+  })
+
+  it('sends the event, the stored values, the final steps and the retries', () => {
+    const form = {
+      ...applyTrigger(filled({ command: 'x {{param.target}}', params: [{ name: 'target', type: 'column', label: 'Destino', value: 'teste' }] }), 'entered_column', { isNew: true }),
+      triggerColumn: 'review',
+      retryMax: '2',
+      onFinish: { notify: true, moveEnabled: true, moveColumn: 'teste', customEnabled: true, custom: 'Responda só FEITO.' },
+    }
+    expect(toInput(form, caps)).toMatchObject({
+      trigger_type: 'card_event',
+      trigger_config: { event: 'entered_column', column: 'review' },
+      params: [{ name: 'target', type: 'column', label: 'Destino', value: 'teste' }],
+      on_finish: { notify: true, move_to_column: 'teste', custom: 'Responda só FEITO.' },
+      retry_max: 2,
+      enabled: false,
+    })
+    expect(toInput(filled(), caps)).toMatchObject({ trigger_type: 'manual', trigger_config: null, on_finish: {}, retry_max: 6 })
+  })
+
+  it('sends no custom step for the terminal, and lists it among what a change to the terminal drops', () => {
+    const form = filled({ onFinish: { notify: false, moveEnabled: false, moveColumn: '', customEnabled: true, custom: 'again' } })
+    expect(lossesOnAgentChange(form, caps, 'pwsh')).toContain('o comando personalizado do ao finalizar')
+    const terminal = applyAgentChange(form, caps, 'pwsh')
+    expect(terminal.onFinish).toMatchObject({ customEnabled: false, custom: '' })
+    expect(toInput({ ...terminal, onFinish: { ...terminal.onFinish, customEnabled: true, custom: 'again' } }, caps).on_finish).toEqual({})
+  })
+
+  it('holds the custom step to the limit of the kind and to a text', () => {
+    const base = filled({ onFinish: { notify: false, moveEnabled: false, moveColumn: '', customEnabled: true, custom: '' } })
+    expect(validateForm(base, caps).map((problem) => problem.field)).toEqual(['on_finish.custom'])
+    const codex = applyAgentChange({ ...base, onFinish: { ...base.onFinish, custom: 'x'.repeat(4001) } }, caps, 'codex')
+    expect(validateForm(codex, caps).find((problem) => problem.field === 'on_finish.custom').message).toMatch(/4\.000/)
+    expect(validateForm({ ...base, onFinish: { ...base.onFinish, custom: 'x'.repeat(4001) } }, caps)).toEqual([])
+  })
+
+  it('asks for the column of the move step', () => {
+    const form = filled({ onFinish: { notify: false, moveEnabled: true, moveColumn: '', customEnabled: false, custom: '' } })
+    expect(validateForm(form, caps).map((problem) => problem.field)).toEqual(['on_finish.move_to_column'])
+  })
+
+  it('finds the control of a dotted field of the server', () => {
+    expect(fieldIdFor('params.target')).toBe('v3-auto-param-value-target')
+    expect(fieldIdFor('trigger_config.column')).toBe('v3-auto-gap-column')
+    expect(fieldIdFor('on_finish.custom')).toBe('v3-auto-f-onfinish-custom')
+    expect(fieldIdFor('on_finish.whatever')).toBe('v3-auto-f-onfinish')
+    expect(fieldIdFor(null)).toBe('v3-auto-f-name')
   })
 })

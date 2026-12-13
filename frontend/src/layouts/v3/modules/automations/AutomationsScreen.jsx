@@ -10,7 +10,7 @@ import AutomationList from './AutomationList.jsx'
 import { AutomationsProvider } from './AutomationsContext.jsx'
 import RunNowDialog from './RunNowDialog.jsx'
 import RunsTab from './RunsTab.jsx'
-import { isActive } from './runStates.js'
+import { isActive, isWaiting } from './runStates.js'
 import { countUnseenAttention, newestAttentionEnd, readSeenAt, writeSeenAt } from './runsSeen.js'
 import { useAutomations } from './useAutomations.js'
 import { useCapabilities } from './useCapabilities.js'
@@ -127,6 +127,7 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
 
   const unseen = useMemo(() => countUnseenAttention(runs.runs, seenAt), [runs.runs, seenAt])
   const activeCount = useMemo(() => runs.runs.filter(isActive).length, [runs.runs])
+  const waitingCount = useMemo(() => runs.runs.filter(isWaiting).length, [runs.runs])
   const counters = {
     runs: unseen > 0 ? { count: unseen, label: `Execuções, ${unseen} ${unseen === 1 ? 'pede' : 'pedem'} atenção` } : null,
     activity: activeCount > 0 ? { count: activeCount, label: `Fila de atividade, ${activeCount} ${activeCount === 1 ? 'ativa' : 'ativas'}` } : null,
@@ -144,8 +145,15 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
         actions: [{ label: 'Ver execuções', onClick: () => go(TABS[1].path) }],
       }
     }
+    if (waitingCount > 0 && tab !== 'runs') {
+      return {
+        message: `${waitingCount} ${waitingCount === 1 ? 'execução esperando' : 'execuções esperando'} para tentar de novo.`,
+        state: 'idle',
+        actions: [{ label: 'Ver execuções', onClick: () => go(`${TABS[1].path}?status=waiting_retry`) }],
+      }
+    }
     return { message: moduleById('automations').islandMessage, state: 'idle', actions: [] }
-  }, [failed, unseen, tab, automations.refetch, go])
+  }, [failed, unseen, waitingCount, tab, automations.refetch, go])
   useIslandReport('automations', island)
 
   const data = useMemo(

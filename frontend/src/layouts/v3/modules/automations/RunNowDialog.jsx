@@ -18,7 +18,8 @@ function ParamField({ spec, value, onChange, columns, projects, invalid }) {
     control = (
       <select id={id} className="v3-input" value={value} aria-invalid={invalid || undefined} onChange={(event) => onChange(event.target.value)}>
         <option value="">Escolha uma coluna</option>
-        {columns.map((column) => <option key={column.slug} value={column.label}>{column.label}</option>)}
+        {value && !columns.some((column) => column.slug === value || column.label === value) ? <option value={value}>{value}</option> : null}
+        {columns.map((column) => <option key={column.slug} value={column.slug}>{column.label}</option>)}
       </select>
     )
   } else if (spec.type === 'project') {
@@ -65,12 +66,16 @@ function Resolved({ command, card, values, specs }) {
 // "Rodar agora": picks the card (when the command uses one), asks the value of each parameter the command uses, shows
 // what the agent will receive (rendered by the server) and creates the run.
 export default function RunNowDialog({ automation, initialCard = null, onClose, onCreated, onViewRun }) {
-  const { automations } = useAutomationsData()
+  const { automations, runs } = useAutomationsData()
   const needsCard = usesCardVariable(automation.command)
+  // "Coluna anterior" only exists when a card really moved: a manual run has nothing to put there.
+  const usesPreviousColumn = variablesUsed(automation.command).includes('card.previous_column') || automation.command.includes('TN_CARD_PREVIOUS_COLUMN')
+  const byEvent = automation.trigger_type === 'card_event'
   const usedParams = useMemo(() => new Set(paramNamesUsed(automation.command)), [automation.command])
   const specs = useMemo(() => (automation.params ?? []).filter((spec) => usedParams.has(spec.name)), [automation.params, usedParams])
   const [card, setCard] = useState(initialCard)
-  const [values, setValues] = useState({})
+  // The value stored on the automation starts each parameter; changing it here only counts for this run.
+  const [values, setValues] = useState(() => Object.fromEntries((automation.params ?? []).filter((spec) => spec.value).map((spec) => [spec.name, spec.value])))
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState(null)
   const registry = useWorkspaceRegistry()
@@ -83,7 +88,7 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
     [specs, values],
   )
   const missing = specs.filter((spec) => !params[spec.name])
-  const blocked = (needsCard && !card) || missing.length > 0
+  const blocked = (needsCard && !card) || missing.length > 0 || usesPreviousColumn
   const preview = useCommandPreview({ agentId: automation.agent_id, command: automation.command, params, cardId: card?.id, enabled: !blocked })
 
   const submit = async () => {
@@ -96,9 +101,10 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
       onCreated(await automations.runNow(automation.id, body))
     } catch (error) {
       setBusy(false)
+      const holder = error?.code === 'run_already_active' ? runs?.runs?.find((item) => item.id === error.body?.run_id) : null
       setRefusal({
         text: error?.code === 'run_already_active'
-          ? `Já existe uma execução desta automação${card ? ` para o card #${card.id}` : ''}, em andamento.`
+          ? `Já existe uma execução desta automação${card ? ` para o card #${card.id}` : ''}, ${holder?.status === 'waiting_retry' ? 'em espera' : 'em andamento'}.`
           : describeRefusal(error),
         runId: error?.code === 'run_already_active' ? error.body?.run_id ?? null : null,
         field: error?.field ?? null,
@@ -133,6 +139,9 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
         <p className="v3-type-body-sm v3-auto-muted">Este comando só usa variáveis que o app preenche sozinho. Pode rodar direto.</p>
       )}
 
+      {specs.some((spec) => spec.value) ? (
+        <p className="v3-type-caption v3-auto-muted">Valor guardado na automação. Mudar aqui vale só para esta execução.</p>
+      ) : null}
       {specs.map((spec) => (
         <ParamField
           key={spec.name}
@@ -157,6 +166,15 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
           <Button variant="text" size="sm" onClick={() => registry.refetch().catch(() => {})}>Tentar de novo</Button>
         </p>
       ) : null}
+
+      {usesPreviousColumn ? (
+        <p className="v3-callout v3-callout--warn v3-auto-missingnote" role="alert">
+          <DialogIcon name="alert" />
+          <span>Este comando usa a “Coluna anterior”, que só existe quando um card é movido de verdade. “Rodar agora” não tem essa informação.</span>
+        </p>
+      ) : null}
+
+      {byEvent ? <p className="v3-type-caption v3-auto-muted">“Rodar agora” não conta no limite de 3 por hora.</p> : null}
 
       {missing.length > 0 && (needsCard ? Boolean(card) : true) ? (
         <p className="v3-callout v3-callout--warn" role="alert">
