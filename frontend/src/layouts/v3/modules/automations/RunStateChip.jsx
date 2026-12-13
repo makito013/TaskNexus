@@ -7,7 +7,7 @@ const GLYPHS = {
   clock: <><circle cx="10" cy="10" r="6.5" /><path d="M10 6.5V10l2.5 1.5" /></>,
 }
 
-function Glyph({ name }) {
+export function Glyph({ name }) {
   return (
     <svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
       {GLYPHS[name]}

@@ -48,13 +48,25 @@ const SAVE_REFUSALS = {
   command_not_found: () => 'Esse comando não existe neste projeto.',
   command_not_dispatchable: () => 'Esse comando não é um que o TaskNexus executa.',
   model_not_allowed: () => 'Esse modelo não está liberado.',
-  trigger_unavailable: () => 'O disparo por horário ainda não existe nesta versão.',
+  trigger_unavailable: () => 'Este gatilho não está disponível neste servidor.',
   trigger_config_invalid: () => 'Escolha a coluna ou o campo que dispara a automação.',
   column_not_found: () => 'Essa coluna não existe no Board. Escolha uma da lista.',
   field_not_allowed: () => 'Esse campo não pode ser usado como gatilho.',
   variable_not_available_for_trigger: () => 'Esta variável não existe neste gatilho. Remova-a do comando ou escolha um gatilho de movimento.',
   param_value_required: () => 'Este parâmetro precisa de um valor guardado: a automação dispara sozinha e ninguém vai digitá-lo.',
   on_finish_invalid: () => 'Confira o que acontece ao finalizar.',
+  // Phase 3: the time triggers. The field says which control is at fault (the editor puts the text there).
+  schedule_invalid: (error) => (error.field === 'trigger_config.weekdays' ? 'Marque pelo menos um dia.'
+    : error.field === 'trigger_config.columns' ? 'Confira as colunas do filtro.'
+      : error.field === 'trigger_config.every_minutes' ? 'O intervalo máximo é de 7 dias.'
+        : 'Complete a regra de horário.'),
+  schedule_time_invalid: (error) => (error.field === 'trigger_config.date' ? 'Informe uma data e uma hora válidas.' : 'Informe uma hora válida.'),
+  schedule_interval_too_short: () => 'O intervalo mínimo é de 10 minutos.',
+  schedule_in_past: () => 'Esse instante já passou. Escolha uma data e hora no futuro.',
+  on_finish_requires_card: () => 'Sem card, não dá para mover o card.',
+  timezone_unavailable: () => 'O fuso do servidor não está disponível; a automação fica sem agendamento.',
+  timezone_invalid: () => 'Esse fuso não existe. Use o formato Região/Cidade, como America/Sao_Paulo.',
+  tzdata_missing: () => 'O servidor está sem o pacote de fusos horários (tzdata). Instale o pacote no servidor e reinicie.',
   retry_max_out_of_range: () => 'De 0 a 20.',
   automation_not_found: () => 'Esta automação não existe mais.',
 }
@@ -63,5 +75,5 @@ const SAVE_REFUSALS = {
 export function describeSaveRefusal(error) {
   const code = error?.code
   const build = code ? SAVE_REFUSALS[code] : null
-  return { field: error?.field ?? null, message: build ? build(error) : (error?.detail || 'Não consegui salvar. Nada foi alterado.') }
+  return { code: code ?? null, field: error?.field ?? null, message: build ? build(error) : (error?.detail || 'Não consegui salvar. Nada foi alterado.') }
 }

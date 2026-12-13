@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { automationsApi } from '../../../../services/automationsApi.js'
+import { serverNow } from './serverClock.js'
+
+// The list is read once more this long after the earliest instant an armed schedule was due (contingency C77): the
+// scheduler ticks every 15 s, so by then the fire, `next_fire_at` and `last_run` have moved. No fixed polling.
+export const AFTER_FIRE_REREAD_SECONDS = 20
+const MAX_TIMER_MS = 60 * 60 * 1000
 
 // The automations (GET /api/automations) and their writes. One of the two files that write (the other is useRuns.js):
 // automationWriteGuard.test.js keeps every other file of the module off the writing calls of the api.
@@ -33,6 +39,30 @@ export function useAutomations({ onRunCreated } = {}) {
     return () => {
       latestRef.current += 1
     }
+  }, [read])
+
+  // One re-read after the earliest armed fire (the list would otherwise say "em menos de 1 min" for ever), and one when the
+  // tab comes back. A due time that is already long past schedules nothing: the server shows it as a problem instead.
+  const [recheck, setRecheck] = useState(0)
+  useEffect(() => {
+    const due = state.automations
+      .filter((item) => item.schedule?.state === 'armed' && typeof item.schedule.next_fire_at === 'number')
+      .map((item) => item.schedule.next_fire_at)
+    if (due.length === 0) return undefined
+    const wait = (Math.min(...due) + AFTER_FIRE_REREAD_SECONDS - serverNow()) * 1000
+    if (wait <= 0) return undefined
+    const timer = window.setTimeout(() => {
+      if (wait > MAX_TIMER_MS) setRecheck((value) => value + 1)
+      else read()
+    }, Math.min(wait, MAX_TIMER_MS))
+    return () => window.clearTimeout(timer)
+  }, [state.automations, read, recheck])
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'hidden') read()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [read])
 
   const retry = useCallback(() => {

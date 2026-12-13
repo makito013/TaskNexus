@@ -8,16 +8,20 @@ import CapabilityNotice from './CapabilityNotice.jsx'
 import CommandField from './CommandField.jsx'
 import OnFinishCard from './OnFinishCard.jsx'
 import RetryField from './RetryField.jsx'
+import ScheduleCard from './ScheduleCard.jsx'
 import SentenceGaps from './SentenceGaps.jsx'
 import ToolPermissionList from './ToolPermissionList.jsx'
+import { TimezoneBanner } from './TimezoneBlock.jsx'
 import TriggerCard from './TriggerCard.jsx'
 import VariablePalette from './VariablePalette.jsx'
-import { AGENT_KIND_LABELS, hasBrokenVariable, secondsToMinutes } from './automationModel.js'
+import { AGENT_KIND_LABELS, formatIn, hasBrokenVariable, secondsToMinutes } from './automationModel.js'
 import {
-  agentById, applyAgentChange, applyTrigger, capsOfAgent, emptyForm, fieldIdFor, fieldLabelFor, formFromAutomation, isDirty,
-  isEventTrigger, kindOfAgent, lossesOnAgentChange, toInput, requiredParamNames, triggerMeta, validateForm,
+  agentById, applyAgentChange, applyTrigger, capsOfAgent, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isDirty,
+  isEventTrigger, kindOfAgent, lossesOnAgentChange, toInput, requiredParamNames, triggerHasCard, triggerMeta, validateForm,
 } from './editorModel.js'
 import { describeSaveRefusal } from './runErrors.js'
+import { isScheduleKind, kindNeedsZone } from './scheduleModel.js'
+import { formatServerWhen } from './serverClock.js'
 import { useBoardColumns } from './useBoardColumns.js'
 import { useCommandPreview } from './useCommandPreview.js'
 import { useReadyCommands } from './useReadyCommands.js'
@@ -56,12 +60,20 @@ const focusById = (id) => document.getElementById(id)?.focus()
 // when the editor opens, not only when the person saves.
 const OPEN_PROBLEMS = {
   'trigger_config.column': 'A coluna do gatilho foi apagada. A automação não dispara até você escolher outra.',
+  'trigger_config.columns': 'Uma coluna do filtro foi apagada. A automação não dispara até você ajustar o filtro.',
   'on_finish.move_to_column': 'A coluna do “Mover o card para” foi apagada. Escolha outra.',
 }
 
+// What the server says is wrong with a saved time automation, by code (the field `trigger_config` alone is ambiguous).
+const OPEN_PROBLEMS_BY_CODE = {
+  timezone_unavailable: 'O fuso do servidor não está disponível; a automação fica sem agendamento.',
+  schedule_overdue: 'O horário passou e o disparo não aconteceu. Veja as execuções e o aviso do fuso.',
+}
+const openProblemText = (problem) => OPEN_PROBLEMS_BY_CODE[problem.code] ?? OPEN_PROBLEMS[problem.field] ?? null
+
 function EditorBody({ existing, capabilities }) {
-  const { automations, go, openRunNow, toast } = useAutomationsData()
-  const startForm = useMemo(() => (existing ? formFromAutomation(existing) : emptyForm(capabilities.data)), [existing, capabilities.data])
+  const { automations, go, openRunNow, toast, scheduleInfo } = useAutomationsData()
+  const startForm = useMemo(() => (existing ? formFromAutomation(existing, capabilities.data) : emptyForm(capabilities.data)), [existing, capabilities.data])
   const [initial, setInitial] = useState(startForm)
   const [form, setFormState] = useState(startForm)
   const [saved, setSaved] = useState(existing)
@@ -140,7 +152,10 @@ function EditorBody({ existing, capabilities }) {
 
   const isNew = !saved
   const eventTrigger = isEventTrigger(form.triggerEvent)
-  const pickTrigger = (event) => setForm(applyTrigger(form, event, { isNew }))
+  const timed = isScheduleKind(form.triggerEvent)
+  const hasCard = triggerHasCard(form.triggerEvent)
+  const pickTrigger = (event) => setForm(applyTrigger(form, event, { isNew, capabilities: caps }))
+  const setSchedule = (patch) => setForm({ schedule: { ...form.schedule, ...patch } })
 
   const pickAgent = (agentId) => {
     if (agentId === form.agentId) return
@@ -169,15 +184,27 @@ function EditorBody({ existing, capabilities }) {
     try {
       const input = toInput(form, caps)
       const answer = saved ? await automations.update(saved.id, input) : await automations.create(input)
-      const next = formFromAutomation(answer)
+      const next = formFromAutomation(answer, caps)
       const wasNew = !saved
       setInitial(next)
       setFormState(next)
       setSaved(answer)
       setShowProblems(false)
-      if (answer.trigger_type === 'card_event' && !answer.enabled) {
+      if (answer.trigger_type === 'schedule' && answer.enabled && answer.problems?.some((item) => item.code === 'timezone_unavailable')) {
+        toast.push({ text: 'Automação salva, mas não dispara: o fuso do servidor não está disponível.', kind: 'info' })
+      } else if (answer.trigger_type === 'schedule' && answer.enabled) {
+        const nextFire = answer.schedule?.next_fire_at
         toast.push({
-          text: 'Automação salva. Ela está desligada: ligue para começar a disparar.',
+          text: typeof nextFire === 'number'
+            ? `Automação salva. Próximo disparo: ${formatServerWhen(nextFire, { iso: answer.schedule.next_fire_local })} · ${formatIn(nextFire)}.`
+            : 'Automação salva.',
+          kind: 'info',
+        })
+      } else if ((answer.trigger_type === 'card_event' || answer.trigger_type === 'schedule') && !answer.enabled) {
+        toast.push({
+          text: answer.trigger_type === 'schedule'
+            ? 'Automação salva. Ela está desligada: ligue para começar a disparar nos horários.'
+            : 'Automação salva. Ela está desligada: ligue para começar a disparar.',
           kind: 'info',
           action: { label: 'Ligar', onSelect: () => automations.setEnabled(answer.id, true).then((updated) => {
             // The server turned it on: the form and the saved copy follow, or the next save would turn it off again.
@@ -195,6 +222,8 @@ function EditorBody({ existing, capabilities }) {
       const refusal = describeSaveRefusal(error)
       const problem = { field: refusal.field ?? 'name', message: refusal.message }
       setServerProblems([problem])
+      // A time that already passed cannot be switched on: the switch goes back, and the focus goes to the date.
+      if (refusal.code === 'schedule_in_past') setFormState((current) => ({ ...current, enabled: false }))
       focusFirst([problem])
     } finally {
       setSaving(false)
@@ -207,7 +236,7 @@ function EditorBody({ existing, capabilities }) {
   }
 
   // The switch of an automation that fires by itself only controls the automatic firing: "Rodar agora" stays open.
-  const savedByEvent = saved?.trigger_type === 'card_event'
+  const savedByEvent = saved?.trigger_type === 'card_event' || saved?.trigger_type === 'schedule'
   const canRun = Boolean(saved) && !dirty && (saved.enabled || savedByEvent)
   const runHint = !saved ? 'Salve para rodar'
     : dirty ? 'Salve para rodar'
@@ -216,7 +245,7 @@ function EditorBody({ existing, capabilities }) {
   const meta = triggerMeta(caps, form.triggerEvent)
   const usedParams = requiredParamNames(form, kind)
   const projectName = projects.find((item) => item.key === form.folderRef)?.label ?? null
-  const openProblems = (saved?.problems ?? []).filter((item) => OPEN_PROBLEMS[item.field])
+  const openProblems = (saved?.problems ?? []).filter((item) => openProblemText(item))
   const limits = agentCaps?.limits?.max_duration_seconds
   const idleLimits = agentCaps?.limits?.idle_end_seconds
   const commandNote = agentCaps?.slash_commands && form.command.trimStart().startsWith('/') && form.useCardFolder
@@ -273,10 +302,10 @@ function EditorBody({ existing, capabilities }) {
       {openProblems.length > 0 ? (
         <ul className="v3-auto-problems" role="status" aria-label="Precisa de ajuste">
           {openProblems.map((item) => (
-            <li key={item.field} className="v3-msg v3-msg--warn">
+            <li key={`${item.code}:${item.field}`} className="v3-msg v3-msg--warn">
               <DialogIcon name="alert" size={14} />
               <button type="button" className="v3-auto-linkbtn" onClick={() => focusById(fieldIdFor(item.field))}>{fieldLabelFor(item.field)}</button>
-              : {OPEN_PROBLEMS[item.field]}
+              : {openProblemText(item)}
             </li>
           ))}
         </ul>
@@ -300,6 +329,8 @@ function EditorBody({ existing, capabilities }) {
           <Button variant="secondary" size="sm" onClick={() => registry.refetch().catch(() => {})}>Tentar de novo</Button>
         </Panel>
       ) : null}
+
+      <TimezoneBanner scheduleInfo={scheduleInfo} toast={toast} relevant={timed && kindNeedsZone(form.triggerEvent)} />
 
       <div className="v3-auto-grid">
         <CommandField
@@ -328,7 +359,8 @@ function EditorBody({ existing, capabilities }) {
           onAddParam={(param) => setForm({ params: [...form.params, { ...param, value: '' }] })}
           onRemoveParam={(name) => setForm({ params: form.params.filter((param) => param.name !== name) })}
           triggerVariables={meta?.variables ?? null}
-          eventTrigger={eventTrigger}
+          eventTrigger={firesByItself(form.triggerEvent)}
+          hasCard={hasCard}
           columns={columns}
           projects={projects}
           usedParams={usedParams}
@@ -340,6 +372,22 @@ function EditorBody({ existing, capabilities }) {
       <div className="v3-auto-cards">
         {eventTrigger ? (
           <TriggerCard capabilities={caps} enabled={form.enabled} onEnabledChange={(enabled) => setForm({ enabled })} projectName={projectName} />
+        ) : null}
+        {timed ? (
+          <ScheduleCard
+            form={form}
+            capabilities={caps}
+            agentKind={kind}
+            saved={saved}
+            dirty={dirty}
+            projectName={projectName}
+            scheduleInfo={scheduleInfo}
+            columns={columns}
+            toast={toast}
+            problemOf={problemOf}
+            onEnabledChange={(enabled) => setForm({ enabled })}
+            onSchedule={setSchedule}
+          />
         ) : null}
         <section className="v3-auto-card" aria-label="Agente executor">
           <h2 className="v3-type-label">Agente executor</h2>
@@ -421,6 +469,7 @@ function EditorBody({ existing, capabilities }) {
         <RetryField
           value={form.retryMax}
           kind={kind}
+          hasCard={hasCard}
           capabilities={caps}
           error={problemOf('retry_max')}
           onChange={(retryMax) => setForm({ retryMax })}
@@ -430,16 +479,13 @@ function EditorBody({ existing, capabilities }) {
           form={form}
           capabilities={caps}
           kind={kind}
+          hasCard={hasCard}
           agentCaps={agentCaps}
           columns={columns}
           problem={problemOf}
           onChange={setForm}
         />
 
-        <section className="v3-auto-card v3-auto-card--soon" aria-label="Em breve">
-          <h2 className="v3-type-label">Em breve</h2>
-          <p className="v3-type-body-sm v3-auto-muted">Disparo por horário: todo dia, a cada N horas e N dias antes do prazo do card.</p>
-        </section>
       </div>
 
       {leaving ? (

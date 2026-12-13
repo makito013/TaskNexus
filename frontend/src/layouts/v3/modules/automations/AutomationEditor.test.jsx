@@ -5,6 +5,7 @@ import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 vi.mock('../../../../services/automationsApi.js', () => ({
   automationsApi: {
     fetchCapabilities: vi.fn(), fetchAutomations: vi.fn(), fetchRuns: vi.fn(), createAutomation: vi.fn(), updateAutomation: vi.fn(),
+    getScheduleInfo: vi.fn(), schedulePreview: vi.fn(), putTimezone: vi.fn(),
     previewCommand: vi.fn(), fetchCommands: vi.fn(),
   },
 }))
@@ -21,7 +22,7 @@ const { default: AutomationsScreen } = await import('./AutomationsScreen.jsx')
 const { ToastContext } = await import('../../components/Toast/toastContext.js')
 const toast = { push: vi.fn(), dismiss: vi.fn() }
 const { api } = await import('../../../../services/api.js')
-const { BOARD_COLUMNS, CAPABILITIES, automation, eventAutomation } = await import('./automationsFixtures.js')
+const { BOARD_COLUMNS, CAPABILITIES, automation, eventAutomation , SCHEDULE_INFO, SCHEDULE_PREVIEW } = await import('./automationsFixtures.js')
 
 installDialogElementStub()
 
@@ -35,6 +36,8 @@ beforeEach(() => {
   api.fetchBoardColumns.mockReset()
   api.fetchBoardColumns.mockResolvedValue(BOARD_COLUMNS)
   automationsApi.fetchCapabilities.mockResolvedValue(OPEN_CAPABILITIES)
+  automationsApi.getScheduleInfo.mockResolvedValue(SCHEDULE_INFO)
+  automationsApi.schedulePreview.mockResolvedValue(SCHEDULE_PREVIEW)
   automationsApi.fetchAutomations.mockResolvedValue([automation()])
   automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
   automationsApi.fetchCommands.mockResolvedValue([{ name: 'review', description: 'Reviews' }])
@@ -193,16 +196,17 @@ describe('AutomationEditor', () => {
       fireEvent.click(screen.getByRole('radio', { name: label }))
     }
 
-    it('offers the triggers the server listed, and the ones of time as coming soon', async () => {
+    it('offers the triggers the server listed, the events and the five of time', async () => {
       renderEditor()
       await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
       fireEvent.click(gap('Quando'))
       const group = screen.getByRole('radiogroup', { name: 'Quando' })
       expect(within(group).getAllByRole('radio').filter((radio) => !radio.disabled).map((radio) => radio.closest('label').textContent)).toEqual([
         'Eu clicar em “Rodar agora”', 'Um card for criado', 'Um card for movido', 'Um card entrar numa coluna', 'Um card sair de uma coluna',
-        'Um campo de um card mudar',
+        'Um campo de um card mudar', 'Uma vez, numa data e hora', 'A cada N minutos, horas ou dias', 'Todo dia, num horário',
+        'Toda semana, em dias escolhidos', 'N dias antes do prazo do card',
       ])
-      expect(within(group).getByRole('radio', { name: /Todo dia/ }).disabled).toBe(true)
+      expect(within(group).getByRole('radio', { name: /Todo dia/ }).disabled).toBe(false)
     })
 
     it('entered column requires a column gap, and starts the automation switched off', async () => {

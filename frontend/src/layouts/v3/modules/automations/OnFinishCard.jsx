@@ -32,7 +32,7 @@ function WhenEachRuns() {
 // The card "Ao finalizar (opcional)": three steps, independent and combinable. Which steps exist comes from the
 // capabilities of the chosen agent (the terminal has no second step: no control, a line of text). `columns` is the
 // Board ({ status, columns }); `problem(field)` is the message of a field (or undefined).
-export default function OnFinishCard({ form, capabilities, kind, agentCaps, columns, problem, onChange }) {
+export default function OnFinishCard({ form, capabilities, kind, agentCaps, columns, problem, onChange, hasCard = true }) {
   const finish = form.onFinish
   const set = (patch) => onChange({ onFinish: { ...finish, ...patch } })
   const boardColumns = columns?.columns ?? []
@@ -42,6 +42,7 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
   const moveError = problem('on_finish.move_to_column')
   const customError = problem('on_finish.custom')
   const showCounter = max && finish.custom.length >= max * COUNTER_FROM
+  const columnLabelOf = (slug) => boardColumns.find((column) => column.slug === slug)?.label ?? slug
 
   return (
     <fieldset className="v3-auto-card v3-auto-onfinish" id="v3-auto-f-onfinish" tabIndex={-1}>
@@ -55,6 +56,7 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
         onChange={(checked) => set({ notify: checked })}
       />
 
+      {hasCard ? (
       <Step
         id="v3-auto-f-onfinish-movebox"
         checked={finish.moveEnabled}
@@ -95,6 +97,17 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
           </div>
         ) : null}
       </Step>
+      ) : (
+        <div className="v3-auto-onfinish__step">
+          <p className="v3-type-body-sm v3-auto-muted">Este gatilho não tem card, então não há card para mover.</p>
+          {finish.moveEnabled && finish.moveColumn ? (
+            <div className="v3-callout v3-callout--warn" role="note">
+              <DialogIcon name="alert" />
+              <p>{`O passo “Mover o card para ${columnLabelOf(finish.moveColumn)}” foi desmarcado porque este gatilho não tem card.`}</p>
+            </div>
+          ) : null}
+        </div>
+      )}
 
       {hasCustomStep(agentCaps) ? (
         <Step

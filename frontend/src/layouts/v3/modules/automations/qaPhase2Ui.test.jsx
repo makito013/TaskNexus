@@ -4,6 +4,7 @@ import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 
 vi.mock('../../../../services/automationsApi.js', () => ({
   automationsApi: {
+    getScheduleInfo: vi.fn(), schedulePreview: vi.fn(), putTimezone: vi.fn(),
     fetchCapabilities: vi.fn(), fetchAutomations: vi.fn(), fetchRuns: vi.fn(), createAutomation: vi.fn(), updateAutomation: vi.fn(),
     previewCommand: vi.fn(), fetchCommands: vi.fn(), setEnabled: vi.fn(), fetchAgentOptions: vi.fn(),
   },
@@ -24,7 +25,7 @@ const { default: WaitingActions } = await import('./WaitingActions.jsx')
 const { AutomationsProvider } = await import('./AutomationsContext.jsx')
 const { ToastContext } = await import('../../components/Toast/toastContext.js')
 const { api } = await import('../../../../services/api.js')
-const { BOARD_COLUMNS, CAPABILITIES, automation, eventAutomation, run, waitingRun } = await import('./automationsFixtures.js')
+const { BOARD_COLUMNS, CAPABILITIES, automation, eventAutomation, run, waitingRun , SCHEDULE_INFO, SCHEDULE_PREVIEW } = await import('./automationsFixtures.js')
 
 installDialogElementStub()
 const toast = { push: vi.fn(), dismiss: vi.fn() }
@@ -36,6 +37,8 @@ beforeEach(() => {
   api.fetchBoardColumns.mockReset()
   api.fetchBoardColumns.mockResolvedValue(BOARD_COLUMNS)
   automationsApi.fetchCapabilities.mockResolvedValue(CAPABILITIES)
+  automationsApi.getScheduleInfo.mockResolvedValue(SCHEDULE_INFO)
+  automationsApi.schedulePreview.mockResolvedValue(SCHEDULE_PREVIEW)
   automationsApi.fetchAutomations.mockResolvedValue([automation()])
   automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
   automationsApi.fetchCommands.mockResolvedValue([])

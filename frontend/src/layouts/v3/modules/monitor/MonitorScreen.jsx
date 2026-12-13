@@ -5,6 +5,7 @@ import {
   countTerminals, isQueueRow, isWaitingRow, oneRowPerKey, panelKey, panelOf, rowKey, rowState, sortRows, waitingSummary, withRunDetails,
 } from './activityModel.js'
 import ActivityList from './ActivityList.jsx'
+import ScheduleBlock from './ScheduleBlock.jsx'
 import LiveGrid from './LiveGrid.jsx'
 import MobileMonitor from './MobileMonitor.jsx'
 import { usePanelsPerRow } from './monitorPrefs.js'
@@ -18,24 +19,58 @@ const ANNOUNCE_EVERY_MS = 2000
 
 // The ONE status region of the monitor: what changed state since the last poll, at most one sentence every 2 s (the
 // newest wins). Never a live region per panel.
-function useStateAnnouncer(rows, ready) {
+// The missed occurrences the server reports in `schedules[].last_run`, keyed by (automation, occurrence): the first ready read
+// is only the base and announces nothing; several new ones in one read become one sentence with a count.
+export function newMissedOccurrences(schedules, seen) {
+  const fresh = []
+  for (const item of schedules ?? []) {
+    const last = item.last_run
+    if (!last || last.failure_kind !== 'schedule_missed') continue
+    const key = `${item.automation_id}:${last.occurrence_at ?? last.id}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      fresh.push(item)
+    }
+  }
+  return fresh
+}
+
+export function missedSentence(fresh) {
+  if (fresh.length === 0) return null
+  if (fresh.length === 1) return `${fresh[0].name}: um horário foi perdido e não rodou.`
+  return `${fresh.length} horários foram perdidos e não rodaram.`
+}
+
+function useStateAnnouncer(rows, ready, schedules = null) {
   const [text, setText] = useState('')
   const previousRef = useRef(null)
   const queueRef = useRef(null)
   const lastRef = useRef(0)
   const timerRef = useRef(null)
+  const missedSeenRef = useRef(null)
   useEffect(() => {
     if (!ready) return
     const previous = previousRef.current
     previousRef.current = new Map(rows.map((row) => [rowKey(row), row.status]))
-    if (!previous) return
-    const changed = rows.filter((row) => previous.has(rowKey(row)) && previous.get(rowKey(row)) !== row.status)
-    if (changed.length === 0) return
+    const firstRead = !previous
+    let missed = null
+    if (Array.isArray(schedules)) {
+      if (!missedSeenRef.current) {
+        missedSeenRef.current = new Set()
+        newMissedOccurrences(schedules, missedSeenRef.current)
+      } else missed = missedSentence(newMissedOccurrences(schedules, missedSeenRef.current))
+    }
+    if (firstRead && !missed) return
+    const changed = firstRead ? [] : rows.filter((row) => previous.has(rowKey(row)) && previous.get(rowKey(row)) !== row.status)
+    if (changed.length === 0 && !missed) return
     const row = changed[changed.length - 1]
-    const summary = isWaitingRow(row) ? waitingSummary(row) : null
-    queueRef.current = isWaitingRow(row)
-      ? `${row.title} entrou em espera.${summary ? ` Nova ${summary.replace(/^tentativa/, 'tentativa:')}.` : ''}`
-      : `${row.title}: ${rowState(row).label.toLocaleLowerCase('pt-BR')}.`
+    const summary = row && isWaitingRow(row) ? waitingSummary(row) : null
+    if (missed) queueRef.current = missed
+    else {
+      queueRef.current = isWaitingRow(row)
+        ? `${row.title} entrou em espera.${summary ? ` Nova ${summary.replace(/^tentativa/, 'tentativa:')}.` : ''}`
+        : `${row.title}: ${rowState(row).label.toLocaleLowerCase('pt-BR')}.`
+    }
     const flush = () => {
       timerRef.current = null
       lastRef.current = Date.now()
@@ -44,7 +79,7 @@ function useStateAnnouncer(rows, ready) {
     const wait = ANNOUNCE_EVERY_MS - (Date.now() - lastRef.current)
     if (wait <= 0) flush()
     else if (!timerRef.current) timerRef.current = setTimeout(flush, wait)
-  }, [rows, ready])
+  }, [rows, ready, schedules])
   useEffect(() => () => clearTimeout(timerRef.current), [])
   return text
 }
@@ -57,7 +92,7 @@ function useStateAnnouncer(rows, ready) {
 // Phone: a list and one item at a time (MobileMonitor). Tablet: the queue folds above the grid. Desktop: side by side.
 //   runDetails: Map run id -> run (what the activity row lacks); waiting: { actions, notify } of the runs (the actions of a
 //   run that waits), both only for the automations
-export default function MonitorScreen({ source, workspaceKey = null, markedKey = null, navigate, runDetails = null, waiting = null }) {
+export default function MonitorScreen({ source, workspaceKey = null, markedKey = null, navigate, runDetails = null, waiting = null, scheduleInfo = null, toast = null }) {
   const layoutId = source === 'project' ? `project:${workspaceKey}` : 'automations'
   const activity = useActivity({ source, workspaceKey })
   const layout = useMonitorLayout(layoutId)
@@ -70,12 +105,14 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
   )
   const rowsByKey = useMemo(() => new Map(rows.map((row) => [rowKey(row), row])), [rows])
   const pinnedKeys = useMemo(() => new Set(layout.panels.map(panelKey)), [layout.panels])
-  const announcement = useStateAnnouncer(rows, activity.status === 'ready')
+  const announcement = useStateAnnouncer(rows, activity.status === 'ready', source === 'automations' ? activity.schedules : null)
   const [queueOpen, setQueueOpen] = useState(null)
 
   const openChat = useCallback((key) => key && navigate(chatPath(key)), [navigate])
   const openProcess = useCallback((row) => navigate(chatPath(row.refs?.pty_session_key ?? row.id)), [navigate])
   const seeDenied = useCallback((runId) => navigate(`/automations/runs?run=${encodeURIComponent(runId)}`), [navigate])
+  const openAutomation = useCallback((id) => navigate(id == null ? '/automations' : `/automations/${id}`), [navigate])
+  const createAutomation = useCallback(() => navigate('/automations/new'), [navigate])
   const pin = useCallback((selected) => layout.pin(selected.map(panelOf)), [layout])
 
   const status = activity.status === 'ready' && layout.status === 'failed' ? 'ready' : activity.status
@@ -151,6 +188,9 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
   return (
     <div className="v3-mon" data-source={source}>
       <p role="status" className="v3-mon-sr-only">{announcement}</p>
+      {source === 'automations' ? (
+        <ScheduleBlock schedules={activity.schedules} onOpenAutomation={openAutomation} onCreate={createAutomation} scheduleInfo={scheduleInfo} toast={toast} />
+      ) : null}
       {content}
     </div>
   )

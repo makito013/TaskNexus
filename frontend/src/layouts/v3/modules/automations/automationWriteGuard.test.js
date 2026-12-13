@@ -12,8 +12,10 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
-export const WRITERS = ['useAutomations.js', 'useRuns.js']
-export const READERS = ['useCapabilities.js', 'useCardOptions.js', 'useCommandPreview.js', 'useReadyCommands.js', 'useBoardColumns.js', 'useAgentOptions.js']
+export const WRITERS = ['useAutomations.js', 'useRuns.js', 'useScheduleInfo.js']
+export const READERS = ['useCapabilities.js', 'useCardOptions.js', 'useCommandPreview.js', 'useReadyCommands.js', 'useBoardColumns.js', 'useAgentOptions.js', 'useSchedulePreview.js']
+// The time zone of the server is written by one hook only (PUT /api/automations/timezone).
+const TIMEZONE_WRITER = 'useScheduleInfo.js'
 // The board columns come from the generic client (GET /api/board/columns), and only the hook that reads them may import it.
 const BOARD_API_OWNER = 'useBoardColumns.js'
 const API_OWNERS = [...WRITERS, ...READERS]
@@ -58,9 +60,10 @@ export function scanAutomationsSource(file, source) {
     if (banned) problems.push(`imports ${banned}`)
   }
 
-  if (READERS.includes(name) && /automationsApi\s*\.\s*(?:create|update|set|delete|run|cancel|retry|switch|ack)\w*/.test(code)) {
+  if (READERS.includes(name) && /automationsApi\s*\.\s*(?:create|update|set|put|delete|run|cancel|retry|switch|ack)\w*/.test(code)) {
     problems.push('a reading hook calls a write')
   }
+  if (name !== TIMEZONE_WRITER && /\bputTimezone\b/.test(code)) problems.push('writes the time zone outside useScheduleInfo.js')
   if (/\bfetch\s*\(/.test(code)) problems.push('calls fetch( directly')
   if (/\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b/.test(code)) problems.push('opens its own connection')
   if (/(?<![\w$.])alert\s*\(|\bwindow\.alert\b/.test(code)) problems.push('uses alert(')
@@ -160,6 +163,15 @@ describe('scanAutomationsSource (fixtures prove the detector goes red)', () => {
     expect(scan(source, 'useAgentOptions.js')).not.toEqual([])
     expect(scan(source, 'useRuns.js')).toEqual([])
     expect(scan(source, 'RunRow.jsx')).not.toEqual([])
+  })
+
+  it('the time zone is written by useScheduleInfo.js only', () => {
+    const source = "import { automationsApi } from '../../../../services/automationsApi.js'\nautomationsApi.putTimezone('America/Sao_Paulo')"
+    expect(scan(source, 'useScheduleInfo.js')).toEqual([])
+    expect(scan(source, 'useSchedulePreview.js').join('\n')).toMatch(/time zone|a reading hook/)
+    expect(scan(source, 'useAutomations.js').join('\n')).toMatch(/time zone outside/)
+    expect(scan('props.putTimezone(name)', 'TimezoneBlock.jsx').join('\n')).toMatch(/time zone outside/)
+    expect(scan("const info = await automationsApi.getScheduleInfo()", 'useScheduleInfo.js')).toEqual([])
   })
 
   it('the agent options reader reads and does not write', () => {

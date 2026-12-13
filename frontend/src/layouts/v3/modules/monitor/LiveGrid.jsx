@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { MAX_TERMINAL_PANELS, agentLabel, countTerminals, originLabel, panelKey } from './activityModel.js'
+import { MAX_TERMINAL_PANELS, agentLabel, countTerminals, panelKey, rowCaption } from './activityModel.js'
 import ChatPanel from './ChatPanel.jsx'
 import PanelsPerRowControl from './PanelsPerRowControl.jsx'
 import TerminalPanel from './TerminalPanel.jsx'
@@ -60,7 +60,7 @@ export default function LiveGrid({ panels, rowsByKey, panelsPerRow, onPanelsPerR
               const key = panelKey(panel)
               const row = rowsByKey.get(key) ?? null
               const title = row?.title ?? 'Item fora da fila'
-              const caption = row ? [originLabel(row), agentLabel(row.agent_kind)].filter(Boolean).join(' · ') : null
+              const caption = row ? rowCaption(row) : null
               const id = domId(key)
               const unpin = () => onUnpin(key)
               return (
