@@ -246,3 +246,39 @@ def test_construction_is_lazy():
     clock.zone()
     clock.zone()
     assert calls == [1]
+
+
+# --- detection outside Windows (debt of the phase A review, taken in phase B) ---------------------------------------
+
+def _off_windows(monkeypatch, tz: str | None, localtime_target: str | Exception):
+    from app.automation import clock as clock_module
+
+    monkeypatch.setattr(clock_module.sys, "platform", "linux")
+    if tz is None:
+        monkeypatch.delenv("TZ", raising=False)
+    else:
+        monkeypatch.setenv("TZ", tz)
+
+    def realpath(path):
+        assert path == "/etc/localtime"
+        if isinstance(localtime_target, Exception):
+            raise localtime_target
+        return localtime_target
+
+    monkeypatch.setattr(clock_module.os.path, "realpath", realpath)
+    return clock_module.detect_system_zone
+
+
+@pytest.mark.parametrize(("tz", "target", "expected"), [
+    ("Europe/Lisbon", "/usr/share/zoneinfo/America/New_York", ("Europe/Lisbon", None)),
+    (":America/Sao_Paulo", "/usr/share/zoneinfo/UTC", ("America/Sao_Paulo", None)),
+    (None, "/usr/share/zoneinfo/America/New_York", ("America/New_York", None)),
+    ("", "/var/db/timezone/zoneinfo/Asia/Tokyo", ("Asia/Tokyo", None)),
+    (None, "/etc/localtime", (None, None)),
+    (None, "/usr/share/zoneinfo/", (None, None)),
+    (None, OSError("no such file"), (None, None)),
+])
+def test_detection_outside_windows_reads_tz_then_etc_localtime(monkeypatch, tz, target, expected):
+    detect = _off_windows(monkeypatch, tz, target)
+
+    assert detect() == expected

@@ -753,6 +753,19 @@ class CardStore:
             rows = await cursor.fetchall()
         return [{"id": row[0], "titulo": row[1], "status": row[2], "projeto_id": row[3]} for row in rows]
 
+    async def list_due_cards(self) -> list[dict]:
+        """Read-only list for the time triggers of the automations ("N days before the due date"): the live top-level
+        cards that have a due date, with only what the rule reads. The title is there for the preview alone, which
+        cuts it short. Malformed due dates come too: the caller counts them apart."""
+        async with self._conn.execute(
+            "SELECT id, projeto_id, status, prazo, titulo FROM cards "
+            "WHERE parent_id IS NULL AND deleted_at IS NULL AND prazo IS NOT NULL AND prazo <> '' ORDER BY id"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {"id": row[0], "projeto_id": row[1], "status": row[2], "prazo": row[3], "titulo": row[4]} for row in rows
+        ]
+
     async def list_top_level(
         self, projeto_ids: list[str] | None = None
     ) -> list[dict]:

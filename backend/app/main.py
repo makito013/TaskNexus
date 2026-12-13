@@ -3703,6 +3703,7 @@ automation_deps = RunnerDeps(
     project_exists=_automation_project_exists,
     move_card_if_in=card_store.move_if_status,
     notify_run=_automation_notify_run,
+    list_due_cards=card_store.list_due_cards,
 )
 automation_chat_executor = ChatExecutor(chat_service=chat_service, get_agent=_automation_agent)
 def _automation_notify_argv(token: str) -> list[str]:
@@ -3778,7 +3779,7 @@ automation_service = AutomationService(
     list_chat_sessions=chat_service.list_sessions,
     scope_of=lambda project_ref: scope_workspace_key(project_ref, workspace_store.snapshot),
     list_pty_processes=_monitor_pty_processes,
-    clock=automation_clock.now, now_local=automation_clock.local_now,
+    clock=automation_clock.now, now_local=automation_clock.local_now, zone_clock=automation_clock,
 )
 app.include_router(create_automation_router(
     automation_service, host=automation_pty_host, notify_registry=automation_notify_registry,

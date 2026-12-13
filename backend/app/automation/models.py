@@ -4,11 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .errors import AutomationError
+# The time triggers (phase 3): their config and limits live with their pure rules, re-exported here with the shapes of
+# the API. `schedule_rules` never imports this module (no cycle).
+from .schedule_rules import (  # noqa: F401  (re-exported)
+    SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT, SCHEDULE_INTERVAL_MINUTES, SCHEDULE_KINDS, SCHEDULE_MISSED_WINDOW_SECONDS,
+    SCHEDULE_PASS_GAP_SECONDS, SCHEDULE_PENDING_MAX, SCHEDULE_PREVIEW_COUNT, WALL_KINDS, ScheduleConfig,
+)
 
 RUN_STATUSES = (
     "queued", "running", "waiting_retry", "succeeded", "succeeded_with_warnings", "failed", "skipped",
@@ -95,7 +101,10 @@ class AutomationInput(BaseModel):
     max_duration_seconds: int | None = None
     idle_end_seconds: int | None = None
     enabled: bool = True
-    trigger_config: TriggerConfig | None = None  # required by `card_event`, ignored by `manual`
+    # Required by `card_event` (`TriggerConfig`) and `schedule` (`ScheduleConfig`), ignored by `manual`. Any JSON here:
+    # the service parses it by `trigger_type` (decision T8), so every refusal carries the code of its trigger
+    # (`schedule_invalid` for a schedule that is not an object, not a generic `validation_error`).
+    trigger_config: Any = None
     on_finish: OnFinishInput = Field(default_factory=OnFinishInput)
     retry_max: int = RETRY_MAX_LIMITS[2]  # the range is checked by the service (`retry_max_out_of_range`)
 
@@ -155,6 +164,25 @@ class PreviewRequest(BaseModel):
     card_id: SqliteInt | None = None
 
     _strip_command = field_validator("command")(_lstrip_command)
+
+
+class TimezoneInput(BaseModel):
+    """The body of `PUT /api/automations/timezone`: an IANA name, or null for the detected zone. Strict (C61): any
+    refusal of this shape is `timezone_invalid` on `name`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: str | None = Field(max_length=64)
+
+
+class SchedulePreviewRequest(BaseModel):
+    """The body of `POST /api/automations/schedule-preview`. `trigger_config` is checked by the schedule rules."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    trigger_config: Any
+    folder_ref: str | None = Field(default=None, min_length=1, max_length=512)
+    automation_id: SqliteInt | None = None
 
 
 class PanelInput(BaseModel):

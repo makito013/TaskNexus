@@ -117,7 +117,36 @@ _SCHEMA = (
         created_at REAL NOT NULL,
         updated_at REAL NOT NULL
     )""",
+    # Phase 3 (ADR-AUT-24): one active run without a card per time automation, so a recurrence never overlaps itself.
+    # Only `trigger_source = 'schedule'`: "Run now" and the card runs never meet it. Its columns exist since phase 1.
+    """CREATE UNIQUE INDEX IF NOT EXISTS ux_automation_runs_active_schedule ON automation_runs(automation_id)
+       WHERE card_id IS NULL AND trigger_source = 'schedule' AND status IN ('queued','running','waiting_retry')""",
+    # Phase 3 (ADR-AUT-25): the `before_due` occurrences that found the queue full, waiting for room. No text of a card.
+    """CREATE TABLE IF NOT EXISTS automation_pending_occurrences (
+        automation_id INTEGER NOT NULL,
+        card_id INTEGER NOT NULL,
+        occurrence_key TEXT NOT NULL,
+        due_at REAL NOT NULL,
+        due_date TEXT NOT NULL,
+        created_at REAL NOT NULL,
+        PRIMARY KEY (automation_id, card_id)
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_pending_due ON automation_pending_occurrences(automation_id, due_at)",
+    # Phase 3 (ADR-AUT-22): settings of the automations; the only key is `timezone` (absent = detected).
+    """CREATE TABLE IF NOT EXISTS automation_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT,
+        updated_at REAL NOT NULL
+    )""",
 )
+# No index on these columns goes into `_SCHEMA`: it runs before the migrations, on a database that may not have them
+# yet (contingency C71).
+_AUTOMATION_COLUMNS_PHASE3 = {
+    "schedule_checked_at": "REAL",  # the watermark: occurrences up to this instant were already evaluated
+    "schedule_zone": "TEXT",  # the IANA name `next_fire_at` was computed with (NULL for `interval`, C59)
+}
+# The schedule columns a save writes together with the automation (decision T3).
+_SCHEDULE_COLUMNS = ("next_fire_at", "schedule_checked_at", "schedule_zone")
 
 # Phase 2 columns of `automation_runs`, added only when missing (`PRAGMA table_info` + `ALTER TABLE ADD COLUMN`).
 _RUN_COLUMNS_PHASE2 = {
@@ -209,6 +238,7 @@ class AutomationStore:
         await self._conn.commit()
         await self._add_dedup_column_and_reset_phase1_retries()
         await self._add_missing_columns("automation_runs", _RUN_COLUMNS_PHASE2)
+        await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_PHASE3)
 
     async def _columns(self, table: str) -> set[str]:
         async with self._conn.execute(f"PRAGMA table_info({table})") as cursor:
@@ -288,9 +318,34 @@ class AutomationStore:
                 columns[name] = _dump(columns[name])
         return columns
 
-    async def create_automation(self, values: dict) -> dict:
+    @staticmethod
+    def _schedule_assignments(schedule_state: dict | None) -> tuple[list[str], list]:
+        """The `SET` of the schedule columns present in `schedule_state` (decision T3); a column left out keeps what is
+        stored. The watermark never goes back (contingency C60): a clock that jumped back cannot reopen a window."""
+        assignments, params = [], []
+        for name in _SCHEDULE_COLUMNS:
+            if schedule_state is None or name not in schedule_state:
+                continue
+            value = schedule_state[name]
+            if name == "schedule_checked_at" and value is not None:
+                assignments.append("schedule_checked_at = MAX(COALESCE(schedule_checked_at, ?), ?)")
+                params.extend((value, value))
+            else:
+                assignments.append(f"{name} = ?")
+                params.append(value)
+        return assignments, params
+
+    async def _drop_pending(self, automation_id: int) -> None:
+        await self._conn.execute("DELETE FROM automation_pending_occurrences WHERE automation_id = ?", (automation_id,))
+
+    async def create_automation(self, values: dict, schedule_state: dict | None = None) -> dict:
+        """Insert an automation; `schedule_state` (`next_fire_at`, `schedule_checked_at`, `schedule_zone`) goes into
+        the same row, so a time automation is never seen on without its schedule."""
         now = self._clock()
         columns = self._automation_columns(values, required=True)
+        for name in _SCHEDULE_COLUMNS:
+            if schedule_state is not None and name in schedule_state:
+                columns[name] = schedule_state[name]
         columns["created_at"] = columns["updated_at"] = now
         names = ", ".join(columns)
         marks = ", ".join("?" for _ in columns)
@@ -331,20 +386,52 @@ class AutomationStore:
                 (at, automation_id),
             )
 
-    async def update_automation(self, automation_id: int, values: dict) -> dict | None:
+    async def update_automation(
+        self, automation_id: int, values: dict, schedule_state: dict | None = None,
+    ) -> dict | None:
+        """Update an automation and, in the same transaction (decision T3), its schedule: the columns of
+        `schedule_state` and, with `drop_pending`, its pending occurrences. Without that, a pass of the scheduler read
+        between two writes would see an automation just turned on with the watermark of days ago.
+
+        `updated_at` always changes (contingency C53): `MAX(now, updated_at + 1 µs)`, so an edit in the same tick of
+        a coarse clock (15.6 ms here) still differs from what the scheduler read, and its compare-and-set sees it."""
         columns = self._automation_columns(values, required=False)
-        columns["updated_at"] = self._clock()
-        assignments = ", ".join(f"{name} = ?" for name in columns)
+        assignments = [f"{name} = ?" for name in columns]
+        params = list(columns.values())
+        schedule_assignments, schedule_params = self._schedule_assignments(schedule_state)
+        assignments += [*schedule_assignments, "updated_at = MAX(?, updated_at + 0.000001)"]
+        params += [*schedule_params, self._clock()]
+        async with self._write():
+            cursor = await self._conn.execute(
+                f"UPDATE automations SET {', '.join(assignments)} WHERE id = ? AND deleted_at IS NULL",
+                (*params, automation_id),
+            )
+            if cursor.rowcount and schedule_state and schedule_state.get("drop_pending"):
+                await self._drop_pending(automation_id)
+        return await self.get_automation(automation_id)
+
+    async def set_schedule_state(
+        self, automation_id: int, *, checked_at: float | None, next_fire_at: float | None, zone: str | None,
+        drop_pending: bool,
+    ) -> None:
+        """The schedule of an automation alone (contract C16): the same SQL as a save, but machine state, so
+        `updated_at` stays (the scheduler's compare-and-set looks for edits of the user). `checked_at=None` keeps the
+        watermark."""
+        state = {"next_fire_at": next_fire_at, "schedule_zone": zone}
+        if checked_at is not None:
+            state["schedule_checked_at"] = checked_at
+        assignments, params = self._schedule_assignments(state)
         async with self._write():
             await self._conn.execute(
-                f"UPDATE automations SET {assignments} WHERE id = ? AND deleted_at IS NULL",
-                (*columns.values(), automation_id),
+                f"UPDATE automations SET {', '.join(assignments)} WHERE id = ? AND deleted_at IS NULL",
+                (*params, automation_id),
             )
-        return await self.get_automation(automation_id)
+            if drop_pending:
+                await self._drop_pending(automation_id)
 
     async def delete_automation(self, automation_id: int) -> bool:
         """Remove it for good when it never ran; with history it is only marked (the runs keep their snapshot).
-        False when it did not exist."""
+        Its pending occurrences go in the same transaction. False when it did not exist."""
         async with self._write():
             async with self._conn.execute(
                 "SELECT 1 FROM automations WHERE id = ? AND deleted_at IS NULL", (automation_id,)
@@ -358,12 +445,75 @@ class AutomationStore:
             if has_history:
                 now = self._clock()
                 await self._conn.execute(
-                    "UPDATE automations SET deleted_at = ?, enabled = 0, updated_at = ? WHERE id = ?",
+                    "UPDATE automations SET deleted_at = ?, enabled = 0, updated_at = MAX(?, updated_at + 0.000001) "
+                    "WHERE id = ?",
                     (now, now, automation_id),
                 )
             else:
                 await self._conn.execute("DELETE FROM automations WHERE id = ?", (automation_id,))
+            await self._drop_pending(automation_id)
         return True
+
+    # -- schedule (phase 3) -----------------------------------------------------------------------------------
+
+    async def schedule_automations(self) -> list[dict]:
+        """The automations the scheduler evaluates: on, of the schedule trigger, not deleted."""
+        return await self._fetch(
+            "automations",
+            "SELECT * FROM automations WHERE enabled = 1 AND trigger_type = 'schedule' AND deleted_at IS NULL "
+            "ORDER BY id",
+        )
+
+    async def next_schedule_wake(self, after: float) -> float | None:
+        """The earliest `next_fire_at` after `after` among the time automations that are on, else None. Only the future
+        one, as `next_wake_at` (contingency C42): an overdue one is picked by the tick."""
+        rows = await self._query(
+            "SELECT MIN(next_fire_at) FROM automations WHERE enabled = 1 AND trigger_type = 'schedule' "
+            "AND deleted_at IS NULL AND next_fire_at > ?",
+            (after,),
+        )
+        return rows[0][0]
+
+    async def pending_of(self, automation_id: int) -> list[dict]:
+        """The pending occurrences of an automation, the oldest due first."""
+        rows = await self._query(
+            "SELECT * FROM automation_pending_occurrences WHERE automation_id = ? ORDER BY due_at, card_id",
+            (automation_id,),
+        )
+        return [dict(row) for row in rows]
+
+    async def count_pending(self) -> dict[int, int]:
+        rows = await self._query(
+            "SELECT automation_id, COUNT(*) AS n FROM automation_pending_occurrences GROUP BY automation_id"
+        )
+        return {row["automation_id"]: row["n"] for row in rows}
+
+    async def last_schedule_runs(self) -> dict[int, dict]:
+        """The most recent run of each automation that a time trigger made (`trigger_source = 'schedule'`): "Run now"
+        never counts. Ties as in `last_runs`."""
+        rows = await self._fetch(
+            "automation_runs",
+            "SELECT r.* FROM automation_runs r WHERE r.rowid = (SELECT rowid FROM automation_runs "
+            "WHERE automation_id = r.automation_id AND trigger_source = 'schedule' "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1)",
+        )
+        return {row["automation_id"]: row for row in rows}
+
+    async def get_setting(self, key: str) -> str | None:
+        rows = await self._query("SELECT value FROM automation_settings WHERE key = ?", (key,))
+        return rows[0][0] if rows else None
+
+    async def put_setting(self, key: str, value: str | None) -> None:
+        """Store a setting; `None` removes it (the timezone goes back to the detected one)."""
+        async with self._write():
+            if value is None:
+                await self._conn.execute("DELETE FROM automation_settings WHERE key = ?", (key,))
+            else:
+                await self._conn.execute(
+                    "INSERT INTO automation_settings (key, value, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    (key, value, self._clock()),
+                )
 
     async def active_run_counts(self) -> dict[int, int]:
         return await self.run_counts(*ACTIVE_RUN_STATUSES)

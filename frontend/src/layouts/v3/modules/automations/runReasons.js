@@ -93,6 +93,31 @@ const REASONS = {
     action: 'view_waiting',
     tone: 'limit',
   }),
+  // Phase 3: why an occurrence of a time trigger was skipped (it never opened a chat).
+  schedule_missed: () => ({
+    text: 'Disparo perdido: o servidor estava desligado e passou de 24 h do horário.',
+    hint: 'Nada foi feito. Se foi o computador que suspendeu, vale o mesmo.',
+    tone: 'limit',
+  }),
+  schedule_skipped_missed: () => ({
+    text: 'Disparo pulado de propósito: o servidor estava desligado na hora e a automação está com “Pular perdidos”.',
+    hint: 'Desmarque “Pular perdidos” para rodar uma vez quando o servidor voltar.',
+    action: 'edit_automation',
+  }),
+  previous_run_active: () => ({
+    text: 'A execução anterior ainda não terminou.',
+    hint: 'O disparo foi pulado para não rodar duas ao mesmo tempo. Se a anterior estiver presa, cancele-a.',
+    action: 'view_run',
+    tone: 'limit',
+  }),
+  due_date_changed: () => ({ text: 'O prazo do card mudou antes de a execução abrir.', hint: 'Nada foi feito. Vale o prazo novo, se ainda estiver no futuro.' }),
+  due_date_removed: () => ({ text: 'O prazo do card foi removido antes de a execução abrir.', hint: 'Nada foi feito.' }),
+  timezone_unavailable: () => ({
+    text: 'O servidor está sem fuso horário. A automação não dispara.',
+    hint: 'Corrija o fuso do servidor na própria automação.',
+    action: 'edit_automation',
+    tone: 'limit',
+  }),
 }
 
 const UNKNOWN = { text: 'Falhou por um motivo que não consegui identificar.', hint: 'Abra o chat para ver o que aconteceu.', action: 'open_chat' }

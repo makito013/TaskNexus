@@ -43,6 +43,11 @@ SCHEDULE_MAX_COLUMN_CHARS = 80
 # `[0-9]`, not `\d` (which takes any Unicode digit), and `fullmatch` (where `$` would accept a trailing newline).
 _HHMM = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 _ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# A key of the body echoed back in `field`: only a short plain name; anything else (a key of 5 000 characters, one with
+# a newline) is reported on `trigger_config` itself, never copied into the error.
+_ECHOABLE_FIELD = re.compile(r"[A-Za-z0-9_]{1,40}")
+# What `datetime.fromtimestamp` and date arithmetic raise for an instant the platform cannot represent.
+_NO_INSTANT = (OverflowError, OSError, ValueError)
 
 # The fields each kind takes; `skip_missed` belongs to every kind.
 _REQUIRED_FIELDS = {
@@ -103,6 +108,8 @@ def parse_config(raw: object) -> ScheduleConfig:
         first = exc.errors()[0]
         loc = first.get("loc") or ()
         field = str(loc[0]) if loc else None
+        if field is not None and not _ECHOABLE_FIELD.fullmatch(field):
+            field = None
         code = "schedule_time_invalid" if field in _TIME_FIELDS else "schedule_invalid"
         raise _error(code, field, first.get("msg", "invalid schedule")) from None
     validate_config(config)
@@ -227,11 +234,14 @@ def next_occurrence(
     kinds need a zone; `before_due` has one occurrence per card (see `due_occurrence`), so it returns None here."""
     kind = config.kind
     if kind == "interval":
-        if interval_next is None:
+        if not _usable_anchor(interval_next):
             return None
         every = config.every_minutes * 60.0
-        k = _first_index_after(interval_next, every, after)
-        return _interval_occurrence(automation_id, interval_next + k * every, zone)
+        try:
+            k = _first_index_after(interval_next, every, after)
+            return _interval_occurrence(automation_id, interval_next + k * every, zone)
+        except _NO_INSTANT:
+            return None
     if zone is None or kind == "before_due":
         return None
     if kind == "once":
@@ -278,15 +288,23 @@ def _first_index_after(anchor: float, every: float, after: float) -> int:
     return k
 
 
+def _usable_anchor(anchor: float | None) -> bool:
+    """A stored `interval` anchor the arithmetic can use: a finite number (a corrupted row may hold NaN or 1e18)."""
+    return isinstance(anchor, (int, float)) and math.isfinite(anchor)
+
+
 def _interval_window(config, automation_id, start, end, zone, anchor, limit):
-    if anchor is None:
+    if not _usable_anchor(anchor):
         return [], 0
     every = config.every_minutes * 60.0
-    first = _first_index_after(anchor, every, start)
-    last = _first_index_after(anchor, every, end) - 1  # the largest k with anchor + k * every <= end
-    total = max(0, last - first + 1)
-    keep = range(max(first, last - limit + 1), last + 1)
-    return [_interval_occurrence(automation_id, anchor + k * every, zone) for k in keep], total
+    try:
+        first = _first_index_after(anchor, every, start)
+        last = _first_index_after(anchor, every, end) - 1  # the largest k with anchor + k * every <= end
+        total = max(0, last - first + 1)
+        keep = range(max(first, last - limit + 1), last + 1)
+        return [_interval_occurrence(automation_id, anchor + k * every, zone) for k in keep], total
+    except _NO_INSTANT:
+        return [], 0
 
 
 def _wall_window(config, automation_id, start, end, zone, limit):
@@ -328,16 +346,30 @@ def due_occurrence(config: ScheduleConfig, *, automation_id: int, card: dict, zo
     if zone is None:
         return None
     due = parse_due_date(card.get("prazo"))
-    if due is None:
+    day = _fire_day(due, config)
+    if day is None:
         return None
-    hhmm = config.at or SCHEDULE_DEFAULT_AT
     try:
-        day = due - timedelta(days=config.days_before or 0)
-        at, dst = wall_instant(day, hhmm, zone)
+        at, dst = wall_instant(day, config.at or SCHEDULE_DEFAULT_AT, zone)
         local = _local(at, zone)
-    except (OverflowError, OSError, ValueError):
+    except _NO_INSTANT:
         return None
     return Occurrence(at=at, key=due_key(automation_id, card["id"], due), local=local, dst=dst)
+
+
+def _fire_day(due: date | None, config: ScheduleConfig) -> date | None:
+    """The local date a `before_due` fires for this due date, or None when it has no instant: the due date did not
+    parse, or the fire date falls outside the years an instant can take on this platform (`SCHEDULE_ONCE_YEARS`), as
+    `9999-12-31` does. The same test for the scheduler and the preview, so a card the preview counts as watched always
+    has an occurrence, whatever the zone."""
+    if due is None:
+        return None
+    try:
+        day = due - timedelta(days=config.days_before or 0)
+    except OverflowError:
+        return None
+    low, high = SCHEDULE_ONCE_YEARS
+    return day if low <= day.year <= high else None
 
 
 def before_due_candidates(
@@ -346,17 +378,19 @@ def before_due_candidates(
 ) -> DueCandidates:
     """The cards a `before_due` automation watches, from the top-level cards with a due date: in the workspace of
     `folder_ref`, not in the done column, in the column filter when there is one. A card that passes all of that but
-    whose due date does not parse is counted apart (the preview shows how many)."""
+    whose due date does not parse, or has no instant to fire at, is counted apart (the preview shows how many). A card
+    without a project is never in scope."""
     columns = set(config.columns) if config.columns else None
     watched, invalid = [], 0
     for card in cards:
-        if not same_scope(card["projeto_id"], folder_ref):
+        project = card.get("projeto_id")
+        if not project or not same_scope(project, folder_ref):
             continue
-        if done_slug is not None and card["status"] == done_slug:
+        if done_slug is not None and card.get("status") == done_slug:
             continue
-        if columns is not None and card["status"] not in columns:
+        if columns is not None and card.get("status") not in columns:
             continue
-        if parse_due_date(card.get("prazo")) is None:
+        if _fire_day(parse_due_date(card.get("prazo")), config) is None:
             invalid += 1
         else:
             watched.append(card)

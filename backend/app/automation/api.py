@@ -34,7 +34,7 @@ async def _body(request: Request, optional: bool = False):
         raise AutomationError("validation_error", "the request body is empty")
     try:
         return json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: absurdly nested JSON
         raise AutomationError("validation_error", "the request body is not valid JSON") from None
 
 
@@ -70,6 +70,20 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
     @router.post("/api/automations/preview")
     async def preview(request: Request):
         return await respond(lambda: _with_body(request, service.preview))
+
+    # Phase 3 (contract C17): the server's zone and clock, and the preview of a schedule being edited.
+
+    @router.get("/api/automations/schedule-info")
+    async def schedule_info():
+        return await respond(service.schedule_info)
+
+    @router.put("/api/automations/timezone")
+    async def set_timezone(request: Request):
+        return await respond(lambda: _with_body(request, service.set_timezone))
+
+    @router.post("/api/automations/schedule-preview")
+    async def schedule_preview(request: Request):
+        return await respond(lambda: _with_body(request, service.schedule_preview))
 
     @router.get("/api/automations/runs")
     async def list_runs(

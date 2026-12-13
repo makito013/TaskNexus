@@ -94,6 +94,9 @@ class RunnerDeps:
     # `CardStore.move_if_status`; `notify_run(run, status)` answers "sent", "quiet" or "unavailable".
     move_card_if_in: Callable[..., Awaitable[str]] | None = None
     notify_run: Callable[[dict, str], Awaitable[str]] | None = None
+    # Phase 3: the top-level cards with a due date (`CardStore.list_due_cards`) for "N days before the due date".
+    # Without it no card is watched.
+    list_due_cards: Callable[[], Awaitable[list[dict]]] | None = None
 
 
 @dataclass

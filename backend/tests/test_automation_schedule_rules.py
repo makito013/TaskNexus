@@ -371,3 +371,51 @@ def test_empty_or_reversed_window_is_empty():
 
     assert window(rule, utc(2026, 1, 2), utc(2026, 1, 1), NY) == ([], 0)
     assert window(rule, utc(2026, 1, 2), utc(2026, 1, 2), NY) == ([], 0)
+
+
+# --- carry-over of the phase A review (phase B) ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("anchor", [1e18, 1e300, float("nan"), float("inf"), float("-inf")])
+def test_a_corrupted_interval_anchor_gives_no_occurrence_instead_of_raising(anchor):
+    rule = config(kind="interval", every_minutes=10)
+
+    assert rules.next_occurrence(rule, automation_id=AID, after=1e6, zone=NY, interval_next=anchor) is None
+    assert window(rule, 1e6, 2e6, NY, anchor=anchor) == ([], 0)
+
+
+@pytest.mark.parametrize(("prazo", "days_before"), [("9999-12-31", 0), ("3000-01-01", 0), ("1970-12-31", 0), ("1971-01-05", 10)])
+def test_a_due_date_without_an_instant_is_counted_invalid_and_never_fires(prazo, days_before):
+    rule = config(kind="before_due", days_before=days_before)
+    card = {"id": 1, "prazo": prazo, "projeto_id": "p", "status": "doing"}
+
+    found = rules.before_due_candidates([card], rule, "p", lambda a, b: a == b, None)
+
+    assert (found.cards, found.invalid_due_dates) == ([], 1)
+    assert rules.due_occurrence(rule, automation_id=AID, card=card, zone=NY) is None
+
+
+def test_the_edges_of_the_instant_range_are_watched_and_fire():
+    rule = config(kind="before_due", days_before=0)
+    cards = [{"id": i, "prazo": prazo, "projeto_id": "p", "status": "doing"} for i, prazo in enumerate(("1971-01-01", "2999-12-31"))]
+
+    found = rules.before_due_candidates(cards, rule, "p", lambda a, b: a == b, None)
+
+    assert len(found.cards) == 2 and found.invalid_due_dates == 0
+    assert all(rules.due_occurrence(rule, automation_id=AID, card=card, zone=NY) for card in cards)
+
+
+def test_a_card_without_a_project_is_never_in_scope():
+    rule = config(kind="before_due", days_before=0)
+    cards = [{"id": 1, "prazo": "2026-12-20", "status": "doing"}, {"id": 2, "prazo": "2026-12-20", "projeto_id": None, "status": "doing"}]
+
+    found = rules.before_due_candidates(cards, rule, "p", lambda a, b: True, None)
+
+    assert (found.cards, found.invalid_due_dates) == ([], 0)
+
+
+@pytest.mark.parametrize("key", ["k" * 41, "bad key", "a\nb", "ção"])
+def test_an_unknown_key_that_is_not_a_short_plain_name_is_not_echoed(key):
+    with pytest.raises(AutomationError) as caught:
+        rules.parse_config({"kind": "daily", "at": "09:00", key: 1})
+
+    assert (caught.value.code, caught.value.field) == ("schedule_invalid", "trigger_config")

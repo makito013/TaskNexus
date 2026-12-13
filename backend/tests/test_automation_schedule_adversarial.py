@@ -350,10 +350,9 @@ def test_extreme_due_dates_never_raise(prazo, zone_name, days_before):
     assert occurrence is None or isinstance(occurrence.at, float)
 
 
-@pytest.mark.xfail(strict=True, reason="BUG-1: a due date that parses but has no representable instant (9999-12-31) "
-                   "is a watched card for before_due_candidates yet due_occurrence returns None: it never fires and "
-                   "is not counted in invalid_due_dates, so the preview shows it as healthy.")
 def test_a_card_that_cannot_fire_is_counted_as_invalid_or_fires():
+    """Fixed in phase B (was BUG-1): a due date that parses but has no representable instant (9999-12-31) is counted
+    in `invalid_due_dates` instead of passing as a watched card that never fires."""
     config = cfg(kind="before_due", days_before=0)
     card = {"id": 1, "prazo": "9999-12-31", "projeto_id": "p", "status": "doing"}
 
@@ -531,9 +530,8 @@ def test_fuzzed_configs_only_ever_raise_a_named_error():
             assert error.field and error.field.startswith("trigger_config"), raw
 
 
-@pytest.mark.xfail(strict=True, reason="BUG-2: the `field` of an unknown key echoes the key as sent, with no limit "
-                   "(5000 characters and a newline come back in the 422 body).")
 def test_the_field_of_an_unknown_key_is_bounded():
+    """Fixed in phase B (was BUG-2): a key of 5000 characters and a newline is never echoed back in the 422 body."""
     error = refusal({"kind": "daily", "at": "09:00", ("k" * 5000 + "\n"): 1})
 
     assert len(error.field) <= 100
@@ -852,10 +850,11 @@ def test_the_ast_guard_catches_what_it_is_meant_to_catch():
     assert _clock_reads("def f(clock=time.time): pass") == []
 
 
-def _line_guard():
-    from test_automation_time_static import DIRECT_TIME_CALL
+def _product_guard():
+    """The guard of the product's static test (phase B replaced its line regex by a syntax-tree walk: BUG-3 fixed)."""
+    from test_automation_time_static import wall_clock_reads
 
-    return DIRECT_TIME_CALL
+    return wall_clock_reads
 
 
 @pytest.mark.parametrize("snippet", [
@@ -863,19 +862,14 @@ def _line_guard():
     pytest.param("x = datetime.now()", id="datetime.now"),
     pytest.param("x = datetime.datetime.now(tz)", id="datetime.datetime.now"),
     pytest.param("x = date.today()", id="date.today"),
-    pytest.param("x = time . time ( )", id="spaces", marks=pytest.mark.xfail(
-        strict=True, reason="BUG-3: the line guard is a regex over one line: spaces inside the call defeat it.")),
-    pytest.param("x = time.time_ns()", id="time_ns", marks=pytest.mark.xfail(
-        strict=True, reason="BUG-3: time.time_ns() reads the wall clock and is not in the guard.")),
-    pytest.param("x = datetime.utcnow()", id="utcnow", marks=pytest.mark.xfail(
-        strict=True, reason="BUG-3: datetime.utcnow() reads the wall clock and is not in the guard.")),
-    pytest.param("x = time.localtime()", id="localtime", marks=pytest.mark.xfail(
-        strict=True, reason="BUG-3: time.localtime() reads the wall clock and is not in the guard.")),
-    pytest.param("from time import time\nx = time()", id="from-import", marks=pytest.mark.xfail(
-        strict=True, reason="BUG-3: `from time import time` then `time()` is invisible to the guard.")),
+    pytest.param("x = time . time ( )", id="spaces"),
+    pytest.param("x = time.time_ns()", id="time_ns"),
+    pytest.param("x = datetime.utcnow()", id="utcnow"),
+    pytest.param("x = time.localtime()", id="localtime"),
+    pytest.param("from time import time\nx = time()", id="from-import"),
 ])
-def test_the_line_guard_flags_every_spelling_of_a_wall_clock_read(snippet):
-    assert _line_guard().search(snippet)
+def test_the_product_guard_flags_every_spelling_of_a_wall_clock_read(snippet):
+    assert _product_guard()(snippet)
 
 
 def test_a_gap_that_swallows_midnight_still_gives_one_unique_increasing_occurrence_per_rule_date():
