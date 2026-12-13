@@ -29,6 +29,7 @@ from app.automation_pty_host import (
     is_reserved_key as is_reserved_automation_key,
 )
 from app.automation.api import create_automation_router
+from app.automation.clock import AutomationClock
 from app.automation.events import EventBus
 from app.automation.executors.base import ExecutorRegistry
 from app.automation.executors.chat import ChatExecutor
@@ -210,7 +211,10 @@ chat_manager = ChatManager(
 chat_cli_resolver = CliResolver()
 # Automations (card 333). `AUTOMATION_MAX_CONCURRENT` is read here, at import, for the same reason as the `CHAT_*`
 # above; a value outside `1..max(1, CHAT_MAX_PROCESSES - 3)` falls back to the default with a line in the boot log.
-automation_store = AutomationStore(db_path=SESSIONS_DB)
+# One clock for every automation component (ADR-AUT-27): each one receives the bound methods `now`/`local_now`,
+# never `wall`, so the whole package reads the same time and the same zone.
+automation_clock = AutomationClock()
+automation_store = AutomationStore(db_path=SESSIONS_DB, clock=automation_clock.now)
 automation_max_concurrent, _automation_max_concurrent_warning = resolve_max_concurrent(
     os.getenv("AUTOMATION_MAX_CONCURRENT"), chat_config.max_processes
 )
@@ -3729,11 +3733,13 @@ automation_events = EventBus()
 automation_runner = AutomationRunner(
     store=automation_store, registry=automation_registry, deps=automation_deps, events=automation_events,
     max_concurrent=automation_max_concurrent,
+    clock=automation_clock.now, now_local=automation_clock.local_now,
 )
 # Phase 2: card events fire automations. The listener only enqueues; the dispatcher's task starts in the lifespan,
 # after the runner's reconciliation, and stops before the runner (ADR-AUT-14, ADR-AUT-17).
 trigger_dispatcher = TriggerDispatcher(
-    store=automation_store, runner=automation_runner, deps=automation_deps, clock=time.time,
+    store=automation_store, runner=automation_runner, deps=automation_deps,
+    clock=automation_clock.now, now_local=automation_clock.local_now,
 )
 card_store.add_change_listener(trigger_dispatcher.on_card_change)
 
@@ -3772,6 +3778,7 @@ automation_service = AutomationService(
     list_chat_sessions=chat_service.list_sessions,
     scope_of=lambda project_ref: scope_workspace_key(project_ref, workspace_store.snapshot),
     list_pty_processes=_monitor_pty_processes,
+    clock=automation_clock.now, now_local=automation_clock.local_now,
 )
 app.include_router(create_automation_router(
     automation_service, host=automation_pty_host, notify_registry=automation_notify_registry,

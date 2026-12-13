@@ -67,6 +67,27 @@ def test_the_dispatcher_starts_after_the_reconciliation_and_runs_while_the_app_s
     assert task is not None and not task.done() and task.get_name() == "automation-triggers"
 
 
+def test_wall_swap_reaches_every_component(booted):
+    """ADR-AUT-27 (T1): every automation component reads the one clock of `main`. Swapping its `wall` (what the
+    live proof does before the app starts) moves the time of all of them; a component that kept `time.time` fails."""
+    _client, main_mod, _calls = booted
+    clock = main_mod.automation_clock
+    components = {
+        "store": main_mod.automation_store, "runner": main_mod.automation_runner,
+        "dispatcher": main_mod.trigger_dispatcher, "service": main_mod.automation_service,
+    }
+    original = clock.wall
+    clock.wall = lambda: 2_000_000_000.0
+    try:
+        expected_local = clock.local(2_000_000_000.0)
+        for name, component in components.items():
+            assert component._clock() == 2_000_000_000.0, name
+            if name != "store":
+                assert component._now_local() == expected_local, name
+    finally:
+        clock.wall = original
+
+
 def test_a_card_written_through_the_api_reaches_the_dispatcher(booted):
     client, main_mod, _calls = booted
     seen = []

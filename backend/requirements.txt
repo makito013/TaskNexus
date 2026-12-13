@@ -16,6 +16,9 @@ pywinpty==2.0.14; sys_platform == "win32"
 pywebpush==2.0.3
 py-vapid==1.9.4
 eval_type_backport==0.4.0
+# zoneinfo on Windows has no system tz database: the time triggers of the automations need tzdata (without it only
+# the "interval" schedule runs). Production needs a manual `pip install` because the -V3 deploy skips pip.
+tzdata==2026.6
 # Chat engine (V3 chat). claude-agent-sdk >= 0.2.121 carries the fix for GHSA-h4mw-j7qp-8mwm
 # (dash-leading --resume/--session-id values are bound to their flag); 0.2.189 bundles the same CLI
 # version that was validated live (2.1.332). The SDK needs mcp >= 1.23, and mcp needs uvicorn >= 0.31.1.
