@@ -32,7 +32,7 @@ from .executors.base import (
 from .executors.pty import FOLLOWUP_MAX_CHARS
 from .models import ACTIVE_RUN_STATUSES, CHAIN_WINDOW_SECONDS, EVENT_DELAY_SECONDS, TriggerContext
 from .on_finish import SUCCESS_STATUSES, FinalStepIO, OnFinishStep, configured_steps
-from .store import ActivePairError, AutomationStore, DuplicateEventError
+from .store import UNREADABLE_KEY, ActivePairError, AutomationStore, DuplicateEventError
 
 if TYPE_CHECKING:
     from .scheduler import TimeTriggers
@@ -460,6 +460,12 @@ class AutomationRunner:
     async def _prepare(self, automation: dict, trigger: TriggerContext, run_id: str, card: dict | None, executor) -> tuple[str, dict]:
         """`(project_ref, context)` of a new run: the folder, the values of the variables and which of them enter as
         delimited data, then the executor's preflight. Raises the refusal (`AutomationError`)."""
+        unreadable = automation.get(UNREADABLE_KEY)
+        if unreadable:  # a row edited by hand (QA-E1): never run on a None in place of the stored value
+            raise AutomationError(
+                "automation_unreadable", "a stored value of this automation cannot be read; save it again",
+                field=unreadable[0],
+            )
         project_ref = self._project_ref(automation, card)
         columns = await self.deps.list_columns()
         detail = trigger.trigger_detail or {}

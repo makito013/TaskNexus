@@ -24,6 +24,8 @@ REASON_CODES = (
     # Phase 3: why a run of a time trigger was skipped (ADR-AUT-21/24/25), and the zone a wall-clock schedule lacks.
     "schedule_missed", "schedule_skipped_missed", "previous_run_active", "due_date_changed", "due_date_removed",
     "timezone_unavailable",
+    # A stored JSON column of the automation that cannot be read (a row edited by hand, QA-E1).
+    "automation_unreadable",
 )
 # The codes of `automation_runs.warnings` (contract C12). Additive: the client keeps one text per code.
 WARNING_CODES = (

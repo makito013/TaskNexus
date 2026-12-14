@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatClock, reasonText } from './runReasons.js'
+import { serverNow } from './serverClock.js'
 
 export const ANNOUNCE_EVERY_MS = 2000
 // A run skipped by a limit is born skipped, with a new id: it is news only while it is fresh (an old one that came with
@@ -7,7 +8,8 @@ export const ANNOUNCE_EVERY_MS = 2000
 const FRESH_SECONDS = 600
 const isFresh = (run) => {
   const at = run.ended_at ?? run.started_at ?? run.queued_at
-  return typeof at !== 'number' || Date.now() / 1000 - at <= FRESH_SECONDS
+  // The server's clock: a device two hours ahead must not make every new skipped run look old.
+  return typeof at !== 'number' || serverNow() - at <= FRESH_SECONDS
 }
 
 function sentenceOf(run) {

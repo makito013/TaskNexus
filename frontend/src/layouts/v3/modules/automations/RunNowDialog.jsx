@@ -175,6 +175,7 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
       ) : null}
 
       {byEvent ? <p className="v3-type-caption v3-auto-muted">“Rodar agora” não conta no limite de 3 por hora.</p> : null}
+      {automation.trigger_type === 'schedule' ? <p className="v3-type-caption v3-auto-muted">“Rodar agora” não muda o próximo disparo.</p> : null}
 
       {missing.length > 0 && (needsCard ? Boolean(card) : true) ? (
         <p className="v3-callout v3-callout--warn" role="alert">

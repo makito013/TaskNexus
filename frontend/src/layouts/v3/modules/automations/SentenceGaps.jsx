@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { AGENT_KIND_LABELS, TRIGGER_OPTION_LABELS, fieldLabel, onFinishPhrase, triggerWords } from './automationModel.js'
-import { agentById, agentChoiceReason, capsOfAgent, kindOfAgent, triggerMeta } from './editorModel.js'
+import { agentById, agentChoiceReason, capsOfAgent, kindOfAgent, triggerHasCard, triggerMeta } from './editorModel.js'
+import { SCHEDULE_OPTION_LABELS, formSchedulePhrase, isScheduleKind, offeredKinds, scheduleLimits } from './scheduleModel.js'
 
-// Triggers by time are phase 3: listed so the person sees what is coming, never offered.
-const WHEN_SOON = ['Todo dia, num horário', 'A cada N horas', 'N dias antes do prazo do card']
+// Where the focus goes when a kind of time trigger is picked: its first field that needs an answer (nothing is dropped silently).
+const FIRST_SCHEDULE_FIELD = {
+  once: 'v3-auto-f-sch-date', interval: 'v3-auto-f-sch-every', daily: 'v3-auto-f-sch-at', weekly: 'v3-auto-f-sch-day-1', before_due: 'v3-auto-f-sch-before',
+}
+// The entries of `capabilities.triggers` that are not events of a card (they only carry the variables of the time kinds).
+const isTimeEntry = (event) => event === 'schedule' || event === 'before_due'
 
 function Gap({ id, field, value, danger, warn, expanded, controls, onClick, innerRef }) {
   return (
@@ -55,7 +60,10 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
   const flagged = new Set(problems.map((problem) => problem.field))
   const event = form.triggerEvent
   const meta = triggerMeta(capabilities, event)
+  const timed = isScheduleKind(event)
+  const hasCard = triggerHasCard(event)
   const words = triggerWords(event)
+  const timePhrase = timed ? formSchedulePhrase(event, form.schedule, { defaultAt: scheduleLimits(capabilities).default_at }) : null
   const boardColumns = columns?.columns ?? []
   const columnLabel = (slug) => boardColumns.find((column) => column.slug === slug)?.label ?? slug
   const columnGone = Boolean(form.triggerColumn) && columns?.status === 'ready' && !boardColumns.some((column) => column.slug === form.triggerColumn)
@@ -94,9 +102,10 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
   const pickTrigger = (next) => {
     onTrigger(next)
     setOpenGap(null)
-    const needs = triggerMeta(capabilities, next)?.needs
-    // The old choice of the column or field was dropped: the focus goes to the gap that now asks for one.
+    const needs = isScheduleKind(next) ? null : triggerMeta(capabilities, next)?.needs
+    // The old choice of the column, field or schedule fields was dropped: the focus goes to what now asks for an answer.
     if (needs === 'column' || needs === 'field') window.setTimeout(() => document.getElementById(`v3-auto-gap-${needs}`)?.focus(), 0)
+    else if (isScheduleKind(next)) window.setTimeout(() => document.getElementById(FIRST_SCHEDULE_FIELD[next])?.focus(), 0)
     else window.setTimeout(() => gapRefs.current.when?.focus(), 0)
   }
   const columnValue = columnGone ? `“${form.triggerColumn}” (não existe mais)`
@@ -120,18 +129,21 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
     <section className="v3-auto-card v3-auto-sentence" onKeyDown={onKeyDown}>
       <span className="v3-type-eyebrow">A regra, em uma frase</span>
       <div role="group" aria-label="A regra, em uma frase" className="v3-auto-sentence__text v3-type-body-lg">
-        <span>Quando</span>{gap('when', 'Quando', words.lead, { danger: flagged.has('trigger_config') || flagged.has('trigger_type') })}
-        {meta?.needs === 'column' ? (
+        {timed ? null : <span>Quando</span>}
+        {gap('when', 'Quando', timed ? (timePhrase ?? 'escolher o horário…') : words.lead, {
+          danger: flagged.has('trigger_config') || flagged.has('trigger_type') || flagged.has('trigger_config.kind') || (timed && !timePhrase),
+        })}
+        {!timed && meta?.needs === 'column' ? (
           <>
             {words.connector ? <span>{words.connector}</span> : null}
             {gap('column', 'Coluna', columnValue, { danger: flagged.has('trigger_config.column') || (meta.required && !form.triggerColumn), warn: columnGone })}
           </>
         ) : null}
-        {meta?.needs === 'field' ? gap('field', 'Campo', form.triggerField ? fieldLabel(form.triggerField) : 'escolher…', { danger: flagged.has('trigger_config.field') || !form.triggerField }) : null}
+        {!timed && meta?.needs === 'field' ? gap('field', 'Campo', form.triggerField ? fieldLabel(form.triggerField) : 'escolher…', { danger: flagged.has('trigger_config.field') || !form.triggerField }) : null}
         <span>, no</span>{gap('product', 'Produto', 'Board')}
         <span>, o</span>{gap('agent', 'Agente', agentName ?? 'escolher…', { danger: !agent || flagged.has('agent_id') })}
         <span>vai, no projeto</span>
-        {gap('project', 'Projeto', !form.folderRef ? 'escolher…' : form.useCardFolder ? 'do card' : (project?.name ?? form.folderRef), { danger: !form.folderRef })}
+        {gap('project', 'Projeto', !form.folderRef ? 'escolher…' : form.useCardFolder && hasCard ? 'do card' : (project?.name ?? form.folderRef), { danger: !form.folderRef })}
         <span>,</span>
         <button type="button" className="v3-auto-gap v3-type-body-sm" aria-label={`Comando: ${verb}. Ir para o campo`} onClick={() => onFocusField('v3-auto-f-command')}>
           <span aria-hidden="true">{verb}</span>
@@ -149,16 +161,29 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
         <div id="v3-auto-gap-panel" className="v3-auto-gap-panel" ref={panelRef} role="group" aria-label="Escolha">
           {openGap === 'when' ? (
             <div role="radiogroup" aria-label="Quando">
-              {(capabilities.triggers?.length ? capabilities.triggers.map((item) => item.event) : ['manual']).map((item) => (
-                <Choice
-                  key={item}
-                  name="when"
-                  checked={item === event}
-                  label={TRIGGER_OPTION_LABELS[item] ?? item}
-                  onChange={() => pickTrigger(item)}
-                />
-              ))}
-              {WHEN_SOON.map((label) => <Choice key={label} name="when" disabled label={label} note="em breve" onChange={() => {}} />)}
+              <div role="group" aria-label="Por evento do card">
+                {(capabilities.triggers?.length ? capabilities.triggers.map((item) => item.event).filter((item) => !isTimeEntry(item)) : ['manual']).map((item) => (
+                  <Choice
+                    key={item}
+                    name="when"
+                    checked={item === event}
+                    label={TRIGGER_OPTION_LABELS[item] ?? item}
+                    onChange={() => pickTrigger(item)}
+                  />
+                ))}
+              </div>
+              {offeredKinds(capabilities).length > 0 ? (
+                <div role="group" aria-label="Por horário">
+                  {offeredKinds(capabilities).map((item) => (
+                    <Choice key={item} name="when" checked={item === event} label={SCHEDULE_OPTION_LABELS[item]} onChange={() => pickTrigger(item)} />
+                  ))}
+                </div>
+              ) : null}
+              {timed ? (
+                <p className="v3-type-caption">
+                  <button type="button" className="v3-auto-linkbtn" onClick={() => { close(false); onFocusField(FIRST_SCHEDULE_FIELD[event]) }}>Ir para o horário</button>
+                </p>
+              ) : null}
             </div>
           ) : null}
           {openGap === 'column' ? (
@@ -224,17 +249,19 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
           {openGap === 'project' ? (
             <div>
               <div role="radiogroup" aria-label="Projeto">
-                <Choice name="project-mode" checked={form.useCardFolder} label="O projeto do card" note="Dentro do mesmo workspace do projeto abaixo." onChange={() => onChange({ useCardFolder: true })} />
-                <Choice name="project-mode" checked={!form.useCardFolder} label="Sempre o projeto escolhido abaixo" onChange={() => onChange({ useCardFolder: false })} />
+                {hasCard ? (
+                  <Choice name="project-mode" checked={form.useCardFolder} label="O projeto do card" note="Dentro do mesmo workspace do projeto abaixo." onChange={() => onChange({ useCardFolder: true })} />
+                ) : null}
+                <Choice name="project-mode" checked={!hasCard || !form.useCardFolder} label="Sempre o projeto escolhido abaixo" onChange={() => onChange({ useCardFolder: false })} />
               </div>
               <div className="v3-field">
-                <label className="v3-field__label" htmlFor="v3-auto-f-project">{form.useCardFolder ? 'Projeto base' : 'Projeto'}</label>
+                <label className="v3-field__label" htmlFor="v3-auto-f-project">{form.useCardFolder && hasCard ? 'Projeto base' : 'Projeto'}</label>
                 <select id="v3-auto-f-project" className="v3-input" value={form.folderRef} onChange={(event) => onChange({ folderRef: event.target.value })}>
                   <option value="">Escolha um projeto</option>
                   {projects.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}
                 </select>
                 <span className="v3-field__help">
-                  {form.useCardFolder ? 'Onde o comando é conferido e o limite de onde o card pode estar.' : 'O agente trabalha nas pastas deste projeto.'}
+                  {form.useCardFolder && hasCard ? 'Onde o comando é conferido e o limite de onde o card pode estar.' : 'O agente trabalha nas pastas deste projeto.'}
                 </span>
               </div>
             </div>

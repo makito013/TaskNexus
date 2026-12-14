@@ -3,6 +3,8 @@ import Button from '../../components/Button/Button.jsx'
 import Dialog from '../../components/Dialog/Dialog.jsx'
 import AutomationRow from './AutomationRow.jsx'
 import { useAutomationsData } from './AutomationsContext.jsx'
+import { TimezoneBanner } from './TimezoneBlock.jsx'
+import { kindNeedsZone } from './scheduleModel.js'
 import { useBoardColumns } from './useBoardColumns.js'
 
 function DeleteDialog({ automation, onClose }) {
@@ -41,6 +43,9 @@ function DeleteDialog({ automation, onClose }) {
       )}
     >
       <p className="v3-type-body-sm">As execuções antigas continuam no histórico.</p>
+      {automation.schedule?.pending_count > 0 ? (
+        <p className="v3-type-caption v3-auto-muted">{`Os ${automation.schedule.pending_count} aguardando vaga serão descartados.`}</p>
+      ) : null}
       {error ? <p className="v3-msg v3-msg--err" role="alert">{error}</p> : null}
     </Dialog>
   )
@@ -48,9 +53,10 @@ function DeleteDialog({ automation, onClose }) {
 
 // The tab "Automações": one row per automation, newest last (the order the server keeps), or the empty state.
 export default function AutomationList() {
-  const { automations, go } = useAutomationsData()
+  const { automations, go, scheduleInfo, toast } = useAutomationsData()
   const [toDelete, setToDelete] = useState(null)
-  const hasEvents = automations.automations.some((item) => item.trigger_type === 'card_event' || item.on_finish?.move_to_column)
+  const hasEvents = automations.automations.some((item) => item.trigger_type === 'card_event' || item.on_finish?.move_to_column || item.trigger_config?.columns?.length > 0)
+  const wallClock = automations.automations.some((item) => item.trigger_type === 'schedule' && kindNeedsZone(item.trigger_config?.kind))
   const columns = useBoardColumns({ enabled: hasEvents })
   const columnLabel = (slug) => columns.columns.find((column) => column.slug === slug)?.label ?? slug
 
@@ -66,6 +72,7 @@ export default function AutomationList() {
 
   return (
     <>
+      <TimezoneBanner scheduleInfo={scheduleInfo} toast={toast} relevant={wallClock} />
       <ul className="v3-auto-list" aria-label="Automações">
         {automations.automations.map((automation) => (
           <AutomationRow key={automation.id} automation={automation} columnLabel={columnLabel} onDelete={() => setToDelete(automation)} />

@@ -748,10 +748,10 @@ def test_activity_schedules_lists_paused_and_done_and_never_a_manual_automation(
 # -- robustness against rows the code did not write ----------------------------------------------------------------------------------
 
 
-_CORRUPT = "QA-B3: `_schedule_out` trusts the stored config to be an object with a list `columns`; one hand-edited row 500s the listing"
+# QA-B3 (a row that is not a schedule 500ed the listing) was fixed at the integration (E0, carry-over 3 of the phase C
+# review): such a row, unreadable JSON included, is listed with the problem `trigger_config_invalid`.
 @pytest.mark.parametrize("stored", [
-    "[]", "null", pytest.param('"daily"', marks=pytest.mark.xfail(strict=True, reason=_CORRUPT)), '{"kind": "daily"}',
-    pytest.param('{"kind": 5, "columns": 7}', marks=pytest.mark.xfail(strict=True, reason=_CORRUPT)), '{"columns": "abc"}', "{}",
+    "[]", "null", '"daily"', '{"kind": "daily"}', '{"kind": 5, "columns": 7}', '{"columns": "abc"}', "{}", '{"kind": "daily", ',
 ])
 def test_a_hand_edited_schedule_row_never_breaks_the_listing_of_the_others(sched, stored):
     healthy = created(sched, name="Healthy")

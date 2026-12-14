@@ -4,6 +4,7 @@ import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 
 vi.mock('../../../../services/automationsApi.js', () => ({
   automationsApi: {
+    getScheduleInfo: vi.fn(), schedulePreview: vi.fn(), putTimezone: vi.fn(),
     fetchCapabilities: vi.fn(), fetchAutomations: vi.fn(), fetchRuns: vi.fn(), createAutomation: vi.fn(), updateAutomation: vi.fn(),
     setEnabled: vi.fn(), deleteAutomation: vi.fn(), runNow: vi.fn(), cancelRun: vi.fn(), previewCommand: vi.fn(),
     fetchCardOptions: vi.fn(), fetchCommands: vi.fn(),
@@ -23,7 +24,7 @@ vi.mock('../../../../services/monitorApi.js', () => ({
 const { monitorApi } = await import('../../../../services/monitorApi.js')
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { default: AutomationsScreen } = await import('./AutomationsScreen.jsx')
-const { CAPABILITIES, automation, run } = await import('./automationsFixtures.js')
+const { CAPABILITIES, automation, run , SCHEDULE_INFO, SCHEDULE_PREVIEW } = await import('./automationsFixtures.js')
 
 installDialogElementStub()
 
@@ -31,6 +32,8 @@ beforeEach(() => {
   window.localStorage.clear()
   for (const fn of Object.values(automationsApi)) fn.mockReset()
   automationsApi.fetchCapabilities.mockResolvedValue(CAPABILITIES)
+  automationsApi.getScheduleInfo.mockResolvedValue(SCHEDULE_INFO)
+  automationsApi.schedulePreview.mockResolvedValue(SCHEDULE_PREVIEW)
   automationsApi.fetchAutomations.mockResolvedValue([automation()])
   automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
   automationsApi.fetchCardOptions.mockResolvedValue([])

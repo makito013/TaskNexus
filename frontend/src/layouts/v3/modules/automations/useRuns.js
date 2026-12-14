@@ -120,3 +120,50 @@ export function useRuns() {
     [state.status, state.error, state.nextBefore, runs, loadingMore, retry, loadMore, cancel, retryNow, switchAgent, ack],
   )
 }
+
+export const RUNS_BY_STATUS_PAGE = PAGE
+
+// The runs of ONE status the server filters (`?status=skipped`, `?status=waiting_retry`): the filters "Puladas" and "Em espera"
+// show what the server answers, not a cut of the last 50 of the list. Read when `status` is set, read again every 3 s while the
+// tab is visible. `automationId` narrows it to one automation.
+//   -> { state: 'idle' | 'loading' | 'ready' | 'failed', runs, full, refetch }   (`full`: the answer filled the page, older ones exist)
+export function useRunsByStatus({ status, automationId = null }) {
+  const [state, setState] = useState({ state: 'idle', runs: [], full: false })
+  const ticketRef = useRef(0)
+
+  const read = useCallback((showLoading) => {
+    if (!status) return Promise.resolve()
+    ticketRef.current += 1
+    const ticket = ticketRef.current
+    if (showLoading) setState({ state: 'loading', runs: [], full: false })
+    return automationsApi.fetchRuns({ status, automationId: automationId || undefined, limit: PAGE }).then(
+      (body) => {
+        if (ticket === ticketRef.current) setState({ state: 'ready', runs: body.runs, full: body.runs.length >= PAGE })
+      },
+      () => {
+        if (ticket !== ticketRef.current) return
+        // A list already on screen stays while a poll fails; only the first read can fail the filter.
+        setState((current) => (current.state === 'ready' ? current : { state: 'failed', runs: [], full: false }))
+      },
+    )
+  }, [status, automationId])
+
+  useEffect(() => {
+    if (!status) {
+      ticketRef.current += 1
+      setState({ state: 'idle', runs: [], full: false })
+      return undefined
+    }
+    read(true)
+    const timer = window.setInterval(() => {
+      if (tabVisible()) read(false)
+    }, RUNS_POLL_MS)
+    return () => {
+      ticketRef.current += 1
+      window.clearInterval(timer)
+    }
+  }, [status, automationId, read])
+
+  const refetch = useCallback(() => read(true), [read])
+  return useMemo(() => ({ ...state, refetch }), [state, refetch])
+}

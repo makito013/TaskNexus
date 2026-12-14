@@ -25,7 +25,7 @@ from .models import (
     TriggerConfig, TriggerContext, parse,
 )
 from .runner import AutomationRunner, RunnerDeps
-from .store import AutomationStore
+from .store import UNREADABLE_KEY, AutomationStore
 
 logger = logging.getLogger(__name__)
 
@@ -310,9 +310,16 @@ class AutomationService:
         `armed` otherwise."""
         if row["trigger_type"] != "schedule":
             return None, []
-        config = row["trigger_config"] or {}
+        raw = row["trigger_config"]
+        try:
+            valid = isinstance(raw, dict) and ScheduleConfig.model_validate(raw) is not None
+        except ValidationError:
+            valid = False
+        config = raw if valid else {}
         kind = config.get("kind")
-        problems = []
+        # A row edited by hand that is not a schedule: the scheduler leaves it alone, the screen says why (carry-over
+        # 3 of the phase C review).
+        problems = [] if valid else [{"code": "trigger_config_invalid", "field": "trigger_config"}]
         if kind in WALL_KINDS and self._zone_clock.zone().status != "ok":
             problems.append({"code": "timezone_unavailable", "field": "trigger_config"})
         if any(slug not in slugs for slug in config.get("columns") or ()):
@@ -320,7 +327,7 @@ class AutomationService:
         next_fire_at = row["next_fire_at"]
         if not row["enabled"]:
             state = "paused"
-        elif problems:
+        elif problems or row.get(UNREADABLE_KEY):  # an unreadable column stops it too (QA-E1, listed by `_problems`)
             state = "problem"
         elif kind == "once" and next_fire_at is None:
             state = "done"
@@ -603,8 +610,15 @@ class AutomationService:
     def _problems(row: dict, slugs: set[str]) -> list[dict]:
         """What no longer fits the board since the automation was saved (a column deleted): shown by the editor and
         the list, never an HTTP error. A trigger whose column is gone simply stops matching."""
-        problems = []
-        trigger_column = (row["trigger_config"] or {}).get("column")
+        problems = [
+            # A column edited by hand that cannot be read (QA-E1): runs of it are refused until it is saved again. A
+            # time trigger that cannot be read is told by `_schedule_out` (`trigger_config_invalid`).
+            {"code": "automation_unreadable", "field": name}
+            for name in row.get(UNREADABLE_KEY, ())
+            if not (name == "trigger_config" and row["trigger_type"] == "schedule")
+        ]
+        trigger = row["trigger_config"] if isinstance(row["trigger_config"], dict) else {}  # a hand-edited row
+        trigger_column = trigger.get("column")
         if row["trigger_type"] == "card_event" and trigger_column and trigger_column not in slugs:
             problems.append({"code": "column_not_found", "field": "trigger_config.column"})
         move_to = (row["on_finish"] or {}).get("move_to_column")
@@ -619,9 +633,9 @@ class AutomationService:
         schedule, schedule_problems = self._schedule_out(row, slugs, pending_count)
         return {
             "id": row["id"], "name": row["name"], "product": row["product"], "trigger_type": row["trigger_type"],
-            "command": row["command"], "params": row["params"], "agent_id": row["agent_id"],
+            "command": row["command"], "params": row["params"] or [], "agent_id": row["agent_id"],
             "agent_kind": row["agent_kind"], "folder_ref": row["folder_ref"], "use_card_folder": row["use_card_folder"],
-            "permission_mode": row["permission_mode"], "allowed_tools": row["allowed_tools"],
+            "permission_mode": row["permission_mode"], "allowed_tools": row["allowed_tools"] or [],
             "approve_all_confirmed": row["approve_all_confirmed_at"] is not None,
             "approve_all_confirmed_at": row["approve_all_confirmed_at"], "model": row["model"],
             "max_duration_seconds": row["max_duration_seconds"], "idle_end_seconds": row["idle_end_seconds"],
@@ -749,6 +763,9 @@ class AutomationService:
             # Phase 2 (contract C12).
             **self._run_progress(run),
             "repeat_count": run["repeat_count"], "trigger_detail": run["trigger_detail"] or {},
+            # Phase 3: the rule of a time run as it was when it fired (the snapshot), so the row can say "Todo dia às
+            # 09:00" even after the automation changed. Only kinds, times, days and column slugs: no text of a card.
+            "trigger_config": snapshot.get("trigger_config") if run["trigger_source"] == "schedule" else None,
             "attempts": [self._attempt_out(attempt) for attempt in attempts],
         }
 

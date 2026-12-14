@@ -31,7 +31,7 @@ from .models import (
     SCHEDULE_PENDING_MAX, WALL_KINDS, ScheduleConfig, TriggerContext,
 )
 from .runner import RunnerDeps, ScheduleAdmission, new_run_values
-from .store import AutomationStore
+from .store import UNREADABLE_KEY, AutomationStore
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +121,12 @@ class TimeTriggers:
         # occurrence may fire: a due date moved (or a card created) so that its fire is already behind never was.
         # An automation this process has not evaluated yet (the first pass after a boot) trusts its watermark: the
         # cards could not change while the server was down, so what lies after the watermark was armed before it.
-        self._armed_due: dict[int, set[str]] = {}
+        # The memory is tied to the `updated_at` it was computed under: an edit, turning it off and on, a restart on a
+        # new zone or a delete starts it over (carry-over 1 of the phase C review), and the watermark is the memory
+        # again for the first window after it.
+        self._armed_due: dict[int, tuple[float, set[str]]] = {}
+        # `automation id -> updated_at` of a stored `trigger_config` that is not a schedule, reported once per save.
+        self._reported_invalid: dict[int, float] = {}
         self._lock = asyncio.Lock()  # one pass at a time (contingency C64)
 
     async def next_wake(self, now: float) -> float | None:
@@ -130,22 +135,31 @@ class TimeTriggers:
 
     async def run_pass(self, now: float) -> None:
         """One pass at `now`. Never raises (but a cancellation): one automation that fails is logged with its id and
-        keeps its watermark; the others go on."""
+        keeps its watermark; the others go on. A pass that fails as a whole is not a pass for the memory of the passes
+        (carry-over 2 of the phase C review): the gap of the next good one counts from the last good one, so a fire
+        that came due while every pass failed is missed, as in a suspend."""
         async with self._lock:
-            if self.first_pass_at is None:
+            first = self.first_pass_at is None
+            if first:
                 self.first_pass_at = now
+            done = False
             try:
                 await self._pass(now)
+                done = True
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - the listing itself failed; the next wake-up tries again
                 logger.exception("automation scheduler: the pass failed")
             finally:
-                self.last_pass_end = self._clock.now()
+                if done:
+                    self.last_pass_end = self._clock.now()
+                elif first:
+                    self.first_pass_at = None
 
     async def _pass(self, now: float) -> None:
         zone_state = self._clock.refresh()
         automations = await self.store.schedule_automations()
+        self._forget_stale(automations)
         if not automations:
             return
         columns = await self.deps.list_columns()
@@ -165,10 +179,48 @@ class TimeTriggers:
                 touches.append(touch)
         await self.store.touch_schedule_watermarks(touches, now)
 
+    def _forget_stale(self, automations: list[dict]) -> None:
+        """Drop the armed memory of an automation that is gone (off, deleted, no longer a time trigger) or was saved
+        since it was computed (an edit, turned off and on): its watermark is the memory again."""
+        current = {automation["id"]: automation["updated_at"] for automation in automations}
+        for aid in [aid for aid, (updated_at, _keys) in self._armed_due.items() if current.get(aid) != updated_at]:
+            del self._armed_due[aid]
+        for aid in [aid for aid, updated_at in self._reported_invalid.items() if current.get(aid) != updated_at]:
+            del self._reported_invalid[aid]
+
+    def _config(self, automation: dict) -> ScheduleConfig | None:
+        """The schedule of a time automation, or None when the stored `trigger_config` is not one (a row edited by
+        hand, unreadable JSON): that automation is left alone and reported once per save as `trigger_config_invalid`,
+        and the pass goes on with the others (carry-over 3 of the phase C review)."""
+        raw = automation["trigger_config"]
+        unreadable = automation.get(UNREADABLE_KEY)
+        try:
+            if isinstance(raw, dict) and not unreadable:
+                return ScheduleConfig.model_validate(raw)
+        except ValueError:  # pydantic's ValidationError is a ValueError
+            pass
+        aid = automation["id"]
+        if self._reported_invalid.get(aid) != automation["updated_at"]:
+            self._reported_invalid[aid] = automation["updated_at"]
+            if unreadable and unreadable != ("trigger_config",):
+                logger.warning(
+                    "automation %s: its stored %s cannot be read (automation_unreadable); it does not fire until it "
+                    "is saved again", aid, ", ".join(unreadable),
+                )
+            else:
+                logger.warning(
+                    "automation %s: its stored trigger_config is not a schedule (trigger_config_invalid); it does not "
+                    "fire until it is saved again", aid,
+                )
+        return None
+
     async def _due_cards(self, automations: list[dict]) -> list[dict] | None:
         """The top-level cards with a due date, read once per pass and only when a `before_due` is on. None when the
         listing failed: the `before_due` automations then wait for the next pass, the others go on (T7)."""
-        if not any((automation["trigger_config"] or {}).get("kind") == "before_due" for automation in automations):
+        if not any(
+            isinstance(automation["trigger_config"], dict) and automation["trigger_config"].get("kind") == "before_due"
+            for automation in automations
+        ):
             return []
         if self.deps.list_due_cards is None:
             return []
@@ -188,7 +240,9 @@ class TimeTriggers:
     ) -> tuple[int, float, float | None] | None:
         """Evaluate one automation. Returns `(id, updated_at, next_fire_at)` when nothing but its watermark changes
         (written in one batch for the whole pass), None when it wrote its own transaction or must not be touched."""
-        config = ScheduleConfig.model_validate(automation["trigger_config"])
+        config = self._config(automation)
+        if config is None:
+            return None
         wall = config.kind in WALL_KINDS
         zone = zone_state.zone if zone_state.status == "ok" else None
         if wall and zone is None:
@@ -220,6 +274,7 @@ class TimeTriggers:
         after = max(now, automation["schedule_checked_at"] or now)
         anchor = self._anchor(automation, config, after)
         next_fire_at = await self._next_fire(automation, config, after, zone, anchor, due_cards, done)
+        self._armed_due.pop(automation["id"], None)  # armed under the old zone: the new watermark is the memory now
         await self._apply(automation, _Decisions(), now, next_fire_at, zone_name)
         logger.info(
             "automation %s: schedule restarted on zone %s (was %s); next fire %s",
@@ -286,7 +341,8 @@ class TimeTriggers:
         for row in pending_rows:
             if await self._settle_pending(decisions, automation, config, row, occurrences, existing, state, now):
                 still_pending.add(row["card_id"])
-        armed = self._armed_due.get(aid)  # None: first evaluation in this process, the watermark is the only memory
+        # None: first evaluation in this process or since the automation was saved, the watermark is the only memory.
+        armed = self._armed_due[aid][1] if aid in self._armed_due else None
         eligible: set[str] = set()  # stay armed for the next pass: a pass that fails to write them tries again (C56)
         for _at, card_id in in_window:
             card, occurrence = occurrences[card_id]
@@ -304,7 +360,9 @@ class TimeTriggers:
             occurrence for _card, occurrence in occurrences.values()
             if occurrence.at > max(now, checked) and occurrence.key not in existing
         ]
-        self._armed_due[aid] = {occurrence.key for occurrence in future} | (eligible - existing)
+        self._armed_due[aid] = (
+            automation["updated_at"], {occurrence.key for occurrence in future} | (eligible - existing),
+        )
         return decisions, min(occurrence.at for occurrence in future) if future else None
 
     def _due_occurrences(

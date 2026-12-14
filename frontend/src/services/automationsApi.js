@@ -133,4 +133,24 @@ export const automationsApi = {
     if (cardId !== undefined && cardId !== null) body.card_id = cardId
     return request('/preview', jsonRequest('POST', body), options)
   },
+
+  // Phase 3 (contract C17). The time zone of the server and the clock it reads: { server_now, timezone, limits }.
+  getScheduleInfo(options) {
+    return request('/schedule-info', {}, options)
+  },
+
+  // The one write of the time zone. `name` is an IANA name, or null for the automatic one. 200 with
+  // { timezone, server_now }; 422 `timezone_invalid` (`field: "name"`) or `tzdata_missing`.
+  putTimezone(name) {
+    return request('/timezone', jsonRequest('PUT', { name }))
+  },
+
+  // The next instants of a rule, and (before_due) the cards that enter now: { timezone, server_now, next, cards, problems }.
+  // A read, although it is a POST: nothing is saved. `folderRef` limits the cards to its workspace; `automationId` anchors an interval.
+  schedulePreview({ triggerConfig, folderRef, automationId }, options) {
+    const body = { trigger_config: triggerConfig }
+    if (folderRef) body.folder_ref = folderRef
+    if (automationId !== undefined && automationId !== null) body.automation_id = automationId
+    return request('/schedule-preview', jsonRequest('POST', body), options)
+  },
 }

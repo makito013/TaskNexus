@@ -631,7 +631,8 @@ async def test_a_broken_stored_config_is_isolated(rig, caplog):
     await rig.tick(NINE + 1)
 
     assert len(await rig.runs(healthy["id"])) == 1
-    assert f"automation {broken['id']}: its time trigger could not be evaluated" in caplog.text
+    # Since the integration (E0) a stored config that is not a schedule is named as such, once per save.
+    assert f"automation {broken['id']}: its stored trigger_config is not a schedule (trigger_config_invalid)" in caplog.text
 
 
 async def test_watermark_advances_on_empty_pass(rig):

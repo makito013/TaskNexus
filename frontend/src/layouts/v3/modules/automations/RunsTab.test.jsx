@@ -1,13 +1,18 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, within, act, waitFor } from '@testing-library/react'
 import { AutomationsProvider } from './AutomationsContext.jsx'
 import RunsTab from './RunsTab.jsx'
 import { automation, eventAutomation, run, waitingRun } from './automationsFixtures.js'
+import { automationsApi } from '../../../../services/automationsApi.js'
 
+vi.mock('../../../../services/automationsApi.js', () => ({ automationsApi: { fetchRuns: vi.fn() } }))
 vi.mock('../../../../services/api.js', () => ({ api: { fetchBoardColumns: vi.fn().mockResolvedValue([{ slug: 'review', label: 'Review' }]) } }))
 
 afterEach(() => cleanup())
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
+})
 
 function setup(runList, { search = '', automations = [automation(), eventAutomation()] } = {}) {
   const data = {
@@ -28,18 +33,25 @@ function setup(runList, { search = '', automations = [automation(), eventAutomat
 const names = () => screen.getAllByRole('listitem').filter((item) => item.classList.contains('v3-auto-run')).map((item) => item.getAttribute('data-run-id'))
 
 describe('RunsTab (phase 2)', () => {
-  it('filters the waiting and the skipped ones, with their own empty text', () => {
-    setup([run({ id: 'a', status: 'running' }), waitingRun({ id: 'w' }), run({ id: 's', status: 'skipped', failure_kind: 'queue_full' })])
-    fireEvent.change(screen.getByLabelText('Mostrar'), { target: { value: 'waiting' } })
-    expect(names()).toEqual(['w'])
-    fireEvent.change(screen.getByLabelText('Mostrar'), { target: { value: 'skipped' } })
-    expect(names()).toEqual(['s'])
-    cleanup()
+  it('filters the waiting and the skipped ones by asking the server, with their own empty text', async () => {
+    automationsApi.fetchRuns.mockImplementation(async ({ status }) => ({
+      runs: status === 'waiting_retry' ? [waitingRun({ id: 'w' })] : [run({ id: 's', status: 'skipped', failure_kind: 'queue_full' })],
+      next_before: null,
+    }))
     setup([run({ id: 'a', status: 'running' })])
     fireEvent.change(screen.getByLabelText('Mostrar'), { target: { value: 'waiting' } })
-    expect(screen.getByText('Nenhuma execução em espera.')).toBeTruthy()
+    await waitFor(() => expect(names()).toEqual(['w']))
+    expect(automationsApi.fetchRuns).toHaveBeenCalledWith(expect.objectContaining({ status: 'waiting_retry' }))
     fireEvent.change(screen.getByLabelText('Mostrar'), { target: { value: 'skipped' } })
-    expect(screen.getByText('Nenhuma execução pulada.')).toBeTruthy()
+    await waitFor(() => expect(names()).toEqual(['s']))
+    expect(automationsApi.fetchRuns).toHaveBeenCalledWith(expect.objectContaining({ status: 'skipped' }))
+    cleanup()
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
+    setup([run({ id: 'a', status: 'running' })])
+    fireEvent.change(screen.getByLabelText('Mostrar'), { target: { value: 'waiting' } })
+    expect(await screen.findByText('Nenhuma execução em espera.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Mostrar'), { target: { value: 'skipped' } })
+    expect(await screen.findByText('Nenhuma execução pulada.')).toBeTruthy()
   })
 
   it('filters by automation', () => {
@@ -48,11 +60,12 @@ describe('RunsTab (phase 2)', () => {
     expect(names()).toEqual(['b'])
   })
 
-  it('opens already filtered by the address of the chip "N em espera"', () => {
+  it('opens already filtered by the address of the chip "N em espera"', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [waitingRun({ id: 'w', automation_id: 9 })], next_before: null })
     setup([run({ id: 'a', automation_id: 7 }), waitingRun({ id: 'w', automation_id: 9 })], { search: '?automation=9&status=waiting_retry' })
     expect(screen.getByLabelText('Mostrar').value).toBe('waiting')
     expect(screen.getByLabelText('Automação').value).toBe('9')
-    expect(names()).toEqual(['w'])
+    await waitFor(() => expect(names()).toEqual(['w']))
   })
 
   it('summarises the fires of each automation of an event with numbers only', () => {
@@ -60,7 +73,7 @@ describe('RunsTab (phase 2)', () => {
       [run({ id: 's1', automation_id: 9, status: 'skipped', failure_kind: 'chain_rate_limited', repeat_count: 2 })],
       { automations: [automation(), eventAutomation({ fire_count: 12, dedup_discarded_count: 7, last_fired_at: Date.now() / 1000 - 7200 })] },
     )
-    const summary = screen.getByText('Disparos por evento').closest('details')
+    const summary = screen.getByText('Disparos automáticos').closest('details')
     const line = within(summary).getByRole('listitem')
     expect(line.textContent).toMatch(/Revisar ao entrar em Review · 12 disparos · último há 2 h · 7 eventos descartados · 3 puladas/)
     expect(summary.open).toBe(false)

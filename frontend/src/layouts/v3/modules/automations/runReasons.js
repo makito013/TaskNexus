@@ -2,9 +2,12 @@
 // closed list REASON_CODES of backend/app/automation/errors.py) and this file owns the text. A code that is not here
 // shows the `unknown` text. runReasons.test.js reads the backend list and fails when a code has no text.
 
-export function formatClock(epochSeconds) {
-  if (typeof epochSeconds !== 'number' || !Number.isFinite(epochSeconds)) return null
-  return new Date(epochSeconds * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+import { formatServerClock } from './serverClock.js'
+
+// "14:30" in the zone of the SERVER (the device's while the zone is unknown), never the device's own: the times of the
+// waits and of the limits are the server's. `withSuffix` adds "(hora do servidor)" when the device's offset differs.
+export function formatClock(epochSeconds, options = {}) {
+  return formatServerClock(epochSeconds, options)
 }
 
 const minutesOf = (seconds) => (typeof seconds === 'number' && seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : null)
@@ -94,11 +97,14 @@ const REASONS = {
     tone: 'limit',
   }),
   // Phase 3: why an occurrence of a time trigger was skipped (it never opened a chat).
-  schedule_missed: () => ({
-    text: 'Disparo perdido: o servidor estava desligado e passou de 24 h do horário.',
-    hint: 'Nada foi feito. Se foi o computador que suspendeu, vale o mesmo.',
-    tone: 'limit',
-  }),
+  schedule_missed: ({ run }) => (run?.trigger_detail?.pending
+    // A `before_due` occurrence that waited more than 24 h for a place in the queue: the text about a server that was off would be false.
+    ? { text: 'Esperou vaga na fila por mais de 24 h e foi descartada.', hint: 'A automação já tinha 20 execuções esperando. Nada foi feito.', tone: 'limit' }
+    : {
+      text: 'Disparo perdido: o servidor estava desligado e passou de 24 h do horário.',
+      hint: 'Nada foi feito. Se foi o computador que suspendeu, vale o mesmo.',
+      tone: 'limit',
+    }),
   schedule_skipped_missed: () => ({
     text: 'Disparo pulado de propósito: o servidor estava desligado na hora e a automação está com “Pular perdidos”.',
     hint: 'Desmarque “Pular perdidos” para rodar uma vez quando o servidor voltar.',
@@ -117,6 +123,12 @@ const REASONS = {
     hint: 'Corrija o fuso do servidor na própria automação.',
     action: 'edit_automation',
     tone: 'limit',
+  }),
+  // A stored value of the automation could not be read (a row edited by hand, QA-E1): it does not run until saved.
+  automation_unreadable: () => ({
+    text: 'Parte da configuração salva desta automação não pôde ser lida. Ela não roda.',
+    hint: 'Abra a automação, confira e salve de novo.',
+    action: 'edit_automation',
   }),
 }
 

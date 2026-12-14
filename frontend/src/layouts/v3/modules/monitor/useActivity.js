@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { monitorApi } from '../../../../services/monitorApi.js'
+import { noteServerNow } from '../automations/serverClock.js'
 
 export const ACTIVITY_POLL_MS = 3000
 
@@ -8,10 +9,12 @@ const tabVisible = () => typeof document === 'undefined' || document.visibilityS
 // The rows of the activity queue (GET /api/monitor/activity), read again every 3 s while the tab is visible, paused while
 // it is hidden and read once when it comes back. Read only (monitorWriteGuard.test.js).
 //   source: 'automations' | 'project'; workspaceKey: the project of the source 'project'
-//   -> { status: 'loading' | 'ready' | 'failed', rows, error, refetch }
+//   -> { status: 'loading' | 'ready' | 'failed', rows, schedules, generatedAt, error, refetch }
+// `schedules` (the automations of time, source 'automations') and `generated_at` (the server's own clock: it moves the clock of
+// the screen, see serverClock.js) come with the rows.
 // A failed poll after a good one keeps the rows on screen (`error` says the last read failed).
 export function useActivity({ source, workspaceKey = null }) {
-  const [state, setState] = useState({ status: 'loading', rows: [], error: null })
+  const [state, setState] = useState({ status: 'loading', rows: [], schedules: null, generatedAt: null, error: null })
   const latestRef = useRef(0)
   const inFlightRef = useRef(false)
 
@@ -23,11 +26,19 @@ export function useActivity({ source, workspaceKey = null }) {
     return monitorApi.fetchActivity({ source, workspaceKey }).then(
       (body) => {
         if (ticket !== latestRef.current) return
-        setState({ status: 'ready', rows: Array.isArray(body?.rows) ? body.rows : [], error: null })
+        noteServerNow(body?.generated_at)
+        setState({
+          status: 'ready',
+          rows: Array.isArray(body?.rows) ? body.rows : [],
+          // `null` when the server sent none (an older server, or the source 'project'): the block of schedules is then absent.
+          schedules: Array.isArray(body?.schedules) ? body.schedules : null,
+          generatedAt: typeof body?.generated_at === 'number' ? body.generated_at : null,
+          error: null,
+        })
       },
       (error) => {
         if (ticket !== latestRef.current) return
-        setState((current) => (current.status === 'ready' ? { ...current, error } : { status: 'failed', rows: [], error }))
+        setState((current) => (current.status === 'ready' ? { ...current, error } : { status: 'failed', rows: [], schedules: null, generatedAt: null, error }))
       },
     ).finally(() => {
       inFlightRef.current = false
@@ -35,7 +46,7 @@ export function useActivity({ source, workspaceKey = null }) {
   }, [source, workspaceKey])
 
   useEffect(() => {
-    setState({ status: 'loading', rows: [], error: null })
+    setState({ status: 'loading', rows: [], schedules: null, generatedAt: null, error: null })
     inFlightRef.current = false
     read()
     const timer = window.setInterval(() => {

@@ -56,9 +56,10 @@ export function sortRuns(runs) {
 export const RUN_FILTERS = [
   { id: 'all', label: 'Todas', test: () => true },
   { id: 'active', label: 'Em andamento', test: isActive },
-  { id: 'waiting', label: 'Em espera', test: isWaiting, empty: 'Nenhuma execução em espera.' },
+  // `server`: the status the server filters by (phase 3: these two ask the server, not the 50 runs in memory).
+  { id: 'waiting', label: 'Em espera', test: isWaiting, empty: 'Nenhuma execução em espera.', server: 'waiting_retry' },
   { id: 'attention', label: 'Pedem atenção', test: needsAttention },
-  { id: 'skipped', label: 'Puladas', test: (run) => run.status === 'skipped', empty: 'Nenhuma execução pulada.' },
+  { id: 'skipped', label: 'Puladas', test: (run) => run.status === 'skipped', empty: 'Nenhuma execução pulada.', server: 'skipped' },
   { id: 'ended', label: 'Encerradas', test: (run) => !isActive(run) },
 ]
 

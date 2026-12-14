@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import WaitingActions from '../automations/WaitingActions.jsx'
 import { formatAgo } from '../automations/automationModel.js'
-import { ROW_FILTERS, agentLabel, filterRows, isWaitingRow, originLabel, rowKey, showsAutomationBadge } from './activityModel.js'
+import { ROW_FILTERS, agentLabel, filterRows, isWaitingRow, originLabel, phoneOccurrence, rowKey, showsAutomationBadge } from './activityModel.js'
 import { formatClock } from '../automations/runReasons.js'
+import { serverNow } from '../automations/serverClock.js'
 import ChainChip from './ChainChip.jsx'
 import ActivityStateChip from './ActivityStateChip.jsx'
 import ChatPanel from './ChatPanel.jsx'
@@ -36,7 +37,7 @@ function PhoneRow({ row, now, waiting, onOpen }) {
         <ActivityStateChip row={row} />
         <span className="v3-mon-row__title v3-type-body-sm" title={row.title}>{row.title}</span>
         <span className="v3-type-caption v3-mon-muted">
-          {showsAutomationBadge(row) ? 'Automação · ' : ''}{originLabel(row)}
+          {showsAutomationBadge(row) ? 'Automação · ' : ''}{originLabel(row)}{phoneOccurrence(row) ? ` · ${phoneOccurrence(row)}` : ''}
           {waitingRow ? ` · Em espera${formatClock(row.next_attempt_at) ? ` · às ${formatClock(row.next_attempt_at)}` : ''}` : (when ? ` · ${when}` : '')}
         </span>
         <ChainChip row={row} />
@@ -61,14 +62,14 @@ export default function MobileMonitor({ status, rows, onRetry, onOpenChat, onOpe
   const [openKey, setOpenKey] = useState(markedKey)
   const visible = useMemo(() => filterRows(rows, { filter, query }), [rows, filter, query])
   const index = openKey ? visible.findIndex((row) => rowKey(row) === openKey) : -1
-  const now = Date.now() / 1000
+  const now = serverNow()
 
   if (index >= 0) {
     const row = visible[index]
     const previous = visible[index - 1]
     const next = visible[index + 1]
     const id = `v3-mon-one-${index}`
-    const caption = [originLabel(row), agentLabel(row.agent_kind)].filter(Boolean).join(' · ')
+    const caption = [originLabel(row), phoneOccurrence(row), agentLabel(row.agent_kind)].filter(Boolean).join(' · ')
     let panel
     if (row.panel === 'terminal') {
       panel = <TerminalPanel key={rowKey(row)} panelId={id} row={row} title={row.title} caption={caption} attemptId={row.refs?.attempt_id ?? null} agentName={agentLabel(row.agent_kind)} waiting={waiting} />

@@ -166,6 +166,8 @@ _JSON_COLUMNS = {
     "automation_run_attempts": ("permission_denials", "process_identity"),
     "monitor_layouts": ("panels",),
 }
+# Set on an automation row whose JSON columns could not be read: the names of those columns (absent otherwise).
+UNREADABLE_KEY = "unreadable_columns"
 _BOOLEAN_COLUMNS = ("use_card_folder", "enabled", "prompt_echo_ok")
 _RUN_UPDATABLE = frozenset({
     "status", "attempt_count", "warnings", "failure_kind", "failure_detail", "started_at", "ended_at",
@@ -217,9 +219,21 @@ def _row(table: str, row: aiosqlite.Row | None) -> dict | None:
     if row is None:
         return None
     data = dict(row)
+    unreadable = []
     for name in _JSON_COLUMNS[table]:
         if name in data and isinstance(data[name], str):
-            data[name] = json.loads(data[name])
+            try:
+                data[name] = json.loads(data[name])
+            except ValueError:
+                if table != "automations":
+                    raise
+                # A column of an automation that cannot be read (a row edited by hand) stops only that automation:
+                # the scheduler leaves it alone, a run of it is refused and the list shows the problem, instead of
+                # every read failing (carry-over 3 of the phase C review, QA-E1).
+                data[name] = None
+                unreadable.append(name)
+    if unreadable:
+        data[UNREADABLE_KEY] = tuple(unreadable)
     for name in _BOOLEAN_COLUMNS:
         if name in data and data[name] is not None:
             data[name] = bool(data[name])
@@ -469,7 +483,8 @@ class AutomationStore:
     # -- schedule (phase 3) -----------------------------------------------------------------------------------
 
     async def schedule_automations(self) -> list[dict]:
-        """The automations the scheduler evaluates: on, of the schedule trigger, not deleted."""
+        """The automations the scheduler evaluates: on, of the schedule trigger, not deleted. A JSON column that cannot
+        be read comes as None and is named in `UNREADABLE_KEY` (`_row`); the scheduler leaves that one alone."""
         return await self._fetch(
             "automations",
             "SELECT * FROM automations WHERE enabled = 1 AND trigger_type = 'schedule' AND deleted_at IS NULL "

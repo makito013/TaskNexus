@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { formatAgo } from '../automations/automationModel.js'
+import { serverNow } from '../automations/serverClock.js'
 import {
-  MAX_PANELS, MAX_TERMINAL_PANELS, ROW_FILTERS, agentLabel, filterRows, isPinnable, isWaitingRow, oneRowPerKey, originLabel, rowKey, showsAutomationBadge, waitingSummary,
+  MAX_PANELS, MAX_TERMINAL_PANELS, ROW_FILTERS, agentLabel, filterRows, isPinnable, isWaitingRow, oneRowPerKey, occurrenceNote, originLabel, rowKey, showsAutomationBadge, waitingSummary,
 } from './activityModel.js'
 import WaitingActions from '../automations/WaitingActions.jsx'
 import ActivityStateChip from './ActivityStateChip.jsx'
@@ -54,12 +55,17 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
   const key = rowKey(row)
   const itemRef = useRef(null)
   const [open, setOpen] = useState(false)
+  const openRef = useRef(false)
+  openRef.current = open
   const isWaiting = isWaitingRow(row) && Boolean(waiting)
   const panelId = `v3-mon-waiting-${String(key).replace(/[^A-Za-z0-9_-]/g, '_')}`
   const summary = isWaitingRow(row) ? waitingSummary(row) : null
   // The row stopped waiting (a new attempt began, or it was cancelled): the panel of actions goes away with it.
   useEffect(() => {
-    if (!isWaitingRow(row)) setOpen(false)
+    if (isWaitingRow(row)) return
+    // The button "Ações" leaves the DOM with the waiting state: focus goes to the row, not to the page.
+    if (openRef.current) itemRef.current?.focus()
+    setOpen(false)
   }, [row])
   const onKeyDown = (event) => {
     if (event.key === 'Escape' && open) {
@@ -73,7 +79,7 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
   }, [marked])
   const when = formatAgo(row.started_at ?? row.ended_at, now)
   return (
-    <li ref={itemRef} className={`v3-mon-row${marked ? ' v3-mon-row--marked' : ''}${open ? ' v3-mon-row--open' : ''}`} data-key={key} onKeyDown={onKeyDown}>
+    <li ref={itemRef} tabIndex={-1} className={`v3-mon-row${marked ? ' v3-mon-row--marked' : ''}${open ? ' v3-mon-row--open' : ''}`} data-key={key} onKeyDown={onKeyDown}>
       <div className="v3-mon-row__lead">
         {pinned ? (
           <span className="v3-mon-row__pinned v3-type-caption">Na grade</span>
@@ -92,6 +98,7 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
           {showsAutomationBadge(row) ? <span className="v3-mon-badge">Automação</span> : null}
           <ChainChip row={row} />
           <span>{originLabel(row)}</span>
+          {occurrenceNote(row) ? <span> · {occurrenceNote(row)}</span> : null}
           {row.agent_kind ? <span> · {agentLabel(row.agent_kind)}</span> : null}
           {summary ? <span> · {summary}</span> : when ? <span> · {when}</span> : null}
         </p>
@@ -131,7 +138,7 @@ export default function ActivityList({
     if (markedKey) setSelected((current) => (current.has(markedKey) ? current : new Set(current).add(markedKey)))
   }, [markedKey])
   const [busy, setBusy] = useState(false)
-  const now = Date.now() / 1000
+  const now = serverNow()
 
   const unique = useMemo(() => oneRowPerKey(rows), [rows])
   const visible = useMemo(() => filterRows(unique, { filter, query }), [unique, filter, query])

@@ -77,3 +77,46 @@ describe('OnFinishCard', () => {
     expect(screen.getByText(/disparada pela coluna que você escolheu/)).toBeTruthy()
   })
 })
+
+describe('OnFinishCard without a card (time trigger)', () => {
+  function setupNoCard({ form = {}, hasCard = false } = {}) {
+    const base = emptyForm(capabilities)
+    const props = {
+      form: { ...base, ...form, onFinish: { ...base.onFinish, ...(form.onFinish ?? {}) } },
+      capabilities,
+      kind: 'claude',
+      agentCaps: capabilities.capabilities.claude,
+      columns: { status: 'ready', columns: BOARD_COLUMNS },
+      problem: () => undefined,
+      onChange: vi.fn(),
+      hasCard,
+    }
+    render(<OnFinishCard {...props} />)
+    return props
+  }
+
+  it('does not offer the move step and says there is no card to move', () => {
+    setupNoCard()
+    expect(screen.queryByRole('checkbox', { name: /Mover o card para/ })).toBeNull()
+    expect(screen.queryByLabelText('Coluna de destino')).toBeNull()
+    expect(screen.getByText('Este gatilho não tem card, então não há card para mover.')).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: /Me avisar/ })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: /comando personalizado/ })).toBeTruthy()
+  })
+
+  it('warns that a marked move step with a column was unmarked, naming the column label', () => {
+    setupNoCard({ form: { onFinish: { moveEnabled: true, moveColumn: 'review' } } })
+    expect(screen.getByText('O passo “Mover o card para Review” foi desmarcado porque este gatilho não tem card.')).toBeTruthy()
+  })
+
+  it('shows no unmarked-step warning when the move step was not marked', () => {
+    setupNoCard({ form: { onFinish: { moveEnabled: false, moveColumn: '' } } })
+    expect(screen.queryByText(/foi desmarcado porque este gatilho não tem card/)).toBeNull()
+  })
+
+  it('offers the move step, and no note, when the trigger has a card', () => {
+    setupNoCard({ hasCard: true })
+    expect(screen.getByRole('checkbox', { name: /Mover o card para/ })).toBeTruthy()
+    expect(screen.queryByText('Este gatilho não tem card, então não há card para mover.')).toBeNull()
+  })
+})

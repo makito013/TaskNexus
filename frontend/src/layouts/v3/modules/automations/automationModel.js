@@ -1,5 +1,7 @@
 // Pure helpers of the module: what an automation says in one sentence, which variables a command uses, how a time is
 // shown. No React, no I/O.
+import { serverNow } from './serverClock.js'
+import { schedulePhrase } from './scheduleModel.js'
 
 export const AGENT_KIND_LABELS = { claude: 'Claude', codex: 'codex', terminal: 'terminal' }
 
@@ -105,14 +107,18 @@ export function summarySentence(automation, columnLabel = (slug) => slug) {
   const who = agentLabel(automation.agent_kind)
   const verb = automation.agent_kind === 'terminal' ? 'roda' : 'executa'
   const finish = onFinishPhrase(automation.on_finish, columnLabel)
-  return `Quando ${triggerPhrase(automation, columnLabel)}, no Board, o ${who} ${verb} ${automation.command}${finish ? ` e, ao terminar, ${finish}` : ''}`
+  // A time trigger is the whole opening oration ("Todo dia às 09:00, no Board, …"); only the event ones start with "Quando".
+  const opening = automation.trigger_type === 'schedule'
+    ? (schedulePhrase(automation.trigger_config) ?? 'Horário incompleto')
+    : `Quando ${triggerPhrase(automation, columnLabel)}`
+  return `${opening}, no Board, o ${who} ${verb} ${automation.command}${finish ? ` e, ao terminar, ${finish}` : ''}`
 }
 
 const MINUTE = 60
 const HOUR = 3600
 const DAY = 86400
 
-export function formatAgo(epochSeconds, nowSeconds = Date.now() / 1000) {
+export function formatAgo(epochSeconds, nowSeconds = serverNow()) {
   if (typeof epochSeconds !== 'number') return null
   const diff = Math.max(0, nowSeconds - epochSeconds)
   if (diff < 45) return 'agora há pouco'
@@ -122,7 +128,7 @@ export function formatAgo(epochSeconds, nowSeconds = Date.now() / 1000) {
 }
 
 // "em 12 min" / "em 1 h 5 min" / "em menos de 1 min": how long until `epochSeconds` (never a negative time).
-export function formatIn(epochSeconds, nowSeconds = Date.now() / 1000) {
+export function formatIn(epochSeconds, nowSeconds = serverNow()) {
   if (typeof epochSeconds !== 'number' || !Number.isFinite(epochSeconds)) return null
   const minutes = Math.ceil(Math.max(0, epochSeconds - nowSeconds) / MINUTE)
   if (minutes < 1) return 'em menos de 1 min'
