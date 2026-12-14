@@ -235,7 +235,8 @@
 .v3-auto-grid > * { flex: 1 1 360px; min-width: 0; }
 .v3-auto-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  /* min(): at 360 px the column beside the rail is ~210 px wide, and a 300 px floor scrolled the editor sideways. */
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: var(--v3-space-4);
 }
 .v3-auto-card {
@@ -458,3 +459,30 @@
   .v3-auto-run__actions > .v3-auto-touch { flex: 1 1 100%; }
   .v3-auto-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- time triggers (phase 3): the "Quando dispara" card, the zone, the preview ---- */
+.v3-auto-schedule { display: flex; flex-direction: column; gap: var(--v3-space-3); min-width: 0; }
+.v3-auto-schedule__row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--v3-space-3); min-width: 0; }
+.v3-auto-schedule__number { width: 8ch; min-height: var(--v3-control); box-sizing: border-box; }
+.v3-auto-schedule__days { border: 0; margin: 0; padding: 0; min-width: 0; }
+/* Seven 44 px days a row when there is room; on a phone they wrap (a 44 px target is never shrunk). */
+.v3-auto-schedule__daygrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: var(--v3-space-1); }
+.v3-auto-schedule__day {
+  display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; box-sizing: border-box;
+  border: 1px solid var(--v3-line-strong); border-radius: var(--v3-radius-md); cursor: pointer; overflow-wrap: anywhere;
+}
+.v3-auto-schedule__columns { display: flex; flex-direction: column; gap: var(--v3-space-1); min-width: 0; }
+.v3-auto-tz { display: flex; flex-direction: column; gap: var(--v3-space-2); min-width: 0; overflow-wrap: anywhere; }
+.v3-auto-tz__panel {
+  display: flex; flex-direction: column; gap: var(--v3-space-2); padding: var(--v3-space-3);
+  border: 1px solid var(--v3-line-strong); border-radius: var(--v3-radius-md); background: var(--v3-surface);
+}
+.v3-auto-tzbanner { display: flex; flex-direction: column; gap: var(--v3-space-2); min-width: 0; overflow-wrap: anywhere; }
+.v3-auto-preview { display: flex; flex-direction: column; gap: var(--v3-space-2); min-width: 0; overflow-wrap: anywhere; }
+.v3-auto-preview__list { margin: 0; padding-left: var(--v3-space-4); display: flex; flex-direction: column; gap: var(--v3-space-1); }
+.v3-auto-preview__dim { color: var(--v3-ink-muted); }
+.v3-auto-preview__dst { color: var(--v3-ink-muted); font-style: italic; }
+.v3-auto-preview__cards { margin: 0; padding-left: var(--v3-space-4); display: flex; flex-direction: column; gap: var(--v3-space-1); }
+.v3-auto-preview__card { overflow-wrap: anywhere; }
+.v3-auto-skew { margin: 0; color: var(--v3-ink-muted); overflow-wrap: anywhere; }
+.v3-auto-runlist-skeleton { min-height: 44px; border-radius: var(--v3-radius-md); background: var(--v3-surface-2); }

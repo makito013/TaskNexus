@@ -15,6 +15,8 @@ import { countUnseenAttention, newestAttentionEnd, readSeenAt, writeSeenAt } fro
 import { useAutomations } from './useAutomations.js'
 import { useCapabilities } from './useCapabilities.js'
 import { useRuns } from './useRuns.js'
+import { useScheduleInfo } from './useScheduleInfo.js'
+import { useClockSkewNote } from './useServerClock.js'
 import './Automations.css'
 
 export const AUTOMATIONS_PATH = '/automations'
@@ -103,6 +105,9 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
   const capabilities = useCapabilities()
   const runs = useRuns()
   const automations = useAutomations({ onRunCreated: runs.refetch })
+  // The zone and the clock of the server are read here, not only in the editor: the list already needs the offset for its first "em X".
+  const scheduleInfo = useScheduleInfo()
+  const skewNote = useClockSkewNote()
   const [runNowTarget, setRunNowTarget] = useState(null)
   const [seenAt, setSeenAt] = useState(readSeenAt)
   const tab = route?.tab ?? 'list'
@@ -157,8 +162,8 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
   useIslandReport('automations', island)
 
   const data = useMemo(
-    () => ({ capabilities, automations, runs, go, openRunNow, toast }),
-    [capabilities, automations, runs, go, openRunNow, toast],
+    () => ({ capabilities, automations, runs, scheduleInfo, go, openRunNow, toast }),
+    [capabilities, automations, runs, scheduleInfo, go, openRunNow, toast],
   )
 
   const handleCreated = useCallback((run) => {
@@ -185,6 +190,7 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
     return (
       <AutomationsProvider value={data}>
         <AutomationEditor key={route.automationId ?? 'new'} automationId={route.automationId} />
+        {skewNote ? <p className="v3-type-caption v3-auto-muted v3-auto-skew">{skewNote}</p> : null}
         {dialog}
       </AutomationsProvider>
     )
@@ -221,6 +227,7 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
             {item.id === tab && item.id === 'activity' && <ActivityTab search={search} />}
           </div>
         ))}
+        {skewNote ? <p className="v3-type-caption v3-auto-muted v3-auto-skew">{skewNote}</p> : null}
       </div>
       {dialog}
     </AutomationsProvider>

@@ -8,6 +8,7 @@
 // (`ref.run_id`, the attempt and the chat are read from the newest row at render time: a queued run has neither yet);
 // the grid of a project pins a CHAT (`ref.chat_session_key`).
 import { formatClock } from '../automations/runReasons.js'
+import { formatServerClock } from '../automations/serverClock.js'
 import { ATTENTION_STATUSES, hasPendingAttention, stateOf as runStateOf } from '../automations/runStates.js'
 
 export const MAX_TERMINAL_PANELS = 6
@@ -143,8 +144,31 @@ export const countTerminals = (panels) => panels.filter((panel) => panel.kind ==
 // "Automação" badge, see showsAutomationBadge), "Terminal" (a manual terminal).
 export function originLabel(row) {
   if (row.kind === 'process') return 'Terminal'
-  if (row.kind === 'run') return 'Automação'
+  if (row.kind === 'run') return row.trigger_source === 'schedule' ? 'Automação agendada' : 'Automação'
   return 'Chat'
+}
+
+const LATE_SHOWN_AFTER_SECONDS = 60
+
+// "ocorrência das 09:00" (and ", rodou às 09:03" when it ran more than a minute late) of a run a time rule fired, in the
+// zone of the server; null for any other row.
+export function occurrenceNote(row) {
+  if (row?.kind !== 'run' || row.trigger_source !== 'schedule' || typeof row.occurrence_at !== 'number') return null
+  const due = formatServerClock(row.occurrence_at)
+  const late = typeof row.started_at === 'number' && row.started_at - row.occurrence_at > LATE_SHOWN_AFTER_SECONDS
+  return `ocorrência das ${due}${late ? `, rodou às ${formatServerClock(row.started_at)}` : ''}`
+}
+
+// The caption of a panel of the grid: where the row came from, the occurrence it answers and the agent.
+export function rowCaption(row) {
+  return [originLabel(row), occurrenceNote(row), agentLabel(row.agent_kind)].filter(Boolean).join(' · ')
+}
+
+// The one line of a phone ("Agendada para 09:00", "rodou às 09:03"), or null.
+export function phoneOccurrence(row) {
+  if (row?.kind !== 'run' || row.trigger_source !== 'schedule' || typeof row.occurrence_at !== 'number') return null
+  const late = typeof row.started_at === 'number' && row.started_at - row.occurrence_at > LATE_SHOWN_AFTER_SECONDS
+  return `Agendada para ${formatServerClock(row.occurrence_at)}${late ? `, rodou às ${formatServerClock(row.started_at)}` : ''}`
 }
 
 // The "Automação" badge marks a CHAT an automation opened (a run already says "Automação" in its origin word).

@@ -2,7 +2,7 @@ import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { retryLimits } from './editorModel.js'
 
 // The card "Tentar de novo se falhar": how many extra attempts a passing error earns. The range is the server's.
-export default function RetryField({ value, kind, capabilities, error, onChange }) {
+export default function RetryField({ value, kind, capabilities, error, onChange, hasCard = true }) {
   const limits = retryLimits(capabilities)
   const count = Number(value)
   const valid = value !== '' && Number.isInteger(count) && count >= limits.min && count <= limits.max
@@ -32,6 +32,9 @@ export default function RetryField({ value, kind, capabilities, error, onChange 
         Só erros passageiros (limite de uso, processo que caiu) esperam e tentam de novo, num chat novo, com o mesmo comando.
         Esperas: 1, 5, 15 e 60 min, depois 60 min. Cancelamento, tempo máximo e comando que não existe nunca tentam de novo.
       </p>
+      {hasCard ? null : (
+        <p className="v3-type-caption v3-auto-muted">Enquanto uma execução espera para tentar de novo, o próximo disparo é pulado (execução anterior ainda ativa).</p>
+      )}
       <div className="v3-callout v3-callout--warn" role="note">
         <DialogIcon name="alert" />
         <p>

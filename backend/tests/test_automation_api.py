@@ -72,6 +72,8 @@ def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the
         "agents", "capabilities", "variables", "tools", "reason_codes",
         # phase 2, additive (contract C12)
         "triggers", "trigger_fields", "codex_lossy_chars_hint", "limits", "warning_codes",
+        # phase 3, additive (contract C17)
+        "schedule_kinds",
     }
     assert set(body["capabilities"]) == {"claude", "codex", "terminal"}
     claude = body["capabilities"]["claude"]
@@ -93,7 +95,8 @@ def test_capabilities_lists_triggers_and_limits(env):
 
     triggers = {t["event"]: t for t in body["triggers"]}
     assert [t["event"] for t in body["triggers"]][0] == "manual"
-    assert set(triggers) == {"manual", "created", "moved", "entered_column", "left_column", "field_changed"}
+    assert set(triggers) == {"manual", "created", "moved", "entered_column", "left_column", "field_changed",
+                             "schedule", "before_due"}  # the last two: phase 3 (contract C17)
     assert (triggers["manual"]["needs"], triggers["manual"]["required"]) == (None, False)
     assert (triggers["created"]["needs"], triggers["created"]["required"]) == ("column", False)
     assert (triggers["entered_column"]["needs"], triggers["entered_column"]["required"]) == ("column", True)
@@ -166,7 +169,9 @@ def test_create_returns_201_with_every_field_of_the_contract(env):
     ({"max_duration_seconds": 5}, 422, "max_duration_out_of_range", "max_duration_seconds"),
     ({"max_duration_seconds": 99999}, 422, "max_duration_out_of_range", "max_duration_seconds"),
     ({"permission_mode": "approve_all"}, 422, "approve_all_not_confirmed", "approve_all_confirmed"),
-    ({"trigger_type": "schedule"}, 422, "trigger_unavailable", "trigger_type"),
+    # Phase 3: `schedule` exists now; without its config it is refused like an event without its trigger.
+    ({"trigger_type": "schedule"}, 422, "trigger_config_invalid", "trigger_config"),
+    ({"trigger_type": "hourly"}, 422, "validation_error", "trigger_type"),
     ({"model": "--mcp-config=evil"}, 422, "model_not_allowed", "model"),
     ({"idle_end_seconds": 60}, 422, "capability_unsupported", "idle_end_seconds"),
     ({"command": "run {{card.nope}}"}, 422, "variable_unknown", "command"),
@@ -580,8 +585,10 @@ def test_activity_of_the_automations_lists_the_runs_with_their_chat(env):
 
     activity = env.client.get("/api/monitor/activity?source=automations").json()
 
-    assert set(activity) == {"rows", "generated_at"}
+    assert set(activity) == {"rows", "schedules", "generated_at"}  # `schedules`: phase 3 (contract C17)
+    assert activity["schedules"] == []  # no time automation
     row = activity["rows"][0]
+    assert (row["trigger_source"], row["occurrence_at"]) == ("manual", None)
     assert row["kind"] == "run" and row["id"] == started["id"] and row["title"] == f"Review card · #{card}"
     assert row["origin"] == "automation" and row["agent_kind"] == "claude" and row["panel"] == "chat"
     assert row["refs"] == {"run_id": started["id"], "attempt_id": final["attempts"][0]["id"],

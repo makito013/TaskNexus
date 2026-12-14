@@ -128,3 +128,34 @@ describe('VariablePalette on a narrow screen', () => {
     expect(css).toMatch(/\.v3-auto-varchip > span\s*\{[^}]*overflow-wrap:\s*anywhere/)
   })
 })
+
+describe('VariablePalette without a card (time trigger)', () => {
+  const NO_CARD_NOTE = 'Este gatilho não tem card. Só estão disponíveis a data do disparo e o número da execução.'
+  const RUN_VARIABLE = { name: 'run.id', label: 'Id da execução', env: 'TN_RUN_ID', source: 'run' }
+
+  it('drops the card variables and explains why when the trigger has no card', () => {
+    setup({ variables: [...VARIABLES, RUN_VARIABLE], triggerVariables: ['trigger.date', 'run.id'], hasCard: false, eventTrigger: true })
+    expect(screen.queryByRole('button', { name: /Título do card/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Coluna anterior do card/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /Data do disparo/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Id da execução/ })).toBeTruthy()
+    expect(screen.getByText(NO_CARD_NOTE)).toBeTruthy()
+  })
+
+  it('does not show the previous-column hint when there is no card', () => {
+    setup({ triggerVariables: ['trigger.date'], hasCard: false })
+    expect(screen.queryByText(/só existe quando o gatilho é um movimento de card/)).toBeNull()
+  })
+
+  it('keeps the card variables and shows no note when the trigger has a card', () => {
+    setup({ triggerVariables: ['card.title', 'trigger.date'], hasCard: true })
+    expect(screen.getByRole('button', { name: /Título do card/ })).toBeTruthy()
+    expect(screen.queryByText(NO_CARD_NOTE)).toBeNull()
+  })
+
+  it('has a card by default', () => {
+    setup()
+    expect(screen.getByRole('button', { name: /Título do card/ })).toBeTruthy()
+    expect(screen.queryByText(NO_CARD_NOTE)).toBeNull()
+  })
+})

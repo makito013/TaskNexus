@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, lossyChars, toInput, triggerMeta, validateForm,
+  applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, lossyChars, toInput, triggerHasCard, triggerMeta, validateForm,
 } from './editorModel.js'
 import { CAPABILITIES, automation, eventAutomation } from './automationsFixtures.js'
 
@@ -183,5 +183,92 @@ describe('editorModel', () => {
     expect(fieldIdFor('on_finish.custom')).toBe('v3-auto-f-onfinish-custom')
     expect(fieldIdFor('on_finish.whatever')).toBe('v3-auto-f-onfinish')
     expect(fieldIdFor(null)).toBe('v3-auto-f-name')
+  })
+})
+
+describe('a time trigger without a card (RF15)', () => {
+  const NO_CARD_KINDS = ['once', 'interval', 'daily', 'weekly']
+  const scheduled = (kind, extra = {}) => {
+    const base = applyTrigger(filled(), kind, { isNew: true, capabilities: caps })
+    const schedule = { ...base.schedule, date: '2026-12-25', everyValue: '30', weekdays: [1, 3], ...(extra.schedule ?? {}) }
+    return { ...base, ...extra, schedule }
+  }
+  const commandProblems = (form) => validateForm(form, caps).filter((problem) => problem.field === 'command')
+
+  it.each(NO_CARD_KINDS)('refuses a card variable in the command of a %s trigger, naming it', (kind) => {
+    const problems = commandProblems(scheduled(kind, { command: 'Revise {{card.title}}' }))
+    expect(problems).toHaveLength(1)
+    expect(problems[0].message).toContain('“Nome do card”')
+    expect(problems[0].message).toMatch(/não tem card/)
+  })
+
+  it('refuses any {{card.*}} variable, and a card env variable of the terminal, without a card', () => {
+    expect(commandProblems(scheduled('daily', { command: 'Card {{card.id}}' }))).toHaveLength(1)
+    const terminal = applyAgentChange(scheduled('daily'), caps, 'pwsh')
+    const problems = commandProblems({ ...terminal, command: 'echo $env:TN_CARD_TITLE' })
+    expect(problems).toHaveLength(1)
+    expect(problems[0].message).toContain('“Nome do card”')
+  })
+
+  it('accepts the variables that exist without a card', () => {
+    expect(commandProblems(scheduled('daily', { command: 'Resuma {{trigger.date}} ({{run.id}})' }))).toEqual([])
+  })
+
+  it('accepts a card variable on before_due, a time trigger with a card', () => {
+    expect(commandProblems(scheduled('before_due', { command: 'Revise {{card.title}} ({{card.id}})' }))).toEqual([])
+  })
+
+  it('refuses on before_due a card variable that kind does not give, without saying the trigger has no card', () => {
+    const problems = commandProblems(scheduled('before_due', { command: 'Veio de {{card.previous_column}}' }))
+    expect(problems).toHaveLength(1)
+    expect(problems[0].message).toContain('“Coluna anterior do card”')
+    expect(problems[0].message).not.toMatch(/não tem card/)
+  })
+
+  it('accepts a card variable on a card event trigger', () => {
+    const form = { ...applyTrigger(filled(), 'moved', { capabilities: caps }), command: 'Revise {{card.title}} de {{card.previous_column}}' }
+    expect(commandProblems(form)).toEqual([])
+  })
+
+  describe('toInput', () => {
+    const finishWithMove = { notify: true, moveEnabled: true, moveColumn: 'review', customEnabled: false, custom: '' }
+
+    it.each(NO_CARD_KINDS)('drops move_to_column from on_finish for %s but keeps the other steps', (kind) => {
+      const input = toInput(scheduled(kind, { onFinish: finishWithMove }), caps)
+      expect(input.on_finish).toEqual({ notify: true })
+    })
+
+    it('keeps move_to_column for before_due and for a card event trigger', () => {
+      expect(toInput(scheduled('before_due', { onFinish: finishWithMove }), caps).on_finish).toEqual({ notify: true, move_to_column: 'review' })
+      const event = { ...applyTrigger(filled(), 'moved', { capabilities: caps }), onFinish: finishWithMove }
+      expect(toInput(event, caps).on_finish).toEqual({ notify: true, move_to_column: 'review' })
+    })
+
+    it('does not touch the form: the move step is restored when going back to a trigger with a card', () => {
+      const form = scheduled('daily', { onFinish: finishWithMove })
+      toInput(form, caps)
+      expect(form.onFinish).toEqual(finishWithMove)
+      expect(toInput({ ...form, triggerEvent: 'before_due' }, caps).on_finish.move_to_column).toBe('review')
+    })
+
+    it('forces use_card_folder to false without a card and keeps it with one', () => {
+      for (const kind of NO_CARD_KINDS) expect(toInput(scheduled(kind, { useCardFolder: true }), caps).use_card_folder).toBe(false)
+      expect(toInput(scheduled('before_due', { useCardFolder: true }), caps).use_card_folder).toBe(true)
+      expect(toInput({ ...applyTrigger(filled(), 'moved', { capabilities: caps }), useCardFolder: true }, caps).use_card_folder).toBe(true)
+    })
+  })
+
+  it('does not ask for the move column when the trigger has no card', () => {
+    const form = scheduled('daily', { onFinish: { notify: false, moveEnabled: true, moveColumn: '', customEnabled: false, custom: '' } })
+    expect(validateForm(form, caps).map((problem) => problem.field)).not.toContain('on_finish.move_to_column')
+  })
+})
+
+describe('triggerHasCard', () => {
+  it.each([
+    ['once', false], ['interval', false], ['daily', false], ['weekly', false], ['before_due', true],
+    ['entered_column', true], ['created', true], ['moved', true], ['manual', true],
+  ])('%s -> %s', (event, expected) => {
+    expect(triggerHasCard(event)).toBe(expected)
   })
 })

@@ -73,6 +73,22 @@ describe('automationsApi routes', () => {
     expect(JSON.parse(spy.mock.calls[1][1].body)).toEqual({ agent_id: 'claude-main', command: 'x', params: {}, card_id: 132 })
   })
 
+  it('schedule routes hit the right urls with the right bodies', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    await automationsApi.getScheduleInfo()
+    await automationsApi.putTimezone('America/New_York')
+    await automationsApi.putTimezone(null)
+    await automationsApi.schedulePreview({ triggerConfig: { kind: 'daily', at: '09:00', skip_missed: false } })
+    await automationsApi.schedulePreview({ triggerConfig: { kind: 'before_due', days_before: 2 }, folderRef: '.w5/.p52', automationId: 12 })
+    const calls = spy.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET', init?.body])
+    expect(calls[0].slice(0, 2)).toEqual(['/api/automations/schedule-info', 'GET'])
+    expect(calls[1]).toEqual(['/api/automations/timezone', 'PUT', '{"name":"America/New_York"}'])
+    expect(calls[2]).toEqual(['/api/automations/timezone', 'PUT', '{"name":null}'])
+    expect(calls[3][0]).toBe('/api/automations/schedule-preview')
+    expect(JSON.parse(calls[3][2])).toEqual({ trigger_config: { kind: 'daily', at: '09:00', skip_missed: false } })
+    expect(JSON.parse(calls[4][2])).toEqual({ trigger_config: { kind: 'before_due', days_before: 2 }, folder_ref: '.w5/.p52', automation_id: 12 })
+  })
+
   it('passes the abort signal to fetch', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse([]))
     const controller = new AbortController()

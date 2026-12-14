@@ -7,6 +7,7 @@ import { formatAgo } from './automationModel.js'
 import { RUN_FILTERS, filterOfStatus, sortRuns } from './runStates.js'
 import { useBoardColumns } from './useBoardColumns.js'
 import { useRunAnnouncer } from './useRunAnnouncer.js'
+import { useRunsByStatus } from './useRuns.js'
 
 const matchesText = (run, text) => {
   if (!text) return true
@@ -41,17 +42,17 @@ function useFrozenOrder(sorted, listRef) {
   }
 }
 
-// "Disparos por evento": one line of numbers per automation that fires by itself (no line per event). The skipped
-// ones are counted from the runs already loaded, a grouped skip counting each time it repeated.
+// "Disparos automáticos": one line of numbers per automation that fires by itself, by an event or by time (no line per
+// fire). The skipped ones are counted from the runs already loaded, a grouped skip counting each time it repeated.
 function FireSummary({ automations, runs }) {
-  const events = automations.filter((item) => item.trigger_type === 'card_event')
+  const events = automations.filter((item) => item.trigger_type === 'card_event' || item.trigger_type === 'schedule')
   return (
     <details className="v3-auto-summary">
-      <summary className="v3-type-body-sm">Disparos por evento</summary>
+      <summary className="v3-type-body-sm">Disparos automáticos</summary>
       {events.length === 0 ? (
         <p className="v3-type-caption v3-auto-muted">Nenhuma automação dispara sozinha ainda.</p>
       ) : (
-        <ul aria-label="Disparos por evento">
+        <ul aria-label="Disparos automáticos">
           {events.map((item) => {
             const skipped = runs.filter((run) => run.automation_id === item.id && run.status === 'skipped').reduce((total, run) => total + 1 + (run.repeat_count ?? 0), 0)
             return (
@@ -60,9 +61,14 @@ function FireSummary({ automations, runs }) {
                 {` · ${item.fire_count ?? 0} ${item.fire_count === 1 ? 'disparo' : 'disparos'}`}
                 {item.last_fired_at ? ` · último ${formatAgo(item.last_fired_at)}` : ''}
                 <span title="Eventos descartados porque já havia execução ativa para o mesmo card.">
-                  {` · ${item.dedup_discarded_count ?? 0} ${item.dedup_discarded_count === 1 ? 'evento descartado' : 'eventos descartados'}`}
+                  {` · ${item.dedup_discarded_count ?? 0} ${item.trigger_type === 'schedule'
+                    ? (item.dedup_discarded_count === 1 ? 'descartado' : 'descartados')
+                    : (item.dedup_discarded_count === 1 ? 'evento descartado' : 'eventos descartados')}`}
                 </span>
                 {` · ${skipped} ${skipped === 1 ? 'pulada' : 'puladas'}`}
+                {item.trigger_type === 'schedule' && item.trigger_config?.kind === 'before_due' && item.schedule?.pending_count > 0
+                  ? ` · ${item.schedule.pending_count} aguardando vaga`
+                  : ''}
               </li>
             )
           })}
@@ -86,6 +92,7 @@ export default function RunsTab({ search = '' }) {
   const columns = useBoardColumns({ enabled: runs.runs.some((run) => run.trigger_detail?.event) })
   const columnLabel = (slug) => columns.columns.find((column) => column.slug === slug)?.label ?? slug
   const announcement = useRunAnnouncer(runs.runs, runs.status === 'ready')
+  const titleRef = useRef(null)
 
   // The address can change while the tab is open (the chip "N em espera" of the list, "Ver execuções em espera").
   useEffect(() => {
@@ -94,10 +101,18 @@ export default function RunsTab({ search = '' }) {
   }, [params])
 
   const filter = RUN_FILTERS.find((item) => item.id === statusFilter) ?? RUN_FILTERS[0]
+  // "Puladas" and "Em espera" ask the server (`?status=`): the 50 runs in memory may not hold them.
+  const byStatus = useRunsByStatus({ status: filter.server ?? null, automationId: automationFilter || null })
+  const source = filter.server ? byStatus.runs : runs.runs
   const sorted = useMemo(
-    () => sortRuns(runs.runs.filter((run) => filter.test(run) && (!automationFilter || String(run.automation_id) === automationFilter) && matchesText(run, text))),
-    [runs.runs, filter, automationFilter, text],
+    () => sortRuns(source.filter((run) => (filter.server || filter.test(run)) && (!automationFilter || String(run.automation_id) === automationFilter) && matchesText(run, text))),
+    [source, filter, automationFilter, text],
   )
+  const chooseStatus = (value) => {
+    setStatusFilter(value)
+    // The change of filter moves the focus to the title of the list ("N execuções"), without announcing it.
+    window.setTimeout(() => titleRef.current?.focus(), 0)
+  }
   const { ordered, onFocus, onBlur } = useFrozenOrder(sorted, listRef)
 
   if (runs.status === 'loading') {
@@ -126,7 +141,7 @@ export default function RunsTab({ search = '' }) {
       <div className="v3-auto-runs__bar">
         <label className="v3-field v3-auto-runs__filter">
           <span className="v3-field__label">Mostrar</span>
-          <select className="v3-input" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+          <select className="v3-input" value={statusFilter} onChange={(event) => chooseStatus(event.target.value)}>
             {RUN_FILTERS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
           </select>
         </label>
@@ -147,7 +162,7 @@ export default function RunsTab({ search = '' }) {
             onChange={(event) => setText(event.target.value)}
           />
         </label>
-        <p className="v3-type-caption v3-auto-muted" role="status">
+        <p className="v3-type-caption v3-auto-muted" role="status" tabIndex={-1} ref={titleRef}>
           {ordered.length === 1 ? '1 execução' : `${ordered.length} execuções`}
         </p>
       </div>
@@ -158,7 +173,19 @@ export default function RunsTab({ search = '' }) {
 
       <FireSummary automations={automations.automations} runs={runs.runs} />
 
-      {ordered.length === 0 && filtered ? (
+      {filter.server && byStatus.state === 'loading' ? (
+        <div role="status" aria-busy="true" className="v3-auto-runlist-skeleton">
+          <span className="v3-auto-sr-only">Carregando as execuções…</span>
+          <div aria-hidden="true" className="v3-auto-skeletons">
+            {[0, 1].map((index) => <div key={index} className="v3-auto-skeleton"><i className="v3-auto-skeleton__bar v3-auto-skeleton__bar--wide" /><i className="v3-auto-skeleton__bar" /></div>)}
+          </div>
+        </div>
+      ) : filter.server && byStatus.state === 'failed' ? (
+        <Panel notice="fin" role="alert">
+          Não consegui buscar as execuções {filter.server === 'skipped' ? 'puladas' : 'em espera'}.{' '}
+          <Button variant="secondary" size="sm" onClick={byStatus.refetch}>Tentar de novo</Button>
+        </Panel>
+      ) : ordered.length === 0 && filtered ? (
         <div className="v3-auto-empty">
           <p className="v3-type-body">{filter.empty && !text && !automationFilter ? filter.empty : 'Nenhuma execução neste filtro.'}</p>
           <Button variant="secondary" onClick={() => { setStatusFilter('all'); setText(''); setAutomationFilter('') }}>Limpar filtro</Button>
@@ -169,7 +196,10 @@ export default function RunsTab({ search = '' }) {
         </ul>
       )}
 
-      {runs.hasMore ? (
+      {filter.server && byStatus.state === 'ready' && byStatus.full ? (
+        <p className="v3-type-caption v3-auto-muted">{`Mostrando as ${byStatus.runs.length} mais recentes. Escolha uma automação para ver as mais antigas.`}</p>
+      ) : null}
+      {!filter.server && runs.hasMore ? (
         <Button variant="secondary" onClick={runs.loadMore} disabled={runs.loadingMore}>
           {runs.loadingMore ? 'Carregando…' : 'Mostrar execuções mais antigas'}
         </Button>

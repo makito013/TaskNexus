@@ -9,7 +9,9 @@ import WaitingActions from './WaitingActions.jsx'
 import { agentLabel, cardLabel, describeTrigger, formatAgo, formatDuration, formatIn } from './automationModel.js'
 import { finalStepRunning, onFinishRows } from './onFinishModel.js'
 import { denialsOf, formatClock, lastFailureReason, reasonFor, warningLines } from './runReasons.js'
+import { scheduleOriginText } from './scheduleModel.js'
 import { canCancel, hasPendingAttention } from './runStates.js'
+import { formatServerDay, formatServerWhen } from './serverClock.js'
 import { useNow } from './useNow.js'
 
 const REASON_ACTIONS = {
@@ -70,8 +72,7 @@ function Denials({ run, automation, go }) {
 
 function dayAndHour(epochSeconds) {
   if (typeof epochSeconds !== 'number') return null
-  const date = new Date(epochSeconds * 1000)
-  return `${date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}, ${formatClock(epochSeconds)}`
+  return `${formatServerDay(epochSeconds)}, ${formatClock(epochSeconds)}`
 }
 
 // One run of the list. The detail is a disclosure; a run that ended "com avisos" opens by itself (never hidden), and
@@ -133,7 +134,11 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
   const chatKey = attempt?.chat_session_key ?? null
   const canRerun = Boolean(automation) && run.card_id != null
     && (['failed', 'cancelled', 'interrupted'].includes(run.status) || (skipped && run.failure_kind !== 'card_gone'))
-  const origin = run.trigger_source === 'manual' ? 'Rodar agora' : ['Automático', describeTrigger(run.trigger_detail, columnLabel)].filter(Boolean).join(' · ')
+  const bySchedule = run.trigger_source === 'schedule'
+  const origin = run.trigger_source === 'manual' ? 'Rodar agora'
+    : bySchedule ? `Automático · ${scheduleOriginText(run.trigger_detail, run.trigger_config ?? null)}`
+      : ['Automático', describeTrigger(run.trigger_detail, columnLabel)].filter(Boolean).join(' · ')
+  const detailTime = bySchedule ? scheduleFacts(run) : []
   const finalRunning = finalStepRunning(run)
   const finishRows = onFinishRows(run, automation?.on_finish, columnLabel)
   const nextClock = formatClock(run.next_attempt_at)
@@ -301,6 +306,11 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
               {finishRows.map((row) => <FactRow key={row.label} label={row.label} value={row.value} />)}
             </dl>
           ) : null}
+          {detailTime.length > 0 ? (
+            <dl className="v3-auto-run__facts v3-type-caption" aria-label="Do horário">
+              {detailTime.map((row) => <FactRow key={row.label} label={row.label} value={row.value} />)}
+            </dl>
+          ) : null}
           <dl className="v3-auto-run__facts v3-type-caption">
             <dt>Id</dt><dd className="v3-type-mono-sm">{run.id}</dd>
             {run.project_ref ? <><dt>Projeto</dt><dd>{run.project_ref}</dd></> : null}
@@ -312,6 +322,22 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
       {confirming ? <CancelDialog run={run} busy={cancelling} finalStep={finalRunning} onClose={() => setConfirming(false)} onConfirm={doCancel} /> : null}
     </li>
   )
+}
+
+const LATE_SHOWN_AFTER_SECONDS = 60
+
+// The "Do horário" facts of a run a time rule fired, in the zone of the server: when it was due, how late it ran, how
+// many occurrences it gathered and whether it waited for a place in the queue.
+function scheduleFacts(run) {
+  const detail = run.trigger_detail ?? {}
+  const rows = []
+  if (typeof detail.occurrence_at === 'number') rows.push({ label: 'Ocorrência', value: formatServerWhen(detail.occurrence_at) })
+  if (typeof detail.late_seconds === 'number' && detail.late_seconds > LATE_SHOWN_AFTER_SECONDS && typeof run.started_at === 'number') {
+    rows.push({ label: 'Atraso', value: `Rodou às ${formatClock(run.started_at)}, ${formatDuration(detail.late_seconds)} depois` })
+  }
+  if (detail.missed_count > 0) rows.push({ label: 'Perdidas', value: `Reuniu ${detail.missed_count} ${detail.missed_count === 1 ? 'ocorrência perdida' : 'ocorrências perdidas'} numa só execução` })
+  if (detail.pending) rows.push({ label: 'Fila', value: 'Esperou vaga na fila' })
+  return rows
 }
 
 function FactRow({ label, value }) {

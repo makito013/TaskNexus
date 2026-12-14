@@ -1,4 +1,7 @@
 import { AGENT_KIND_LABELS, hasBrokenVariable, minutesToSeconds, paramNamesUsed, secondsToMinutes, variablesUsed } from './automationModel.js'
+import {
+  emptySchedule, intervalMinutes, isScheduleKind, isValidClock, kindHasCard, scheduleConfigOf, scheduleFromConfig, scheduleLimits, triggerKeyOfKind,
+} from './scheduleModel.js'
 
 // The form of the editor as a plain object, and the pure rules around it: what to send, what is wrong, what a change
 // of agent would drop. The server validates the same things (capabilities are the single source); these are the
@@ -29,6 +32,13 @@ export const FIELD_IDS = {
   'trigger_config.event': 'v3-auto-gap-when',
   'trigger_config.column': 'v3-auto-gap-column',
   'trigger_config.field': 'v3-auto-gap-field',
+  'trigger_config.kind': 'v3-auto-gap-when',
+  'trigger_config.date': 'v3-auto-f-sch-date',
+  'trigger_config.at': 'v3-auto-f-sch-at',
+  'trigger_config.every_minutes': 'v3-auto-f-sch-every',
+  'trigger_config.weekdays': 'v3-auto-f-sch-day-1',
+  'trigger_config.days_before': 'v3-auto-f-sch-before',
+  'trigger_config.columns': 'v3-auto-f-sch-columns',
   on_finish: 'v3-auto-f-onfinish',
   'on_finish.notify': 'v3-auto-f-onfinish',
   'on_finish.move_to_column': 'v3-auto-f-onfinish-move',
@@ -52,6 +62,13 @@ export const FIELD_LABELS = {
   'trigger_config.event': 'Quando dispara',
   'trigger_config.column': 'Coluna do gatilho',
   'trigger_config.field': 'Campo do gatilho',
+  'trigger_config.kind': 'Quando dispara',
+  'trigger_config.date': 'Data',
+  'trigger_config.at': 'Hora',
+  'trigger_config.every_minutes': 'Intervalo',
+  'trigger_config.weekdays': 'Dias da semana',
+  'trigger_config.days_before': 'Dias antes do prazo',
+  'trigger_config.columns': 'Colunas do filtro',
   on_finish: 'Ao finalizar',
   'on_finish.notify': 'Ao finalizar',
   'on_finish.move_to_column': 'Mover o card para',
@@ -91,8 +108,18 @@ const limitOf = (caps, key) => caps?.limits?.[key] ?? null
 
 // -- the trigger and the phase 2 limits, all read from the capabilities the server answered -----------------------------
 
-export const triggerMeta = (capabilities, event) => capabilities?.triggers?.find((item) => item.event === event) ?? null
-export const isEventTrigger = (event) => Boolean(event) && event !== 'manual'
+// `event` is an event of the card or a kind of time trigger; a kind reads the variables of its entry (`before_due`, or the
+// shared `schedule`).
+export const triggerMeta = (capabilities, event) => {
+  const key = isScheduleKind(event) ? triggerKeyOfKind(event) : event
+  return capabilities?.triggers?.find((item) => item.event === key) ?? null
+}
+// An event of a card (not "Rodar agora", not a time trigger).
+export const isEventTrigger = (event) => Boolean(event) && event !== 'manual' && !isScheduleKind(event)
+// Anything that fires by itself: an event or time. Nobody is there to type a value, so the stored ones are required.
+export const firesByItself = (event) => Boolean(event) && event !== 'manual'
+// Does the trigger carry a card (the final move, the card variables and "o projeto do card" need one)?
+export const triggerHasCard = (event) => !isScheduleKind(event) || kindHasCard(event)
 
 // {min, max, default} of the extra attempts; the server's own numbers, or the ones of the contract when it sent none.
 export const retryLimits = (capabilities) => capabilities?.limits?.retry_max ?? { min: 0, max: 20, default: 6 }
@@ -154,8 +181,10 @@ export function emptyForm(capabilities) {
     params: [],
     enabled: true,
     triggerEvent: 'manual',
+    unknownTrigger: null,
     triggerColumn: '',
     triggerField: '',
+    schedule: emptySchedule(capabilities),
     onFinish: { notify: false, moveEnabled: false, moveColumn: '', customEnabled: false, custom: '' },
     retryMax: String(retryLimits(capabilities).default),
   }
@@ -175,7 +204,7 @@ export function withKindDefaults(form, capabilities) {
   }
 }
 
-export function formFromAutomation(automation) {
+export function formFromAutomation(automation, capabilities = null) {
   return {
     name: automation.name,
     command: automation.command,
@@ -190,9 +219,14 @@ export function formFromAutomation(automation) {
     idleSeconds: automation.idle_end_seconds ? String(automation.idle_end_seconds) : '',
     params: (automation.params ?? []).map((param) => ({ ...param, value: param.value ?? '' })),
     enabled: automation.enabled,
-    triggerEvent: automation.trigger_type === 'card_event' ? (automation.trigger_config?.event ?? 'manual') : 'manual',
+    triggerEvent: automation.trigger_type === 'card_event' ? (automation.trigger_config?.event ?? 'manual')
+      : automation.trigger_type === 'schedule' && isScheduleKind(automation.trigger_config?.kind) ? automation.trigger_config.kind : 'manual',
+    // A schedule of a kind this screen does not know (a newer server) is kept as received until the person picks another trigger.
+    unknownTrigger: automation.trigger_type === 'schedule' && !isScheduleKind(automation.trigger_config?.kind)
+      ? { trigger_type: automation.trigger_type, trigger_config: automation.trigger_config ?? null } : null,
     triggerColumn: automation.trigger_config?.column ?? '',
     triggerField: automation.trigger_config?.field ?? '',
+    schedule: scheduleFromConfig(automation.trigger_type === 'schedule' ? automation.trigger_config : null, capabilities),
     onFinish: {
       notify: Boolean(automation.on_finish?.notify),
       moveEnabled: Boolean(automation.on_finish?.move_to_column),
@@ -205,11 +239,13 @@ export function formFromAutomation(automation) {
   }
 }
 
-// A trigger picked on the gap "Quando": what the new event does not need is cleared (nothing stays hidden), and a NEW
-// automation of an event starts switched off (it must not fire before the person says so).
-export function applyTrigger(form, event, { isNew = false } = {}) {
-  const next = { ...form, triggerEvent: event, triggerColumn: '', triggerField: '' }
-  if (isNew) next.enabled = !isEventTrigger(event)
+// A trigger picked on the gap "Quando": what the new trigger does not need is cleared (nothing stays hidden: the old
+// column, field or schedule fields go, without a dialog), and a NEW automation that fires by itself starts switched off
+// (it must not fire before the person says so). A trigger without a card cannot use "o projeto do card".
+export function applyTrigger(form, event, { isNew = false, capabilities = null } = {}) {
+  const next = { ...form, triggerEvent: event, unknownTrigger: null, triggerColumn: '', triggerField: '', schedule: emptySchedule(capabilities) }
+  if (isNew) next.enabled = !firesByItself(event)
+  if (!triggerHasCard(event)) next.useCardFolder = false
   return next
 }
 
@@ -220,13 +256,16 @@ export function toInput(form, capabilities) {
   return {
     name: form.name.trim(),
     product: 'board',
-    trigger_type: isEventTrigger(form.triggerEvent) ? 'card_event' : 'manual',
-    trigger_config: isEventTrigger(form.triggerEvent) ? triggerConfigOf(form) : null,
+    ...(form.unknownTrigger && form.triggerEvent === 'manual' ? form.unknownTrigger : {
+      trigger_type: isScheduleKind(form.triggerEvent) ? 'schedule' : isEventTrigger(form.triggerEvent) ? 'card_event' : 'manual',
+      trigger_config: isScheduleKind(form.triggerEvent) ? scheduleConfigOf(form.triggerEvent, form.schedule)
+        : isEventTrigger(form.triggerEvent) ? triggerConfigOf(form) : null,
+    }),
     command: form.command,
     params: form.params.map(({ name, type, label, value }) => (value ? { name, type, label, value } : { name, type, label })),
     agent_id: form.agentId,
     folder_ref: form.folderRef,
-    use_card_folder: form.useCardFolder,
+    use_card_folder: triggerHasCard(form.triggerEvent) ? form.useCardFolder : false,
     permission_mode: caps?.tool_allowlist === false && !caps?.approve_all ? 'tool_list' : form.permissionMode,
     allowed_tools: caps?.tool_allowlist === false || approveAll ? [] : form.allowedTools,
     approve_all_confirmed: approveAll && caps?.approve_all ? form.approveAllConfirmed : false,
@@ -234,7 +273,7 @@ export function toInput(form, capabilities) {
     max_duration_seconds: form.maxMinutes === '' ? null : minutesToSeconds(form.maxMinutes),
     idle_end_seconds: caps?.idle_end && form.idleSeconds !== '' ? Math.round(Number(form.idleSeconds)) : null,
     enabled: form.enabled,
-    on_finish: onFinishOf(form, caps),
+    on_finish: onFinishOf(form, caps, triggerHasCard(form.triggerEvent)),
     retry_max: form.retryMax === '' ? retryLimits(capabilities).default : Number(form.retryMax),
   }
 }
@@ -248,10 +287,11 @@ function triggerConfigOf(form) {
 }
 
 // The steps of "Ao finalizar" that are marked and that the agent can run; {} is no step.
-function onFinishOf(form, caps) {
+// Without a card there is nothing to move: the step is not sent (the form keeps it, so going back to a trigger with a card restores it).
+function onFinishOf(form, caps, hasCard = true) {
   const finish = {}
   if (form.onFinish.notify) finish.notify = true
-  if (form.onFinish.moveEnabled && form.onFinish.moveColumn) finish.move_to_column = form.onFinish.moveColumn
+  if (hasCard && form.onFinish.moveEnabled && form.onFinish.moveColumn) finish.move_to_column = form.onFinish.moveColumn
   if (form.onFinish.customEnabled && hasCustomStep(caps) && form.onFinish.custom.trim()) finish.custom = form.onFinish.custom
   return finish
 }
@@ -315,6 +355,51 @@ function missingSlashCommand(text, caps, form, commands) {
     : `O comando ${first} não existe neste projeto ou não é um que o TaskNexus executa.`
 }
 
+const CARD_ENV = /TN_CARD_[A-Z_]+/g
+
+// The card variables the command uses that the trigger does not give, as the person reads them ("Título do card").
+function unavailableCardVariables(form, capabilities, kind, meta) {
+  if (!meta) return []
+  const allowed = new Set(meta.variables ?? [])
+  const known = capabilities?.variables ?? []
+  const names = kind === 'terminal'
+    ? [...new Set(form.command.match(CARD_ENV) ?? [])].map((token) => known.find((variable) => variable.env === token)?.name).filter(Boolean)
+    : variablesUsed(form.command).filter((name) => name.startsWith('card.'))
+  return names.filter((name) => !allowed.has(name)).map((name) => known.find((variable) => variable.name === name)?.label ?? name)
+}
+
+// The rules of a time trigger that need no round trip (the server validates the same, with the same limits).
+function validateSchedule(form, capabilities, kind, slugs, add) {
+  const event = form.triggerEvent
+  const fields = form.schedule
+  const limits = scheduleLimits(capabilities)
+  const needsAt = event !== 'interval' && event !== 'before_due'
+  if (event === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(fields.date)) add('trigger_config.date', 'Informe uma data e uma hora válidas.')
+  if ((needsAt || (event === 'before_due' && fields.at)) && !isValidClock(fields.at)) add('trigger_config.at', 'Informe uma hora válida.')
+  if (event === 'interval') {
+    const minutes = intervalMinutes(fields.everyValue, fields.everyUnit)
+    const { min, max } = limits.interval_minutes
+    if (minutes === null) add('trigger_config.every_minutes', 'Informe o intervalo.')
+    else if (minutes < min) add('trigger_config.every_minutes', `O intervalo mínimo é de ${min} minutos.`)
+    else if (minutes > max) add('trigger_config.every_minutes', `O intervalo máximo é de ${Math.round(max / 1440)} dias.`)
+  }
+  if (event === 'weekly' && fields.weekdays.length === 0) add('trigger_config.weekdays', 'Marque pelo menos um dia.')
+  if (event === 'before_due') {
+    const { min, max } = limits.days_before
+    const days = /^\d+$/.test(String(fields.daysBefore).trim()) ? Number(fields.daysBefore) : null
+    if (days === null || days < min || days > max) add('trigger_config.days_before', `Informe de ${min} a ${max} dias antes do prazo.`)
+    if (slugs && fields.columns.some((slug) => !slugs.has(slug))) {
+      add('trigger_config.columns', 'Uma coluna do filtro foi apagada. A automação não dispara até você ajustar o filtro.')
+    }
+  }
+  const missing = unavailableCardVariables(form, capabilities, kind, triggerMeta(capabilities, event))
+  if (missing.length > 0) {
+    add('command', kindHasCard(event)
+      ? `A variável “${missing[0]}” não existe neste gatilho. Remova-a do comando.`
+      : `A variável “${missing[0]}” não existe neste gatilho: ele não tem card. Remova-a do comando ou escolha “N dias antes do prazo do card”.`)
+  }
+}
+
 // The problems the editor can see without the server: [{ field, message }]. `commands` is the list of ready-made
 // commands of the fixed project (null while unknown).
 //   `columns` is the list of the Board ([{ slug, label }], null while unknown): a column that is gone is a problem.
@@ -362,7 +447,10 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
     if (meta && !meta.variables.includes('card.previous_column') && usesPreviousColumn(form, kind)) {
       add('command', 'A variável “Coluna anterior” não existe neste gatilho. Remova-a do comando ou escolha um gatilho de movimento.')
     }
-    // Nobody types a value when an event fires: every parameter the command uses needs the one stored here.
+  }
+  if (isScheduleKind(event)) validateSchedule(form, capabilities, kind, slugs, add)
+  // Nobody types a value when it fires by itself (an event or the clock): every parameter the command uses needs the one stored here.
+  if (firesByItself(event)) {
     for (const name of requiredParamNames(form, kind)) {
       const param = form.params.find((item) => item.name === name)
       if (!param) continue
@@ -375,7 +463,7 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
   }
 
   const finish = form.onFinish
-  if (finish.moveEnabled) {
+  if (finish.moveEnabled && triggerHasCard(event)) {
     if (!finish.moveColumn) add('on_finish.move_to_column', 'Escolha a coluna para onde o card vai.')
     else if (slugs && !slugs.has(finish.moveColumn)) add('on_finish.move_to_column', 'A coluna de destino não existe mais. Escolha outra.')
   }

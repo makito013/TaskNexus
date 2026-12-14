@@ -52,6 +52,9 @@ VARIABLES_BY_TRIGGER = {
     "created": _ALWAYS,
     "field_changed": _ALWAYS,
     **{event: (*_ALWAYS, PREVIOUS_COLUMN) for event in MOVE_EVENTS},
+    # Phase 3 (decision T9): a time trigger has no card, but "N days before the due date" fires for one.
+    "schedule": ("trigger.date", "run.id"),
+    "before_due": _ALWAYS,
 }
 
 # (name, group, label in Portuguese). `approve_all_default` is whether "approve everything" already approves it.

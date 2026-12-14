@@ -107,12 +107,13 @@ function ParamValue({ param, columns, projects, required, error, onChange }) {
 // and, for Claude, the ready-made commands of the project. Activating an item inserts its token at the cursor of the
 // command field (`{{…}}` for an agent that gets the text inline, `$env:TN_…` for the terminal).
 //   variables: GET /capabilities `variables`   kind: the agent kind   commands: [{ name, description }] | null
-//   triggerVariables: the names the chosen trigger gives (null = no filter); eventTrigger: the automation fires by itself
+//   triggerVariables: the names the chosen trigger gives (null = no filter); eventTrigger: the automation fires by itself (an event or
+//   the clock); hasCard: the trigger carries a card (the group of card variables is absent when it does not)
 //   columns: { status, columns } of the Board; projects: [{ key, name }]; usedParams: names the command uses
 //   problemOf(field): the message of a field; onParamValue(name, value)
 export default function VariablePalette({
   variables, kind, params, command, commands, commandsStatus, showCommands, onInsert, onInsertCommand, onAddParam, onRemoveParam,
-  triggerVariables = null, eventTrigger = false, columns = null, projects = [], usedParams = [], problemOf = () => undefined, onParamValue = () => {},
+  triggerVariables = null, eventTrigger = false, hasCard = true, columns = null, projects = [], usedParams = [], problemOf = () => undefined, onParamValue = () => {},
 }) {
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState(null)
@@ -139,7 +140,8 @@ export default function VariablePalette({
           </li>
         ))}
       </ul>
-      {previousHidden ? <p className="v3-type-caption v3-auto-muted">“Coluna anterior” só existe quando o gatilho é um movimento de card.</p> : null}
+      {previousHidden && hasCard ? <p className="v3-type-caption v3-auto-muted">“Coluna anterior” só existe quando o gatilho é um movimento de card.</p> : null}
+      {hasCard ? null : <p className="v3-type-caption v3-auto-muted">Este gatilho não tem card. Só estão disponíveis a data do disparo e o número da execução.</p>}
 
       <h3 className="v3-type-label" id="v3-auto-f-params">Parâmetros · você define aqui</h3>
       {params.length === 0 ? <p className="v3-type-caption v3-auto-muted">Nenhum parâmetro ainda.</p> : null}

@@ -3,8 +3,30 @@ import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { useAutomationsData } from './AutomationsContext.jsx'
-import RunStateChip from './RunStateChip.jsx'
-import { agentLabel, formatAgo, permissionChip, summarySentence } from './automationModel.js'
+import RunStateChip, { Glyph } from './RunStateChip.jsx'
+import { agentLabel, formatAgo, formatIn, permissionChip, summarySentence } from './automationModel.js'
+import { reasonText } from './runReasons.js'
+import { formatServerClock, formatServerWhen, serverDateKey, serverNow } from './serverClock.js'
+import { useServerClock } from './useServerClock.js'
+
+const PENDING_HELP = 'Aguardam vaga porque a automação já tem 20 execuções esperando. Entram sozinhas, da mais antiga para a mais nova, em até 24 h do horário. Depois disso viram “perdidas”.'
+
+// The line under the chips of the problem a saved automation has, by code and field (a time automation can have several kinds).
+function problemText(problems) {
+  const has = (code, field) => problems.some((item) => (code ? item.code === code : true) && (field ? item.field === field : true))
+  if (has('timezone_unavailable')) return 'Sem fuso do servidor: não dispara. Veja o aviso no topo.'
+  if (has('automation_unreadable') || has('trigger_config_invalid')) return 'A configuração salva não pôde ser lida. Abra e salve de novo; até lá ela não roda.'
+  if (has('schedule_overdue')) return 'O horário passou e o disparo ainda não aconteceu. Veja as execuções e o aviso do fuso.'
+  if (has(null, 'trigger_config.columns')) return 'Uma coluna do filtro foi apagada. Esta automação não dispara até você ajustar o filtro.'
+  if (has(null, 'trigger_config.column')) return 'A coluna do gatilho foi apagada. Ela não dispara.'
+  return 'A coluna do “Mover o card para” foi apagada. O passo é pulado.'
+}
+
+// "hoje às 09:00" for today (in the server's zone), "ter, 15/12 às 09:00" otherwise.
+function whenText(epoch, iso = null) {
+  if (typeof epoch !== 'number') return null
+  return serverDateKey(epoch) === serverDateKey(serverNow()) ? `hoje às ${formatServerClock(epoch, { iso })}` : formatServerWhen(epoch, { iso })
+}
 
 // One automation of the list. The whole text is a button that opens the editor; the switch, "Rodar agora" and the
 // "Mais ações" disclosure are siblings of it (a button inside a button reads badly and breaks the keyboard).
@@ -16,8 +38,11 @@ export default function AutomationRow({ automation, onDelete, columnLabel = (slu
   const [switching, setSwitching] = useState(false)
   const off = !automation.enabled
   const byEvent = automation.trigger_type === 'card_event'
-  // The switch of an automation that fires by itself only controls the automatic firing: "Rodar agora" stays open.
-  const blocksRun = off && !byEvent
+  const bySchedule = automation.trigger_type === 'schedule'
+  const schedule = bySchedule ? automation.schedule ?? null : null
+  useServerClock(bySchedule)
+  // The switch of an automation that fires by itself (by an event or by time) only controls the automatic firing: "Rodar agora" stays open.
+  const blocksRun = off && !byEvent && !bySchedule
   const waiting = automation.waiting_runs ?? 0
   const problems = automation.problems ?? []
   const permission = permissionChip(automation)
@@ -27,8 +52,13 @@ export default function AutomationRow({ automation, onDelete, columnLabel = (slu
     setSwitching(true)
     try {
       await automations.setEnabled(automation.id, !automation.enabled)
-    } catch {
-      toast.push({ text: `Não consegui ${automation.enabled ? 'desligar' : 'ligar'} a automação.`, kind: 'error' })
+    } catch (failure) {
+      toast.push({
+        text: failure?.code === 'schedule_in_past'
+          ? 'Esse instante já passou. Abra a automação e escolha uma data nova para ligar.'
+          : `Não consegui ${automation.enabled ? 'desligar' : 'ligar'} a automação.`,
+        kind: 'error',
+      })
     } finally {
       setSwitching(false)
     }
@@ -73,7 +103,9 @@ export default function AutomationRow({ automation, onDelete, columnLabel = (slu
             <RunStateChip status="waiting_retry" text={`${waiting} em espera`} />
           </Button>
         ) : null}
-        {problems.length > 0 ? (
+        {schedule?.state === 'armed' && problems.length === 0 ? <Chip tone="neutral"><Glyph name="clock" />Agendada</Chip> : null}
+        {schedule?.state === 'done' ? <Chip tone="neutral">Disparo único tratado</Chip> : null}
+        {problems.length > 0 || schedule?.state === 'problem' ? (
           <Chip tone="neutral" className="v3-auto-chip--warn"><DialogIcon name="alert" size={12} />Precisa de ajuste</Chip>
         ) : null}
         {/* The last run is the one waiting: the "N em espera" chip above already says so, once. */}
@@ -122,29 +154,51 @@ export default function AutomationRow({ automation, onDelete, columnLabel = (slu
         </Button>
       </div>
 
-      {byEvent ? (
+      {schedule?.state === 'armed' && problems.length === 0 && typeof schedule.next_fire_at === 'number' ? (
+        <p className="v3-auto-row__note v3-type-caption">
+          {`Próximo disparo: ${formatServerWhen(schedule.next_fire_at, { iso: schedule.next_fire_local })} · ${schedule.next_fire_at <= serverNow() ? 'disparando…' : formatIn(schedule.next_fire_at)}`}
+        </p>
+      ) : null}
+      {schedule?.state === 'done' ? (
+        <p className="v3-auto-row__note v3-type-caption v3-auto-muted">
+          {last ? 'O disparo único já aconteceu. O resultado está em “Último disparo”. ' : ''}Para rodar de novo, escolha uma data nova.
+        </p>
+      ) : null}
+      {byEvent || bySchedule ? (
         <p className="v3-auto-row__note v3-type-caption v3-auto-muted">
           {automation.fire_count > 0
             ? `Disparou ${automation.fire_count} ${automation.fire_count === 1 ? 'vez' : 'vezes'}${automation.last_fired_at ? ` · último ${formatAgo(automation.last_fired_at)}` : ''}`
             : 'Nunca disparou.'}
           {automation.dedup_discarded_count > 0
-            ? ` · ${automation.dedup_discarded_count} ${automation.dedup_discarded_count === 1 ? 'evento descartado porque já havia execução ativa' : 'eventos descartados porque já havia execução ativa'}`
+            ? (bySchedule
+              ? ` · ${automation.dedup_discarded_count} ${automation.dedup_discarded_count === 1 ? 'card descartado' : 'cards descartados'} porque já havia execução ativa para o mesmo card`
+              : ` · ${automation.dedup_discarded_count} ${automation.dedup_discarded_count === 1 ? 'evento descartado porque já havia execução ativa' : 'eventos descartados porque já havia execução ativa'}`)
             : ''}
         </p>
       ) : null}
-      {problems.length > 0 ? (
+      {bySchedule && automation.last_fired_at ? (
+        <p className="v3-auto-row__note v3-type-caption v3-auto-muted">
+          {`Último disparo: ${whenText(automation.last_fired_at)} · ${formatAgo(automation.last_fired_at)}`}
+          {last?.status === 'skipped' && last.failure_kind ? ` · ${reasonText(last.failure_kind)}` : ''}
+          {last?.trigger_detail?.missed_count > 0 ? ` · Mais ${last.trigger_detail.missed_count} ${last.trigger_detail.missed_count === 1 ? 'ocorrência perdida foi reunida' : 'ocorrências perdidas foram reunidas'} nesta execução.` : ''}
+        </p>
+      ) : null}
+      {schedule?.pending_count > 0 ? (
+        <p className="v3-auto-row__note v3-msg v3-msg--warn" title={PENDING_HELP}>
+          <Glyph name="clock" />
+          <span>{`${schedule.pending_count} aguardando vaga na fila`}</span>
+        </p>
+      ) : null}
+      {problems.length > 0 || schedule?.state === 'problem' ? (
         <p className="v3-msg v3-msg--warn v3-auto-row__note" role="status">
           <DialogIcon name="alert" size={14} />
-          <span>
-            {problems.some((item) => item.field === 'trigger_config.column')
-              ? 'A coluna do gatilho foi apagada. Ela não dispara.'
-              : 'A coluna do “Mover o card para” foi apagada. O passo é pulado.'}
-          </span>
+          <span>{problemText(problems)}</span>
         </p>
       ) : null}
       {off ? (
         <p id={`v3-auto-off-${automation.id}`} className="v3-auto-row__note v3-type-caption v3-auto-muted">
-          {byEvent ? 'Desligada. Não dispara sozinha; “Rodar agora” roda uma vez.' : 'Desligada. Ligue para rodar.'}
+          {bySchedule ? 'Desligada. Não dispara nos horários; “Rodar agora” roda uma vez.'
+            : byEvent ? 'Desligada. Não dispara sozinha; “Rodar agora” roda uma vez.' : 'Desligada. Ligue para rodar.'}
         </p>
       ) : null}
 

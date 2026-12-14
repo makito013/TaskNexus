@@ -2,22 +2,32 @@
 (validated against the capabilities of its agent), what a run needs, what the editor and the monitor read."""
 from __future__ import annotations
 
+import logging
+import math
 import re
 import time
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
+from pydantic import ValidationError
+
 from ..card_events import TRIGGER_FIELDS
 from . import capabilities as caps_module
-from . import catalog, context as run_context, templating
+from . import catalog, context as run_context, schedule_rules, templating
+from .clock import AutomationClock, ZoneState
 from .errors import REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
     CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, EVENT_DELAY_SECONDS, EVENT_QUEUE_MAX, MAX_ON_FINISH_CUSTOM_CHARS,
-    MAX_PARAM_VALUE_CHARS, RETRY_MAX_LIMITS, SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, AutomationInput,
-    EnabledInput, LayoutInput, PreviewRequest, RunRequest, SwitchAgentInput, TriggerConfig, TriggerContext, parse,
+    MAX_PARAM_VALUE_CHARS, RETRY_MAX_LIMITS, SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT, SCHEDULE_INTERVAL_MINUTES,
+    SCHEDULE_KINDS, SCHEDULE_MISSED_WINDOW_SECONDS, SCHEDULE_PASS_GAP_SECONDS, SCHEDULE_PENDING_MAX,
+    SCHEDULE_PREVIEW_COUNT, SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, WALL_KINDS, AutomationInput, EnabledInput,
+    LayoutInput, PreviewRequest, RunRequest, ScheduleConfig, SchedulePreviewRequest, SwitchAgentInput, TimezoneInput,
+    TriggerConfig, TriggerContext, parse,
 )
 from .runner import AutomationRunner, RunnerDeps
-from .store import AutomationStore
+from .store import UNREADABLE_KEY, AutomationStore
+
+logger = logging.getLogger(__name__)
 
 MAX_CARD_OPTIONS = 50
 DEFAULT_CARD_OPTIONS = 20
@@ -47,6 +57,38 @@ CODEX_LOSSY_CHARS_HINT = {
     "range": "outside U+0000-U+00FF",
     "examples": ["—", "–", "“", "”", "‘", "’", "…", "•", "€", "✓", "→"],
 }
+# The triggers that fire with nobody there to type a parameter: each stored value they use must exist (RF04, RF15),
+# with the text of the refusal.
+_UNATTENDED_TRIGGERS = {
+    "card_event": "An event automation needs a stored value for every parameter it uses.",
+    "schedule": "A time automation needs a stored value for every parameter it uses.",
+}
+# Phase 3. A time automation that is on but whose `next_fire_at` is this far behind the clock is shown as a problem
+# (`schedule_overdue`, decision A4 of the pre-mortem): the 15 s tick never leaves a healthy one so late, so a pass
+# that keeps failing or a pump that stopped becomes visible without any state in memory.
+SCHEDULE_OVERDUE_SECONDS = SCHEDULE_PASS_GAP_SECONDS
+SCHEDULE_PREVIEW_SAMPLE = 10  # cards listed by the preview of "N days before the due date"
+SCHEDULE_PREVIEW_TITLE_CHARS = 60  # a card title is cut on the server: the preview never carries more of a card
+# What makes a time automation fire at other moments: a PUT that changes one of them re-arms its schedule.
+_SCHEDULE_DEFINITION = ("trigger_type", "trigger_config", "folder_ref")
+
+
+def _schedule_limits() -> dict:
+    low, high = SCHEDULE_INTERVAL_MINUTES
+    days_low, days_high = SCHEDULE_DAYS_BEFORE
+    return {
+        "interval_minutes": {"min": low, "max": high}, "days_before": {"min": days_low, "max": days_high},
+        "preview_count": SCHEDULE_PREVIEW_COUNT, "pending_max": SCHEDULE_PENDING_MAX,
+        "missed_window_seconds": SCHEDULE_MISSED_WINDOW_SECONDS, "default_at": SCHEDULE_DEFAULT_AT,
+    }
+
+
+def _zone_out(state: ZoneState) -> dict:
+    """The public face of the zone state: never the `tzinfo` object."""
+    return {
+        "name": state.name, "source": state.source, "detected_windows_id": state.detected_windows_id,
+        "status": state.status, "offset_mismatch": state.offset_mismatch,
+    }
 
 
 class AutomationService:
@@ -57,8 +99,12 @@ class AutomationService:
         list_chat_sessions: Callable[[], Awaitable[list[dict]]], scope_of: Callable[[str], str],
         list_pty_processes: Callable[[], Awaitable[list[dict]]] | None = None,
         now_local: Callable[[], datetime] = datetime.now, clock: Callable[[], float] = time.time,
+        zone_clock: AutomationClock | None = None,
     ):
         self.store = store
+        # The zone of the time triggers (schedule info, the local time of a fire, the timezone setting). The app hands
+        # the one `AutomationClock` whose `now`/`local_now` are `clock`/`now_local` (ADR-AUT-27).
+        self._zone_clock = zone_clock if zone_clock is not None else AutomationClock(wall=clock)
         self.runner = runner
         self.deps = deps
         self._list_agents = list_agents
@@ -96,7 +142,14 @@ class AutomationService:
                      "variables": list(catalog.VARIABLES_BY_TRIGGER[event])}
                     for event, (needs, required) in _TRIGGER_NEEDS.items()
                 ),
+                # Phase 3: the time triggers. `before_due` is the `schedule` kind that fires for a card.
+                *(
+                    {"event": event, "needs": None, "required": False,
+                     "variables": list(catalog.VARIABLES_BY_TRIGGER[event])}
+                    for event in ("schedule", "before_due")
+                ),
             ],
+            "schedule_kinds": list(SCHEDULE_KINDS),
             "trigger_fields": list(TRIGGER_FIELDS),
             "codex_lossy_chars_hint": CODEX_LOSSY_CHARS_HINT,
             "limits": {
@@ -107,6 +160,7 @@ class AutomationService:
                 },
                 "on_finish_custom_max_chars": dict(ON_FINISH_CUSTOM_MAX_CHARS),
                 "param_value_max_chars": MAX_PARAM_VALUE_CHARS,
+                "schedule": _schedule_limits(),
             },
             "warning_codes": list(WARNING_CODES),
         }
@@ -123,30 +177,171 @@ class AutomationService:
 
     async def create_automation(self, raw: object) -> dict:
         values = await self._validated(parse(AutomationInput, raw), None)
-        row = await self.store.create_automation(values)
+        row = await self.store.create_automation(values, await self._schedule_write(values, None))
         return (await self._automations_out([row]))[0]
 
     async def update_automation(self, automation_id: str, raw: object) -> dict:
         previous = await self._require(automation_id)
         values = await self._validated(parse(AutomationInput, raw), previous)
-        row = await self.store.update_automation(previous["id"], values)
+        row = await self.store.update_automation(previous["id"], values, await self._schedule_write(values, previous))
         return (await self._automations_out([row]))[0]
 
     async def set_enabled(self, automation_id: str, raw: object) -> dict:
         previous = await self._require(automation_id)
         body = parse(EnabledInput, raw)
-        row = await self.store.update_automation(previous["id"], {"enabled": body.enabled})
+        schedule_state = await self._schedule_write({**previous, "enabled": body.enabled}, previous)
+        row = await self.store.update_automation(previous["id"], {"enabled": body.enabled}, schedule_state)
         return (await self._automations_out([row]))[0]
 
     async def _automations_out(self, rows: list[dict]) -> list[dict]:
         active = await self.store.active_run_counts()
         waiting = await self.store.run_counts("waiting_retry")
         last = await self.store.last_runs()
+        pending = await self.store.count_pending()
         slugs = {str(column["slug"]) for column in await self.deps.list_columns()}
         return [
-            self._automation_out(row, active.get(row["id"], 0), last.get(row["id"]), waiting.get(row["id"], 0), slugs)
+            self._automation_out(
+                row, active.get(row["id"], 0), last.get(row["id"]), waiting.get(row["id"], 0), slugs,
+                pending.get(row["id"], 0),
+            )
             for row in rows
         ]
+
+    # -- the schedule of a time automation (phase 3) -----------------------------------------------------------
+
+    async def _schedule_write(self, values: dict, previous: dict | None) -> dict | None:
+        """The schedule columns a save writes in the same transaction as the automation (decision T3), or None when
+        there is no schedule to touch.
+
+        - Off: no next fire and no pending occurrence; the watermark stays.
+        - Turned on, or its definition changed (kind, times, columns, folder): re-armed. The watermark becomes `now`,
+          so nothing due while it was off or under the old rule fires late (CA02, CA21), and the pending occurrences
+          of the old rule go (C70).
+        - Saved on without a change of definition (a rename): the watermark stays, so an occurrence that falls during
+          the edit is still caught by the next pass (decision A1); `next_fire_at` of a wall-clock kind is recomputed,
+          the anchor of an `interval` is kept (moving it would lose that occurrence and shift the chain), and so is
+          `schedule_zone`.
+
+        A `once` re-armed in the past is refused (`schedule_in_past`), only when the zone works (T11). `schedule_zone`
+        is the zone of a wall-clock kind, never of an `interval` (C59)."""
+        if values["trigger_type"] != "schedule":
+            if previous is not None and previous["trigger_type"] == "schedule":
+                return {"next_fire_at": None, "schedule_zone": None, "drop_pending": True}
+            return None
+        config = schedule_rules.parse_config(values["trigger_config"])
+        zone_state = self._zone_clock.zone()
+        zone = zone_state.zone if zone_state.status == "ok" else None
+        wall = config.kind in WALL_KINDS
+        state: dict = {"schedule_zone": zone_state.name if wall and zone is not None else None}
+        if not values["enabled"]:
+            return {**state, "next_fire_at": None, "drop_pending": True}
+        now = self._clock()
+        rearmed = previous is None or not previous["enabled"] or any(
+            previous[name] != values[name] for name in _SCHEDULE_DEFINITION
+        )
+        if rearmed:
+            state.update(schedule_checked_at=now, drop_pending=True)
+            after = now
+        else:
+            after = max(now, previous["schedule_checked_at"] or now)
+            # The zone the stored schedule was computed with stays (carry-over of the phase B review): it is how the
+            # scheduler's pass sees a change of zone, and a rename must not hide one that happened since.
+            del state["schedule_zone"]
+        automation_id = previous["id"] if previous is not None else 0  # only the instant is used, never the key
+        if config.kind == "interval":
+            if rearmed:
+                state["next_fire_at"] = now + config.every_minutes * 60.0
+            return state
+        if config.kind == "before_due":
+            state["next_fire_at"] = await self._next_due_fire(config, values["folder_ref"], zone, after, automation_id)
+            return state
+        if zone is None:
+            state["next_fire_at"] = None  # shown as a problem (`timezone_unavailable`)
+            return state
+        if rearmed and config.kind == "once":
+            at, _dst = schedule_rules.wall_instant(schedule_rules.parse_due_date(config.date), config.at, zone)
+            if at <= now:
+                raise AutomationError("schedule_in_past", "This instant has already passed.", field="trigger_config.date")
+        occurrence = schedule_rules.next_occurrence(
+            config, automation_id=automation_id, after=after, zone=zone, interval_next=None,
+        )
+        state["next_fire_at"] = occurrence.at if occurrence else None
+        return state
+
+    async def _next_due_fire(
+        self, config: ScheduleConfig, folder_ref: str, zone, after: float, automation_id: int,
+    ) -> float | None:
+        """The earliest fire after `after` among the cards a `before_due` automation watches now."""
+        if zone is None:
+            return None
+        found, _invalid = await self._due_occurrences(config, folder_ref, zone, automation_id)
+        future = [occurrence.at for _card, occurrence in found if occurrence.at > after]
+        return min(future) if future else None
+
+    async def _due_occurrences(
+        self, config: ScheduleConfig, folder_ref: str, zone, automation_id: int,
+    ) -> tuple[list[tuple[dict, Any]], schedule_rules.DueCandidates]:
+        """`(card, occurrence)` of each watched card (by the rule the scheduler uses), and the candidates themselves
+        (how many are watched, how many have a due date that cannot fire)."""
+        cards = await self.deps.list_due_cards() if self.deps.list_due_cards is not None else []
+        columns = await self.deps.list_columns()
+        done = next((str(column["slug"]) for column in columns if column.get("is_done")), None)
+        candidates = schedule_rules.before_due_candidates(cards, config, folder_ref, self.deps.same_scope, done)
+        found = []
+        for card in candidates.cards:
+            occurrence = schedule_rules.due_occurrence(config, automation_id=automation_id, card=card, zone=zone)
+            if occurrence is not None:
+                found.append((card, occurrence))
+        return found, candidates
+
+    def _local_iso(self, at: float | None) -> str | None:
+        """`at` in the zone in use, as ISO 8601 with its offset (naive without a zone)."""
+        if at is None or not math.isfinite(at):
+            return None
+        try:
+            return self._zone_clock.local(at).isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
+
+    def _schedule_out(self, row: dict, slugs: set[str], pending_count: int) -> tuple[dict | None, list[dict]]:
+        """`(schedule, problems)` of a time automation (contract C17); `(None, [])` for any other. The state is derived
+        on every read, never stored: `paused` (off), `problem` (a wall-clock kind without a zone, a filter column that
+        is gone, or a next fire overdue by more than `SCHEDULE_OVERDUE_SECONDS`), `done` (a `once` already handled),
+        `armed` otherwise."""
+        if row["trigger_type"] != "schedule":
+            return None, []
+        raw = row["trigger_config"]
+        try:
+            valid = isinstance(raw, dict) and ScheduleConfig.model_validate(raw) is not None
+        except ValidationError:
+            valid = False
+        config = raw if valid else {}
+        kind = config.get("kind")
+        # A row edited by hand that is not a schedule: the scheduler leaves it alone, the screen says why (carry-over
+        # 3 of the phase C review).
+        problems = [] if valid else [{"code": "trigger_config_invalid", "field": "trigger_config"}]
+        if kind in WALL_KINDS and self._zone_clock.zone().status != "ok":
+            problems.append({"code": "timezone_unavailable", "field": "trigger_config"})
+        if any(slug not in slugs for slug in config.get("columns") or ()):
+            problems.append({"code": "column_not_found", "field": "trigger_config.columns"})
+        next_fire_at = row["next_fire_at"]
+        if not row["enabled"]:
+            state = "paused"
+        elif problems or row.get(UNREADABLE_KEY):  # an unreadable column stops it too (QA-E1, listed by `_problems`)
+            state = "problem"
+        elif kind == "once" and next_fire_at is None:
+            state = "done"
+        elif next_fire_at is not None and next_fire_at < self._clock() - SCHEDULE_OVERDUE_SECONDS:
+            state = "problem"
+            problems.append({"code": "schedule_overdue", "field": "trigger_config"})
+        else:
+            state = "armed"
+        schedule = {
+            "kind": kind, "state": state, "next_fire_at": next_fire_at, "next_fire_local": self._local_iso(next_fire_at),
+            "zone": row["schedule_zone"], "checked_at": row["schedule_checked_at"], "pending_count": pending_count,
+            "skip_missed": bool(config.get("skip_missed", False)),
+        }
+        return schedule, problems
 
     async def delete_automation(self, automation_id: str) -> None:
         row = await self._require(automation_id)
@@ -175,8 +370,6 @@ class AutomationService:
             raise AutomationError("agent_kind_unsupported", f"agents of kind '{agent.ia}' are not supported", field="agent_id")
         kind = agent.ia
         caps = caps_module.CAPABILITIES[kind]
-        if data.trigger_type == "schedule":
-            raise AutomationError("trigger_unavailable", "the schedule trigger does not exist in this version", field="trigger_type")
         tools = catalog.validate_allowed_tools(data.allowed_tools)
         on_finish, trigger_config, retry_max = self._kept_phase2_fields(data, previous)
         caps_module.check_snapshot_for_agent({
@@ -205,14 +398,14 @@ class AutomationService:
             raise AutomationError("folder_not_found", "this folder is not registered", field="folder_ref")
         columns = await self.deps.list_columns()
         slugs = {str(column["slug"]) for column in columns}
-        stored_trigger = self._trigger_config(data.trigger_type, trigger_config, slugs)
+        stored_trigger = self._trigger_config(data.trigger_type, trigger_config, columns)
         params = self._params(data, columns)
         if len({spec["name"] for spec in params}) != len(params):
             raise AutomationError("validation_error", "two parameters have the same name", field="params")
         self._check_project_params(params)
         await self._check_command(data, kind, caps, {spec["name"] for spec in params})
         self._check_trigger_variables(data, caps, params, stored_trigger)
-        await self._check_on_finish(data, kind, caps, on_finish, slugs)
+        await self._check_on_finish(data, kind, caps, on_finish, slugs, stored_trigger)
         low, high, _default = RETRY_MAX_LIMITS
         if not low <= retry_max <= high:
             raise AutomationError("retry_max_out_of_range", f"retry_max must be between {low} and {high}", field="retry_max")
@@ -226,31 +419,45 @@ class AutomationService:
         }
 
     @staticmethod
-    def _kept_phase2_fields(data: AutomationInput, previous: dict | None) -> tuple[dict, TriggerConfig | None, int]:
+    def _kept_phase2_fields(data: AutomationInput, previous: dict | None) -> tuple[dict, Any, int]:
         """`(on_finish, trigger_config, retry_max)` to validate. On a PUT a field left out of the body keeps what is
         stored (contingency C38): an editor of phase 1 that does not know `retry_max` never re-arms 6 retries on an
-        automation the migration set to 0. On a POST the defaults apply."""
+        automation the migration set to 0. On a POST the defaults apply.
+
+        The stored `trigger_config` belongs to the stored `trigger_type` (decision T8): a PUT that switches to
+        `card_event` or `schedule` without sending its config is refused; to `manual` it needs none (C73)."""
         sent = data.model_fields_set
         if previous is not None and "on_finish" not in sent:
             on_finish = dict(previous["on_finish"] or {})
         else:
             on_finish = data.on_finish.model_dump(exclude_defaults=True)
         if previous is not None and "trigger_config" not in sent:
-            stored = previous["trigger_config"] or {}
-            trigger_config = parse(TriggerConfig, stored) if stored else None
+            if data.trigger_type == previous["trigger_type"]:
+                trigger_config = previous["trigger_config"] or None
+            elif data.trigger_type == "manual":
+                trigger_config = None
+            else:
+                raise AutomationError(
+                    "trigger_config_invalid", "a new trigger type needs its trigger_config", field="trigger_config",
+                )
         else:
             trigger_config = data.trigger_config
         retry_max = previous["retry_max"] if previous is not None and "retry_max" not in sent else data.retry_max
         return on_finish, trigger_config, retry_max
 
-    @staticmethod
-    def _trigger_config(trigger_type: str, config: TriggerConfig | None, slugs: set[str]) -> dict:
-        """The `trigger_config` to store: `{}` for a manual automation (a config sent with it is ignored), only the
-        keys its event uses for a `card_event` one."""
-        if trigger_type != "card_event":
+    @classmethod
+    def _trigger_config(cls, trigger_type: str, raw: Any, columns: list[dict]) -> dict:
+        """The `trigger_config` to store, parsed by its `trigger_type` (decision T8): `{}` for a manual automation (a
+        config sent with it is ignored), only the keys its event uses for a `card_event` one, the normalized schedule
+        for a `schedule` one."""
+        if trigger_type == "manual":
             return {}
-        if config is None:
+        if trigger_type == "schedule":
+            return cls._schedule_trigger(raw, columns)
+        if raw is None:
             raise AutomationError("trigger_config_invalid", "an event automation needs its trigger", field="trigger_config")
+        config = _event_trigger(raw)
+        slugs = {str(column["slug"]) for column in columns}
         if config.event not in _TRIGGER_NEEDS:
             raise AutomationError("trigger_config_invalid", f"unknown trigger event: {config.event[:40]}", field="trigger_config.event")
         needs, required = _TRIGGER_NEEDS[config.event]
@@ -266,6 +473,30 @@ class AutomationService:
             if config.field not in TRIGGER_FIELDS:
                 raise AutomationError("field_not_allowed", "this field cannot fire an automation", field="trigger_config.field")
             stored["field"] = config.field
+        return stored
+
+    @staticmethod
+    def _schedule_trigger(raw: Any, columns: list[dict]) -> dict:
+        """A time trigger as stored: the checked `ScheduleConfig` without its empty keys. The column filter of
+        `before_due` names existing columns and never the done one (its cards are never watched); an empty filter is
+        no filter (C70), so `[]` and no `columns` are the same schedule."""
+        if raw is None:
+            raise AutomationError("trigger_config_invalid", "a time automation needs its schedule", field="trigger_config")
+        config = schedule_rules.parse_config(raw)
+        stored = config.model_dump(exclude_none=True)
+        if not config.columns:
+            stored.pop("columns", None)
+            return stored
+        by_slug = {str(column["slug"]): column for column in columns}
+        for slug in config.columns:
+            column = by_slug.get(slug)
+            if column is None:
+                raise AutomationError("column_not_found", f"column not found: {slug[:80]}", field="trigger_config.columns")
+            if column.get("is_done"):
+                raise AutomationError(
+                    "schedule_invalid", "the done column cannot be watched: its cards never fire",
+                    field="trigger_config.columns",
+                )
         return stored
 
     @staticmethod
@@ -296,9 +527,9 @@ class AutomationService:
     def _check_trigger_variables(self, data: AutomationInput, caps, params: list[dict], trigger: dict) -> None:
         """RF04: a command never uses a variable its trigger leaves empty, and an event automation has a stored value
         for every parameter it uses (nobody is there to type it). A terminal reads its values from `$env:TN_*`, which
-        the server cannot see in the script: there every declared parameter counts as used."""
-        event = trigger.get("event", "manual")
-        offered = set(catalog.VARIABLES_BY_TRIGGER[event])
+        the server cannot see in the script: there every declared parameter counts as used. A time automation fires
+        with nobody there too (decision T9): it has no card, except "N days before the due date"."""
+        offered = set(catalog.VARIABLES_BY_TRIGGER[_variables_key(data.trigger_type, trigger)])
         used = templating.variables_used(data.command)
         for name in used:
             if name in catalog.FIXED_VARIABLES and name not in offered:
@@ -308,20 +539,24 @@ class AutomationService:
                     else f"{name} has no value for this trigger."
                 )
                 raise AutomationError("variable_not_available_for_trigger", detail, field="command")
-        if data.trigger_type != "card_event":
+        if data.trigger_type not in _UNATTENDED_TRIGGERS:
             return
         used_params = {name[len(catalog.PARAM_PREFIX):] for name in used if name.startswith(catalog.PARAM_PREFIX)}
         for spec in params:
             if (caps.template_mode == "env" or spec["name"] in used_params) and not spec["value"]:
                 raise AutomationError(
-                    "param_value_required", "An event automation needs a stored value for every parameter it uses.",
-                    field=f"params.{spec['name']}",
+                    "param_value_required", _UNATTENDED_TRIGGERS[data.trigger_type], field=f"params.{spec['name']}",
                 )
 
-    async def _check_on_finish(self, data: AutomationInput, kind: str, caps, on_finish: dict, slugs: set[str]) -> None:
+    async def _check_on_finish(
+        self, data: AutomationInput, kind: str, caps, on_finish: dict, slugs: set[str], trigger: dict,
+    ) -> None:
         """`on_finish` (stored now, run in phase D): the destination column exists, the custom step fits the agent
-        (contingency C37) and a slash command in it is checked like the main command's."""
+        (contingency C37) and a slash command in it is checked like the main command's. "Move the card" needs a card:
+        a time trigger has one only in `before_due` (decision T10)."""
         column = on_finish.get("move_to_column")
+        if column is not None and data.trigger_type == "schedule" and trigger.get("kind") != "before_due":
+            raise AutomationError("on_finish_requires_card", "This trigger has no card to move.", field="on_finish.move_to_column")
         if column is not None and column not in slugs:
             raise AutomationError("column_not_found", f"column not found: {column[:80]}", field="on_finish.move_to_column")
         custom = on_finish.get("custom")
@@ -375,8 +610,15 @@ class AutomationService:
     def _problems(row: dict, slugs: set[str]) -> list[dict]:
         """What no longer fits the board since the automation was saved (a column deleted): shown by the editor and
         the list, never an HTTP error. A trigger whose column is gone simply stops matching."""
-        problems = []
-        trigger_column = (row["trigger_config"] or {}).get("column")
+        problems = [
+            # A column edited by hand that cannot be read (QA-E1): runs of it are refused until it is saved again. A
+            # time trigger that cannot be read is told by `_schedule_out` (`trigger_config_invalid`).
+            {"code": "automation_unreadable", "field": name}
+            for name in row.get(UNREADABLE_KEY, ())
+            if not (name == "trigger_config" and row["trigger_type"] == "schedule")
+        ]
+        trigger = row["trigger_config"] if isinstance(row["trigger_config"], dict) else {}  # a hand-edited row
+        trigger_column = trigger.get("column")
         if row["trigger_type"] == "card_event" and trigger_column and trigger_column not in slugs:
             problems.append({"code": "column_not_found", "field": "trigger_config.column"})
         move_to = (row["on_finish"] or {}).get("move_to_column")
@@ -386,23 +628,29 @@ class AutomationService:
 
     def _automation_out(
         self, row: dict, active_runs: int, last_run: dict | None, waiting_runs: int, slugs: set[str],
+        pending_count: int,
     ) -> dict:
+        schedule, schedule_problems = self._schedule_out(row, slugs, pending_count)
         return {
             "id": row["id"], "name": row["name"], "product": row["product"], "trigger_type": row["trigger_type"],
-            "command": row["command"], "params": row["params"], "agent_id": row["agent_id"],
+            "command": row["command"], "params": row["params"] or [], "agent_id": row["agent_id"],
             "agent_kind": row["agent_kind"], "folder_ref": row["folder_ref"], "use_card_folder": row["use_card_folder"],
-            "permission_mode": row["permission_mode"], "allowed_tools": row["allowed_tools"],
+            "permission_mode": row["permission_mode"], "allowed_tools": row["allowed_tools"] or [],
             "approve_all_confirmed": row["approve_all_confirmed_at"] is not None,
             "approve_all_confirmed_at": row["approve_all_confirmed_at"], "model": row["model"],
             "max_duration_seconds": row["max_duration_seconds"], "idle_end_seconds": row["idle_end_seconds"],
             "enabled": row["enabled"], "active_runs": active_runs, "waiting_runs": waiting_runs,
             "trigger_config": row["trigger_config"] or {}, "on_finish": row["on_finish"] or {},
             "retry_max": row["retry_max"], "fire_count": row["fire_count"], "last_fired_at": row["last_fired_at"],
-            "dedup_discarded_count": row["dedup_discarded_count"], "problems": self._problems(row, slugs),
+            "dedup_discarded_count": row["dedup_discarded_count"],
+            "problems": self._problems(row, slugs) + schedule_problems,
             "last_run": {
                 "id": last_run["id"], "status": last_run["status"], "started_at": last_run["started_at"],
                 "ended_at": last_run["ended_at"], "failure_kind": last_run["failure_kind"],
+                # Phase 3 (contract C17): what fired it, and the occurrence of a time trigger.
+                "trigger_source": last_run["trigger_source"], "trigger_detail": last_run["trigger_detail"] or {},
             } if last_run else None,
+            "schedule": schedule,
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
 
@@ -515,6 +763,9 @@ class AutomationService:
             # Phase 2 (contract C12).
             **self._run_progress(run),
             "repeat_count": run["repeat_count"], "trigger_detail": run["trigger_detail"] or {},
+            # Phase 3: the rule of a time run as it was when it fired (the snapshot), so the row can say "Todo dia às
+            # 09:00" even after the automation changed. Only kinds, times, days and column slugs: no text of a card.
+            "trigger_config": snapshot.get("trigger_config") if run["trigger_source"] == "schedule" else None,
             "attempts": [self._attempt_out(attempt) for attempt in attempts],
         }
 
@@ -598,18 +849,131 @@ class AutomationService:
         except AutomationError as exc:
             return {"mode": mode, "text": None, "env": None, "problems": [{"code": exc.code, "field": exc.field}]}
 
+    # -- time triggers: zone and preview (phase 3, contract C17) ----------------------------------------------------
+
+    async def schedule_info(self) -> dict:
+        """The server's clock and zone, for the editor and the screens that count time (T17)."""
+        return {
+            "server_now": self._clock(), "timezone": _zone_out(self._zone_clock.refresh()), "limits": _schedule_limits(),
+        }
+
+    async def set_timezone(self, raw: object) -> dict:
+        """Set the zone of the time triggers (`name: null` = the detected one), in this order (C69): check it without
+        applying it, store it, apply it, wake the runner. A failure to store leaves the clock as it was, so a restart
+        never comes back on another zone. The scheduler's pass recomputes every schedule on the new zone."""
+        try:
+            body = TimezoneInput.model_validate(raw)
+        except ValidationError:
+            raise AutomationError("timezone_invalid", "This time zone name is not known.", field="name") from None
+        if body.name is not None:
+            self._zone_clock.validate_name(body.name)
+        await self.store.put_setting("timezone", body.name)
+        state = self._zone_clock.configure(body.name, strict=False)
+        self.runner.wake()
+        logger.info("automations: time zone set to %s (%s)", state.name, state.status)
+        return {"timezone": _zone_out(state), "server_now": self._clock()}
+
+    async def schedule_preview(self, raw: object) -> dict:
+        """The next fires of a schedule being edited, by the same rules as the scheduler: the next
+        `SCHEDULE_PREVIEW_COUNT`, with their daylight saving time mark; for `before_due`, the cards watched now in the
+        workspace of `folder_ref` (a title cut to 60 characters, never a card of another workspace). Writes nothing."""
+        body = parse(SchedulePreviewRequest, raw)
+        config = ScheduleConfig.model_validate(self._schedule_trigger(body.trigger_config, await self.deps.list_columns()))
+        if body.folder_ref is not None and not self.deps.project_exists(body.folder_ref):
+            raise AutomationError("folder_not_found", "this folder is not registered", field="folder_ref")
+        now = self._clock()
+        zone_state = self._zone_clock.refresh()
+        zone = zone_state.zone if zone_state.status == "ok" else None
+        problems = []
+        if config.kind in WALL_KINDS and zone is None:
+            problems.append({"code": "timezone_unavailable", "field": "trigger_config"})
+        automation_id = body.automation_id or 0
+        cards = None
+        if config.kind == "before_due":
+            upcoming, cards = await self._preview_due_cards(config, body.folder_ref, zone, now, automation_id)
+        else:
+            upcoming = self._preview_next(config, zone, now, automation_id)
+        return {
+            "timezone": _zone_out(zone_state), "server_now": now,
+            "next": [self._preview_item(occurrence) for occurrence in upcoming[:SCHEDULE_PREVIEW_COUNT]],
+            "cards": cards, "problems": problems,
+        }
+
+    @staticmethod
+    def _preview_next(config: ScheduleConfig, zone, now: float, automation_id: int) -> list:
+        """The next occurrences of a rule without a card, as if it were turned on now (an `interval` starts its chain
+        one interval from now)."""
+        anchor = now + config.every_minutes * 60.0 if config.kind == "interval" else None
+        upcoming, after = [], now
+        while len(upcoming) < SCHEDULE_PREVIEW_COUNT:
+            occurrence = schedule_rules.next_occurrence(
+                config, automation_id=automation_id, after=after, zone=zone, interval_next=anchor,
+            )
+            if occurrence is None:
+                break
+            upcoming.append(occurrence)
+            after = occurrence.at
+        return upcoming
+
+    async def _preview_due_cards(
+        self, config: ScheduleConfig, folder_ref: str | None, zone, now: float, automation_id: int,
+    ) -> tuple[list, dict | None]:
+        """`(next fires, cards)` of a `before_due` rule. Without a folder there is no workspace to read: no card."""
+        if folder_ref is None:
+            return [], None
+        found, candidates = await self._due_occurrences(config, folder_ref, zone, automation_id)
+        upcoming = sorted((occurrence for _card, occurrence in found if occurrence.at > now), key=lambda o: o.at)
+        # The cards about to fire first, then the ones whose fire already passed (the most recent first).
+        ordered = sorted(found, key=lambda item: (item[1].at <= now, abs(item[1].at - now)))
+        sample = [
+            {"id": card["id"], "title": (card.get("titulo") or "")[:SCHEDULE_PREVIEW_TITLE_CHARS],
+             "fire_at": occurrence.at, "local": occurrence.local.isoformat()}
+            for card, occurrence in ordered[:SCHEDULE_PREVIEW_SAMPLE]
+        ]
+        cards = {"count": len(candidates.cards), "invalid_due_dates": candidates.invalid_due_dates, "sample": sample}
+        return upcoming, cards
+
+    @staticmethod
+    def _preview_item(occurrence) -> dict:
+        return {"at": occurrence.at, "local": occurrence.local.isoformat(), "dst": occurrence.dst}
+
     # -- monitor ----------------------------------------------------------------------------------------------
 
     async def activity(self, source: str | None, workspace_key: str | None) -> dict:
         if source == "automations":
-            rows = await self._automation_rows()
-        elif source == "project":
+            # Phase 3 (contract C17, decision A of the Designer): the block of the time automations of the monitor.
+            return {"rows": await self._automation_rows(), "schedules": await self._schedule_rows(), "generated_at": self._clock()}
+        if source == "project":
             if not workspace_key:
                 raise AutomationError("source_invalid", "workspace_key is required for source=project", field="workspace_key")
-            rows = await self._project_rows(workspace_key)
-        else:
-            raise AutomationError("source_invalid", "source is 'automations' or 'project'", field="source")
-        return {"rows": rows, "generated_at": self._clock()}
+            return {"rows": await self._project_rows(workspace_key), "generated_at": self._clock()}
+        raise AutomationError("source_invalid", "source is 'automations' or 'project'", field="source")
+
+    async def _schedule_rows(self) -> list[dict]:
+        """Every time automation that is not deleted, on or off: its state, its next fire and the last run a time
+        trigger made ("Run now" never counts), so the monitor shows a missed or skipped occurrence."""
+        automations = [row for row in await self.store.list_automations() if row["trigger_type"] == "schedule"]
+        if not automations:
+            return []
+        slugs = {str(column["slug"]) for column in await self.deps.list_columns()}
+        pending = await self.store.count_pending()
+        last = await self.store.last_schedule_runs()
+        rows = []
+        for automation in automations:
+            schedule, _problems = self._schedule_out(automation, slugs, pending.get(automation["id"], 0))
+            run = last.get(automation["id"])
+            detail = (run["trigger_detail"] or {}) if run else {}
+            rows.append({
+                "automation_id": automation["id"], "name": automation["name"], "kind": schedule["kind"],
+                "state": schedule["state"], "next_fire_at": schedule["next_fire_at"],
+                "pending_count": schedule["pending_count"], "last_fired_at": automation["last_fired_at"],
+                "last_run": {
+                    "status": run["status"], "failure_kind": run["failure_kind"],
+                    "occurrence_at": detail.get("occurrence_at"), "ended_at": run["ended_at"],
+                    "missed_count": detail.get("missed_count", 0),
+                } if run else None,
+            })
+        return rows
 
     async def _automation_rows(self) -> list[dict]:
         runs = await self.store.recent_and_active_runs(self._clock() - MONITOR_WINDOW_SECONDS)
@@ -637,6 +1001,10 @@ class AutomationService:
             # Phase 2, additive (carry-over of phase E): the waiting, the chain, the warnings and the attention of
             # the run, the same values as `GET /api/automations/runs`.
             row.update(self._run_progress(run))
+            # Phase 3 (contract C17): what fired the run, and the occurrence of a time trigger.
+            row.update(
+                trigger_source=run["trigger_source"], occurrence_at=(run["trigger_detail"] or {}).get("occurrence_at"),
+            )
             if run["status"] == "succeeded_with_warnings":
                 row["warning"] = "tools_denied"
             rows.append(row)
@@ -714,6 +1082,25 @@ class AutomationService:
             "id": row["id"], "name": row["name"], "source": row["source"], "workspace_key": row["workspace_key"],
             "panels": row["panels"], "updated_at": row["updated_at"],
         }
+
+
+def _variables_key(trigger_type: str, trigger: dict) -> str:
+    """The key of `catalog.VARIABLES_BY_TRIGGER` for a stored trigger (decision T9)."""
+    if trigger_type == "card_event":
+        return trigger["event"]
+    if trigger_type == "schedule":
+        return "before_due" if trigger.get("kind") == "before_due" else "schedule"
+    return "manual"
+
+
+def _event_trigger(raw: Any) -> TriggerConfig:
+    """`trigger_config` of a card event, with the refusal naming the field under `trigger_config` (as when it was a
+    nested model of `AutomationInput`)."""
+    try:
+        return parse(TriggerConfig, raw)
+    except AutomationError as exc:
+        field = f"trigger_config.{exc.field}" if exc.field else "trigger_config"
+        raise AutomationError(exc.code, exc.message, field=field) from None
 
 
 def _unavailable_reason(executor, agent) -> str | None:

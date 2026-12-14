@@ -1,7 +1,9 @@
 """Errors of the automation domain and the closed list of reason codes the client maps to text."""
 from __future__ import annotations
 
-# The HTTP status of each code; every code not listed is a 422 (a refused input). `api.py` is the only reader.
+# The HTTP status of each code; every code not listed is a 422 (a refused input). `api.py` is the only reader. The
+# codes of phase 3 (`schedule_invalid`, `schedule_time_invalid`, `schedule_interval_too_short`, `schedule_in_past`,
+# `on_finish_requires_card`, `timezone_invalid`, `tzdata_missing`) are all refused inputs: 422 (decision T13).
 HTTP_STATUS = {
     "automation_not_found": 404, "run_not_found": 404, "layout_not_found": 404,
     "automation_disabled": 409, "run_already_active": 409, "automation_has_active_run": 409,
@@ -19,6 +21,11 @@ REASON_CODES = (
     "model_not_allowed", "agent_unavailable", "turn_failed", "agent_kind_unsupported",
     # Phase 2: why an event run was skipped (ADR-AUT-14) or never reached its card again (revalidation).
     "card_gone", "card_left_column", "chain_depth_exceeded", "chain_rate_limited", "automation_rate_limited", "queue_full",
+    # Phase 3: why a run of a time trigger was skipped (ADR-AUT-21/24/25), and the zone a wall-clock schedule lacks.
+    "schedule_missed", "schedule_skipped_missed", "previous_run_active", "due_date_changed", "due_date_removed",
+    "timezone_unavailable",
+    # A stored JSON column of the automation that cannot be read (a row edited by hand, QA-E1).
+    "automation_unreadable",
 )
 # The codes of `automation_runs.warnings` (contract C12). Additive: the client keeps one text per code.
 WARNING_CODES = (

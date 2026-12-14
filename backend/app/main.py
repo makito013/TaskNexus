@@ -29,12 +29,15 @@ from app.automation_pty_host import (
     is_reserved_key as is_reserved_automation_key,
 )
 from app.automation.api import create_automation_router
+from app.automation.clock import AutomationClock
 from app.automation.events import EventBus
 from app.automation.executors.base import ExecutorRegistry
 from app.automation.executors.chat import ChatExecutor
 from app.automation.executors.pty import CodexProfile, PtyExecutor, TerminalProfile
 from app.automation.notify_registry import NotifyRegistry
 from app.automation.runner import AutomationRunner, RunnerDeps, resolve_max_concurrent
+from app.automation.scheduler import TimeTriggers, wakes_scheduler
+from app.automation.schedule_rules import WALL_KINDS
 from app.automation.service import AutomationService
 from app.automation.store import AutomationStore
 from app.automation.triggers import TriggerDispatcher
@@ -210,7 +213,10 @@ chat_manager = ChatManager(
 chat_cli_resolver = CliResolver()
 # Automations (card 333). `AUTOMATION_MAX_CONCURRENT` is read here, at import, for the same reason as the `CHAT_*`
 # above; a value outside `1..max(1, CHAT_MAX_PROCESSES - 3)` falls back to the default with a line in the boot log.
-automation_store = AutomationStore(db_path=SESSIONS_DB)
+# One clock for every automation component (ADR-AUT-27): each one receives the bound methods `now`/`local_now`,
+# never `wall`, so the whole package reads the same time and the same zone.
+automation_clock = AutomationClock()
+automation_store = AutomationStore(db_path=SESSIONS_DB, clock=automation_clock.now)
 automation_max_concurrent, _automation_max_concurrent_warning = resolve_max_concurrent(
     os.getenv("AUTOMATION_MAX_CONCURRENT"), chat_config.max_processes
 )
@@ -568,6 +574,47 @@ def _automation_boot_line(reconciled: dict) -> str:
     )
 
 
+_ZONE_SOURCES = {"configured": "configurado", "detected": "detectado", "none": "não detectado"}
+_ZONE_WARNINGS = {
+    "tzdata_missing": "aviso: tzdata ausente, só o intervalo agenda",
+    "unknown_zone": "aviso: fuso desconhecido, só o intervalo agenda",
+    "undetected": "aviso: fuso não detectado, só o intervalo agenda",
+}
+
+
+async def _automation_zone_line() -> str:
+    """The second boot line of the automations (decision T12): the zone the time triggers use, where it came from, a
+    warning when the wall-clock rules cannot run, and how many time automations are on and how many have a problem
+    (a wall-clock rule without a usable zone, or a column filter naming a column that is gone)."""
+    state = automation_clock.zone()
+    parts = [f"==> Automações: fuso {state.name or 'indeterminado'} ({_ZONE_SOURCES.get(state.source, state.source)})"]
+    if state.status in _ZONE_WARNINGS:
+        parts.append(_ZONE_WARNINGS[state.status])
+    elif state.offset_mismatch:
+        parts.append("aviso: o deslocamento do fuso difere do relógio do sistema")
+    scheduled = await automation_store.schedule_automations()
+    slugs = {str(column["slug"]) for column in await card_store.list_columns()}
+    problems = sum(
+        1 for row in scheduled
+        if ((row["trigger_config"] or {}).get("kind") in WALL_KINDS and state.status != "ok")
+        or any(slug not in slugs for slug in (row["trigger_config"] or {}).get("columns") or ())
+    )
+    parts.append(f"{len(scheduled)} agendadas")
+    parts.append(f"{problems} com problema")
+    return "; ".join(parts)
+
+
+async def _configure_automation_zone() -> None:
+    """The stored zone of the time triggers, applied BEFORE the runner's reconciliation starts the pump (decision T12):
+    the first pass must see the zone the schedules were computed with, or it would take the change-of-zone path and
+    lose the window of the downtime. A stored name that no longer loads becomes the state shown on screen; nothing here
+    keeps the server from starting."""
+    try:
+        automation_clock.configure(await automation_store.get_setting("timezone"), strict=False)
+    except Exception as exc:  # noqa: BLE001
+        print(f"==> AVISO: o fuso das automações não pôde ser aplicado: {exc!r}", flush=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     warn_if_session_env_inherited()
@@ -582,6 +629,7 @@ async def lifespan(app: FastAPI):
     await workspace_store.initialize()
     await chat_store.initialize()
     await automation_store.initialize()
+    await _configure_automation_zone()
     # Generates the VAPID keypair on the very first boot and reuses it from
     # then on (G-1). Never raises — a failure here leaves _vapid_keys as
     # None, which every push path treats as "push unavailable" (R-2).
@@ -600,6 +648,10 @@ async def lifespan(app: FastAPI):
     # The evidence of ADR-AUT-18 (b), read by the live-proof script before it accepts the instance: print() (never
     # logging, which production runs at `warning`) and before "Backend pronto" (contingency C28).
     print(_automation_boot_line(reconciled), flush=True)
+    try:
+        print(await _automation_zone_line(), flush=True)
+    except Exception as exc:  # noqa: BLE001 - a line of the log never keeps the server from starting
+        print(f"==> AVISO: a linha do fuso das automações falhou: {exc!r}", flush=True)
     trigger_dispatcher.start()
     # print(), não logging: --log-level warning (uso em produção, deploy.sh)
     # suprime até o banner "Uvicorn running on..." do próprio uvicorn, deixando
@@ -3699,6 +3751,7 @@ automation_deps = RunnerDeps(
     project_exists=_automation_project_exists,
     move_card_if_in=card_store.move_if_status,
     notify_run=_automation_notify_run,
+    list_due_cards=card_store.list_due_cards,
 )
 automation_chat_executor = ChatExecutor(chat_service=chat_service, get_agent=_automation_agent)
 def _automation_notify_argv(token: str) -> list[str]:
@@ -3729,13 +3782,32 @@ automation_events = EventBus()
 automation_runner = AutomationRunner(
     store=automation_store, registry=automation_registry, deps=automation_deps, events=automation_events,
     max_concurrent=automation_max_concurrent,
+    clock=automation_clock.now, now_local=automation_clock.local_now,
 )
 # Phase 2: card events fire automations. The listener only enqueues; the dispatcher's task starts in the lifespan,
 # after the runner's reconciliation, and stops before the runner (ADR-AUT-14, ADR-AUT-17).
 trigger_dispatcher = TriggerDispatcher(
-    store=automation_store, runner=automation_runner, deps=automation_deps, clock=time.time,
+    store=automation_store, runner=automation_runner, deps=automation_deps,
+    clock=automation_clock.now, now_local=automation_clock.local_now,
 )
 card_store.add_change_listener(trigger_dispatcher.on_card_change)
+# Phase 3: the time triggers run inside the runner's pump (ADR-AUT-20). They admit through the runner, so they are
+# built after it and handed to it here.
+time_triggers = TimeTriggers(
+    store=automation_store, runner_enqueue=automation_runner.enqueue_schedule, deps=automation_deps,
+    clock=automation_clock, events=automation_events,
+)
+automation_runner.time_triggers = time_triggers
+
+
+def _wake_scheduler_on_card_change(change) -> None:
+    """A card change that may move a fire of "N days before the due date" wakes the pump, whose pass recomputes it
+    (ADR-AUT-21). Synchronous, no I/O: it runs right after the card store releases its lock."""
+    if wakes_scheduler(change):
+        automation_runner.wake()
+
+
+card_store.add_change_listener(_wake_scheduler_on_card_change)
 
 
 async def _automation_commands_for(project_ref: str, agent_id: str) -> list[dict]:
@@ -3772,6 +3844,7 @@ automation_service = AutomationService(
     list_chat_sessions=chat_service.list_sessions,
     scope_of=lambda project_ref: scope_workspace_key(project_ref, workspace_store.snapshot),
     list_pty_processes=_monitor_pty_processes,
+    clock=automation_clock.now, now_local=automation_clock.local_now, zone_clock=automation_clock,
 )
 app.include_router(create_automation_router(
     automation_service, host=automation_pty_host, notify_registry=automation_notify_registry,

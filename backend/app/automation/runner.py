@@ -14,13 +14,14 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal
 
 from ..chat.errors import public_detail
 from ..process_tree import ProcessIdentity, kill_tree_if_same
 from . import catalog
 from . import context as run_context
 from . import retry_policy
+from . import schedule_rules
 from . import templating
 from .capabilities import check_snapshot_for_agent
 from .errors import AutomationError
@@ -31,7 +32,10 @@ from .executors.base import (
 from .executors.pty import FOLLOWUP_MAX_CHARS
 from .models import ACTIVE_RUN_STATUSES, CHAIN_WINDOW_SECONDS, EVENT_DELAY_SECONDS, TriggerContext
 from .on_finish import SUCCESS_STATUSES, FinalStepIO, OnFinishStep, configured_steps
-from .store import ActivePairError, AutomationStore, DuplicateEventError
+from .store import UNREADABLE_KEY, ActivePairError, AutomationStore, DuplicateEventError
+
+if TYPE_CHECKING:
+    from .scheduler import TimeTriggers
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +98,19 @@ class RunnerDeps:
     # `CardStore.move_if_status`; `notify_run(run, status)` answers "sent", "quiet" or "unavailable".
     move_card_if_in: Callable[..., Awaitable[str]] | None = None
     notify_run: Callable[[dict, str], Awaitable[str]] | None = None
+    # Phase 3: the top-level cards with a due date (`CardStore.list_due_cards`) for "N days before the due date".
+    # Without it no card is watched.
+    list_due_cards: Callable[[], Awaitable[list[dict]]] | None = None
+
+
+@dataclass(frozen=True)
+class ScheduleAdmission:
+    """What `enqueue_schedule` made of one occurrence of a time trigger, not yet written (the scheduler's pass writes it
+    in its own transaction): `queued` or `failed` with the values of the row, or `gone` when the card of a "N days
+    before the due date" occurrence was deleted before it could be prepared (it never fired: no row)."""
+
+    status: Literal["queued", "failed", "gone"]
+    values: dict
 
 
 @dataclass
@@ -153,8 +170,12 @@ class AutomationRunner:
         now_local: Callable[[], datetime] = datetime.now,
         clock_monotonic: Callable[[], float] = time.monotonic,
         schedule: Callable[[float, Callable[[], None]], Any] | None = None,
+        time_triggers: "TimeTriggers | None" = None,
     ):
         self.store = store
+        # Phase 3: the time triggers, evaluated by the pump before each pass of the queue (ADR-AUT-20). Set by the app
+        # after both exist (the scheduler admits through this runner).
+        self.time_triggers = time_triggers
         self.registry = registry
         self.deps = deps
         self.events = events or EventBus()
@@ -407,6 +428,29 @@ class AutomationRunner:
         self.events.publish("run.finished", {"run_id": run["id"], "status": "failed"})
         return run
 
+    async def enqueue_schedule(self, automation: dict, ctx: TriggerContext) -> ScheduleAdmission:
+        """One occurrence of a time trigger, rendered and preflighted like any run (the same `_prepare`), but NOT
+        written: the scheduler's pass writes it with its watermark in one transaction (contract C16). A refusal of the
+        render or the preflight is a visible `failed` row (it counts as a fire); a card deleted since the pass listed it
+        is `gone`. Anything unexpected raises (contingency C56): the pass then keeps that automation's watermark, so
+        the occurrence is evaluated again instead of vanishing."""
+        run_id = uuid.uuid4().hex
+        base = {**new_run_values(automation, ctx, run_id, automation["folder_ref"]), "card_id": ctx.card_id}
+        try:
+            card = await self._card(ctx.card_id)
+        except AutomationError as exc:
+            if exc.code == "card_not_found":
+                return ScheduleAdmission("gone", base)
+            raise
+        try:
+            executor = self._executor_of(automation)
+            project_ref, context = await self._prepare(automation, ctx, run_id, card, executor)
+        except AutomationError as exc:
+            return ScheduleAdmission("failed", {
+                **base, "status": "failed", "failure_kind": exc.code, "failure_detail": public_detail(exc.message) or None,
+            })
+        return ScheduleAdmission("queued", {**base, "status": "queued", "project_ref": project_ref, "context": context})
+
     def _executor_of(self, automation: dict):
         agent = self.deps.get_agent(automation["agent_id"])
         if agent is None:
@@ -416,6 +460,12 @@ class AutomationRunner:
     async def _prepare(self, automation: dict, trigger: TriggerContext, run_id: str, card: dict | None, executor) -> tuple[str, dict]:
         """`(project_ref, context)` of a new run: the folder, the values of the variables and which of them enter as
         delimited data, then the executor's preflight. Raises the refusal (`AutomationError`)."""
+        unreadable = automation.get(UNREADABLE_KEY)
+        if unreadable:  # a row edited by hand (QA-E1): never run on a None in place of the stored value
+            raise AutomationError(
+                "automation_unreadable", "a stored value of this automation cannot be read; save it again",
+                field=unreadable[0],
+            )
         project_ref = self._project_ref(automation, card)
         columns = await self.deps.list_columns()
         detail = trigger.trigger_detail or {}
@@ -507,6 +557,8 @@ class AutomationRunner:
                 queue = self._queues.get(run_id)
                 if queue is not None:
                     queue.put_nowait(_CANCEL)
+                else:
+                    await self._cancel_orphan(run_id, now)
                 return await self.store.get_run(run_id)
             # Neither state held: the run moved between the two writes (its attempt failed and it now waits, or it
             # ended). Look again instead of answering 202 for a cancel that changed nothing.
@@ -514,6 +566,18 @@ class AutomationRunner:
             if run is None or run["status"] not in ACTIVE_RUN_STATUSES:
                 return run
         return await self.store.get_run(run_id)
+
+    async def _cancel_orphan(self, run_id: str, now: float) -> None:
+        """Decision A5 of the pre-mortem: a `running` run with no attempt alive in this process (its final write failed,
+        a debt of ADR-AUT-28) would wait for the next boot, and a time run without a card holds the overlap of its
+        automation all that time. Nothing can confirm the cancel, so it ends `cancelled` now. Safe: `_claim` puts the
+        run in `_queues` before it writes `running`, and the attempt leaves `_queues` only after its final write."""
+        if await self.store.update_run(
+            run_id, only_if=("running",), status="cancelled", failure_kind="user_cancelled", ended_at=now,
+        ):
+            logger.info("automation run %s cancelled: no attempt of it was alive", run_id)
+            self.events.publish("run.finished", {"run_id": run_id, "status": "cancelled"})
+            self.wake()
 
     async def _require_run(self, run_id: str) -> dict:
         run = await self.store.get_run(run_id)
@@ -599,6 +663,7 @@ class AutomationRunner:
             except asyncio.TimeoutError:
                 pass
             self._wake.clear()
+            await self._run_time_pass()
             try:
                 await self._drain()
                 await self._arm_wake()
@@ -607,14 +672,31 @@ class AutomationRunner:
             except Exception:  # noqa: BLE001 - the pump outlives any one failure
                 logger.exception("automation runner: a pass of the queue failed")
 
+    async def _run_time_pass(self) -> None:
+        """The time triggers' pass, before the queue is drained, in its own `try` (contingency C64): a pass that fails
+        as a whole (the database locked) never keeps the events and the retries of this wake-up from opening."""
+        if self.time_triggers is None or self._stopping:
+            return
+        try:
+            await self.time_triggers.run_pass(self._clock())
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - `run_pass` already isolates each automation; this is the last guard
+            logger.exception("automation runner: the pass of the time triggers failed")
+
     async def _arm_wake(self) -> None:
-        """Decision T6: one timer, to the next run that becomes due (the 5 s of an event; the waits of phase C), so
-        it opens on time instead of on the next 15 s tick. Only a time still ahead is armed (contingency C42): a due run
-        that could not start waits for the end of a run, the requeue timer or the tick, never a timer of 0 s in a loop."""
+        """Decision T6: one timer, to the next run that becomes due (the 5 s of an event; the waits of phase C) or the
+        next fire of a time trigger, whichever comes first, so it opens on time instead of on the next 15 s tick. Only
+        a time still ahead is armed (contingency C42): a due run that could not start waits for the end of a run, the
+        requeue timer or the tick, never a timer of 0 s in a loop."""
         async with self._arm_lock:
             if self._stopping:
                 return
-            due = await self.store.next_wake_at(self._clock())
+            now = self._clock()
+            candidates = [await self.store.next_wake_at(now)]
+            if self.time_triggers is not None:
+                candidates.append(await self.time_triggers.next_wake(now))
+            due = min((value for value in candidates if value is not None), default=None)
             if self._wake_timer is not None:
                 self._wake_timer.cancel()
                 self._wake_timer = None
@@ -702,6 +784,8 @@ class AutomationRunner:
         card = await self.deps.get_card(run["card_id"])
         if card is None or card.get("deleted_at") is not None:
             return "card_gone"
+        if run["trigger_source"] == "schedule":
+            return await self._revalidate_due_card(run, card)
         if run["trigger_source"] != "card_event":
             return None
         config = run["automation_snapshot"].get("trigger_config") or {}
@@ -712,6 +796,25 @@ class AutomationRunner:
                 return "card_left_column"
         elif event == "left_column" and card["status"] == config.get("column"):
             return "card_left_column"
+        return None
+
+    async def _revalidate_due_card(self, run: dict, card: dict) -> str | None:
+        """A "N days before the due date" run, when it opens (contract C16): the card must still be the one that fired
+        it. Its due date removed or malformed, changed since the occurrence, the card in the done column or out of the
+        column filter, or in another workspace: skipped with that reason. The rule is the frozen one of the run."""
+        due = card.get("prazo")
+        if schedule_rules.parse_due_date(due) is None:
+            return "due_date_removed"
+        if due != (run["trigger_detail"] or {}).get("due_date"):
+            return "due_date_changed"
+        snapshot = run["automation_snapshot"]
+        config = snapshot.get("trigger_config") or {}
+        done = {str(column["slug"]) for column in await self.deps.list_columns() if column.get("is_done")}
+        if card["status"] in done or (config.get("columns") and card["status"] not in config["columns"]):
+            return "card_left_column"
+        project = card.get("projeto_id")
+        if not project or not self.deps.same_scope(project, snapshot.get("folder_ref")):
+            return "card_out_of_scope"
         return None
 
     async def _skip_on_open(self, run_id: str, reason: str) -> None:

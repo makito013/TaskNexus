@@ -85,8 +85,10 @@ def test_field_outside_list_rejected(env):
         assert refusal(post(env, trigger_config={"event": "field_changed", "field": field})) == ("field_not_allowed", "trigger_config.field")
 
 
-def test_schedule_still_trigger_unavailable(env):
-    assert refusal(post(env, trigger_type="schedule")) == ("trigger_unavailable", "trigger_type")
+def test_schedule_takes_its_own_config_since_phase_3(env):
+    # Phase 3 changed this on purpose (CA01): `schedule` is no longer `trigger_unavailable`; an event trigger sent with
+    # it is a schedule that is not valid (no `kind`).
+    assert refusal(post(env, trigger_type="schedule")) == ("schedule_invalid", "trigger_config.kind")
 
 
 def test_previous_column_on_created_rejected(env):
