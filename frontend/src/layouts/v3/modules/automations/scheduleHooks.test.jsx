@@ -152,7 +152,7 @@ describe('useSchedulePreview', () => {
     await act(async () => { vi.advanceTimersByTime(2) })
     await flush()
     expect(automationsApi.schedulePreview).toHaveBeenCalledTimes(1)
-    expect(automationsApi.schedulePreview).toHaveBeenCalledWith({ triggerConfig: { ...config, at: '10:00' }, folderRef: null, automationId: null })
+    expect(automationsApi.schedulePreview).toHaveBeenCalledWith({ triggerConfig: { ...config, at: '10:00' }, folderRef: null, useCardFolder: false, automationId: null })
     expect(result.current.status).toBe('ready')
     expect(result.current.data).toBe(SCHEDULE_PREVIEW)
   })
@@ -221,7 +221,7 @@ describe('useSchedulePreview', () => {
     automationsApi.schedulePreview.mockResolvedValue(SCHEDULE_PREVIEW)
     mount({ config: { kind: 'before_due', days_before: 2, skip_missed: false }, folderRef: 'tasknexus', automationId: 7 })
     await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS) })
-    expect(automationsApi.schedulePreview).toHaveBeenCalledWith({ triggerConfig: expect.objectContaining({ kind: 'before_due' }), folderRef: 'tasknexus', automationId: 7 })
+    expect(automationsApi.schedulePreview).toHaveBeenCalledWith({ triggerConfig: expect.objectContaining({ kind: 'before_due' }), folderRef: 'tasknexus', useCardFolder: false, automationId: 7 })
   })
 
   it('leaves no timer behind on unmount', () => {

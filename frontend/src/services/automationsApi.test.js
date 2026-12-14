@@ -89,6 +89,12 @@ describe('automationsApi routes', () => {
     expect(JSON.parse(calls[4][2])).toEqual({ trigger_config: { kind: 'before_due', days_before: 2 }, folder_ref: '.w5/.p52', automation_id: 12 })
   })
 
+  it('schedule preview of the card folder without a filter sends use_card_folder and no folder (lot 3.5)', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    await automationsApi.schedulePreview({ triggerConfig: { kind: 'before_due', days_before: 1 }, folderRef: null, useCardFolder: true })
+    expect(JSON.parse(spy.mock.calls[0][1].body)).toEqual({ trigger_config: { kind: 'before_due', days_before: 1 }, use_card_folder: true })
+  })
+
   it('passes the abort signal to fetch', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse([]))
     const controller = new AbortController()

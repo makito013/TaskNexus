@@ -16,7 +16,7 @@ import TriggerCard from './TriggerCard.jsx'
 import VariablePalette from './VariablePalette.jsx'
 import { AGENT_KIND_LABELS, formatIn, hasBrokenVariable, secondsToMinutes } from './automationModel.js'
 import {
-  agentById, applyAgentChange, applyTrigger, capsOfAgent, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isDirty,
+  agentById, applyAgentChange, applyTrigger, capsOfAgent, projectScope, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isDirty,
   isEventTrigger, kindOfAgent, lossesOnAgentChange, toInput, requiredParamNames, triggerHasCard, triggerMeta, validateForm,
 } from './editorModel.js'
 import { describeSaveRefusal } from './runErrors.js'
@@ -97,12 +97,15 @@ function EditorBody({ existing, capabilities }) {
   const agentCaps = capsOfAgent(caps, form.agentId)
   const projects = useMemo(() => {
     const list = (registry.index?.projects ?? []).filter((project) => !project.archived || project.key === form.folderRef)
-    const options = list.map((project) => ({ key: project.key, name: project.name, label: `${project.workspaceName} / ${project.name}` }))
-    if (form.folderRef && !options.some((option) => option.key === form.folderRef)) {
-      options.push({ key: form.folderRef, name: form.folderRef, label: form.folderRef })
+    const options = list.map((project) => ({
+      key: project.key, name: project.name, label: `${project.workspaceName} / ${project.name}`, workspaceName: project.workspaceName,
+    }))
+    // The saved project stays listed even when the registry lost it (the legacy filter names it by its key).
+    for (const key of [form.folderRef, form.savedFolderRef]) {
+      if (key && !options.some((option) => option.key === key)) options.push({ key, name: key, label: key })
     }
     return options
-  }, [registry.index, form.folderRef])
+  }, [registry.index, form.folderRef, form.savedFolderRef])
 
   const commandsState = useReadyCommands({ folderRef: form.folderRef, agentId: form.agentId, enabled: Boolean(agentCaps?.slash_commands) })
   const previewParams = useMemo(() => Object.fromEntries(form.params.map((param) => [param.name, 'exemplo'])), [form.params])
@@ -245,6 +248,10 @@ function EditorBody({ existing, capabilities }) {
   const meta = triggerMeta(caps, form.triggerEvent)
   const usedParams = requiredParamNames(form, kind)
   const projectName = projects.find((item) => item.key === form.folderRef)?.label ?? null
+  const scope = projectScope(form, {
+    nameOf: (key) => projects.find((item) => item.key === key)?.name ?? key,
+    filterNameOf: (key) => { const item = projects.find((option) => option.key === key); return item?.workspaceName ?? item?.name ?? key },
+  })
   const openProblems = (saved?.problems ?? []).filter((item) => openProblemText(item))
   const limits = agentCaps?.limits?.max_duration_seconds
   const idleLimits = agentCaps?.limits?.idle_end_seconds
@@ -371,7 +378,7 @@ function EditorBody({ existing, capabilities }) {
 
       <div className="v3-auto-cards">
         {eventTrigger ? (
-          <TriggerCard capabilities={caps} enabled={form.enabled} onEnabledChange={(enabled) => setForm({ enabled })} projectName={projectName} />
+          <TriggerCard capabilities={caps} enabled={form.enabled} onEnabledChange={(enabled) => setForm({ enabled })} projectName={projectName} scope={scope} />
         ) : null}
         {timed ? (
           <ScheduleCard
@@ -381,6 +388,7 @@ function EditorBody({ existing, capabilities }) {
             saved={saved}
             dirty={dirty}
             projectName={projectName}
+            scope={scope}
             scheduleInfo={scheduleInfo}
             columns={columns}
             toast={toast}

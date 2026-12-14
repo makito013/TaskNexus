@@ -118,8 +118,38 @@ export const triggerMeta = (capabilities, event) => {
 export const isEventTrigger = (event) => Boolean(event) && event !== 'manual' && !isScheduleKind(event)
 // Anything that fires by itself: an event or time. Nobody is there to type a value, so the stored ones are required.
 export const firesByItself = (event) => Boolean(event) && event !== 'manual'
-// Does the trigger carry a card (the final move, the card variables and "o projeto do card" need one)?
+// Does the trigger carry a card (the final move, the card variables and "o projeto do card" need one)? The same rule as
+// `catalog.trigger_has_card` of the server (contract C19.1).
 export const triggerHasCard = (event) => !isScheduleKind(event) || kindHasCard(event)
+// The same, for an automation as the server answered it (`trigger_type` + `trigger_config`).
+export const savedTriggerHasCard = (automation) => (automation?.trigger_type === 'schedule'
+  ? kindHasCard(automation?.trigger_config?.kind) : true)
+
+// Lot 3.5 (contract C19.2): the project is required unless the run opens in the card's folder and the trigger has a card.
+// In that mode a saved project is the legacy filter (event, "N dias antes") or the fallback without a card (manual).
+export const needsFolder = (form) => !(form.useCardFolder && triggerHasCard(form.triggerEvent))
+export const opensInCardFolder = (form) => Boolean(form.useCardFolder) && triggerHasCard(form.triggerEvent)
+// The saved project kept as a filter (or fallback) of "Na pasta do card"; '' when there is none.
+export const legacyFilterOf = (form) => (opensInCardFolder(form) ? form.folderRef : '')
+// The filter (or fallback) was removed in this edit and not saved yet: the warning with "Desfazer".
+export const legacyFilterRemoved = (form) => opensInCardFolder(form) && !form.folderRef && Boolean(form.savedFolderRef)
+
+// Which cards fire and where the run opens, for the texts of "Quando dispara" (Designer F1.2):
+//   { mode: 'all' (card's folder, no filter) | 'filter' (card's folder, legacy filter) | 'fixed', name, projectName }
+//   nameOf(key) names a project; filterNameOf(key) names what a legacy filter covers (its workspace).
+export function projectScope(form, { nameOf = (key) => key, filterNameOf = nameOf } = {}) {
+  if (opensInCardFolder(form)) {
+    return form.folderRef ? { mode: 'filter', name: filterNameOf(form.folderRef), projectName: nameOf } : { mode: 'all', name: null, projectName: nameOf }
+  }
+  return { mode: 'fixed', name: form.folderRef ? nameOf(form.folderRef) : null, projectName: nameOf }
+}
+
+// The person picked a mode on the gap "Projeto". "Na pasta do card" takes back the saved project as the filter, and a new
+// automation never gains one (Designer F1.1); "Sempre o projeto escolhido" keeps the project of the form.
+export function applyProjectMode(form, useCardFolder) {
+  if (!useCardFolder) return { ...form, useCardFolder: false }
+  return { ...form, useCardFolder: true, folderRef: form.savedFolderRef ?? '' }
+}
 
 // {min, max, default} of the extra attempts; the server's own numbers, or the ones of the contract when it sent none.
 export const retryLimits = (capabilities) => capabilities?.limits?.retry_max ?? { min: 0, max: 20, default: 6 }
@@ -171,6 +201,8 @@ export function emptyForm(capabilities) {
     command: '',
     agentId: agent?.id ?? '',
     folderRef: '',
+    // The `folder_ref` the server has (lot 3.5): what "Na pasta do card" takes back as the filter; '' for a new one.
+    savedFolderRef: '',
     useCardFolder: true,
     permissionMode: 'tool_list',
     allowedTools: [],
@@ -209,7 +241,9 @@ export function formFromAutomation(automation, capabilities = null) {
     name: automation.name,
     command: automation.command,
     agentId: automation.agent_id,
-    folderRef: automation.folder_ref,
+    // null since lot 3.5 when "the card's folder" has no saved project (C95): the form keeps '' for "none".
+    folderRef: automation.folder_ref ?? '',
+    savedFolderRef: automation.folder_ref ?? '',
     useCardFolder: automation.use_card_folder,
     permissionMode: automation.permission_mode,
     allowedTools: [...(automation.allowed_tools ?? [])],
@@ -264,7 +298,7 @@ export function toInput(form, capabilities) {
     command: form.command,
     params: form.params.map(({ name, type, label, value }) => (value ? { name, type, label, value } : { name, type, label })),
     agent_id: form.agentId,
-    folder_ref: form.folderRef,
+    folder_ref: form.folderRef || null,
     use_card_folder: triggerHasCard(form.triggerEvent) ? form.useCardFolder : false,
     permission_mode: caps?.tool_allowlist === false && !caps?.approve_all ? 'tool_list' : form.permissionMode,
     allowed_tools: caps?.tool_allowlist === false || approveAll ? [] : form.allowedTools,
@@ -413,7 +447,7 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
   if (!form.name.trim()) add('name', 'Dê um nome à automação.')
   if (!agent) add('agent_id', 'Escolha o agente.')
   else if (!agent.available) add('agent_id', `O agente ${agent.name} não está disponível.`)
-  if (!form.folderRef) add('folder_ref', 'Escolha o projeto.')
+  if (!form.folderRef && needsFolder(form)) add('folder_ref', 'Escolha o projeto.')
   if (!form.command.trim()) add('command', 'Escreva o que o agente executa.')
 
   const command = form.command

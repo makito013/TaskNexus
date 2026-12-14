@@ -5,6 +5,7 @@ import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
 import { useAutomationsData } from './AutomationsContext.jsx'
 import CardSearchSelect from './CardSearchSelect.jsx'
 import { paramNamesUsed, usesCardVariable, variablesUsed } from './automationModel.js'
+import { savedTriggerHasCard } from './editorModel.js'
 import { describeRefusal } from './runErrors.js'
 import { useBoardColumns } from './useBoardColumns.js'
 import { useCommandPreview } from './useCommandPreview.js'
@@ -63,11 +64,18 @@ function Resolved({ command, card, values, specs }) {
   )
 }
 
-// "Rodar agora": picks the card (when the command uses one), asks the value of each parameter the command uses, shows
-// what the agent will receive (rendered by the server) and creates the run.
+// "Rodar agora": picks the card (when the command uses one, or when the run opens in the card's folder and there is no
+// saved project to fall back to), asks the value of each parameter the command uses, shows what the agent will receive
+// (rendered by the server) and creates the run.
 export default function RunNowDialog({ automation, initialCard = null, onClose, onCreated, onViewRun }) {
-  const { automations, runs } = useAutomationsData()
-  const needsCard = usesCardVariable(automation.command)
+  const { automations, runs, projectName } = useAutomationsData()
+  const usesCard = usesCardVariable(automation.command)
+  // Lot 3.5 (contract C19.3): "the card's folder" without a saved folder has nowhere to open without a card.
+  const cardFolder = Boolean(automation.use_card_folder) && savedTriggerHasCard(automation)
+  const folderNeedsCard = cardFolder && !automation.folder_ref
+  const needsCard = usesCard || folderNeedsCard
+  const fallbackName = cardFolder && automation.folder_ref && !usesCard
+    ? (projectName?.(automation.folder_ref) || automation.folder_ref) : null
   // "Coluna anterior" only exists when a card really moved: a manual run has nothing to put there.
   const usesPreviousColumn = variablesUsed(automation.command).includes('card.previous_column') || automation.command.includes('TN_CARD_PREVIOUS_COLUMN')
   const byEvent = automation.trigger_type === 'card_event'
@@ -105,7 +113,7 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
       setRefusal({
         text: error?.code === 'run_already_active'
           ? `Já existe uma execução desta automação${card ? ` para o card #${card.id}` : ''}, ${holder?.status === 'waiting_retry' ? 'em espera' : 'em andamento'}.`
-          : describeRefusal(error),
+          : describeRefusal(error, { projectName }),
         runId: error?.code === 'run_already_active' ? error.body?.run_id ?? null : null,
         field: error?.field ?? null,
       })
@@ -134,10 +142,14 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
       <p className="v3-type-body-sm v3-auto-muted">{automation.name}</p>
 
       {needsCard ? (
-        <CardSearchSelect value={card} onChange={setCard} invalid={refusal?.field === 'card_id'} />
+        <>
+          {!usesCard ? <p className="v3-type-body-sm" id="v3-auto-runnow-card-why">Qual card usar? A execução abre na pasta dele.</p> : null}
+          <CardSearchSelect value={card} onChange={setCard} invalid={refusal?.field === 'card_id'} />
+        </>
       ) : (
         <p className="v3-type-body-sm v3-auto-muted">Este comando só usa variáveis que o app preenche sozinho. Pode rodar direto.</p>
       )}
+      {fallbackName ? <p className="v3-type-caption v3-auto-muted">Sem card, roda no projeto {fallbackName}.</p> : null}
 
       {specs.some((spec) => spec.value) ? (
         <p className="v3-type-caption v3-auto-muted">Valor guardado na automação. Mudar aqui vale só para esta execução.</p>

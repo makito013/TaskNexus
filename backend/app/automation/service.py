@@ -269,7 +269,7 @@ class AutomationService:
         return state
 
     async def _next_due_fire(
-        self, config: ScheduleConfig, folder_ref: str, zone, after: float, automation_id: int,
+        self, config: ScheduleConfig, folder_ref: str | None, zone, after: float, automation_id: int,
     ) -> float | None:
         """The earliest fire after `after` among the cards a `before_due` automation watches now."""
         if zone is None:
@@ -279,7 +279,7 @@ class AutomationService:
         return min(future) if future else None
 
     async def _due_occurrences(
-        self, config: ScheduleConfig, folder_ref: str, zone, automation_id: int,
+        self, config: ScheduleConfig, folder_ref: str | None, zone, automation_id: int,
     ) -> tuple[list[tuple[dict, Any]], schedule_rules.DueCandidates]:
         """`(card, occurrence)` of each watched card (by the rule the scheduler uses), and the candidates themselves
         (how many are watched, how many have a due date that cannot fire)."""
@@ -394,11 +394,17 @@ class AutomationService:
             raise AutomationError("capability_unsupported", "this agent has no inactivity limit", field="idle_end_seconds")
         if caps.idle_end:
             idle_end = self._in_range(data.idle_end_seconds, caps_module.IDLE_END_LIMITS[kind], "idle_end_seconds", "idle_end_out_of_range")
-        if not self.deps.project_exists(data.folder_ref):
-            raise AutomationError("folder_not_found", "this folder is not registered", field="folder_ref")
         columns = await self.deps.list_columns()
         slugs = {str(column["slug"]) for column in columns}
         stored_trigger = self._trigger_config(data.trigger_type, trigger_config, columns)
+        # Contract C19.2: the folder is required unless the run opens in the card's folder and the trigger has a card.
+        # A folder sent with "the card's folder" is kept (the legacy filter of an event, the fallback of "Run now").
+        needs_folder = not (data.use_card_folder and catalog.trigger_has_card(data.trigger_type, stored_trigger))
+        if data.folder_ref is None:
+            if needs_folder:
+                raise AutomationError("folder_required", "pick the project this automation runs in", field="folder_ref")
+        elif not self.deps.project_exists(data.folder_ref):
+            raise AutomationError("folder_not_found", "this folder is not registered", field="folder_ref")
         params = self._params(data, columns)
         if len({spec["name"] for spec in params}) != len(params):
             raise AutomationError("validation_error", "two parameters have the same name", field="params")
@@ -890,7 +896,9 @@ class AutomationService:
         automation_id = body.automation_id or 0
         cards = None
         if config.kind == "before_due":
-            upcoming, cards = await self._preview_due_cards(config, body.folder_ref, zone, now, automation_id)
+            upcoming, cards = await self._preview_due_cards(
+                config, body.folder_ref, zone, now, automation_id, use_card_folder=body.use_card_folder,
+            )
         else:
             upcoming = self._preview_next(config, zone, now, automation_id)
         return {
@@ -916,10 +924,13 @@ class AutomationService:
         return upcoming
 
     async def _preview_due_cards(
-        self, config: ScheduleConfig, folder_ref: str | None, zone, now: float, automation_id: int,
+        self, config: ScheduleConfig, folder_ref: str | None, zone, now: float, automation_id: int, *,
+        use_card_folder: bool = False,
     ) -> tuple[list, dict | None]:
-        """`(next fires, cards)` of a `before_due` rule. Without a folder there is no workspace to read: no card."""
-        if folder_ref is None:
+        """`(next fires, cards)` of a `before_due` rule (C19.5): a folder filters by its workspace; no folder with "the
+        card's folder" watches every project; no folder with a fixed project not chosen yet: no card. Each card of the
+        sample says its project (the key, never a path)."""
+        if folder_ref is None and not use_card_folder:
             return [], None
         found, candidates = await self._due_occurrences(config, folder_ref, zone, automation_id)
         upcoming = sorted((occurrence for _card, occurrence in found if occurrence.at > now), key=lambda o: o.at)
@@ -927,7 +938,7 @@ class AutomationService:
         ordered = sorted(found, key=lambda item: (item[1].at <= now, abs(item[1].at - now)))
         sample = [
             {"id": card["id"], "title": (card.get("titulo") or "")[:SCHEDULE_PREVIEW_TITLE_CHARS],
-             "fire_at": occurrence.at, "local": occurrence.local.isoformat()}
+             "fire_at": occurrence.at, "local": occurrence.local.isoformat(), "project_ref": card.get("projeto_id")}
             for card, occurrence in ordered[:SCHEDULE_PREVIEW_SAMPLE]
         ]
         cards = {"count": len(candidates.cards), "invalid_due_dates": candidates.invalid_due_dates, "sample": sample}
@@ -1005,6 +1016,8 @@ class AutomationService:
             row.update(
                 trigger_source=run["trigger_source"], occurrence_at=(run["trigger_detail"] or {}).get("occurrence_at"),
             )
+            # Lot 3.5 (additive): the project key of the run, so the monitor names the card's project (never a path).
+            row["project_ref"] = run["project_ref"]
             if run["status"] == "succeeded_with_warnings":
                 row["warning"] = "tools_denied"
             rows.append(row)

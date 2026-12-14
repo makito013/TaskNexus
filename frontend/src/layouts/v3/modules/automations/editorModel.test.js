@@ -272,3 +272,45 @@ describe('triggerHasCard', () => {
     expect(triggerHasCard(event)).toBe(expected)
   })
 })
+
+describe('editorModel, the card folder (lot 3.5)', () => {
+  it('needs a project only when the run does not open in the card folder of a trigger with a card', async () => {
+    const { needsFolder } = await import('./editorModel.js')
+    expect(needsFolder({ useCardFolder: true, triggerEvent: 'manual' })).toBe(false)
+    expect(needsFolder({ useCardFolder: true, triggerEvent: 'entered_column' })).toBe(false)
+    expect(needsFolder({ useCardFolder: true, triggerEvent: 'before_due' })).toBe(false)
+    expect(needsFolder({ useCardFolder: true, triggerEvent: 'daily' })).toBe(true)
+    expect(needsFolder({ useCardFolder: false, triggerEvent: 'manual' })).toBe(true)
+  })
+
+  it('asks "Escolha o projeto." only when the project is needed', () => {
+    const fields = (form) => validateForm(form, caps).map((problem) => problem.field)
+    expect(fields(filled({ folderRef: '' }))).not.toContain('folder_ref')
+    expect(fields(filled({ folderRef: '', useCardFolder: false }))).toContain('folder_ref')
+  })
+
+  it('sends folder_ref null when the form has none, and reads a null folder_ref as empty', () => {
+    expect(toInput(filled({ folderRef: '' }), caps).folder_ref).toBeNull()
+    expect(toInput(filled({ folderRef: 'proj' }), caps).folder_ref).toBe('proj')
+    const form = formFromAutomation(automation({ folder_ref: null }), caps)
+    expect(form.folderRef).toBe('')
+    expect(form.savedFolderRef).toBe('')
+  })
+
+  it('takes the saved project back as the filter when the card folder is marked again, and never invents one', async () => {
+    const { applyProjectMode } = await import('./editorModel.js')
+    const saved = formFromAutomation(eventAutomation(), caps)
+    const fixed = { ...applyProjectMode(saved, false), folderRef: 'other' }
+    expect(applyProjectMode(fixed, true).folderRef).toBe('tasknexus')
+    const fresh = { ...applyProjectMode(emptyForm(caps), false), folderRef: 'other' }
+    expect(applyProjectMode(fresh, true).folderRef).toBe('')
+  })
+
+  it('tells the scope of the cards for the texts of the trigger', async () => {
+    const { projectScope } = await import('./editorModel.js')
+    const names = { nameOf: (key) => `name ${key}`, filterNameOf: (key) => `ws ${key}` }
+    expect(projectScope(filled({ folderRef: '', triggerEvent: 'entered_column' }), names).mode).toBe('all')
+    expect(projectScope(filled({ triggerEvent: 'entered_column' }), names)).toMatchObject({ mode: 'filter', name: 'ws proj' })
+    expect(projectScope(filled({ useCardFolder: false, triggerEvent: 'entered_column' }), names)).toMatchObject({ mode: 'fixed', name: 'name proj' })
+  })
+})

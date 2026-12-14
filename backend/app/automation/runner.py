@@ -150,6 +150,16 @@ def new_run_values(automation: dict, trigger: TriggerContext, run_id: str, proje
     }
 
 
+def row_project_ref(automation: dict, trigger: TriggerContext, card: dict | None = None) -> str | None:
+    """The `project_ref` of a row written before (or without) the folder resolution: a refused, skipped or `card_gone`
+    one (contract C19.6, contingency C91). The same choice as `resolve_run_project`: with "the card's folder", the
+    project of the card (the card read, else the one the event or the pass saw); otherwise, or without a card, the
+    saved folder. None when there is nothing real to record (the caller writes no row then)."""
+    card_project = (card or {}).get("projeto_id") or trigger.card_project
+    if automation.get("use_card_folder") and card_project:
+        return card_project
+    return automation.get("folder_ref") or card_project or None
+
 
 def _count(value: object) -> int:
     """A counter or cap read from a stored row or snapshot (`retry_max`, `attempt_count`): 0 when it is not a
@@ -383,12 +393,17 @@ class AutomationRunner:
         if await self.store.has_dedupe_key(dedupe_key):  # contingency C41: the same event twice is one run
             return None
         run_id = uuid.uuid4().hex
+        # The card is read before the row is built (C19.6): even a refused or skipped row records a real project.
+        raw_card = await self.deps.get_card(ctx.card_id) if ctx.card_id is not None else None
+        project_ref = row_project_ref(automation, ctx, raw_card)
+        if project_ref is None:
+            logger.warning("automation %s: the event of card %s has no project to record; no row", automation["id"], ctx.card_id)
+            return None
         base = {
-            **new_run_values(automation, ctx, run_id, automation["folder_ref"]), "dedupe_key": dedupe_key,
-            "card_id": ctx.card_id,
+            **new_run_values(automation, ctx, run_id, project_ref), "dedupe_key": dedupe_key, "card_id": ctx.card_id,
         }
         try:
-            card = await self._card(ctx.card_id)
+            card = self._alive(raw_card)
         except AutomationError:  # contingency C40: deleted between the event and now; never counts as a fire
             return await self.store.insert_skipped(
                 {**base, "failure_kind": "card_gone"}, group_window_start=self._clock() - CHAIN_WINDOW_SECONDS,
@@ -435,13 +450,17 @@ class AutomationRunner:
         is `gone`. Anything unexpected raises (contingency C56): the pass then keeps that automation's watermark, so
         the occurrence is evaluated again instead of vanishing."""
         run_id = uuid.uuid4().hex
-        base = {**new_run_values(automation, ctx, run_id, automation["folder_ref"]), "card_id": ctx.card_id}
         try:
             card = await self._card(ctx.card_id)
         except AutomationError as exc:
             if exc.code == "card_not_found":
-                return ScheduleAdmission("gone", base)
+                gone_ref = row_project_ref(automation, ctx)  # never written (the pass drops a `gone`), only shown
+                return ScheduleAdmission("gone", {**new_run_values(automation, ctx, run_id, gone_ref), "card_id": ctx.card_id})
             raise
+        project_ref = row_project_ref(automation, ctx, card)
+        if project_ref is None:  # never for a saved automation (a time trigger without a card needs its folder)
+            raise AutomationError("folder_required", "this automation has no folder to run in", field="folder_ref")
+        base = {**new_run_values(automation, ctx, run_id, project_ref), "card_id": ctx.card_id}
         try:
             executor = self._executor_of(automation)
             project_ref, context = await self._prepare(automation, ctx, run_id, card, executor)
@@ -466,7 +485,7 @@ class AutomationRunner:
                 "automation_unreadable", "a stored value of this automation cannot be read; save it again",
                 field=unreadable[0],
             )
-        project_ref = self._project_ref(automation, card)
+        project_ref = self.resolve_run_project(automation, card)
         columns = await self.deps.list_columns()
         detail = trigger.trigger_detail or {}
         previous_column = detail.get("from_column") if detail.get("event") in catalog.MOVE_EVENTS else None
@@ -479,30 +498,42 @@ class AutomationRunner:
             "values": values, "param_types": param_types,
             "delimited": run_context.delimited_names(values, columns, self.deps.project_exists),
         }
-        spec = self._spec(automation, run_id, "preflight", 1, project_ref, context, executor)
+        card_folder = card is not None and bool(automation["use_card_folder"])
+        spec = self._spec(automation, run_id, "preflight", 1, project_ref, context, executor, card_folder=card_folder)
         try:
             await executor.preflight(spec)
         except PreflightError as exc:
-            raise AutomationError(exc.code, exc.detail) from None
+            # CA1.8: the refusal of an untrusted folder names the project by its key, never by its path (C93).
+            extra = {"project_ref": spec.project_ref} if exc.code == "codex_project_not_trusted" else {}
+            raise AutomationError(exc.code, exc.detail, **extra) from None
         return project_ref, context
 
     async def _card(self, card_id: int | None) -> dict | None:
         if card_id is None:
             return None
-        card = await self.deps.get_card(card_id)
+        return self._alive(await self.deps.get_card(card_id))
+
+    @staticmethod
+    def _alive(card: dict | None) -> dict:
         if card is None or card.get("deleted_at") is not None:
             raise AutomationError("card_not_found", "card not found", field="card_id")
         return card
 
-    def _project_ref(self, automation: dict, card: dict | None) -> str:
-        """The folder a run uses: the one of the automation, or (with `use_card_folder`) the one of the card when
-        it belongs to the same workspace (ADR-AUT-07, contingency C13)."""
-        base = automation["folder_ref"]
-        if card is None or not automation["use_card_folder"]:
-            return base
-        if not self.deps.same_scope(card["projeto_id"], base):
-            raise AutomationError("card_out_of_scope", "the card belongs to another project", field="card_id")
-        return card["projeto_id"]
+    def resolve_run_project(self, automation: dict, card: dict | None) -> str:
+        """Contract C19.3 (ADR-AUT-29): the folder of a run. With a card and "the card's folder", the project of the
+        card, whatever the workspace and whatever filter the automation keeps (the filter only decides what fires);
+        without a card, the saved folder; with neither, the run needs a card. Frozen at admission (ADR-AUT-31)."""
+        if card is not None and automation["use_card_folder"]:
+            project = card.get("projeto_id")
+            if not project or not self.deps.project_exists(project):
+                raise AutomationError(
+                    "card_folder_unavailable", "the card has no usable folder", field="card_id",
+                    project_ref=project or None,
+                )
+            return project
+        if automation["folder_ref"]:
+            return automation["folder_ref"]
+        raise AutomationError("card_required", "pick a card: the run opens in its folder", field="card_id")
 
     def _executor(self, agent):
         try:
@@ -511,10 +542,17 @@ class AutomationRunner:
             raise AutomationError(exc.code, exc.detail) from None
 
     def _spec(self, automation: dict, run_id: str, attempt_id: str, attempt_no: int, project_ref: str,
-              context: dict, executor) -> AttemptSpec:
+              context: dict, executor, *, card_folder: bool = False) -> AttemptSpec:
+        """`card_folder`: the run has a card and opens in its folder, so a folder that cannot be used is the card's
+        (`card_folder_unavailable`, with the key) rather than the automation's (`folder_unavailable`), at admission
+        and at every attempt alike (C92)."""
         try:
             cwd, add_dirs = self.deps.resolve_folder(project_ref, automation["agent_id"])
         except Exception:  # noqa: BLE001 - whatever the resolver says, the folder cannot be used
+            if card_folder:
+                raise AutomationError(
+                    "card_folder_unavailable", "the card has no usable folder", field="card_id", project_ref=project_ref,
+                ) from None
             raise AutomationError("folder_unavailable", "the folder of this run is unavailable") from None
         prompt = script = None
         extra_env: dict[str, str] = {}
@@ -639,7 +677,7 @@ class AutomationRunner:
         executor = self.registry.get(agent.ia)
         spec = self._spec(
             {**switched, "id": run["automation_id"]}, run_id, "preflight", run["attempt_count"] + 1, run["project_ref"],
-            run["context"], executor,
+            run["context"], executor, card_folder=_opens_in_card_folder(run),
         )
         try:
             await executor.preflight(spec)
@@ -801,7 +839,9 @@ class AutomationRunner:
     async def _revalidate_due_card(self, run: dict, card: dict) -> str | None:
         """A "N days before the due date" run, when it opens (contract C16): the card must still be the one that fired
         it. Its due date removed or malformed, changed since the occurrence, the card in the done column or out of the
-        column filter, or in another workspace: skipped with that reason. The rule is the frozen one of the run."""
+        column filter, or out of the saved folder's workspace (`card_outside_filter`, only when a folder is saved: an
+        automation without one watches every project, C19.5): skipped with that reason. The rule is the frozen one of
+        the run."""
         due = card.get("prazo")
         if schedule_rules.parse_due_date(due) is None:
             return "due_date_removed"
@@ -812,9 +852,10 @@ class AutomationRunner:
         done = {str(column["slug"]) for column in await self.deps.list_columns() if column.get("is_done")}
         if card["status"] in done or (config.get("columns") and card["status"] not in config["columns"]):
             return "card_left_column"
+        folder = snapshot.get("folder_ref")
         project = card.get("projeto_id")
-        if not project or not self.deps.same_scope(project, snapshot.get("folder_ref")):
-            return "card_out_of_scope"
+        if folder and (not project or not self.deps.same_scope(project, folder)):
+            return "card_outside_filter"
         return None
 
     async def _skip_on_open(self, run_id: str, reason: str) -> None:
@@ -893,6 +934,7 @@ class AutomationRunner:
         automation = {**snapshot, "id": run["automation_id"]}
         spec = self._spec(
             automation, run["id"], attempt["id"], attempt["attempt_no"], run["project_ref"], run["context"], executor,
+            card_folder=_opens_in_card_folder(run),
         )
         try:
             return await asyncio.wait_for(executor.start(spec, queue.put_nowait), START_TIMEOUT_SECONDS)
@@ -1053,7 +1095,10 @@ class AutomationRunner:
         snapshot = {**run["automation_snapshot"], "id": run["automation_id"], "command": text}
         context = run["context"]
         attempt_no = max(_count(run["attempt_count"]), 1)
-        spec = self._spec(snapshot, run["id"], "final-step", attempt_no, run["project_ref"], context, executor)
+        spec = self._spec(
+            snapshot, run["id"], "final-step", attempt_no, run["project_ref"], context, executor,
+            card_folder=_opens_in_card_folder(run),
+        )
         if executor.capabilities().agent_kind == "codex" and len(spec.prompt or "") > FOLLOWUP_MAX_CHARS:
             raise AutomationError("prompt_too_long", f"the final step is at most {FOLLOWUP_MAX_CHARS} characters")
         try:
@@ -1162,6 +1207,11 @@ class AutomationRunner:
 
 class _RequeueRun(Exception):
     pass
+
+
+def _opens_in_card_folder(run: dict) -> bool:
+    """A run of a card whose snapshot says "the card's folder": its frozen `project_ref` is the card's project."""
+    return run["card_id"] is not None and bool((run["automation_snapshot"] or {}).get("use_card_folder"))
 
 
 def _refs(refs: dict) -> dict:

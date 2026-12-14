@@ -57,6 +57,17 @@ VARIABLES_BY_TRIGGER = {
     "before_due": _ALWAYS,
 }
 
+
+def trigger_has_card(trigger_type: str, trigger_config: dict | None) -> bool:
+    """Contract C19.1: whether a run of this trigger may carry a card, so "the card's folder" can stand in for a saved
+    folder. "Run now" (manual) may get one; a card event always has one; of the time triggers only "N days before the
+    due date" fires for a card. Mirrored by `triggerHasCard` of the editor."""
+    if trigger_type in ("manual", "card_event"):
+        return True
+    if trigger_type == "schedule":
+        return isinstance(trigger_config, dict) and trigger_config.get("kind") == "before_due"
+    return False
+
 # (name, group, label in Portuguese). `approve_all_default` is whether "approve everything" already approves it.
 _TOOLS = (
     ("Read", "read", "Ler arquivos dentro das pastas do projeto"),

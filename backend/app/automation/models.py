@@ -92,7 +92,9 @@ class AutomationInput(BaseModel):
     command: str = Field(min_length=1, max_length=MAX_COMMAND_CHARS)
     params: list[ParamInput] = Field(default_factory=list, max_length=MAX_PARAMS)
     agent_id: str = Field(min_length=1, max_length=200)
-    folder_ref: str = Field(min_length=1, max_length=512)
+    # Optional since lot 3.5 (contract C19.2): with "the card's folder" and a trigger that carries a card, None is "no
+    # folder saved"; the service says when one is required (`folder_required`).
+    folder_ref: str | None = Field(default=None, max_length=512)
     use_card_folder: bool = True
     permission_mode: Literal["tool_list", "approve_all"] = "tool_list"
     allowed_tools: list[str] = Field(default_factory=list, max_length=200)
@@ -123,6 +125,12 @@ class AutomationInput(BaseModel):
         if not value.strip():
             raise ValueError("the command is empty")
         return value
+
+    @field_validator("folder_ref")
+    @classmethod
+    def _blank_folder_is_none(cls, value: str | None) -> str | None:
+        """An empty folder sent by an older editor is no folder, never the store's sentinel by accident (C89)."""
+        return value if value is not None and value.strip() else None
 
 
 class EnabledInput(BaseModel):
@@ -182,6 +190,8 @@ class SchedulePreviewRequest(BaseModel):
 
     trigger_config: Any
     folder_ref: str | None = Field(default=None, min_length=1, max_length=512)
+    # Lot 3.5 (C19.5): with the card's folder and no folder, a `before_due` rule watches the cards of every project.
+    use_card_folder: bool = False
     automation_id: SqliteInt | None = None
 
 
@@ -211,6 +221,9 @@ class TriggerContext:
     now_local: datetime | None = None
     # {event, from_column, to_column, field, cause_run_id} of an event run; never text of the card.
     trigger_detail: dict = field(default_factory=dict)
+    # The project of the card as the event or the pass saw it: the `project_ref` of a refused or skipped row when the
+    # card itself can no longer be read (C91). Internal, never stored as such.
+    card_project: str | None = None
 
 
 def parse(model: type[BaseModel], raw: object) -> BaseModel:

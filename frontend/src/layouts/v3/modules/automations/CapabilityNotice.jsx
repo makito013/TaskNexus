@@ -9,8 +9,9 @@ export default function CapabilityNotice({ kind, agent }) {
         <DialogIcon name="alert" />
         <div>
           <p>
-            O codex precisa que a pasta do projeto já seja de confiança nele. O fim da execução é aproximado: ele termina
-            quando avisa que acabou, fica parado por muito tempo ou o processo sai. Não dá para escolher ferramentas.
+            O codex precisa que a pasta de cada execução já seja de confiança nele. Com a pasta do card, cada projeto novo
+            precisa ser aberto no codex uma vez. O fim da execução é aproximado: ele termina quando avisa que acabou, fica
+            parado por muito tempo ou o processo sai. Não dá para escolher ferramentas.
           </p>
           <p>
             Configure o agente codex na tela de Agentes: o comando precisa ser o caminho completo do node.exe seguido do

@@ -47,6 +47,7 @@ PREFLIGHT_CODES = (
     "codex_cmd_not_configured", "terminal_shell_unsupported", "folder_unavailable", "model_not_allowed",
     "agent_unavailable", "agent_kind_unsupported", "card_out_of_scope", "variable_missing", "column_not_found",
     "card_gone", "card_left_column",
+    "card_folder_unavailable", "card_outside_filter", "card_required",  # lot 3.5 (contract C19)
 )
 
 

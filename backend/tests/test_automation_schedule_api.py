@@ -595,7 +595,7 @@ def test_preview_before_due_counts_invalid_and_truncates_titles(sched):
     assert body["cards"]["count"] == 2 and body["cards"]["invalid_due_dates"] == 2
     first, second = body["cards"]["sample"]
     assert first == {"id": card, "title": long_title[:60], "fire_at": local(SP, 2026, 12, 14, 9, 0),
-                     "local": "2026-12-14T09:00:00-03:00"}
+                     "local": "2026-12-14T09:00:00-03:00", "project_ref": PROJECT}  # project_ref: lot 3.5, C19.5
     assert second["id"] == passed and second["fire_at"] < NOW  # already past: listed after the ones to come
     assert [item["at"] for item in body["next"]] == [local(SP, 2026, 12, 14, 9, 0)]
     without_folder = preview(sched, trigger_config={"kind": "before_due", "days_before": 2}).json()

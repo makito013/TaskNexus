@@ -373,18 +373,19 @@ def _fire_day(due: date | None, config: ScheduleConfig) -> date | None:
 
 
 def before_due_candidates(
-    cards: Iterable[dict], config: ScheduleConfig, folder_ref: str, same_scope: Callable[[str, str], bool],
+    cards: Iterable[dict], config: ScheduleConfig, folder_ref: str | None, same_scope: Callable[[str, str], bool],
     done_slug: str | None,
 ) -> DueCandidates:
     """The cards a `before_due` automation watches, from the top-level cards with a due date: in the workspace of
-    `folder_ref`, not in the done column, in the column filter when there is one. A card that passes all of that but
-    whose due date does not parse, or has no instant to fire at, is counted apart (the preview shows how many). A card
-    without a project is never in scope."""
+    `folder_ref` (of every project when there is none: "the card's folder" without a filter, C19.5), not in the done
+    column, in the column filter when there is one. A card that passes all of that but whose due date does not parse,
+    or has no instant to fire at, is counted apart (the preview shows how many). A card without a project is never in
+    scope."""
     columns = set(config.columns) if config.columns else None
     watched, invalid = [], 0
     for card in cards:
         project = card.get("projeto_id")
-        if not project or not same_scope(project, folder_ref):
+        if not project or (folder_ref and not same_scope(project, folder_ref)):
             continue
         if done_slug is not None and card.get("status") == done_slug:
             continue

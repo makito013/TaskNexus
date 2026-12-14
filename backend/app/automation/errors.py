@@ -26,6 +26,9 @@ REASON_CODES = (
     "timezone_unavailable",
     # A stored JSON column of the automation that cannot be read (a row edited by hand, QA-E1).
     "automation_unreadable",
+    # Lot 3.5 (contract C19): the card of a run "in the card's folder" has no usable folder, and a "N days before the due
+    # date" run whose card left the legacy filter. `card_out_of_scope` above is no longer emitted (old runs only).
+    "card_folder_unavailable", "card_outside_filter",
 )
 # The codes of `automation_runs.warnings` (contract C12). Additive: the client keeps one text per code.
 WARNING_CODES = (

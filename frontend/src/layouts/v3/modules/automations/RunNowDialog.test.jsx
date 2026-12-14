@@ -126,3 +126,43 @@ describe('RunNowDialog', () => {
     await waitFor(() => expect(screen.getByText(/Já existe uma execução desta automação para o card #132, em espera\./)).toBeTruthy())
   })
 })
+
+describe('RunNowDialog, the card folder (lot 3.5)', () => {
+  it('asks for a card in the card folder without a saved project, even with no card variable', async () => {
+    const item = automation({ command: 'Responda só OK.', folder_ref: null, use_card_folder: true })
+    const { runNow } = setup(item, { initialCard: null })
+    expect(screen.getByText('Qual card usar? A execução abre na pasta dele.')).toBeTruthy()
+    expect(screen.queryByText(/Pode rodar direto/)).toBeNull()
+    expect(runButton().getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(runButton())
+    expect(runNow).not.toHaveBeenCalled()
+  })
+
+  it('sends the card that opens the folder', async () => {
+    const item = automation({ command: 'Responda só OK.', folder_ref: null, use_card_folder: true })
+    const { runNow } = setup(item, { initialCard: { id: 132, title: 'T', column: 'Todo' } })
+    fireEvent.click(runButton())
+    await waitFor(() => expect(runNow).toHaveBeenCalledWith(7, { params: {}, card_id: 132 }))
+  })
+
+  it('runs straight away in the fallback project, and says so', async () => {
+    const { runNow } = setup(automation({ command: 'Responda só OK.' }))
+    expect(screen.getByText('Sem card, roda no projeto tasknexus.')).toBeTruthy()
+    fireEvent.click(runButton())
+    await waitFor(() => expect(runNow).toHaveBeenCalledWith(7, { params: {} }))
+  })
+
+  it('names the project of a card without a folder, never a path', async () => {
+    const refusal = Object.assign(new Error('x'), { code: 'card_folder_unavailable', field: 'card_id', body: { code: 'card_folder_unavailable', project_ref: 'cliente/site' } })
+    setup(automation(), { runNow: vi.fn().mockRejectedValue(refusal), initialCard: { id: 132, title: 'T', column: 'Todo' } })
+    fireEvent.click(runButton())
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/O card não tem pasta\. Confira na tela Projetos se o projeto “cliente\/site” tem uma pasta que existe/))
+  })
+
+  it('says card_required in words', async () => {
+    const refusal = Object.assign(new Error('x'), { code: 'card_required', field: 'card_id' })
+    setup(automation({ command: 'Responda só OK.' }), { runNow: vi.fn().mockRejectedValue(refusal) })
+    fireEvent.click(runButton())
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Escolha um card: a automação precisa dele para rodar\./))
+  })
+})

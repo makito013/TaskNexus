@@ -252,7 +252,9 @@ async def test_card_moved_between_filter_columns_still_fires(rig):
     assert [(run["card_id"], run["status"]) for run in await time_runs(rig, automation["id"])] == [(card, "running")]
 
 
-async def test_card_moved_to_other_workspace_no_row_and_queued_card_out_of_scope(rig):
+async def test_card_moved_out_of_the_legacy_filter_no_row_and_queued_card_outside_filter(rig):
+    # The rig saves a folder, which filters the watched cards by its workspace (C19.5); a queued run whose card left it
+    # is `card_outside_filter` since lot 3.5 (it was `card_out_of_scope`).
     before = await rig.card("Moved before", prazo=DUE)
     after = await rig.card("Moved after", prazo=DUE)
     automation = await rig.schedule(rule())
@@ -265,7 +267,7 @@ async def test_card_moved_to_other_workspace_no_row_and_queued_card_out_of_scope
 
     runs = await time_runs(rig, automation["id"])
     assert [(run["card_id"], run["status"], run["failure_kind"]) for run in runs] == [
-        (after, "skipped", "card_out_of_scope"),
+        (after, "skipped", "card_outside_filter"),
     ]
 
 

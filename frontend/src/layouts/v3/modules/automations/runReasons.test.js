@@ -114,3 +114,27 @@ describe('runReasons', () => {
     expect(long.target.length).toBeLessThanOrEqual(40)
   })
 })
+
+describe('runReasons, the card folder (lot 3.5)', () => {
+  it('names the project of a card without a folder by the registry, the key without a name, and a generic text without a key', () => {
+    const named = reasonFor({ failure_kind: 'card_folder_unavailable', project_ref: '.w5/.p52' }, { projectName: () => 'Site' })
+    expect(named.text).toBe('O card não tem pasta.')
+    expect(named.hint).toBe('Confira na tela Projetos se o projeto “Site” tem uma pasta que existe e rode de novo.')
+    expect(named.tone).toBe('limit')
+    expect(reasonFor({ failure_kind: 'card_folder_unavailable', project_ref: 'cliente/site' }).hint).toMatch(/“cliente\/site”/)
+    expect(reasonFor({ failure_kind: 'card_folder_unavailable' }).hint).toBe('Confira na tela Projetos se o projeto do card tem uma pasta que existe.')
+  })
+
+  it('says a card left the legacy filter, and the codex trust with the project name', () => {
+    expect(reasonFor({ failure_kind: 'card_outside_filter' }).text).toBe('O card não é mais do projeto do filtro desta automação.')
+    const trust = reasonFor({ failure_kind: 'codex_project_not_trusted', project_ref: 'cliente/site' }, { projectName: () => 'Site' })
+    expect(trust.text).toBe('O codex ainda não confia na pasta do projeto “Site”.')
+    expect(trust.hint).toBe('Abra o codex na pasta desse projeto uma vez, aceite a confiança e rode de novo.')
+    expect(reasonFor({ failure_kind: 'codex_project_not_trusted' }).text).toBe('O codex ainda não confia na pasta deste projeto.')
+  })
+
+  it('keeps a text for the old card_out_of_scope runs', () => {
+    expect(REASON_CODES_WITH_TEXT).toEqual(expect.arrayContaining(['card_out_of_scope', 'card_folder_unavailable', 'card_outside_filter']))
+    expect(reasonText('card_out_of_scope')).toBe('O card está fora do projeto desta automação.')
+  })
+})

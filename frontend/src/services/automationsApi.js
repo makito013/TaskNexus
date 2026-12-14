@@ -147,9 +147,10 @@ export const automationsApi = {
 
   // The next instants of a rule, and (before_due) the cards that enter now: { timezone, server_now, next, cards, problems }.
   // A read, although it is a POST: nothing is saved. `folderRef` limits the cards to its workspace; `automationId` anchors an interval.
-  schedulePreview({ triggerConfig, folderRef, automationId }, options) {
+  schedulePreview({ triggerConfig, folderRef, useCardFolder = false, automationId }, options) {
     const body = { trigger_config: triggerConfig }
     if (folderRef) body.folder_ref = folderRef
+    if (useCardFolder) body.use_card_folder = true
     if (automationId !== undefined && automationId !== null) body.automation_id = automationId
     return request('/schedule-preview', jsonRequest('POST', body), options)
   },

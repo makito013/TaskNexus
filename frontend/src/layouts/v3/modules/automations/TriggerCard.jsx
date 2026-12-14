@@ -6,7 +6,11 @@ const FALLBACK_CHAIN = { max_depth: 3, max_fires_per_hour: 3, queue_max: 20, eve
 // automatic firing on), what it does with a card, and the limit of the attribution that nobody may miss. The numbers
 // are the server's (`limits.chain`); the words are ours. A "Rodar agora" automation has no such card.
 //   enabled / onEnabledChange: the switch; projectName: the workspace of the fixed project (or null)
-export default function TriggerCard({ capabilities, enabled, onEnabledChange, projectName = null }) {
+//   scope (lot 3.5, editorModel.projectScope): { mode: 'all' | 'filter' | 'fixed', name } of the cards that fire and of
+//   where the run opens; without it, the fixed project of `projectName`
+export default function TriggerCard({ capabilities, enabled, onEnabledChange, projectName = null, scope = null }) {
+  const mode = scope?.mode ?? 'fixed'
+  const name = scope ? scope.name : projectName
   const chain = { ...FALLBACK_CHAIN, ...(capabilities?.limits?.chain ?? {}) }
   return (
     <section className="v3-auto-card v3-auto-trigger" aria-labelledby="v3-auto-trigger-title" id="v3-auto-f-trigger">
@@ -32,9 +36,10 @@ export default function TriggerCard({ capabilities, enabled, onEnabledChange, pr
       </div>
 
       <p className="v3-type-body-sm">
-        {projectName
-          ? `Dispara para cards do projeto ${projectName}. Cards de outros projetos e subcards não disparam.`
-          : 'Dispara para cards do projeto da pasta escolhida. Cards de outros projetos e subcards não disparam.'}
+        {mode === 'all' ? 'Dispara para cards de todos os projetos. Subcards não disparam. Cada execução abre na pasta do próprio card.'
+          : mode === 'filter' ? `Dispara só para cards do projeto ${name}. Cards de outros projetos e subcards não disparam. Cada execução abre na pasta do próprio card.`
+            : name ? `Dispara para cards do projeto ${name}. Cards de outros projetos e subcards não disparam. Cada execução abre na pasta do projeto ${name}.`
+              : 'Dispara para cards do projeto da pasta escolhida. Cards de outros projetos e subcards não disparam.'}
       </p>
       <p className="v3-type-body-sm">
         {`Espera ${chain.event_delay_seconds} segundos antes de abrir o chat e confere o card de novo. Se ele já saiu da coluna, a execução é pulada.`}

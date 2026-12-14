@@ -385,7 +385,9 @@ def test_a_slash_command_that_does_not_exist_is_refused_before_a_chat_opens(slas
     assert env.engine.spawns == 0 and env.client.get("/api/automations/runs").json()["runs"] == []
 
 
-def test_the_card_of_another_workspace_is_out_of_scope(env):
+def test_the_card_of_an_unregistered_project_has_no_folder(env):
+    # Lot 3.5 (contract C19.3): a card of another workspace is no longer refused for its workspace (it opens in its
+    # own folder, `test_automation_card_folder.py`); here its project is not registered, so it has no folder to open.
     from tests.registry_helpers import insert_card_direct
 
     card = insert_card_direct(str(env.db), titulo="Elsewhere", projeto_id="other-client/proj")
@@ -393,7 +395,9 @@ def test_the_card_of_another_workspace_is_out_of_scope(env):
 
     response = run(env, automation["id"], card_id=card)
 
-    assert (response.status_code, response.json()["code"]) == (422, "card_out_of_scope")
+    body = response.json()
+    assert (response.status_code, body["code"], body["project_ref"]) == (422, "card_folder_unavailable", "other-client/proj")
+    assert env.engine.spawns == 0 and env.client.get("/api/automations/runs").json()["runs"] == []
 
 
 # -- duplicates (CA18) ------------------------------------------------------------------------------------------
