@@ -3006,6 +3006,14 @@ def _agent_same_cliente(card: dict, own_projeto_id: str) -> bool:
     return same_workspace(card["projeto_id"], own_projeto_id, workspace_store.snapshot)
 
 
+def _card_actor(agent_id: str, run_id: str | None) -> str:
+    """Who a card write from an agent hook is stamped with (contract C22, ADR-AUT-34). The run comes only from the
+    server's own session -> run association (`ChatService.active_run_of`), never from the request body or the card
+    text: inside an active automation run the stamp is `automation:<run_id>`, the same one "Ao finalizar -> mover
+    card" writes; anywhere else (common chat, a run's chat continued after the end, V2 PTY) it is `agente:<id>`."""
+    return f"automation:{run_id}" if run_id else f"agente:{agent_id}"
+
+
 def _validate_card_tipo(tipo: str | None) -> str | None:
     """Validate `tipo` on the AGENT PATH (hooks). Returns the error message,
     or None if valid. `None` = field absent; `""` = the "clear" sentinel
@@ -3105,7 +3113,8 @@ async def hook_cards_create(body: HookCardCreateRequest):
         except ValueError as e:
             return {"success": False, "error": str(e)}
 
-    origem = f"agente:{agent_id}"
+    # `origem` says who created the card and stays `agente:<id>`; the last-change stamp follows the run (C22).
+    run_id = await chat_service.active_run_of(session_key)
     try:
         # Deduplicated: a create whose response timed out in the MCP adapter
         # may still have landed, and the agent's retry must get that card back
@@ -3115,13 +3124,13 @@ async def hook_cards_create(body: HookCardCreateRequest):
             projeto_id=projeto_id,
             status=body.status,
             descricao=body.descricao,
-            origem=origem,
-            ultima_atualizacao_por=origem,
+            origem=f"agente:{agent_id}",
+            ultima_atualizacao_por=_card_actor(agent_id, run_id),
             parent_id=body.parent_id,
             session_key=session_key,
             tipo=body.tipo,
             prioridade=body.prioridade,
-            cause=await chat_service.active_run_of(session_key),
+            cause=run_id,
         )
     except ValueError as e:
         return {"success": False, "error": str(e)}
@@ -3149,10 +3158,9 @@ async def hook_cards_move(body: HookCardMoveRequest):
     if status_erro is not None:
         return {"success": False, "error": status_erro}
 
-    origem = f"agente:{agent_id}"
+    run_id = await chat_service.active_run_of(session_key)
     await card_store.update(
-        body.card_id, status=body.novo_status, ultima_atualizacao_por=origem,
-        cause=await chat_service.active_run_of(session_key),
+        body.card_id, status=body.novo_status, ultima_atualizacao_por=_card_actor(agent_id, run_id), cause=run_id,
     )
     return {"success": True}
 
@@ -3204,10 +3212,11 @@ async def hook_cards_update(body: HookCardUpdateRequest):
         include={"titulo", "descricao", "status", "tipo", "prioridade"},
         exclude_none=True
     )
+    run_id = await chat_service.active_run_of(session_key)
     updated = await card_store.update(
         body.card_id,
-        ultima_atualizacao_por=f"agente:{agent_id}",
-        cause=await chat_service.active_run_of(session_key),
+        ultima_atualizacao_por=_card_actor(agent_id, run_id),
+        cause=run_id,
         **campos,
     )
     if updated is None:

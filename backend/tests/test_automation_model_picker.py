@@ -206,6 +206,36 @@ async def test_retry_and_custom_step_use_snapshot_model(retry_rig):
     assert stored["automation_snapshot"]["model"] == "haiku"
 
 
+def test_custom_step_is_sent_to_the_chat_opened_with_the_chosen_model(env):
+    """Lot 3.5 F4 (F3 review note 3): the custom step of "Ao finalizar" goes into the same chat process, which the
+    real executor opened with the automation's model; nothing respawns it or changes its model on the way. `sonnet`,
+    not the fake engine's default (`haiku`), so a dropped model would show."""
+    from app.automation.executors.base import AttemptSpec, TurnEnded
+    from app.automation.executors.chat import ChatExecutor
+    from tests.test_chat_endpoints import wait_until
+    from tests.test_chat_service_unattended import PROJECT
+
+    executor = ChatExecutor(chat_service=env.main.chat_service, get_agent=lambda agent_id: None)
+    events = []
+    spec = AttemptSpec(
+        attempt_id="a1", run_id="run-model", attempt_no=1, agent_id="claude", project_ref=PROJECT, cwd="", add_dirs=(),
+        prompt="Responda só OK.", script=None, extra_env={}, policy={"mode": "tool_list", "allowed_tools": []},
+        model="sonnet", max_duration_seconds=300, idle_end_seconds=None,
+    )
+    handle = env.client.portal.call(executor.start, spec, events.append)
+    wait_until(lambda: any(isinstance(event, TurnEnded) for event in events))
+
+    assert env.client.portal.call(handle.send, "Responda só FEITO.") == 1
+    wait_until(lambda: sum(isinstance(event, TurnEnded) for event in events) == 2)
+
+    process = env.engine.last
+    assert env.engine.spawns == 1 and env.engine.specs[-1].model == "sonnet"
+    assert process.queries == ["Responda só OK.", "Responda só FEITO."]
+    assert process.model == "sonnet" and not any(call[0] == "set_model" for call in process.calls)
+    [(model,)] = env.sql("SELECT model FROM chat_sessions WHERE session_key = ?", (handle.refs["chat_session_key"],))
+    assert model == "sonnet"
+
+
 @pytest.mark.asyncio
 async def test_switch_agent_drops_model(retry_rig):
     """A model only travels to a claude target: a snapshot that somehow holds one loses it on a switch to another kind

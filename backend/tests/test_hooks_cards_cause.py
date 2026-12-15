@@ -57,7 +57,8 @@ def test_mcp_move_inside_automation_chat_carries_run_id(env):
     assert response.json() == {"success": True}
     [change] = events
     assert (change.kind, change.cause_run_id, change.to_column) == ("moved", RUN_ID, "em_revisao")
-    assert change.actor == "agente:claude::abc123"
+    # Lot 3.5 F4 (contract C22): inside an active run the move carries the run's stamp, not `agente:<id>`.
+    assert change.actor == f"automation:{RUN_ID}"
 
 
 def test_mcp_move_after_chat_continued_by_person_has_no_cause(env):

@@ -86,6 +86,9 @@ _TOOLS = (
     ("Skill", "subagents", "Usar skills"),
     ("WebFetch", "web", "Abrir uma página da web"),
     ("WebSearch", "web", "Pesquisar na web"),
+    # Lot 3.5 F4 (ADR-AUT-34): the only card tool a list may grant; the move carries the stamp of the run. Unchecked by
+    # default and never granted by a migration. `ver_card`/`listar_cards` stay out (card text as a tool result).
+    ("mcp__escritorio-cards__mover_card", "board", "Mover um card de coluna no Board"),
 )
 TOOL_NAMES = frozenset(name for name, _group, _label in _TOOLS)
 _MCP_TOOL = re.compile(r"^mcp__[A-Za-z0-9_\-]{1,64}__[A-Za-z0-9_\-]{1,64}$")

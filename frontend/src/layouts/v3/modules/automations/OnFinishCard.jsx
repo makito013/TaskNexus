@@ -3,6 +3,13 @@ import { customMaxChars, hasCustomStep, lossyChars } from './editorModel.js'
 import SlashCommandInput from './SlashCommandInput.jsx'
 
 const COUNTER_FROM = 0.9
+const MOVE_CARD_TOOL = 'mcp__escritorio-cards__mover_card'
+
+// Lot 3.5 F4 (Designer F4.2): a Claude agent may move the card itself when the list grants `mover_card` or "Aprovar
+// tudo" is on (it already lets the product's card tools through).
+function agentCanMoveCard(form, kind) {
+  return kind === 'claude' && (form.permissionMode === 'approve_all' || form.allowedTools.includes(MOVE_CARD_TOOL))
+}
 
 function Step({ id, checked, label, help, onChange, children }) {
   return (
@@ -87,6 +94,12 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
           <div className="v3-callout v3-callout--warn" role="note">
             <DialogIcon name="alert" />
             <p>No codex, as ferramentas de card do Escritório não funcionam dentro da automação. Para mover o card, use este passo.</p>
+          </div>
+        ) : null}
+        {agentCanMoveCard(form, kind) ? (
+          <div className="v3-callout v3-callout--warn" role="note">
+            <DialogIcon name="alert" />
+            <p>O agente também pode mover o card. Se ele mover antes, este passo é pulado e a execução registra “Mover pulado”.</p>
           </div>
         ) : null}
         {ownColumn ? (

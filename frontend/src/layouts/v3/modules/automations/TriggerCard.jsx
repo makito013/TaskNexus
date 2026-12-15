@@ -49,8 +49,8 @@ export default function TriggerCard({ capabilities, enabled, onEnabledChange, pr
         <DialogIcon name="alert" />
         <p>
           Só dá para saber que um card foi movido por uma automação quando foi o Claude (dentro do chat) ou o “Mover card” do
-          ao finalizar. Se um comando do codex, do terminal ou um script mover cards, o limite de {chain.max_fires_per_hour} por hora
-          é a única proteção.
+          ao finalizar. Se um agente de terminal (como o codex), o terminal ou um script mover cards, o limite de{' '}
+          {chain.max_fires_per_hour} por hora é a única proteção.
         </p>
       </div>
       <p className="v3-type-body-sm">Mudanças feitas com o servidor desligado não disparam depois.</p>

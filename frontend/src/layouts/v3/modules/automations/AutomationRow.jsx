@@ -11,16 +11,24 @@ import { useServerClock } from './useServerClock.js'
 
 const PENDING_HELP = 'Aguardam vaga porque a automação já tem 20 execuções esperando. Entram sozinhas, da mais antiga para a mais nova, em até 24 h do horário. Depois disso viram “perdidas”.'
 
-// The line under the chips of the problem a saved automation has, by code and field (a time automation can have several kinds).
-function problemText(problems) {
+const MOVE_COLUMN_GONE = 'A coluna do “Mover o card para” foi apagada. O passo é pulado.'
+// Every problem a saved automation may have, the most serious first, by code and field.
+const PROBLEM_TEXTS = [
+  [(has) => has('timezone_unavailable'), 'Sem fuso do servidor: não dispara. Veja o aviso no topo.'],
+  [(has) => has('automation_unreadable') || has('trigger_config_invalid'), 'A configuração salva não pôde ser lida. Abra e salve de novo; até lá ela não roda.'],
+  [(has) => has('schedule_overdue'), 'O horário passou e o disparo ainda não aconteceu. Veja as execuções e o aviso do fuso.'],
+  [(has) => has(null, 'trigger_config.columns'), 'Uma coluna do filtro foi apagada. Esta automação não dispara até você ajustar o filtro.'],
+  [(has) => has(null, 'trigger_config.column'), 'A coluna do gatilho foi apagada. Ela não dispara.'],
+  [(has) => has('model_not_allowed'), 'O modelo salvo não está mais liberado. A execução falha até você escolher outro.'],
+  [(has) => has(null, 'on_finish.move_to_column'), MOVE_COLUMN_GONE],
+]
+
+// The lines under the chips: one per problem the saved automation has, the most serious first, so one problem never
+// hides another (lot 3.5 F4, F3 review note 1). A problem state with no known code keeps the old default line.
+function problemTexts(problems) {
   const has = (code, field) => problems.some((item) => (code ? item.code === code : true) && (field ? item.field === field : true))
-  if (has('timezone_unavailable')) return 'Sem fuso do servidor: não dispara. Veja o aviso no topo.'
-  if (has('automation_unreadable') || has('trigger_config_invalid')) return 'A configuração salva não pôde ser lida. Abra e salve de novo; até lá ela não roda.'
-  if (has('schedule_overdue')) return 'O horário passou e o disparo ainda não aconteceu. Veja as execuções e o aviso do fuso.'
-  if (has(null, 'trigger_config.columns')) return 'Uma coluna do filtro foi apagada. Esta automação não dispara até você ajustar o filtro.'
-  if (has(null, 'trigger_config.column')) return 'A coluna do gatilho foi apagada. Ela não dispara.'
-  if (has('model_not_allowed')) return 'O modelo salvo não está mais liberado. A execução falha até você escolher outro.'
-  return 'A coluna do “Mover o card para” foi apagada. O passo é pulado.'
+  const texts = PROBLEM_TEXTS.filter(([matches]) => matches(has)).map(([, text]) => text)
+  return texts.length > 0 ? texts : [MOVE_COLUMN_GONE]
 }
 
 // "hoje às 09:00" for today (in the server's zone), "ter, 15/12 às 09:00" otherwise.
@@ -193,7 +201,7 @@ export default function AutomationRow({ automation, onDelete, columnLabel = (slu
       {problems.length > 0 || schedule?.state === 'problem' ? (
         <p className="v3-msg v3-msg--warn v3-auto-row__note" role="status">
           <DialogIcon name="alert" size={14} />
-          <span>{problemText(problems)}</span>
+          <span>{problemTexts(problems).join(' ')}</span>
         </p>
       ) : null}
       {off ? (

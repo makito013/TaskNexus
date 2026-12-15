@@ -51,3 +51,42 @@ async def test_tool_list_with_bash_event_fire_uses_same_policy_as_run_now(rig):
     assert (event.policy, event.model, event.max_duration_seconds, event.cwd) == (
         manual.policy, manual.model, manual.max_duration_seconds, manual.cwd,
     )
+
+
+# -- Lot 3.5 F4 (CA4.2): `mover_card` in "Lista de ferramentas" -----------------------------------------------------
+
+MOVE_TOOL = "mcp__escritorio-cards__mover_card"
+# The servers the product hands an automation chat (`main._escritorio_mcp_servers`): their tools are the product's.
+PRODUCT_SERVERS = ("escritorio-tarefas", "escritorio-cards", "escritorio-visualizador")
+
+
+def product_verdict(mode: str, allowed: list[str], tool: str, tmp_path) -> tuple[str, str | None]:
+    from app.chat import permissions
+    from app.chat.engine import ConnectorPolicy, UnattendedPolicy
+
+    policy = UnattendedPolicy(mode=mode, allowed_tools=tuple(allowed), run_id="run-1")
+    return permissions.unattended_verdict(
+        policy, tool, {"id": "7", "coluna": "em_teste"}, str(tmp_path), [], ConnectorPolicy(allowed=()),
+        permissions.product_tool_prefixes(PRODUCT_SERVERS),
+    )
+
+
+@pytest.mark.asyncio
+async def test_tool_list_with_mover_card_allows_the_move(rig, tmp_path):
+    from app.automation import catalog
+
+    automation = await rig.automation(allowed_tools=catalog.validate_allowed_tools(["Read", MOVE_TOOL]))
+    event, _ = await event_and_manual_specs(rig, automation)
+
+    assert event.policy == {"mode": "tool_list", "allowed_tools": ["Read", MOVE_TOOL]}
+    assert product_verdict("tool_list", event.policy["allowed_tools"], MOVE_TOOL, tmp_path) == ("allow", None)
+    # Only the move: the other card tools stay denied in the same list.
+    assert product_verdict("tool_list", event.policy["allowed_tools"], "mcp__escritorio-cards__criar_card",
+                           tmp_path)[0] == "deny"
+
+
+def test_tool_list_without_mover_card_denies(tmp_path):
+    from app.chat.permissions import REASON_NOT_IN_ALLOWLIST
+
+    assert product_verdict("tool_list", ["Read", "Bash"], MOVE_TOOL, tmp_path) == ("deny", REASON_NOT_IN_ALLOWLIST)
+    assert product_verdict("approve_all", [], MOVE_TOOL, tmp_path) == ("allow", None)  # "Aprovar tudo" already lets it
