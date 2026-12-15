@@ -1,5 +1,6 @@
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { customMaxChars, hasCustomStep, lossyChars } from './editorModel.js'
+import SlashCommandInput from './SlashCommandInput.jsx'
 
 const COUNTER_FROM = 0.9
 
@@ -31,8 +32,9 @@ function WhenEachRuns() {
 
 // The card "Ao finalizar (opcional)": three steps, independent and combinable. Which steps exist comes from the
 // capabilities of the chosen agent (the terminal has no second step: no control, a line of text). `columns` is the
-// Board ({ status, columns }); `problem(field)` is the message of a field (or undefined).
-export default function OnFinishCard({ form, capabilities, kind, agentCaps, columns, problem, onChange, hasCard = true }) {
+// Board ({ status, columns }); `problem(field)` is the message of a field (or undefined). `slash` is the "/" menu of the
+// custom step, the same as the command's (lot 3.5, Designer F2.1); absent = no menu.
+export default function OnFinishCard({ form, capabilities, kind, agentCaps, columns, problem, onChange, hasCard = true, slash = null }) {
   const finish = form.onFinish
   const set = (patch) => onChange({ onFinish: { ...finish, ...patch } })
   const boardColumns = columns?.columns ?? []
@@ -119,14 +121,16 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
         >
           <div className="v3-field">
             <label className="v3-field__label" htmlFor="v3-auto-f-onfinish-custom">Comando personalizado</label>
-            <textarea
+            <SlashCommandInput
               id="v3-auto-f-onfinish-custom"
               className="v3-input v3-auto-textarea"
               rows={4}
               value={finish.custom}
-              aria-invalid={customError ? 'true' : undefined}
-              aria-describedby="v3-auto-onfinish-custom-help"
-              onChange={(event) => set({ custom: event.target.value })}
+              onChange={(custom) => set({ custom })}
+              slash={slash}
+              idPrefix="v3-auto-slash-custom"
+              error={Boolean(customError)}
+              describedBy="v3-auto-onfinish-custom-help"
             />
             <span id="v3-auto-onfinish-custom-help" className={customError ? 'v3-msg v3-msg--err' : 'v3-field__help'}>
               {customError ?? (showCounter ? `${finish.custom.length.toLocaleString('pt-BR')} de ${max.toLocaleString('pt-BR')} caracteres.` : '')}

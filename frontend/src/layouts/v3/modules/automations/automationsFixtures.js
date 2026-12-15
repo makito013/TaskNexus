@@ -59,7 +59,7 @@ export const CAPABILITIES = {
     },
   },
   reason_codes: [],
-  warning_codes: ['tools_denied', 'retries_exhausted', 'move_skipped', 'on_finish_failed', 'on_finish_interrupted', 'on_finish_tools_denied', 'notify_unavailable', 'agent_switched'],
+  warning_codes: ['tools_denied', 'retries_exhausted', 'move_skipped', 'on_finish_failed', 'on_finish_interrupted', 'on_finish_tools_denied', 'notify_unavailable', 'agent_switched', 'slash_command_unknown'],
 }
 
 // The columns of the Board the editor and the dialogs read (GET /api/board/columns).

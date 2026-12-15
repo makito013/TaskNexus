@@ -295,7 +295,8 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
 
       {open ? (
         <div id={`v3-auto-run-detail-${run.id}`} className="v3-auto-run__detail">
-          {warned ? <Denials run={run} automation={automation} go={go} /> : null}
+          {/* Lot 3.5 (Designer F2.3): the block depends on a denial, not on the state (a "/name" not found also warns). */}
+          {warned && denialsOf(run).length > 0 ? <Denials run={run} automation={automation} go={go} /> : null}
           {waiting ? (
             <p className="v3-type-caption v3-auto-muted">
               {`Roda a versão da automação de ${dayAndHour(run.queued_at) ?? 'quando disparou'}. Editar a automação só vale para disparos novos.`}

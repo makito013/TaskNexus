@@ -156,34 +156,32 @@ def test_every_failure_code_the_backend_can_emit_is_a_reason_code_of_the_client_
 # -- slash command: no chat is born for a refused command ----------------------------------------------------------
 
 
-@pytest.mark.parametrize("command,code", [
-    ("/nao-existe {{card.id}}", "command_not_found"),
-    ("/model opus", "command_not_dispatchable"),
-    ("/login", "command_not_dispatchable"),
-])
-def test_a_refused_slash_command_at_run_time_opens_no_chat_and_writes_no_run(slash_review, command, code):
+@pytest.mark.parametrize("command", ["/model opus", "/login", " /model opus", "\n\t/login"])
+def test_a_command_the_app_does_not_run_is_refused_at_save_even_in_the_card_folder(slash_review, command):
+    # Lot 3.5 (contract C19.7): in the card's folder the save checks the global names, so a built-in the app does
+    # not run is refused before any run (a blank before the slash does not hide it); no chat, no run.
     env = slash_review
-    card = make_card(env)
-    automation = create(env, command=command)  # use_card_folder is true: the check waits for the run
     before = env.sql("SELECT count(*) FROM chat_sessions")[0][0]
-    response = run(env, automation["id"], card_id=card)
+    response = env.client.post("/api/automations", json={**BASE, "command": command})
 
-    assert response.status_code == 422 and response.json()["code"] == code
+    assert response.status_code == 422 and response.json()["code"] == "command_not_dispatchable"
+    assert response.json()["field"] == "command"
     assert env.sql("SELECT count(*) FROM chat_sessions")[0][0] == before
-    assert env.sql("SELECT count(*) FROM automation_runs")[0][0] == 0
-    assert env.engine.specs == []
+    assert env.sql("SELECT count(*) FROM automation_runs")[0][0] == 0 and env.engine.specs == []
 
 
-@pytest.mark.parametrize("command", [" /model opus", "\n\t/login"])
-def test_a_blank_before_the_slash_does_not_hide_the_command_from_the_check(slash_review, command):
+def test_an_unknown_command_in_the_card_folder_runs_with_a_warning(slash_review):
+    # Lot 3.5 (contract C20): an unknown name is saved and runs; the agent gets the text as it is.
     env = slash_review
     card = make_card(env)
-    automation = create(env, command=command)
+    automation = create(env, command="/nao-existe {{card.id}}")  # use_card_folder is true
     response = run(env, automation["id"], card_id=card)
 
-    assert automation["command"].startswith("/")
-    assert response.status_code == 422 and response.json()["code"] == "command_not_dispatchable"
-    assert env.sql("SELECT count(*) FROM automation_runs")[0][0] == 0 and env.engine.specs == []
+    assert response.status_code == 201, response.text
+    final = wait_status(env, response.json()["id"], "succeeded_with_warnings", "succeeded", "failed")
+    assert final["status"] == "succeeded_with_warnings"
+    assert [w["code"] for w in final["warnings"]] == ["slash_command_unknown"]
+    assert len(env.engine.specs) == 1
 
 
 def test_a_stored_command_with_a_leading_blank_is_still_checked_and_rendered_without_it():

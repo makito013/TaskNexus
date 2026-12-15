@@ -17,7 +17,8 @@ import VariablePalette from './VariablePalette.jsx'
 import { AGENT_KIND_LABELS, formatIn, hasBrokenVariable, secondsToMinutes } from './automationModel.js'
 import {
   agentById, applyAgentChange, applyTrigger, capsOfAgent, projectScope, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isDirty,
-  isEventTrigger, kindOfAgent, lossesOnAgentChange, toInput, requiredParamNames, triggerHasCard, triggerMeta, validateForm,
+  isEventTrigger, kindOfAgent, lossesOnAgentChange, toInput, requiredParamNames, slashCommandFolder, slashCommandMode, triggerHasCard,
+  triggerMeta, validateForm,
 } from './editorModel.js'
 import { describeSaveRefusal } from './runErrors.js'
 import { isScheduleKind, kindNeedsZone } from './scheduleModel.js'
@@ -107,7 +108,13 @@ function EditorBody({ existing, capabilities }) {
     return options
   }, [registry.index, form.folderRef, form.savedFolderRef])
 
-  const commandsState = useReadyCommands({ folderRef: form.folderRef, agentId: form.agentId, enabled: Boolean(agentCaps?.slash_commands) })
+  // Lot 3.5 (contract C19.8): the "/" menu lists the global commands, and the project's too only with a fixed project.
+  const slashEnabled = Boolean(agentCaps?.slash_commands)
+  const commandsState = useReadyCommands({ folderRef: slashCommandFolder(form), agentId: form.agentId, enabled: slashEnabled })
+  const slash = useMemo(
+    () => ({ enabled: slashEnabled, commands: commandsState, mode: slashCommandMode(form), caps: agentCaps }),
+    [slashEnabled, commandsState, form, agentCaps],
+  )
   const previewParams = useMemo(() => Object.fromEntries(form.params.map((param) => [param.name, 'exemplo'])), [form.params])
   const previewable = Boolean(agent?.available)
     && form.command.trim() !== ''
@@ -117,7 +124,7 @@ function EditorBody({ existing, capabilities }) {
 
   const clientProblems = useMemo(
     () => validateForm(form, caps, {
-      commands: !form.useCardFolder && commandsState.status === 'ready' ? commandsState.commands : null,
+      commands: commandsState.status === 'ready' ? commandsState.all : null,
       columns: columns.status === 'ready' ? columns.columns : null,
     }),
     [form, caps, commandsState, columns.status, columns.columns],
@@ -139,16 +146,6 @@ function EditorBody({ existing, capabilities }) {
         field?.focus()
         field?.setSelectionRange?.(caret, caret)
       }, 0)
-      return { ...current, command: next }
-    })
-  }, [])
-
-  const insertReadyCommand = useCallback((name) => {
-    setServerProblems([])
-    setFormState((current) => {
-      const rest = current.command.trimStart().replace(/^\/\S*\s*/, '')
-      const next = `${name} ${rest}`.trimEnd()
-      window.setTimeout(() => commandRef.current?.focus(), 0)
       return { ...current, command: next }
     })
   }, [])
@@ -255,8 +252,6 @@ function EditorBody({ existing, capabilities }) {
   const openProblems = (saved?.problems ?? []).filter((item) => openProblemText(item))
   const limits = agentCaps?.limits?.max_duration_seconds
   const idleLimits = agentCaps?.limits?.idle_end_seconds
-  const commandNote = agentCaps?.slash_commands && form.command.trimStart().startsWith('/') && form.useCardFolder
-    ? 'Vou conferir este comando na hora de rodar.' : null
   const usesDescription = kind === 'terminal' ? form.command.includes('TN_CARD_DESCRIPTION') : form.command.includes('{{card.description}}')
 
   return (
@@ -349,7 +344,7 @@ function EditorBody({ existing, capabilities }) {
           params={form.params}
           preview={previewable ? preview : { status: 'idle', preview: null }}
           error={problemOf('command')}
-          commandNote={commandNote}
+          slash={slash}
           hasDescription={usesDescription}
           triggerVariables={meta?.variables ?? null}
         />
@@ -358,11 +353,8 @@ function EditorBody({ existing, capabilities }) {
           kind={kind}
           params={form.params}
           command={form.command}
-          commands={commandsState.commands}
-          commandsStatus={commandsState.status}
-          showCommands={Boolean(agentCaps?.slash_commands)}
+          showCommands={slashEnabled}
           onInsert={insertAtCursor}
-          onInsertCommand={insertReadyCommand}
           onAddParam={(param) => setForm({ params: [...form.params, { ...param, value: '' }] })}
           onRemoveParam={(name) => setForm({ params: form.params.filter((param) => param.name !== name) })}
           triggerVariables={meta?.variables ?? null}
@@ -492,6 +484,7 @@ function EditorBody({ existing, capabilities }) {
           columns={columns}
           problem={problemOf}
           onChange={setForm}
+          slash={slash}
         />
 
       </div>

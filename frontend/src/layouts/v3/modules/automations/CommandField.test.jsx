@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { useState } from 'react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import CommandField, { previewEnvEntries } from './CommandField.jsx'
 import { CAPABILITIES } from './automationsFixtures.js'
 
@@ -39,5 +40,47 @@ describe('CommandField terminal preview', () => {
   it('keeps a value the server already rendered and never lists the variable twice', () => {
     const entries = previewEnvEntries({ ...serverEnv, TN_CARD_PREVIOUS_COLUMN: 'em_andamento' }, variables, moveVariables)
     expect(entries.filter(([name]) => name === 'TN_CARD_PREVIOUS_COLUMN')).toEqual([['TN_CARD_PREVIOUS_COLUMN', 'em_andamento']])
+  })
+})
+
+describe('CommandField, the "/" menu (lot 3.5, F2)', () => {
+  const items = [
+    { name: 'review', description: 'Revisa', argument_hint: '<pr>', source: 'project', handling: 'dispatch' },
+    { name: 'model', description: '', argument_hint: '', source: 'builtin', handling: 'ui' },
+  ]
+  const slash = {
+    enabled: true, mode: 'fixed', caps: CAPABILITIES.capabilities.claude,
+    commands: { status: 'ready', dispatch: items.filter((item) => item.handling === 'dispatch'), all: items },
+  }
+
+  function Harness({ kind = 'claude', withSlash = true }) {
+    const [value, setValue] = useState('')
+    return (
+      <CommandField
+        value={value} onChange={setValue} kind={kind} variables={variables} params={[]}
+        preview={{ status: 'idle', preview: null }} slash={withSlash ? slash : null}
+      />
+    )
+  }
+
+  const field = () => screen.getByRole('combobox')
+
+  it('opens the menu of the command with its own ids and inserts "/name " on Enter', () => {
+    render(<Harness />)
+    fireEvent.change(field(), { target: { value: '/', selectionStart: 1, selectionEnd: 1 } })
+
+    expect(screen.getByRole('listbox').id).toBe('v3-auto-slash-cmd-list')
+    expect(field().getAttribute('aria-activedescendant')).toBe('v3-auto-slash-cmd-opt-0')
+    expect(screen.queryByRole('option', { name: /\/model/ })).toBeNull()
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(field().value).toBe('/review ')
+  })
+
+  it('has no menu without slash (codex, terminal)', () => {
+    render(<Harness kind="codex" withSlash={false} />)
+    const textarea = screen.getAllByRole('textbox')[0]
+    fireEvent.change(textarea, { target: { value: '/', selectionStart: 1, selectionEnd: 1 } })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
   })
 })

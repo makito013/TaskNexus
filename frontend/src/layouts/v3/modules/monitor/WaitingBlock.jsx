@@ -1,5 +1,6 @@
 import WaitingActions from '../automations/WaitingActions.jsx'
 import { lastFailureReason, formatClock } from '../automations/runReasons.js'
+import { useProjectName } from './projectNameContext.js'
 
 // The body of a panel whose run waits for its next attempt: no connection is open (the old chat or terminal is over), the
 // time of the next try, the last failure and the same three actions as the row of the runs. The new attempt opens a new
@@ -8,7 +9,8 @@ import { lastFailureReason, formatClock } from '../automations/runReasons.js'
 export default function WaitingBlock({ row, waiting = null }) {
   const clock = formatClock(row.next_attempt_at)
   const total = typeof row.retry_max === 'number' ? row.retry_max + 1 : null
-  const last = lastFailureReason(row)
+  const projectName = useProjectName()
+  const last = lastFailureReason(row, null, { projectName })
   return (
     <div className="v3-mon-panel__block v3-mon-waiting">
       <svg viewBox="0 0 20 20" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">

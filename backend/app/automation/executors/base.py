@@ -39,6 +39,11 @@ class AttemptSpec:
     idle_end_seconds: int | None
 
 
+# A warning of an attempt that does not stop it (contract C20): `{"code": <one of WARNING_CODES>, ...}`, never text of a
+# card. The runner adds the step it belongs to and keeps it on the run.
+RunWarning = dict
+
+
 # -- events of an attempt (a closed union) ------------------------------------------------------------------------
 # `generation` is the turn of the attempt an event belongs to: 0 for the main turn, n after the n-th `send` (the custom
 # text of "Ao finalizar"). The runner drops an event of an older turn (contract C11).
@@ -130,7 +135,10 @@ class RunExecutor(Protocol):
 
     def has_capacity(self) -> bool: ...
 
-    async def preflight(self, spec: AttemptSpec) -> None: ...
+    async def preflight(self, spec: AttemptSpec) -> tuple[RunWarning, ...]:
+        """Nothing is created. Raises `PreflightError` for what refuses the attempt; returns the warnings of what
+        goes on anyway (contract C20: a slash command nobody has, for the chat). The runner also takes `None` from an
+        executor written before lot 3.5."""
 
     async def start(self, spec: AttemptSpec, sink: Sink) -> AttemptHandle: ...
 

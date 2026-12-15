@@ -48,7 +48,9 @@ class FinalStepIO:
     handle: Any  # the attempt's handle: `send(text) -> generation`, `quiesce()`
     events: asyncio.Queue  # the attempt's queue of executor events (and the runner's cancel marker)
     cancel_marker: object
-    render_custom: Callable[[str], Awaitable[str]]  # the text as the agent gets it; raises when it cannot be sent
+    # The text as the agent gets it, with the warnings of the step (contract C20: a slash command nobody has); a bare
+    # `str` is taken too. Raises when it cannot be sent.
+    render_custom: Callable[[str], Awaitable[str | tuple[str, tuple[dict, ...]]]]
     close: Callable[[], Awaitable[None]]  # closes the attempt (once)
     cancel_asked: Callable[[], Awaitable[bool]]  # the user asked to cancel the run (read from the table)
 
@@ -106,6 +108,9 @@ class OnFinishStep:
         run_id = run["id"]
         try:
             rendered = await io.render_custom(text)
+            pending: tuple = ()
+            if isinstance(rendered, tuple):
+                rendered, pending = rendered
         except Exception as exc:  # noqa: BLE001 - a refusal (variable, slash command, size) is a failed step
             logger.info("automation run %s: the custom step cannot be sent (%s)", run_id, getattr(exc, "code", type(exc).__name__))
             result.warnings.append(failed_step("custom", "step_failed"))
@@ -121,6 +126,8 @@ class OnFinishStep:
             logger.info("automation run %s: sending the custom step failed (%s)", run_id, type(exc).__name__)
             result.warnings.append(failed_step("custom", "step_failed"))
             return "failed"
+        # The text reached the agent: its warnings stand now (a step never sent has none of them, only its failure).
+        result.warnings.extend(pending)
         event = await self._turn_end(io, generation, run["automation_snapshot"].get("max_duration_seconds"))
         if event is io.cancel_marker:
             result.warnings.append(failed_step("custom", "user_cancelled"))

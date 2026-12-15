@@ -3,6 +3,7 @@ slash command a prompt starts with (pure; the command list itself comes from the
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 from ..chat import commands as chat_commands
 from ..chat import permissions
@@ -129,17 +130,36 @@ def slash_name(prompt: str) -> str:
     return chat_commands.command_name(prompt) if prompt.startswith("/") else ""
 
 
-def check_slash_command(prompt: str, available: list[dict]) -> None:
-    """A slash command is run only when it is a command of the folders with `handling: dispatch`: a name that does
-    not exist is `command_not_found`; one the app handles itself (`ui`) or that only works in a terminal is
-    `command_not_dispatchable`. Called before any chat is opened (a missing command is no error for the CLI, it just
-    answers a text)."""
+SlashVerdict = Literal["none", "dispatch", "not_dispatchable", "unknown"]
+
+
+def classify_slash_command(prompt: str, available: list[dict]) -> SlashVerdict:
+    """Contract C19.7: what the slash command a prompt starts with is, against the commands of the folders. In order:
+    no command (`none`); a command with `handling: dispatch` (`dispatch`); one the app handles itself (`ui`) or that
+    only works in a terminal (`not_dispatchable`, a refusal); else a name nobody has (`unknown`: a warning, the CLI takes
+    it as plain text). The terminal-only names need their own branch: the catalog hides them, so they never appear in
+    `available` and would otherwise be `unknown`."""
     name = slash_name(prompt)
     if not name:
-        return
+        return "none"
     item = next((entry for entry in available if entry["name"].lower() == name), None)
-    if item is not None and item["handling"] == "dispatch":
-        return
-    if item is not None or name in chat_commands.TERMINAL_ONLY:
-        raise AutomationError("command_not_dispatchable", f"/{name} is not a command the app runs", field="command")
-    raise AutomationError("command_not_found", f"/{name} is not a command of this project", field="command")
+    if item is not None:
+        return "dispatch" if item["handling"] == "dispatch" else "not_dispatchable"
+    if name in chat_commands.TERMINAL_ONLY:
+        return "not_dispatchable"
+    return "unknown"
+
+
+def check_slash_command(prompt: str, available: list[dict], field: str = "command") -> None:
+    """The refusal of `classify_slash_command`: only `command_not_dispatchable` blocks (an unknown name is a warning
+    since lot 3.5, never `command_not_found`)."""
+    if classify_slash_command(prompt, available) == "not_dispatchable":
+        raise AutomationError(
+            "command_not_dispatchable", f"/{slash_name(prompt)} is not a command the app runs", field=field,
+        )
+
+
+def has_variable_in_command_name(text: str) -> bool:
+    """`/{{card.title}}`: the name of a slash command can never be a variable (ADR-AUT-07, CA2.7)."""
+    text = text.lstrip()
+    return text.startswith("/") and "{{" in first_token(text)

@@ -103,16 +103,17 @@ function ParamValue({ param, columns, projects, required, error, onChange }) {
   )
 }
 
-// The palette of the editor: the variables of the trigger (from the server), the parameters this automation declares
-// and, for Claude, the ready-made commands of the project. Activating an item inserts its token at the cursor of the
-// command field (`{{…}}` for an agent that gets the text inline, `$env:TN_…` for the terminal).
-//   variables: GET /capabilities `variables`   kind: the agent kind   commands: [{ name, description }] | null
+// The palette of the editor: the variables of the trigger (from the server) and the parameters this automation declares.
+// Activating an item inserts its token at the cursor of the command field (`{{…}}` for an agent that gets the text
+// inline, `$env:TN_…` for the terminal). The ready-made commands left the palette in lot 3.5 (Designer F2.2): typing "/"
+// in the field lists them.
+//   variables: GET /capabilities `variables`   kind: the agent kind   showCommands: the agent runs ready-made commands
 //   triggerVariables: the names the chosen trigger gives (null = no filter); eventTrigger: the automation fires by itself (an event or
 //   the clock); hasCard: the trigger carries a card (the group of card variables is absent when it does not)
 //   columns: { status, columns } of the Board; projects: [{ key, name }]; usedParams: names the command uses
 //   problemOf(field): the message of a field; onParamValue(name, value)
 export default function VariablePalette({
-  variables, kind, params, command, commands, commandsStatus, showCommands, onInsert, onInsertCommand, onAddParam, onRemoveParam,
+  variables, kind, params, command, showCommands, onInsert, onAddParam, onRemoveParam,
   triggerVariables = null, eventTrigger = false, hasCard = true, columns = null, projects = [], usedParams = [], problemOf = () => undefined, onParamValue = () => {},
 }) {
   const [adding, setAdding] = useState(false)
@@ -178,27 +179,9 @@ export default function VariablePalette({
         <Button variant="secondary" size="sm" className="v3-auto-touch" disabled={params.length >= MAX_PARAMS} onClick={() => setAdding(true)}>Novo parâmetro</Button>
       )}
 
-      {showCommands ? (
-        <>
-          <h3 className="v3-type-label" id="v3-auto-palette-cmds">Comandos prontos do produto</h3>
-          {commandsStatus === 'loading' ? <p className="v3-type-caption v3-auto-muted">Carregando os comandos…</p> : null}
-          {commandsStatus === 'failed' ? <p className="v3-type-caption v3-auto-muted">Não consegui ler os comandos deste projeto.</p> : null}
-          {commandsStatus === 'idle' ? <p className="v3-type-caption v3-auto-muted">Escolha o projeto para ver os comandos prontos.</p> : null}
-          {commandsStatus === 'ready' && (commands ?? []).length === 0 ? <p className="v3-type-caption v3-auto-muted">Este projeto não tem comandos prontos.</p> : null}
-          <ul className="v3-auto-chips" aria-labelledby="v3-auto-palette-cmds">
-            {(commands ?? []).map((item) => (
-              <li key={item.name}>
-                <button type="button" className="v3-auto-varchip" onClick={() => onInsertCommand(`/${item.name}`)}>
-                  <span className="v3-type-mono-sm">/{item.name}</span>
-                  {item.description ? <span className="v3-type-caption v3-auto-muted">{item.description}</span> : null}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : (
-        <p className="v3-type-caption v3-auto-muted">Comandos prontos só valem para o Claude.</p>
-      )}
+      <p className="v3-type-caption v3-auto-muted">
+        {showCommands ? 'Digite / no começo do comando para ver os comandos prontos.' : 'Comandos prontos só valem para o Claude.'}
+      </p>
     </section>
   )
 }

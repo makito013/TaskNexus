@@ -9,6 +9,7 @@ import ScheduleBlock from './ScheduleBlock.jsx'
 import LiveGrid from './LiveGrid.jsx'
 import MobileMonitor from './MobileMonitor.jsx'
 import { usePanelsPerRow } from './monitorPrefs.js'
+import { ProjectNameProvider } from './projectNameContext.js'
 import { useActivity } from './useActivity.js'
 import { useMonitorLayout } from './useMonitorLayout.js'
 import './Monitor.css'
@@ -92,7 +93,8 @@ function useStateAnnouncer(rows, ready, schedules = null) {
 // Phone: a list and one item at a time (MobileMonitor). Tablet: the queue folds above the grid. Desktop: side by side.
 //   runDetails: Map run id -> run (what the activity row lacks); waiting: { actions, notify } of the runs (the actions of a
 //   run that waits), both only for the automations
-export default function MonitorScreen({ source, workspaceKey = null, markedKey = null, navigate, runDetails = null, waiting = null, scheduleInfo = null, toast = null }) {
+//   projectName(key): the name of a project in the registry the host already reads (lot 3.5: the reasons name it)
+export default function MonitorScreen({ source, workspaceKey = null, markedKey = null, navigate, runDetails = null, waiting = null, scheduleInfo = null, toast = null, projectName = null }) {
   const layoutId = source === 'project' ? `project:${workspaceKey}` : 'automations'
   const activity = useActivity({ source, workspaceKey })
   const layout = useMonitorLayout(layoutId)
@@ -186,13 +188,15 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
   }
 
   return (
-    <div className="v3-mon" data-source={source}>
-      <p role="status" className="v3-mon-sr-only">{announcement}</p>
-      {source === 'automations' ? (
-        <ScheduleBlock schedules={activity.schedules} onOpenAutomation={openAutomation} onCreate={createAutomation} scheduleInfo={scheduleInfo} toast={toast} />
-      ) : null}
-      {content}
-    </div>
+    <ProjectNameProvider value={projectName}>
+      <div className="v3-mon" data-source={source}>
+        <p role="status" className="v3-mon-sr-only">{announcement}</p>
+        {source === 'automations' ? (
+          <ScheduleBlock schedules={activity.schedules} onOpenAutomation={openAutomation} onCreate={createAutomation} scheduleInfo={scheduleInfo} toast={toast} />
+        ) : null}
+        {content}
+      </div>
+    </ProjectNameProvider>
   )
 }
 

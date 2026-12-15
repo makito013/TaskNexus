@@ -138,10 +138,14 @@ def test_on_finish_move_to_missing_column_rejected(env):
     assert refusal(post(env, on_finish={"move_to_column": "nope"})) == ("column_not_found", "on_finish.move_to_column")
 
 
-def test_on_finish_custom_unknown_slash_rejected(env):
-    response = post(env, use_card_folder=False, on_finish={"custom": "/nao-existe now"})
+def test_on_finish_custom_unknown_slash_is_saved_but_a_ui_one_is_rejected(env):
+    # Lot 3.5 (contract C19.7): an unknown name is saved (a warning at run time); a command the app does not run
+    # is refused in the custom step too.
+    unknown = post(env, use_card_folder=False, on_finish={"custom": "/nao-existe now"})
+    ui = post(env, use_card_folder=False, on_finish={"custom": "/model opus"})
 
-    assert refusal(response) == ("command_not_found", "on_finish.custom")
+    assert unknown.status_code == 201, unknown.text
+    assert refusal(ui) == ("command_not_dispatchable", "on_finish.custom")
 
 
 def test_param_value_over_2000_rejected(env):

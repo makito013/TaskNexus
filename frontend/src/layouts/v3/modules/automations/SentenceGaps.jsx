@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
-import { AGENT_KIND_LABELS, TRIGGER_OPTION_LABELS, fieldLabel, onFinishPhrase, triggerWords } from './automationModel.js'
+import { AGENT_KIND_LABELS, TRIGGER_OPTION_LABELS, fieldLabel, onFinishPhrase, triggerWords, usesCardVariable } from './automationModel.js'
 import {
   agentById, agentChoiceReason, applyProjectMode, capsOfAgent, kindOfAgent, legacyFilterOf, legacyFilterRemoved, needsFolder, triggerHasCard, triggerMeta,
 } from './editorModel.js'
@@ -35,7 +35,9 @@ function Gap({ id, field, value, danger, warn, expanded, controls, onClick, inne
 // The saved project of "Na pasta do card" (lot 3.5, Designer F1.1): for an event or "N dias antes" it is a filter (only
 // the cards of its workspace fire), for "Rodar agora" the project of a run without a card. Removing it is undone here
 // until the automation is saved; the warning says what changes, and the focus goes to "Desfazer".
-function LegacyFilter({ manual, name, removed, onRemove, onUndo }) {
+//   usesCard: the command uses a card variable, so "Rodar agora" always asks for a card (and opens in its folder); without
+//   one it runs straight in the fallback project and offers no card (Designer, assumption 4).
+function LegacyFilter({ manual, usesCard = false, name, removed, onRemove, onUndo }) {
   const undoRef = useRef(null)
   const wasRemoved = useRef(removed)
   useEffect(() => {
@@ -55,11 +57,15 @@ function LegacyFilter({ manual, name, removed, onRemove, onUndo }) {
       </div>
     )
   }
+  let heading = `Só cards do projeto ${name}`
+  if (manual) heading = usesCard ? `Projeto reserva: ${name}` : `Sem card, roda no projeto ${name}`
   return (
     <div className="v3-auto-legacy v3-auto-legacy--kept">
-      <p className="v3-type-body-sm"><strong>{manual ? `Sem card, roda no projeto ${name}` : `Só cards do projeto ${name}`}</strong></p>
+      <p className="v3-type-body-sm"><strong>{heading}</strong></p>
       <p className="v3-type-caption v3-auto-muted">
-        {manual ? `Com um card, roda na pasta dele. Sem card, roda no projeto ${name}.` : 'Cards de outros projetos não disparam. A execução abre na pasta do próprio card.'}
+        {manual
+          ? (usesCard ? 'O comando usa dados do card: o “Rodar agora” pede um card e roda na pasta dele.' : `O “Rodar agora” não pede card e roda no projeto ${name}.`)
+          : 'Cards de outros projetos não disparam. A execução abre na pasta do próprio card.'}
       </p>
       <button type="button" className="v3-auto-linkbtn v3-auto-touch" onClick={onRemove}>{manual ? 'Remover projeto reserva' : 'Remover filtro'}</button>
     </div>
@@ -318,6 +324,7 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
               {cardFolder && (filter || filterRemoved) ? (
                 <LegacyFilter
                   manual={event === 'manual'}
+                  usesCard={usesCardVariable(form.command)}
                   name={filter ? legacyNameOf(filter) : removedName}
                   removed={filterRemoved}
                   onRemove={() => onChange({ folderRef: '' })}

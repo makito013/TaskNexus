@@ -16,10 +16,9 @@ from ...chat.engine import UnattendedPolicy
 from ...chat.errors import ChatError, public_detail
 from ...chat.runtime import MAX_SEND_CHARS
 from .. import capabilities, catalog
-from ..errors import AutomationError
 from .base import (
-    AttemptSpec, CapabilityUnavailable, Closed, ExecutorCapabilities, Failed, PreflightError, RateLimited, Sink,
-    StartError, TurnEnded,
+    AttemptSpec, CapabilityUnavailable, Closed, ExecutorCapabilities, Failed, PreflightError, RateLimited, RunWarning,
+    Sink, StartError, TurnEnded,
 )
 
 logger = logging.getLogger(__name__)
@@ -110,18 +109,23 @@ class ChatExecutor:
     def has_capacity(self) -> bool:
         return self._service.manager.can_reserve()
 
-    async def preflight(self, spec: AttemptSpec) -> None:
-        """Nothing is created: the model, the size of the prompt and (for a slash command) the command itself."""
+    async def preflight(self, spec: AttemptSpec) -> tuple[RunWarning, ...]:
+        """Nothing is created: the model, the size of the prompt and (for a slash command) the command itself, in the
+        folders of the run (contract C19.7). A command the app does not run is refused; a name no command of these
+        folders has goes on as plain text with a `slash_command_unknown` warning (C20)."""
         if spec.model and not await self._service.chat_store.model_enabled(spec.model):
             raise PreflightError("model_not_allowed", "the model is not in the catalog")
         if spec.prompt is None or len(spec.prompt) > MAX_SEND_CHARS:
             raise PreflightError("prompt_too_long", f"the prompt is at most {MAX_SEND_CHARS} characters")
-        if spec.prompt.startswith("/"):
-            available = await self.commands(spec.cwd, list(spec.add_dirs), spec.agent_id)
-            try:
-                catalog.check_slash_command(spec.prompt, available)
-            except AutomationError as exc:
-                raise PreflightError(exc.code, exc.message) from None
+        if not spec.prompt.startswith("/"):
+            return ()
+        available = await self.commands(spec.cwd, list(spec.add_dirs), spec.agent_id)
+        verdict = catalog.classify_slash_command(spec.prompt, available)
+        if verdict == "not_dispatchable":
+            raise PreflightError("command_not_dispatchable", f"/{catalog.slash_name(spec.prompt)} is not a command the app runs")
+        if verdict == "unknown":
+            return ({"code": "slash_command_unknown", "command": catalog.slash_name(spec.prompt)[:64]},)
+        return ()
 
     async def commands(self, cwd: str, add_dirs: list[str], agent_id: str) -> list[dict]:
         """The commands a conversation of this agent would offer in these folders (no conversation needed)."""

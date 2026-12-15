@@ -353,8 +353,10 @@ class PtyExecutor:
             raise PreflightError("agent_unavailable", "the agent of this automation is not available")
         return agent
 
-    async def preflight(self, spec: AttemptSpec) -> None:
+    async def preflight(self, spec: AttemptSpec) -> tuple:
+        """The profile's checks; a terminal or codex attempt has no warning of its own (contract C20)."""
         self.profile.preflight(spec, self._agent(spec.agent_id))
+        return ()
 
     async def start(self, spec: AttemptSpec, sink: Sink) -> PtyHandle:
         agent = self._agent(spec.agent_id)

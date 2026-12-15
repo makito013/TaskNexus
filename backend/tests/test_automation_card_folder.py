@@ -450,3 +450,73 @@ def test_no_route_returns_empty_folder_ref(env):
     text = repr(answers)
     assert "'folder_ref': ''" not in text and '"folder_ref": ""' not in text
     assert answers[1]["folder_ref"] is None and answers[4]["folder_ref"] is None
+
+
+# -- F1 review follow-ups (lot 3.5, F2): the folder the executor gets, the folder required, the HTTP refusal ----------
+
+
+@pytest.mark.asyncio
+async def test_event_without_filter_opens_each_run_in_its_card_folder(rig):
+    automation = await rig.automation(folder_ref=None)
+    mine = await rig.card(project="proj")
+    elsewhere = await rig.card(project="other-client/site")
+
+    for card in (mine, elsewhere):
+        await rig.move(card, "em_revisao")
+    await rig.settle()
+    await rig.open_due()  # the event delay (EVENT_DELAY_SECONDS) passes
+    await until(lambda: len(rig.executor.specs) == 2)
+
+    by_run = {spec.run_id: spec.cwd for spec in rig.executor.specs}
+    rows = {row["id"]: row for row in await rig.runs(automation["id"])}
+    assert sorted((rows[run_id]["card_id"], cwd) for run_id, cwd in by_run.items()) == sorted([
+        (mine, "C:/work/proj"), (elsewhere, "C:/work/other-client/site"),
+    ])
+
+
+@pytest.mark.asyncio
+async def test_before_due_without_filter_opens_each_run_in_its_card_folder(due_rig):
+    mine = await due_rig.card("Mine", prazo=DUE)
+    elsewhere = await due_rig.card("Elsewhere", project="other-client/site", prazo=DUE)
+    automation = await due_rig.schedule(due_rule(), use_card_folder=True, folder_ref=None)
+
+    await due_rig.tick(DUE_START + 60)
+    await due_rig.tick(DUE_NINE + 1)
+    await due_rig.idle()
+
+    runs = {run["id"]: run["card_id"] for run in await schedule_runs(due_rig, automation["id"])}
+    assert sorted((runs[spec.run_id], spec.cwd) for spec in due_rig.started()) == sorted([
+        (mine, "C:/work/proj"), (elsewhere, "C:/work/other-client/site"),
+    ])
+
+
+@pytest.mark.parametrize("rule", [
+    {"kind": "once", "date": "2026-12-25", "at": "09:00"},
+    {"kind": "weekly", "weekdays": [1, 3, 5], "at": "09:00"},
+    {"kind": "interval", "every_minutes": 30},
+])
+def test_save_other_time_triggers_without_folder_are_folder_required(sched, rule):
+    # CA1.4: a time trigger with no card has nowhere to open but its project (daily has its own test above).
+    body = {**BASE, "folder_ref": None, "use_card_folder": True, "command": "Responda OK",
+            "trigger_type": "schedule", "trigger_config": rule}
+
+    response = sched.client.post("/api/automations", json=body)
+
+    assert response.status_code == 422, response.text
+    assert (response.json()["code"], response.json()["field"]) == ("folder_required", "folder_ref")
+
+
+def test_run_now_route_answers_card_folder_unavailable_with_its_field_and_project(env):
+    from tests.registry_helpers import insert_card_direct
+
+    automation = create(env, folder_ref=None, use_card_folder=True, command="Review {{card.title}}")
+    card = insert_card_direct(str(env.db), titulo="Elsewhere", projeto_id="other-client/unregistered")
+
+    response = env.client.post(f"/api/automations/{automation['id']}/runs", json={"card_id": card})
+
+    body = response.json()
+    assert response.status_code == 422, response.text
+    assert (body["code"], body["field"], body["project_ref"]) == (
+        "card_folder_unavailable", "card_id", "other-client/unregistered",
+    )
+    assert "C:/" not in str(body) and env.client.get("/api/automations/runs").json()["runs"] == []

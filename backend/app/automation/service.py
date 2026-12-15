@@ -12,10 +12,11 @@ from typing import Any, Awaitable, Callable
 from pydantic import ValidationError
 
 from ..card_events import TRIGGER_FIELDS
+from ..chat import commands as chat_commands
 from . import capabilities as caps_module
 from . import catalog, context as run_context, schedule_rules, templating
 from .clock import AutomationClock, ZoneState
-from .errors import REASON_CODES, WARNING_CODES, AutomationError
+from .errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
     CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, EVENT_DELAY_SECONDS, EVENT_QUEUE_MAX, MAX_ON_FINISH_CUSTOM_CHARS,
     MAX_PARAM_VALUE_CHARS, RETRY_MAX_LIMITS, SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT, SCHEDULE_INTERVAL_MINUTES,
@@ -409,9 +410,12 @@ class AutomationService:
         if len({spec["name"] for spec in params}) != len(params):
             raise AutomationError("validation_error", "two parameters have the same name", field="params")
         self._check_project_params(params)
-        await self._check_command(data, kind, caps, {spec["name"] for spec in params})
+        # Contract C19.7: a slash command is checked in the saved folder when the run opens there, else (the card's
+        # folder, a legacy filter included) only against the global commands; the run checks it again in its folder.
+        command_folder = data.folder_ref if needs_folder else ""
+        await self._check_command(data, kind, caps, {spec["name"] for spec in params}, command_folder)
         self._check_trigger_variables(data, caps, params, stored_trigger)
-        await self._check_on_finish(data, kind, caps, on_finish, slugs, stored_trigger)
+        await self._check_on_finish(data, kind, caps, on_finish, slugs, stored_trigger, command_folder)
         low, high, _default = RETRY_MAX_LIMITS
         if not low <= retry_max <= high:
             raise AutomationError("retry_max_out_of_range", f"retry_max must be between {low} and {high}", field="retry_max")
@@ -555,11 +559,11 @@ class AutomationService:
                 )
 
     async def _check_on_finish(
-        self, data: AutomationInput, kind: str, caps, on_finish: dict, slugs: set[str], trigger: dict,
+        self, data: AutomationInput, kind: str, caps, on_finish: dict, slugs: set[str], trigger: dict, command_folder: str,
     ) -> None:
         """`on_finish` (stored now, run in phase D): the destination column exists, the custom step fits the agent
-        (contingency C37) and a slash command in it is checked like the main command's. "Move the card" needs a card:
-        a time trigger has one only in `before_due` (decision T10)."""
+        (contingency C37) and a slash command in it is checked like the main command's (lot 3.5: its name can never be a
+        variable either, CA2.7). "Move the card" needs a card: a time trigger has one only in `before_due` (decision T10)."""
         column = on_finish.get("move_to_column")
         if column is not None and data.trigger_type == "schedule" and trigger.get("kind") != "before_due":
             raise AutomationError("on_finish_requires_card", "This trigger has no card to move.", field="on_finish.move_to_column")
@@ -571,15 +575,12 @@ class AutomationService:
         limit = ON_FINISH_CUSTOM_MAX_CHARS[kind]  # a terminal never gets here (check_snapshot_for_agent)
         if len(custom) > limit:
             raise AutomationError("validation_error", f"the final step is at most {limit} characters for this agent", field="on_finish.custom")
-        if caps.slash_commands and custom.lstrip().startswith("/") and not data.use_card_folder:
-            try:
-                available = await self._commands_for(data.folder_ref, data.agent_id)
-            except Exception:  # noqa: BLE001 - a folder that cannot be read is reported when the step runs
-                return
-            try:
-                catalog.check_slash_command(custom, available)
-            except AutomationError as exc:
-                raise AutomationError(exc.code, exc.message, field="on_finish.custom") from None
+        if caps.template_mode != "env" and catalog.has_variable_in_command_name(custom):
+            raise AutomationError(
+                "variable_not_allowed_in_command_name", "the command name cannot be a variable", field="on_finish.custom",
+            )
+        if caps.slash_commands and custom.lstrip().startswith("/"):
+            await self._check_slash_command(custom, data.agent_id, command_folder, "on_finish.custom")
 
     @staticmethod
     def _in_range(value: int | None, limits: tuple[int, int, int], field: str, code: str) -> int:
@@ -590,7 +591,16 @@ class AutomationService:
             raise AutomationError(code, f"{field} must be between {low} and {high} seconds", field=field)
         return value
 
-    async def _check_command(self, data: AutomationInput, kind: str, caps, declared: set[str]) -> None:
+    async def _check_slash_command(self, text: str, agent_id: str, folder: str, field: str) -> None:
+        """Contract C19.7 at save: only a command the app does not run is refused (`command_not_dispatchable`); an
+        unknown name is saved (the editor warns, the run checks it again in its own folder and warns too)."""
+        try:
+            available = await self._commands_for(folder, agent_id)
+        except Exception:  # noqa: BLE001 - a folder that cannot be read is reported when the run starts
+            return
+        catalog.check_slash_command(text, available, field=field)
+
+    async def _check_command(self, data: AutomationInput, kind: str, caps, declared: set[str], command_folder: str) -> None:
         command = data.command
         if caps.template_mode == "env":
             if len(command) > MAX_TERMINAL_COMMAND_CHARS:
@@ -603,14 +613,10 @@ class AutomationService:
         for name in templating.variables_used(command):
             if not templating.is_known(name, declared):
                 raise AutomationError("variable_unknown", f"unknown variable: {name[:60]}", field="command")
-        if command.startswith("/") and "{{" in catalog.first_token(command):
+        if catalog.has_variable_in_command_name(command):
             raise AutomationError("variable_not_allowed_in_command_name", "the command name cannot be a variable", field="command")
-        if caps.slash_commands and command.startswith("/") and not data.use_card_folder:
-            try:
-                available = await self._commands_for(data.folder_ref, data.agent_id)
-            except Exception:  # noqa: BLE001 - a folder that cannot be read is reported when the run starts
-                return
-            catalog.check_slash_command(command, available)
+        if caps.slash_commands and command.startswith("/"):
+            await self._check_slash_command(command, data.agent_id, command_folder, "command")
 
     @staticmethod
     def _problems(row: dict, slugs: set[str]) -> list[dict]:
@@ -799,18 +805,31 @@ class AutomationService:
         ]
 
     async def commands(self, folder_ref: str | None, agent_id: str | None) -> list[dict]:
-        if not folder_ref:
-            raise AutomationError("validation_error", "folder_ref is required", field="folder_ref")
-        if not self.deps.project_exists(folder_ref):
+        """Contract C19.8: the commands of the "/" menu. Without `folder_ref`, only the global ones (the user's, as the
+        agent's `CLAUDE_CONFIG_DIR` sees them, the plugins' and the registry's). Every item carries its `handling`: the
+        `ui` ones and the terminal-only names come too (`terminal_only`), so the editor tells a command the app does not
+        run from an unknown name. `description` and `source` are text of a third party: shown as text."""
+        folder = folder_ref or ""
+        if folder and not self.deps.project_exists(folder):
             raise AutomationError("folder_not_found", "this folder is not registered", field="folder_ref")
         try:
-            available = await self._commands_for(folder_ref, agent_id or "")
+            available = await self._commands_for(folder, agent_id or "")
         except Exception:  # noqa: BLE001
             raise AutomationError("folder_unavailable", "the folder cannot be read", field="folder_ref") from None
-        return [
-            {"name": item["name"], "description": item.get("description", "")}
-            for item in available if item["handling"] == "dispatch"
+        items = [
+            {
+                "name": item["name"], "description": item.get("description", ""),
+                "argument_hint": item.get("argument_hint", ""), "source": item.get("source", "session"),
+                "handling": item["handling"],
+            }
+            for item in available
         ]
+        listed = {item["name"].lower() for item in items}
+        items += [
+            {"name": name, "description": "", "argument_hint": "", "source": "builtin", "handling": "terminal_only"}
+            for name in sorted(chat_commands.TERMINAL_ONLY) if name not in listed
+        ]
+        return items
 
     async def preview(self, raw: object) -> dict:
         """What the agent would receive, with the card picked (or example values). Never creates a run and never
@@ -1019,7 +1038,13 @@ class AutomationService:
             # Lot 3.5 (additive): the project key of the run, so the monitor names the card's project (never a path).
             row["project_ref"] = run["project_ref"]
             if run["status"] == "succeeded_with_warnings":
-                row["warning"] = "tools_denied"
+                # Contract C20: the first warning that made the run "with warnings", in stored order (a run with
+                # warnings from before lot 3.5 was always a denied tool).
+                row["warning"] = next(
+                    (w["code"] for w in run["warnings"] or [] if isinstance(w, dict)
+                     and w.get("code") in PROMOTING_WARNING_CODES),
+                    "tools_denied",
+                )
             rows.append(row)
         return rows
 

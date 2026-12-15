@@ -116,6 +116,7 @@ def test_capabilities_lists_triggers_and_limits(env):
     assert body["warning_codes"] == [
         "tools_denied", "retries_exhausted", "move_skipped", "on_finish_failed", "on_finish_interrupted",
         "on_finish_tools_denied", "notify_unavailable", "agent_switched",
+        "slash_command_unknown",  # lot 3.5 (contract C20)
     ]
     assert {"name": "card.previous_column", "label": "Coluna anterior do card", "source": "card", "kind": "controlled",
             "env": "TN_CARD_PREVIOUS_COLUMN"} in body["variables"]
@@ -192,7 +193,9 @@ def test_create_refusals_carry_code_detail_and_field_at_the_top_level(env, overr
     assert env.client.get("/api/automations").json() == []
 
 
-def test_a_slash_command_must_exist_and_be_dispatchable_when_the_folder_is_fixed(slash_review):
+def test_a_slash_command_must_be_dispatchable_and_an_unknown_one_is_saved(slash_review):
+    # Lot 3.5 (contract C19.7): a name no command has is no longer refused (the agent gets the text as it is, with
+    # a warning at run time); a command the app does not run still is.
     env = slash_review
     ok = env.client.post("/api/automations", json={**BASE, "use_card_folder": False, "command": "/review {{card.id}}"})
     missing = env.client.post("/api/automations", json={**BASE, "use_card_folder": False, "command": "/nao-existe"})
@@ -200,7 +203,7 @@ def test_a_slash_command_must_exist_and_be_dispatchable_when_the_folder_is_fixed
     terminal_only = env.client.post("/api/automations", json={**BASE, "use_card_folder": False, "command": "/login"})
 
     assert ok.status_code == 201
-    assert (missing.status_code, missing.json()["code"]) == (422, "command_not_found")
+    assert missing.status_code == 201, missing.text
     assert (ui.status_code, ui.json()["code"]) == (422, "command_not_dispatchable")
     assert (terminal_only.status_code, terminal_only.json()["code"]) == (422, "command_not_dispatchable")
 
@@ -375,14 +378,18 @@ def test_a_disabled_automation_and_an_unknown_one_refuse_to_run(env):
     assert junk.status_code == 404
 
 
-def test_a_slash_command_that_does_not_exist_is_refused_before_a_chat_opens(slash_review):
+def test_a_slash_command_that_does_not_exist_runs_and_ends_with_a_warning(slash_review):
+    # Lot 3.5 (contract C20): the chat opens with the text as it is; the run ends "with warnings", naming the command.
     env = slash_review
     automation = create(env, command="/nao-existe now")
 
     response = run(env, automation["id"])
 
-    assert (response.status_code, response.json()["code"]) == (422, "command_not_found")
-    assert env.engine.spawns == 0 and env.client.get("/api/automations/runs").json()["runs"] == []
+    assert response.status_code == 201, response.text
+    final = wait_status(env, response.json()["id"], "succeeded_with_warnings", "succeeded", "failed")
+    assert final["status"] == "succeeded_with_warnings"
+    assert {"code": "slash_command_unknown", "command": "nao-existe", "step": "main"} in final["warnings"]
+    assert env.engine.spawns == 1
 
 
 def test_the_card_of_an_unregistered_project_has_no_folder(env):
@@ -570,12 +577,16 @@ def test_preview_renders_what_the_agent_receives_and_never_creates_a_run(env):
     assert env.client.get("/api/automations/runs").json()["runs"] == [] and env.engine.spawns == 0
 
 
-def test_commands_lists_only_dispatch_commands_of_the_folder(slash_review):
+def test_commands_lists_every_command_of_the_folder_with_its_handling(slash_review):
+    # Lot 3.5 (contract C19.8): every command, each with its handling (the editor offers only `dispatch` ones and
+    # blocks the others); without a folder, the global ones; an unknown folder is still refused.
     env = slash_review
-    names = [c["name"] for c in env.client.get(f"/api/automations/commands?folder_ref={PROJECT}").json()]
+    items = {c["name"]: c for c in env.client.get(f"/api/automations/commands?folder_ref={PROJECT}").json()}
 
-    assert "review" in names and "model" not in names and "login" not in names
-    assert env.client.get("/api/automations/commands").status_code == 422
+    assert items["review"]["handling"] == "dispatch" and items["review"]["source"] == "project"
+    assert items["model"]["handling"] == "ui" and items["login"]["handling"] == "terminal_only"
+    without_folder = env.client.get("/api/automations/commands")
+    assert without_folder.status_code == 200 and "review" not in [c["name"] for c in without_folder.json()]
     assert env.client.get("/api/automations/commands?folder_ref=ghost").status_code == 422
 
 

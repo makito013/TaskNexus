@@ -1,5 +1,6 @@
 import { forwardRef } from 'react'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
+import SlashCommandInput from './SlashCommandInput.jsx'
 
 const BRACED = /\{\{\s*([A-Za-z0-9_.]+)\s*\}\}/g
 const ENVVAR = /\$env:(TN_[A-Z0-9_]+)/g
@@ -42,8 +43,9 @@ export function previewEnvEntries(env, variables, triggerVariables) {
 // The field "O que o agente executa": a textarea (not a contenteditable with chips: that fails with the virtual keyboard
 // and with screen readers), the reading in Portuguese and "Como o agente recebe" (rendered by the server).
 //   preview: { status, preview } of useCommandPreview     error: the problem text of the field, if any
+//   slash: the "/" menu of the field (see SlashCommandInput); absent = no menu
 const CommandField = forwardRef(function CommandField(
-  { value, onChange, kind, variables, params, preview, error, commandNote, hasDescription, triggerVariables = null },
+  { value, onChange, kind, variables, params, preview, error, slash = null, hasDescription, triggerVariables = null },
   ref,
 ) {
   const parts = readingParts(value, kind, variables, params)
@@ -56,19 +58,20 @@ const CommandField = forwardRef(function CommandField(
       <p className="v3-field__help" id="v3-auto-command-help">
         Texto livre{kind === 'claude' ? ' ou comando pronto (/…)' : ''}. Use a paleta ao lado para inserir variáveis no ponto do cursor.
       </p>
-      <textarea
+      <SlashCommandInput
         id="v3-auto-f-command"
         ref={ref}
         className="v3-input v3-auto-textarea v3-type-body-lg"
         rows={5}
         spellCheck={false}
         value={value}
-        aria-invalid={error ? 'true' : undefined}
-        aria-describedby={`v3-auto-command-help${error ? ' v3-auto-command-error' : ''}`}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={onChange}
+        slash={slash}
+        idPrefix="v3-auto-slash-cmd"
+        error={Boolean(error)}
+        describedBy={`v3-auto-command-help${error ? ' v3-auto-command-error' : ''}`}
       />
       {error ? <p id="v3-auto-command-error" className="v3-msg v3-msg--err">{error}</p> : null}
-      {commandNote ? <p className="v3-type-caption v3-auto-muted">{commandNote}</p> : null}
       {hasDescription ? (
         <p className="v3-callout v3-callout--warn" role="note">
           <DialogIcon name="alert" />

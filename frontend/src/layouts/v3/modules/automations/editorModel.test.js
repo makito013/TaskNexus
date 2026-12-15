@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, lossyChars, toInput, triggerHasCard, triggerMeta, validateForm,
+  slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice,
 } from './editorModel.js'
 import { CAPABILITIES, automation, eventAutomation } from './automationsFixtures.js'
 
@@ -312,5 +313,60 @@ describe('editorModel, the card folder (lot 3.5)', () => {
     expect(projectScope(filled({ folderRef: '', triggerEvent: 'entered_column' }), names).mode).toBe('all')
     expect(projectScope(filled({ triggerEvent: 'entered_column' }), names)).toMatchObject({ mode: 'filter', name: 'ws proj' })
     expect(projectScope(filled({ useCardFolder: false, triggerEvent: 'entered_column' }), names)).toMatchObject({ mode: 'fixed', name: 'name proj' })
+  })
+})
+
+describe('editorModel, the slash command (lot 3.5, F2)', () => {
+  const claude = CAPABILITIES.capabilities.claude
+  const terminal = CAPABILITIES.capabilities.terminal
+  const LIST = [
+    { name: 'review', handling: 'dispatch' },
+    { name: 'model', handling: 'ui' },
+    { name: 'login', handling: 'terminal_only' },
+  ]
+  const problemsOf = (form, commands = LIST) => validateForm(form, caps, { commands }).filter((p) => ['command', 'on_finish.custom'].includes(p.field))
+
+  it('never blocks an unknown name, in the command or in the custom step', () => {
+    const form = filled({ command: '/nao-existe agora', onFinish: { ...filled().onFinish, customEnabled: true, custom: '/outro-inexistente' } })
+    expect(problemsOf(form)).toEqual([])
+    expect(problemsOf(form, null)).toEqual([]) // the list not loaded yet blocks nothing either
+  })
+
+  it('blocks a variable as the name and a command the app does not run (ui, terminal_only)', () => {
+    expect(slashCommandError('/{{card.title}} x', claude, LIST)).toBe('O nome do comando não pode ser uma variável.')
+    expect(slashCommandError('/model opus', claude, LIST)).toBe('Esse comando não é um que o TaskNexus executa.')
+    expect(slashCommandError('/LOGIN', claude, LIST)).toBe('Esse comando não é um que o TaskNexus executa.')
+    expect(slashCommandError('/review 12', claude, LIST)).toBeNull()
+    expect(slashCommandError('/nao-existe', claude, LIST)).toBeNull()
+    expect(slashCommandError('plain text', claude, LIST)).toBeNull()
+    expect(slashCommandError('/model', terminal, LIST)).toBeNull() // a terminal command is a shell line, never checked
+    const form = filled({ command: '/model opus', onFinish: { ...filled().onFinish, customEnabled: true, custom: '/{{card.id}}' } })
+    expect(problemsOf(form).map((p) => [p.field, p.message])).toEqual([
+      ['command', 'Esse comando não é um que o TaskNexus executa.'],
+      ['on_finish.custom', 'O nome do comando não pode ser uma variável.'],
+    ])
+  })
+
+  it('reads the list of the card folder (globals) or of the fixed project', () => {
+    const card = { ...emptyForm(caps), useCardFolder: true, triggerEvent: 'manual', folderRef: 'proj' }
+    const fixed = { ...card, useCardFolder: false }
+    const unpicked = { ...fixed, folderRef: '' }
+    expect([slashCommandMode(card), slashCommandFolder(card)]).toEqual(['card', ''])
+    expect([slashCommandMode(fixed), slashCommandFolder(fixed)]).toEqual(['fixed', 'proj'])
+    expect([slashCommandMode(unpicked), slashCommandFolder(unpicked)]).toEqual(['unpicked', ''])
+  })
+
+  it('notices an unknown name only once it is finished and the list is ready', () => {
+    const base = { caps: claude, mode: 'fixed', status: 'ready', commands: LIST, settled: true }
+    expect(slashCommandNotice('/nao-existe', base)).toEqual({ tone: 'warn', text: 'Não encontrei este comando; o agente recebe o texto como está.' })
+    expect(slashCommandNotice('/nao-existe', { ...base, mode: 'card' })).toEqual({
+      tone: 'note', text: '/nao-existe não está entre os comandos globais; será conferido na pasta do card ao rodar.',
+    })
+    expect(slashCommandNotice('/nao-existe', { ...base, settled: false })).toBeNull()
+    expect(slashCommandNotice('/nao-existe', { ...base, status: 'loading' })).toBeNull()
+    expect(slashCommandNotice('/nao-existe', { ...base, mode: 'unpicked' })).toBeNull()
+    expect(slashCommandNotice('/review', base)).toBeNull()
+    expect(slashCommandNotice('/', base)).toBeNull()
+    expect(slashCommandNotice('/nao-existe', { ...base, caps: CAPABILITIES.capabilities.codex })).toBeNull()
   })
 })

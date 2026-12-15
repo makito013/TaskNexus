@@ -3811,6 +3811,10 @@ card_store.add_change_listener(_wake_scheduler_on_card_change)
 
 
 async def _automation_commands_for(project_ref: str, agent_id: str) -> list[dict]:
+    """The commands an automation of this agent would have in this project. An empty `project_ref` (lot 3.5, C100: the
+    card's folder, or no project chosen yet) is only the global ones: no folder is resolved for it."""
+    if not project_ref:
+        return await automation_chat_executor.commands("", [], agent_id)
     cwd, add_dirs = _automation_resolve_folder(project_ref, agent_id)
     return await automation_chat_executor.commands(cwd, add_dirs, agent_id)
 

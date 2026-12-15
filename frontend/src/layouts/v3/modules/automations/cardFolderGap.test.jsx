@@ -84,13 +84,24 @@ describe('the gap "Projeto" (lot 3.5, card folder)', () => {
   })
 
   it('calls the saved project of a manual automation the fallback, and its removal makes "Rodar agora" ask for a card', () => {
-    renderGap(formFromAutomation(automation(), CAPABILITIES))
+    renderGap(formFromAutomation(automation({ command: 'Responda só OK.' }), CAPABILITIES))
     fireEvent.click(projectGap())
     expect(screen.getByText('Sem card, roda no projeto TaskNexus')).toBeTruthy()
+    expect(screen.getByText('O “Rodar agora” não pede card e roda no projeto TaskNexus.')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remover projeto reserva' }))
 
     expect(screen.getByText('Depois de salvar, “Rodar agora” passa a pedir um card.')).toBeTruthy()
+  })
+
+  it('says "Rodar agora" asks for a card when the command uses a card variable (F1 review)', () => {
+    renderGap(formFromAutomation(automation(), CAPABILITIES)) // command: '/review {{card.id}}'
+    fireEvent.click(projectGap())
+
+    expect(screen.getByText('Projeto reserva: TaskNexus')).toBeTruthy()
+    expect(screen.getByText('O comando usa dados do card: o “Rodar agora” pede um card e roda na pasta dele.')).toBeTruthy()
+    expect(screen.queryByText(/Sem card, roda no projeto/)).toBeNull()
+    expect(screen.queryByText(/não pede card/)).toBeNull()
   })
 
   it('never gives a new automation a filter when it goes back to the card folder', () => {

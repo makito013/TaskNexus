@@ -34,7 +34,12 @@ REASON_CODES = (
 WARNING_CODES = (
     "tools_denied", "retries_exhausted", "move_skipped", "on_finish_failed", "on_finish_interrupted",
     "on_finish_tools_denied", "notify_unavailable", "agent_switched",
+    # Lot 3.5 (contract C20): a "/name" no command of the run's folder has went to the agent as plain text.
+    "slash_command_unknown",
 )
+# Contract C20 (ADR-AUT-32): the warnings that turn a succeeded run into "succeeded with warnings". The others (a skipped
+# move, a switched agent) are told but never change the state. `runner.promote` is the one reader.
+PROMOTING_WARNING_CODES = frozenset({"tools_denied", "slash_command_unknown"})
 
 
 class AutomationError(Exception):

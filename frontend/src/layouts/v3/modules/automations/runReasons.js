@@ -254,6 +254,17 @@ const WARNINGS = {
     return { text: count ? `O comando personalizado teve ${count} ${count === 1 ? 'ação negada' : 'ações negadas'}.` : 'O comando personalizado teve ações negadas.' }
   },
   notify_unavailable: () => ({ text: 'Não havia aparelho para receber o aviso. O resultado está aqui.' }),
+  // Lot 3.5 (Designer F2.3): a "/name" that was not found went to the agent as plain text; the run ended "com avisos".
+  slash_command_unknown: (warning) => {
+    const name = typeof warning.command === 'string' && warning.command ? `/${warning.command.replace(/^\//, '').slice(0, 64)}` : null
+    let text = 'Um comando não foi encontrado. O agente recebeu o texto como está.'
+    if (name) {
+      text = warning.step === 'custom'
+        ? `O comando ${name} do ao finalizar não foi encontrado. O agente recebeu o texto como está.`
+        : `O comando ${name} não foi encontrado. O agente recebeu o texto como está.`
+    }
+    return { text, hint: 'Confira no chat se ele entendeu.', action: 'edit_automation', tone: 'limit' }
+  },
 }
 
 export const WARNING_CODES_WITH_TEXT = [...Object.keys(WARNINGS), 'tools_denied']

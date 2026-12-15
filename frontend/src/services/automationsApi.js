@@ -121,8 +121,9 @@ export const automationsApi = {
     return request(`/card-options${query({ q, limit })}`, {}, options)
   },
 
-  // The ready-made commands (`handling: dispatch`) of a project.
-  fetchCommands({ folderRef, agentId }, options) {
+  // The commands an agent knows: [{ name, description, argument_hint, source, handling }] with `handling` dispatch, ui
+  // or terminal_only (lot 3.5, C19.8). Without `folderRef` (null leaves the query) only the global ones.
+  fetchCommands({ folderRef = null, agentId }, options) {
     return request(`/commands${query({ folder_ref: folderRef, agent_id: agentId })}`, {}, options)
   },
 

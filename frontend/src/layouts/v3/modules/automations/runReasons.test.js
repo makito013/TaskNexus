@@ -27,7 +27,8 @@ describe('runReasons', () => {
 
   it('reads the phase 2 codes of the backend list (the parser is not cut short by a comment)', () => {
     expect(backendReasonCodes()).toEqual(expect.arrayContaining(['card_gone', 'card_left_column', 'chain_depth_exceeded', 'chain_rate_limited', 'automation_rate_limited', 'queue_full']))
-    expect(backendWarningCodes()).toHaveLength(8)
+    // 9 since lot 3.5: `slash_command_unknown` (contract C20)
+    expect(backendWarningCodes()).toHaveLength(9)
   })
 
   it('has a text for every warning code the backend can answer', () => {
@@ -136,5 +137,30 @@ describe('runReasons, the card folder (lot 3.5)', () => {
   it('keeps a text for the old card_out_of_scope runs', () => {
     expect(REASON_CODES_WITH_TEXT).toEqual(expect.arrayContaining(['card_out_of_scope', 'card_folder_unavailable', 'card_outside_filter']))
     expect(reasonText('card_out_of_scope')).toBe('O card está fora do projeto desta automação.')
+  })
+})
+
+describe('runReasons, a slash command nobody has (lot 3.5, F2)', () => {
+  it('names the command and its step, and points to the chat', () => {
+    const lines = warningLines({
+      warnings: [
+        { code: 'slash_command_unknown', command: 'nao-existe', step: 'main' },
+        { code: 'slash_command_unknown', command: 'outro', step: 'custom' },
+        { code: 'slash_command_unknown' },
+      ],
+    })
+    expect(lines.map((line) => line.text)).toEqual([
+      'O comando /nao-existe não foi encontrado. O agente recebeu o texto como está.',
+      'O comando /outro do ao finalizar não foi encontrado. O agente recebeu o texto como está.',
+      'Um comando não foi encontrado. O agente recebeu o texto como está.',
+    ])
+    for (const line of lines) {
+      expect([line.hint, line.action, line.tone]).toEqual(['Confira no chat se ele entendeu.', 'edit_automation', 'limit'])
+    }
+  })
+
+  it('cuts a long command name to 64 characters', () => {
+    const [line] = warningLines({ warnings: [{ code: 'slash_command_unknown', command: 'x'.repeat(200), step: 'main' }] })
+    expect(line.text).toContain(`/${'x'.repeat(64)} não`)
   })
 })

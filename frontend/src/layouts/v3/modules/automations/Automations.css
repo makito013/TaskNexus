@@ -300,6 +300,69 @@
 @media (max-width: 480px) {
   .v3-auto-legacy > button { width: 100%; }
 }
+/* lot 3.5 (Designer F2.1): the "/" menu of the command and of the custom step. IN LINE below the field (it pushes the
+   content: static, no shadow, no sheet), drawn like the chat's rows with the same tokens but its own classes, so the
+   chat's stylesheet (which stays in the document once a chat was opened) never moves it. */
+.v3-auto-slash-box { display: flex; flex-direction: column; gap: var(--v3-space-1); }
+.v3-auto-slash {
+  position: static;
+  max-height: 360px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-color: var(--v3-line-strong) transparent;
+  border: 1px solid var(--v3-line-strong);
+  border-radius: var(--v3-radius-md);
+  background-color: var(--v3-surface);
+}
+.v3-auto-slash__state { margin: 0; padding: var(--v3-space-3); color: var(--v3-ink-muted); }
+.v3-auto-slash__group { display: flex; flex-direction: column; }
+.v3-auto-slash__eyebrow {
+  padding: var(--v3-space-2) var(--v3-space-3) var(--v3-space-1);
+  color: var(--v3-ink-muted);
+  font-size: var(--v3-type-eyebrow-size);
+  font-weight: var(--v3-type-eyebrow-weight);
+  letter-spacing: var(--v3-type-eyebrow-tracking);
+  text-transform: uppercase;
+}
+.v3-auto-slash__option {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-3);
+  min-height: var(--v3-control);
+  padding: 0 var(--v3-space-3);
+  cursor: pointer;
+}
+.v3-auto-slash__option--active { background-color: var(--v3-kan-tint); color: var(--v3-kan-ink); }
+.v3-auto-slash__name { flex: none; overflow-wrap: anywhere; }
+.v3-auto-slash__ui { display: inline-flex; flex: none; }
+.v3-auto-slash__desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v3-ink-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v3-auto-slash__option--active .v3-auto-slash__desc { color: inherit; }
+.v3-auto-slash__arg { flex: none; color: var(--v3-ink-muted); }
+.v3-auto-slash__origin { flex: none; }
+.v3-auto-slash-notice { display: flex; align-items: flex-start; gap: var(--v3-space-1); margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  /* 360 px: name and seal on top, the description below (up to two lines); the hint of the argument leaves the row (it
+     still shows below the field once picked), and the list fits above the virtual keyboard. */
+  .v3-auto-slash { max-height: min(40dvh, 280px); }
+  .v3-auto-slash__option { flex-wrap: wrap; align-content: center; row-gap: 0; padding-block: var(--v3-space-1); }
+  .v3-auto-slash__name { flex: 1 1 auto; min-width: 0; }
+  .v3-auto-slash__desc {
+    flex: 1 0 100%;
+    order: 3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+  }
+  .v3-auto-slash__arg { display: none; }
+}
 .v3-auto-choice {
   display: flex;
   align-items: flex-start;

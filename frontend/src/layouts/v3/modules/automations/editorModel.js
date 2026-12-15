@@ -379,14 +379,45 @@ export function applyAgentChange(form, capabilities, nextAgentId) {
   return withKindDefaults(changed, capabilities)
 }
 
-// The message of a ready-made command (`/name`) that does not exist in the fixed project, or null.
-function missingSlashCommand(text, caps, form, commands) {
-  const first = text.trimStart().split(/\s+/, 1)[0]
-  if (!(caps && first.startsWith('/') && caps.slash_commands && !form.useCardFolder && commands)) return null
-  const wanted = first.slice(1).toLowerCase()
-  return commands.some((item) => String(item.name).toLowerCase() === wanted)
-    ? null
-    : `O comando ${first} não existe neste projeto ou não é um que o TaskNexus executa.`
+// -- the ready-made command of a text (lot 3.5, contract C19.7) -----------------------------------------------------------
+
+const firstTokenOf = (text) => String(text ?? '').trimStart().split(/\s+/, 1)[0]
+const findCommand = (commands, token) => {
+  const wanted = token.slice(1).toLowerCase()
+  return (commands ?? []).find((item) => String(item?.name ?? '').toLowerCase() === wanted) ?? null
+}
+
+// Where the "/" list of the editor comes from: 'card' (the run opens in the card's folder: only the global commands are
+// known here), 'fixed' (a chosen project: its commands and the global ones) or 'unpicked' (a fixed project not chosen yet).
+export function slashCommandMode(form) {
+  if (opensInCardFolder(form)) return 'card'
+  return form.folderRef ? 'fixed' : 'unpicked'
+}
+// The folder whose commands the list reads: '' (only the global ones) unless a fixed project is chosen.
+export const slashCommandFolder = (form) => (slashCommandMode(form) === 'fixed' ? form.folderRef : '')
+
+// What still blocks saving a text that starts with "/" (the server refuses the same): a variable as the name, or a
+// command that exists but the app does not run (`ui`, `terminal_only`). An unknown name never blocks.
+//   commands: every command the server listed ([{ name, handling }]), null while unknown.
+export function slashCommandError(text, caps, commands) {
+  const first = firstTokenOf(text)
+  if (!caps || !first.startsWith('/') || caps.template_mode === 'env') return null
+  if (first.includes('{{')) return 'O nome do comando não pode ser uma variável.'
+  if (!caps.slash_commands) return null
+  const item = findCommand(commands, first)
+  return item && (item.handling ?? 'dispatch') !== 'dispatch' ? 'Esse comando não é um que o TaskNexus executa.' : null
+}
+
+// The notice of a name the list does not have (Designer F2.1): never an error, and only when the list is ready and the name
+// was finished (`settled`: a space or a line break after it, or the field was left), so a name being typed is no notice.
+//   -> null | { tone: 'warn' (a fixed project) | 'note' (the card's folder: checked when it runs), text }
+export function slashCommandNotice(text, { caps, mode, status, commands, settled }) {
+  const first = firstTokenOf(text)
+  if (!settled || !caps?.slash_commands || first.length < 2 || !first.startsWith('/') || first.includes('{{')) return null
+  if (status !== 'ready' || mode === 'unpicked' || findCommand(commands, first)) return null
+  return mode === 'card'
+    ? { tone: 'note', text: `${first} não está entre os comandos globais; será conferido na pasta do card ao rodar.` }
+    : { tone: 'warn', text: 'Não encontrei este comando; o agente recebe o texto como está.' }
 }
 
 const CARD_ENV = /TN_CARD_[A-Z_]+/g
@@ -434,8 +465,8 @@ function validateSchedule(form, capabilities, kind, slugs, add) {
   }
 }
 
-// The problems the editor can see without the server: [{ field, message }]. `commands` is the list of ready-made
-// commands of the fixed project (null while unknown).
+// The problems the editor can see without the server: [{ field, message }]. `commands` is every command the server
+// listed for the "/" menu, with its `handling` (null while unknown): an unknown name is a notice, never a problem.
 //   `columns` is the list of the Board ([{ slug, label }], null while unknown): a column that is gone is a problem.
 export function validateForm(form, capabilities, { commands = null, columns = null } = {}) {
   const problems = []
@@ -463,8 +494,8 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
         if (!known.has(name)) add('command', `Variável desconhecida: ${name}.`)
       }
     }
-    const missingCommand = missingSlashCommand(command, caps, form, commands)
-    if (missingCommand) add('command', missingCommand)
+    const commandError = slashCommandError(command, caps, commands)
+    if (commandError) add('command', commandError)
   }
 
   const slugs = columns ? new Set(columns.map((column) => column.slug)) : null
@@ -507,8 +538,8 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
     if (!text.trim()) add('on_finish.custom', 'Escreva o comando personalizado ou desmarque o passo.')
     else if (max && text.length > max) add('on_finish.custom', `O comando personalizado vai até ${max.toLocaleString('pt-BR')} caracteres.`)
     else {
-      const missingCustom = missingSlashCommand(text, caps, form, commands)
-      if (missingCustom) add('on_finish.custom', missingCustom)
+      const customError = slashCommandError(text, caps, commands)
+      if (customError) add('on_finish.custom', customError)
     }
   }
 
