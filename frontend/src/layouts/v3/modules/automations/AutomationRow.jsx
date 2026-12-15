@@ -19,6 +19,7 @@ function problemText(problems) {
   if (has('schedule_overdue')) return 'O horário passou e o disparo ainda não aconteceu. Veja as execuções e o aviso do fuso.'
   if (has(null, 'trigger_config.columns')) return 'Uma coluna do filtro foi apagada. Esta automação não dispara até você ajustar o filtro.'
   if (has(null, 'trigger_config.column')) return 'A coluna do gatilho foi apagada. Ela não dispara.'
+  if (has('model_not_allowed')) return 'O modelo salvo não está mais liberado. A execução falha até você escolher outro.'
   return 'A coluna do “Mover o card para” foi apagada. O passo é pulado.'
 }
 

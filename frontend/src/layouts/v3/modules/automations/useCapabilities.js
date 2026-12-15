@@ -29,5 +29,6 @@ export function useCapabilities() {
     }
   }, [read])
 
-  return useMemo(() => ({ ...state, refetch: read }), [state, read])
+  // `models`: the enabled models of the chat catalog, or null when the server could not read it (ADR-AUT-33).
+  return useMemo(() => ({ ...state, models: state.data?.models ?? null, refetch: read }), [state, read])
 }

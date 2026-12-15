@@ -965,17 +965,21 @@ class AutomationRunner:
             automation, run["id"], attempt["id"], attempt["attempt_no"], run["project_ref"], run["context"], executor,
             card_folder=_opens_in_card_folder(run),
         )
-        # Contract C20: what the preflight lets through with a warning is written on the run before the attempt
-        # starts, so a run that ends any way (a boot, a recovery) reads it from the row. A refusal raises from here.
-        warnings = tuple(await executor.preflight(spec) or ())
-        if warnings:
-            current = await self.store.get_run(run["id"]) or run
-            stamped = [{**warning, "step": "main"} for warning in warnings]
-            merged = merge_warnings(current.get("warnings"), stamped)
-            if len(merged) != len(current.get("warnings") or []):
-                await self.store.update_run(run["id"], only_if=("running",), warnings=merged)
+        async def open_attempt():
+            # Contract C20: what the preflight lets through with a warning is written on the run before the attempt
+            # starts, so a run that ends any way (a boot, a recovery) reads it from the row. A refusal raises from here.
+            warnings = tuple(await executor.preflight(spec) or ())
+            if warnings:
+                current = await self.store.get_run(run["id"]) or run
+                stamped = [{**warning, "step": "main"} for warning in warnings]
+                merged = merge_warnings(current.get("warnings"), stamped)
+                if len(merged) != len(current.get("warnings") or []):
+                    await self.store.update_run(run["id"], only_if=("running",), warnings=merged)
+            return await executor.start(spec, queue.put_nowait)
+
         try:
-            return await asyncio.wait_for(executor.start(spec, queue.put_nowait), START_TIMEOUT_SECONDS)
+            # The preflight shares the start's ceiling: a slow check ends the attempt as `spawn_failed`, it never hangs.
+            return await asyncio.wait_for(open_attempt(), START_TIMEOUT_SECONDS)
         except StartError as exc:
             if exc.retry_later:
                 raise _RequeueRun() from None

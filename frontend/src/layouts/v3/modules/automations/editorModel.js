@@ -24,6 +24,7 @@ export const FIELD_IDS = {
   allowed_tools: 'v3-auto-f-permissions',
   permission_mode: 'v3-auto-f-permissions',
   approve_all_confirmed: 'v3-auto-f-permissions',
+  model: 'v3-auto-f-model',
   max_duration_seconds: 'v3-auto-f-time',
   idle_end_seconds: 'v3-auto-f-idle',
   params: 'v3-auto-f-params',
@@ -54,6 +55,7 @@ export const FIELD_LABELS = {
   allowed_tools: 'Permissões do agente',
   permission_mode: 'Permissões do agente',
   approve_all_confirmed: 'Permissões do agente',
+  model: 'Modelo',
   max_duration_seconds: 'Tempo máximo',
   idle_end_seconds: 'Tempo parado sem avisar',
   params: 'Parâmetros',
@@ -103,6 +105,19 @@ export function capsOfAgent(capabilities, agentId) {
 export function kindOfAgent(capabilities, agentId) {
   return agentById(capabilities, agentId)?.kind ?? null
 }
+
+// -- the model of a Claude agent (lot 3.5, ADR-AUT-33) -----------------------------------------------------------------
+
+// The enabled models of the chat catalog, [{ value, display_name }]; null when the server could not read the catalog (or
+// is older than this screen): the saved value is then kept and nothing is flagged.
+export const modelsOf = (capabilities) => (Array.isArray(capabilities?.models) ? capabilities.models : null)
+export const modelLabel = (capabilities, value) => modelsOf(capabilities)?.find((item) => item.value === value)?.display_name || value
+// A saved model that left the catalog or was disabled. Never for an empty model ("Padrão do agente") or an unknown catalog.
+export const modelUnavailable = (form, capabilities) => {
+  const models = modelsOf(capabilities)
+  return Boolean(form.model) && models !== null && !models.some((item) => item.value === form.model)
+}
+export const MODEL_UNAVAILABLE_MESSAGE = 'Este modelo não está mais liberado. A execução falha antes de abrir o chat. Escolha outro ou “Padrão do agente” para salvar.'
 
 const limitOf = (caps, key) => caps?.limits?.[key] ?? null
 
@@ -363,12 +378,15 @@ export function lossesOnAgentChange(form, capabilities, nextAgentId) {
   const first = form.command.trimStart().split(/\s+/, 1)[0]
   if (first.startsWith('/') && !next.slash_commands) lost.push(`o comando pronto ${first}`)
   if (form.onFinish.customEnabled && form.onFinish.custom.trim() && !hasCustomStep(next)) lost.push('o comando personalizado do ao finalizar')
+  // Only a Claude agent takes a model: the choice goes with a switch to codex, the terminal or another tool.
+  if (form.model && kindOfAgent(capabilities, nextAgentId) !== 'claude') lost.push(`o modelo ${modelLabel(capabilities, form.model)}`)
   return lost
 }
 
 export function applyAgentChange(form, capabilities, nextAgentId) {
   const next = capsOfAgent(capabilities, nextAgentId)
   let changed = { ...form, agentId: nextAgentId }
+  if (kindOfAgent(capabilities, nextAgentId) !== 'claude') changed = { ...changed, model: null }
   if (next && !next.tool_allowlist) changed = { ...changed, allowedTools: [] }
   if (next && !next.approve_all) changed = { ...changed, permissionMode: 'tool_list', approveAllConfirmed: false }
   if (next && !next.slash_commands && changed.command.trimStart().startsWith('/')) {
@@ -542,6 +560,8 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
       if (customError) add('on_finish.custom', customError)
     }
   }
+
+  if (kind === 'claude' && modelUnavailable(form, capabilities)) add('model', MODEL_UNAVAILABLE_MESSAGE)
 
   const retry = retryLimits(capabilities)
   const retryNumber = Number(form.retryMax)

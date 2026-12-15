@@ -150,6 +150,27 @@ describe('the "/" menu of the automation editor', () => {
     expect(screen.getByText(/Não encontrei este comando/)).toBeTruthy()
   })
 
+  it('warns at once about a saved name that is only "/name" when the automation is reopened, without a blur', () => {
+    setup({ initial: '/nao-existe' })
+    expect(screen.getByText('Não encontrei este comando; o agente recebe o texto como está.')).toBeTruthy()
+  })
+
+  it('goes back to waiting for the end of the name as soon as the saved text is edited', () => {
+    const { field } = setup({ initial: '/nao-existe' })
+    type(field, '/nao-exist')
+    expect(screen.queryByText(/Não encontrei este comando/)).toBeNull()
+    type(field, '/nao-existe ')
+    expect(screen.getByText(/Não encontrei este comando/)).toBeTruthy()
+  })
+
+  it('says nothing at reopening about a saved known name or text without a command', () => {
+    setup({ initial: '/review' })
+    expect(screen.queryByText(/Não encontrei/)).toBeNull()
+    cleanup()
+    setup({ initial: 'faça algo' })
+    expect(screen.queryByText(/Não encontrei/)).toBeNull()
+  })
+
   it('uses the soft tone in the card folder, and no notice for a known name or without a chosen project', () => {
     const card = setup({ mode: 'card' })
     type(card.field, '/nao-existe ')

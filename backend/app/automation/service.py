@@ -99,6 +99,7 @@ class AutomationService:
         commands_for: Callable[[str, str], Awaitable[list[dict]]], search_cards: Callable[[str, int], Awaitable[list[dict]]],
         list_chat_sessions: Callable[[], Awaitable[list[dict]]], scope_of: Callable[[str], str],
         list_pty_processes: Callable[[], Awaitable[list[dict]]] | None = None,
+        list_models: Callable[[], Awaitable[list[dict]]] | None = None,
         now_local: Callable[[], datetime] = datetime.now, clock: Callable[[], float] = time.time,
         zone_clock: AutomationClock | None = None,
     ):
@@ -115,12 +116,29 @@ class AutomationService:
         self._list_chat_sessions = list_chat_sessions
         self._scope_of = scope_of
         self._list_pty_processes = list_pty_processes
+        self._list_models = list_models
         self._now_local = now_local
         self._clock = clock
 
     # -- capabilities -----------------------------------------------------------------------------------------
 
-    def capabilities(self) -> dict:
+    async def _enabled_models(self) -> list[dict] | None:
+        """The enabled models of the chat catalog, in its order (ADR-AUT-33): `[{value, display_name}]`. None when
+        there is no catalog or the read failed: the editor then keeps the saved value and nothing is flagged."""
+        if self._list_models is None:
+            return None
+        try:
+            items = await self._list_models()
+        except Exception as exc:  # noqa: BLE001 - a catalog failure must not take the editor or the list down
+            logger.warning("automation: the model catalog could not be read (%s)", type(exc).__name__)
+            return None
+        return [
+            {"value": item["value"], "display_name": item.get("display_name") or item["value"]}
+            for item in items if item.get("enabled", True)
+        ]
+
+    async def capabilities(self) -> dict:
+        models = await self._enabled_models()
         agents = []
         for agent in self._list_agents():
             entry = {"id": agent.id, "name": agent.nome, "kind": agent.ia, "available": True}
@@ -164,6 +182,7 @@ class AutomationService:
                 "schedule": _schedule_limits(),
             },
             "warning_codes": list(WARNING_CODES),
+            "models": models,
         }
 
     # -- automations ------------------------------------------------------------------------------------------
@@ -200,10 +219,12 @@ class AutomationService:
         last = await self.store.last_runs()
         pending = await self.store.count_pending()
         slugs = {str(column["slug"]) for column in await self.deps.list_columns()}
+        enabled = await self._enabled_models()  # read once per call, not once per row
+        models = None if enabled is None else {item["value"] for item in enabled}
         return [
             self._automation_out(
                 row, active.get(row["id"], 0), last.get(row["id"]), waiting.get(row["id"], 0), slugs,
-                pending.get(row["id"], 0),
+                pending.get(row["id"], 0), models,
             )
             for row in rows
         ]
@@ -619,7 +640,7 @@ class AutomationService:
             await self._check_slash_command(command, data.agent_id, command_folder, "command")
 
     @staticmethod
-    def _problems(row: dict, slugs: set[str]) -> list[dict]:
+    def _problems(row: dict, slugs: set[str], models: set[str] | None = None) -> list[dict]:
         """What no longer fits the board since the automation was saved (a column deleted): shown by the editor and
         the list, never an HTTP error. A trigger whose column is gone simply stops matching."""
         problems = [
@@ -636,11 +657,14 @@ class AutomationService:
         move_to = (row["on_finish"] or {}).get("move_to_column")
         if move_to and move_to not in slugs:
             problems.append({"code": "column_not_found", "field": "on_finish.move_to_column"})
+        # A saved model that left the catalog or was disabled (CA3.3). Unknown catalog (None): nothing is flagged.
+        if models is not None and row.get("model") and row["model"] not in models:
+            problems.append({"code": "model_not_allowed", "field": "model"})
         return problems
 
     def _automation_out(
         self, row: dict, active_runs: int, last_run: dict | None, waiting_runs: int, slugs: set[str],
-        pending_count: int,
+        pending_count: int, models: set[str] | None = None,
     ) -> dict:
         schedule, schedule_problems = self._schedule_out(row, slugs, pending_count)
         return {
@@ -655,7 +679,7 @@ class AutomationService:
             "trigger_config": row["trigger_config"] or {}, "on_finish": row["on_finish"] or {},
             "retry_max": row["retry_max"], "fire_count": row["fire_count"], "last_fired_at": row["last_fired_at"],
             "dedup_discarded_count": row["dedup_discarded_count"],
-            "problems": self._problems(row, slugs) + schedule_problems,
+            "problems": self._problems(row, slugs, models) + schedule_problems,
             "last_run": {
                 "id": last_run["id"], "status": last_run["status"], "started_at": last_run["started_at"],
                 "ended_at": last_run["ended_at"], "failure_kind": last_run["failure_kind"],

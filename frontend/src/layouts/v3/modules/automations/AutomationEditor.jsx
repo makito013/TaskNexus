@@ -17,7 +17,7 @@ import VariablePalette from './VariablePalette.jsx'
 import { AGENT_KIND_LABELS, formatIn, hasBrokenVariable, secondsToMinutes } from './automationModel.js'
 import {
   agentById, applyAgentChange, applyTrigger, capsOfAgent, projectScope, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isDirty,
-  isEventTrigger, kindOfAgent, lossesOnAgentChange, toInput, requiredParamNames, slashCommandFolder, slashCommandMode, triggerHasCard,
+  isEventTrigger, kindOfAgent, lossesOnAgentChange, modelLabel, modelsOf, modelUnavailable, MODEL_UNAVAILABLE_MESSAGE, toInput, requiredParamNames, slashCommandFolder, slashCommandMode, triggerHasCard,
   triggerMeta, validateForm,
 } from './editorModel.js'
 import { describeSaveRefusal } from './runErrors.js'
@@ -250,6 +250,9 @@ function EditorBody({ existing, capabilities }) {
     filterNameOf: (key) => { const item = projects.find((option) => option.key === key); return item?.workspaceName ?? item?.name ?? key },
   })
   const openProblems = (saved?.problems ?? []).filter((item) => openProblemText(item))
+  const models = modelsOf(caps)
+  const modelGone = kind === 'claude' && modelUnavailable(form, caps)
+  const modelError = modelGone ? MODEL_UNAVAILABLE_MESSAGE : problemOf('model')
   const limits = agentCaps?.limits?.max_duration_seconds
   const idleLimits = agentCaps?.limits?.idle_end_seconds
   const usesDescription = kind === 'terminal' ? form.command.includes('TN_CARD_DESCRIPTION') : form.command.includes('{{card.description}}')
@@ -395,6 +398,33 @@ function EditorBody({ existing, capabilities }) {
             {agent ? `${AGENT_KIND_LABELS[kind] ?? agent.name}${kind === 'claude' ? ' · via chat do TaskNexus' : ' · via terminal'}` : 'Nenhum agente escolhido'}
           </p>
           <p className="v3-type-caption v3-auto-muted">Para trocar, use a lacuna do agente na frase.</p>
+          {kind === 'claude' ? (
+            models ? (
+              <div className="v3-field">
+                <label className="v3-field__label" htmlFor="v3-auto-f-model">Modelo</label>
+                <select
+                  id="v3-auto-f-model"
+                  className="v3-input"
+                  value={form.model ?? ''}
+                  aria-invalid={modelError ? 'true' : undefined}
+                  aria-describedby="v3-auto-model-help"
+                  onChange={(event) => setForm({ model: event.target.value || null })}
+                >
+                  <option value="">Padrão do agente</option>
+                  {modelGone ? <option value={form.model}>{form.model} (indisponível)</option> : null}
+                  {models.map((item) => <option key={item.value} value={item.value}>{item.display_name || item.value}</option>)}
+                </select>
+                <span id="v3-auto-model-help" className={modelError ? 'v3-msg v3-msg--err' : 'v3-field__help'}>
+                  {modelError ?? 'Vale para o trabalho principal e para o ao finalizar.'}
+                </span>
+              </div>
+            ) : (
+              <div className="v3-field">
+                <p className="v3-type-body-sm">Modelo: {form.model ? modelLabel(caps, form.model) : 'Padrão do agente'}</p>
+                <span className="v3-field__help">Não consegui carregar a lista de modelos. O valor salvo foi mantido.</span>
+              </div>
+            )
+          ) : null}
           <CapabilityNotice kind={kind} agent={agent} />
           {pendingAgent ? (
             <div className="v3-callout v3-callout--warn" role="alert">

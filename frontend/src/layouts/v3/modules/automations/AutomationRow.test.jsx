@@ -66,6 +66,15 @@ describe('AutomationRow (phase 2)', () => {
     expect(screen.getByRole('status').textContent).toMatch(/A coluna do gatilho foi apagada\. Ela não dispara\./)
   })
 
+  it('says the saved model is no longer allowed, and keeps the switch free', () => {
+    const { data } = setup(automation({ model: 'haiku', problems: [{ code: 'model_not_allowed', field: 'model' }] }))
+    expect(screen.getByRole('status').textContent).toMatch(/O modelo salvo não está mais liberado\. A execução falha até você escolher outro\./)
+    const toggle = screen.getByRole('switch', { name: /Automação/ })
+    expect(toggle.disabled).toBe(false)
+    fireEvent.click(toggle)
+    expect(data.automations.setEnabled).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps "Rodar agora" open for a disabled automation that fires by itself, and closed for a manual one', () => {
     const { data } = setup(eventAutomation({ enabled: false }))
     fireEvent.click(screen.getByRole('button', { name: 'Rodar agora' }))

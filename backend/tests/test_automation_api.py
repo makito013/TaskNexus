@@ -65,7 +65,7 @@ def slash_review(env):
 # -- capabilities ----------------------------------------------------------------------------------------------
 
 
-def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the_reason_codes(env):
+def test_capabilities_serializes_the_kinds_the_variables_the_tools_the_reason_codes_and_the_models(env):
     body = env.client.get("/api/automations/capabilities").json()
 
     assert set(body) == {
@@ -74,6 +74,8 @@ def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the
         "triggers", "trigger_fields", "codex_lossy_chars_hint", "limits", "warning_codes",
         # phase 3, additive (contract C17)
         "schedule_kinds",
+        # lot 3.5, F3 (ADR-AUT-33): the enabled models of the chat catalog
+        "models",
     }
     assert set(body["capabilities"]) == {"claude", "codex", "terminal"}
     claude = body["capabilities"]["claude"]

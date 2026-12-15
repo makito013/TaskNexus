@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, lossyChars, toInput, triggerHasCard, triggerMeta, validateForm,
-  slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice,
+  slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice, modelUnavailable, modelsOf,
 } from './editorModel.js'
 import { CAPABILITIES, automation, eventAutomation } from './automationsFixtures.js'
 
@@ -368,5 +368,58 @@ describe('editorModel, the slash command (lot 3.5, F2)', () => {
     expect(slashCommandNotice('/review', base)).toBeNull()
     expect(slashCommandNotice('/', base)).toBeNull()
     expect(slashCommandNotice('/nao-existe', { ...base, caps: CAPABILITIES.capabilities.codex })).toBeNull()
+  })
+})
+
+describe('the model of the form (lot 3.5, F3)', () => {
+  it('reads the list from the capabilities and tells a missing one from an empty one', () => {
+    expect(modelsOf(caps).map((item) => item.value)).toEqual(['opus', 'sonnet', 'haiku'])
+    expect(modelsOf({ ...caps, models: null })).toBeNull()
+    expect(modelsOf({ ...caps, models: undefined })).toBeNull()
+    expect(modelsOf({ ...caps, models: [] })).toEqual([])
+  })
+
+  it('flags a saved model that left the catalog, and blocks saving with it', () => {
+    const problems = validateForm(filled({ model: 'fable' }), caps)
+    expect(problems.map((problem) => problem.field)).toEqual(['model'])
+    expect(problems[0].message).toMatch(/Este modelo não está mais liberado/)
+    expect(modelUnavailable(filled({ model: 'haiku' }), caps)).toBe(false)
+    expect(modelUnavailable(filled({ model: 'haiku' }), { ...caps, models: [] })).toBe(true)
+  })
+
+  it('flags nothing for the default model or when the catalog could not be read', () => {
+    expect(validateForm(filled({ model: null }), caps)).toEqual([])
+    expect(validateForm(filled({ model: 'fable' }), { ...caps, models: null })).toEqual([])
+    expect(validateForm(filled({ model: 'fable' }), { ...caps, models: undefined })).toEqual([])
+  })
+
+  it('round-trips the model through the form and the payload ("Padrão do agente" is null)', () => {
+    expect(formFromAutomation(automation({ model: 'haiku' }), caps).model).toBe('haiku')
+    expect(formFromAutomation(automation({ model: null }), caps).model).toBeNull()
+    expect(toInput(filled({ model: 'haiku' }), caps).model).toBe('haiku')
+    expect(toInput(filled({ model: null }), caps).model).toBeNull()
+    expect(toInput(filled({ model: '' }), caps).model).toBeNull()
+  })
+
+  it('sends the model field to the control of the picker', () => {
+    expect(fieldIdFor('model')).toBe('v3-auto-f-model')
+  })
+
+  it('lists the model among the losses of a switch to another kind and clears it', () => {
+    const form = filled({ model: 'haiku' })
+    expect(lossesOnAgentChange(form, caps, 'codex')).toContain('o modelo Haiku')
+    expect(lossesOnAgentChange(form, caps, 'pwsh')).toContain('o modelo Haiku')
+    expect(lossesOnAgentChange(form, caps, 'claude-main')).toEqual([])
+    expect(applyAgentChange(form, caps, 'codex').model).toBeNull()
+    expect(applyAgentChange(form, caps, 'pwsh').model).toBeNull()
+    expect(applyAgentChange(form, caps, 'claude-main').model).toBe('haiku')
+  })
+
+  it('names the model by its value when the catalog no longer has it', () => {
+    expect(lossesOnAgentChange(filled({ model: 'fable' }), caps, 'codex')).toContain('o modelo fable')
+  })
+
+  it('lists no model loss when no model was chosen', () => {
+    expect(lossesOnAgentChange(filled({ model: null }), caps, 'codex').some((item) => item.startsWith('o modelo'))).toBe(false)
   })
 })

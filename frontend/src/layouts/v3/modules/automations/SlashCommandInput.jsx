@@ -29,7 +29,9 @@ const SlashCommandInput = forwardRef(function SlashCommandInput(
   const pendingCaret = useRef(null)
   const [caret, setCaret] = useState(null)
   const [typing, setTyping] = useState(false)
-  const [left, setLeft] = useState(false)
+  // The text that was already there when the field mounted (a saved automation) counts as finished: the notice of an
+  // unknown name must not wait for a blur. Typing opens it again (`onChange`) until the name is closed or the field left.
+  const [left, setLeft] = useState(true)
   const [dismissedFor, setDismissedFor] = useState(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const [argHint, setArgHint] = useState(null)

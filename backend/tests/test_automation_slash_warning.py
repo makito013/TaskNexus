@@ -5,6 +5,7 @@ monitor's real code and the preview that never refuses. Fake executors over the 
 tests use the app with the scripted chat engine."""
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ import pytest_asyncio
 from app.automation import catalog
 from app.automation.executors.base import AttemptSpec, Closed, PreflightError, TurnEnded
 from app.automation.executors.chat import ChatExecutor
+from app.automation.models import TriggerContext
 from app.automation.runner import merge_warnings, promote
 from tests.automation_event_rig import Rig
 from tests.test_automation_api import BASE, create, run, slash_review, wait_status  # noqa: F401 - fixture
@@ -329,6 +331,30 @@ async def test_preflight_returning_none_is_tolerated(rig):
 
 
 @pytest.mark.asyncio
+async def test_slow_preflight_fails_the_attempt_instead_of_hanging(rig, monkeypatch):
+    """The preflight shares the start's ceiling: one that never answers ends the run `failed spawn_failed`, nothing opens."""
+    from app.automation import runner as runner_module
+
+    monkeypatch.setattr(runner_module, "START_TIMEOUT_SECONDS", 0.2)
+
+    calls = []
+
+    async def never_answers(spec):
+        calls.append(spec.attempt_id)
+        if len(calls) > 1:  # the admission's own preflight answers; the attempt's never does
+            await asyncio.sleep(3600)
+
+    rig.executor.preflight = never_answers
+    automation = await rig.automation(trigger_type="manual", command="Review {{card.title}}")
+    run_row = await rig.runner.enqueue(automation["id"], TriggerContext(source="manual", card_id=await rig.card()))
+
+    row = await final(rig, run_row["id"])
+
+    assert (row["status"], row["failure_kind"]) == ("failed", "spawn_failed")
+    assert rig.executor.handles == []  # no chat was opened
+
+
+@pytest.mark.asyncio
 async def test_attempt_open_refuses_not_dispatchable_as_failed(retry_rig):
     """A command that became one the app does not run while the run waited: the attempt's own preflight refuses it,
     the run ends `failed` with the code and no attempt opens."""
@@ -361,6 +387,30 @@ def test_monitor_warning_is_the_real_code(slash_review):
 
     row = next(r for r in rows if r["id"] == started.json()["id"])
     assert row["warning"] == "slash_command_unknown"
+
+
+@pytest.mark.parametrize("stored,expected", [
+    ([{"code": "tools_denied", "tools": ["Bash"]}, {"code": "slash_command_unknown", "command": "x", "step": "main"}], "tools_denied"),
+    ([{"code": "slash_command_unknown", "command": "x", "step": "main"}, {"code": "tools_denied", "tools": ["Bash"]}], "slash_command_unknown"),
+    ([{"code": "move_skipped"}, {"code": "slash_command_unknown", "command": "x", "step": "custom"}], "slash_command_unknown"),
+    ([{"code": "move_skipped"}], "tools_denied"),  # a run "with warnings" from before lot 3.5 was always a denied tool
+    ([], "tools_denied"),
+])
+def test_monitor_warning_follows_the_stored_order_of_the_promoting_warnings(slash_review, stored, expected):
+    import json
+    import sqlite3
+
+    env = slash_review
+    automation = create(env, use_card_folder=False, command="/nao-existe agora")
+    started = run(env, automation["id"])
+    run_id = started.json()["id"]
+    wait_status(env, run_id, "succeeded_with_warnings")
+    with sqlite3.connect(str(env.db)) as connection:
+        connection.execute("UPDATE automation_runs SET warnings = ? WHERE id = ?", (json.dumps(stored), run_id))
+
+    rows = env.client.get("/api/monitor/activity?source=automations").json()["rows"]
+
+    assert next(r for r in rows if r["id"] == run_id)["warning"] == expected
 
 
 def test_preview_does_not_refuse_unknown_command(slash_review):

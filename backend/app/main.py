@@ -3842,7 +3842,7 @@ async def _monitor_pty_processes() -> list[dict]:
 automation_service = AutomationService(
     store=automation_store, runner=automation_runner, deps=automation_deps,
     list_agents=lambda: list(_global_agents_cache),
-    model_enabled=chat_store.model_enabled,
+    model_enabled=chat_store.model_enabled, list_models=chat_store.list_models,
     commands_for=_automation_commands_for,
     search_cards=card_store.search_for_picker,
     list_chat_sessions=chat_service.list_sessions,

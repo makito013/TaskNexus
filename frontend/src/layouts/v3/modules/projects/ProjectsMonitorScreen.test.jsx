@@ -1,16 +1,24 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, waitFor } from '@testing-library/react'
 import { monitorApi } from '../../../../services/monitorApi.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import ProjectsMonitorScreen from './ProjectsMonitorScreen.jsx'
 
 vi.mock('../monitor/MonitorScreen.jsx', () => ({
-  default: ({ source, workspaceKey }) => <div data-testid="monitor" data-source={source} data-key={workspaceKey} />,
+  default: ({ source, workspaceKey, projectName }) => (
+    <div data-testid="monitor" data-source={source} data-key={workspaceKey} data-project-name={projectName?.('Pessoal/tn-sandbox') ?? 'none'} />
+  ),
 }))
 
 const REGISTRY = {
   seeded: null,
-  workspaces: [{ id: 1, key: 'Pessoal', name: 'Pessoal', origin: 'seed', archived: false, projects: [] }],
+  workspaces: [{
+    id: 1, key: 'Pessoal', name: 'Pessoal', origin: 'seed', archived: false,
+    projects: [{
+      id: 1, key: 'Pessoal/tn-sandbox', name: 'tn-sandbox', origin: 'seed', archived: false, primary_locked: true,
+      folders: [{ id: 1, path: 'D:\\projetos\\Pessoal\\tn-sandbox', is_primary: true, position: 0, exists: true }],
+    }],
+  }],
 }
 
 beforeEach(() => {
@@ -31,6 +39,13 @@ describe('ProjectsMonitorScreen (the "Monitor de chats" of a project, phase F)',
     expect(monitor.dataset.key).toBe('Pessoal')
     expect(await screen.findByText('Pessoal', { selector: 'p' })).toBeTruthy()
     expect(document.title).toBe('Monitor de chats · TaskNexus')
+  })
+
+  it('hands the monitor the resolver of project names of the registry (CA1.8, F1 review)', async () => {
+    render(<ProjectsMonitorScreen workspaceKey="Pessoal" navigate={vi.fn()} />)
+
+    const monitor = screen.getByTestId('monitor')
+    await waitFor(() => expect(monitor.dataset.projectName).toBe('tn-sandbox'))
   })
 
   it('with no project chosen, asks for one and opens no monitor', () => {
