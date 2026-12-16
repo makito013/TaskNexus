@@ -218,3 +218,18 @@ def test_scheduler_stops_with_runner_shutdown(tmp_path):
     assert runner._pump_task is None and runner._stopping
     asyncio.run(runner._run_time_pass())  # what the pump would do on a late wake-up: nothing once stopping
     assert len(passes) == seen
+
+
+def test_the_registry_has_one_executor_per_kind_and_the_agy_uses_the_shared_pty_host(booted):
+    """Lot 3.5 (F5, ADR-AUT-35): the agy is registered like codex and the terminal, on the same PTY host, and an agent of
+    `ia` gemini, antigravity or agy finds it (C23.1)."""
+    from app.automation.executors.pty import AgyProfile, PtyExecutor
+
+    _client, main_mod, _calls = booted
+    registry = main_mod.automation_registry
+
+    assert sorted(registry.kinds()) == ["claude", "codex", "gemini", "terminal"]
+    agy = registry.get("gemini")
+    assert isinstance(agy, PtyExecutor) and isinstance(agy.profile, AgyProfile)
+    assert agy._host is main_mod.automation_pty_host and agy._host is registry.get("terminal")._host
+    assert all(registry.get(ia) is agy for ia in ("antigravity", "agy", "Antigravity"))

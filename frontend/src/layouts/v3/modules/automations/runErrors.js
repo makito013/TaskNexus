@@ -39,7 +39,9 @@ const SAVE_REFUSALS = {
   tool_unknown: () => 'O servidor não reconhece uma das ferramentas da lista.',
   tool_not_allowed: () => 'Uma das ferramentas da lista não pode ser liberada numa automação.',
   capability_unsupported: (error) => {
-    if (error.field === 'on_finish.custom') return 'O terminal não tem comando personalizado.'
+    // The terminal and the Antigravity take no second turn (Designer F5.2).
+    if (error.field === 'on_finish.custom') return 'Este agente não tem segundo passo.'
+    if (error.field === 'permission_mode') return 'Este agente só roda com permissão total confirmada.'
     if (error.field === 'allowed_tools') return 'Este agente não aceita a lista de ferramentas.'
     return 'Este agente não suporta o que foi escolhido aqui.'
   },

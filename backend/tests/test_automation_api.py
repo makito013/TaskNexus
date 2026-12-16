@@ -77,14 +77,15 @@ def test_capabilities_serializes_the_kinds_the_variables_the_tools_the_reason_co
         # lot 3.5, F3 (ADR-AUT-33): the enabled models of the chat catalog
         "models",
     }
-    assert set(body["capabilities"]) == {"claude", "codex", "terminal"}
+    assert set(body["capabilities"]) == {"claude", "codex", "terminal", "gemini"}  # gemini: lot 3.5 (C23.2)
     claude = body["capabilities"]["claude"]
     assert claude["panel"] == "chat" and claude["template_mode"] == "inline_data"
     assert claude["limits"] == {"max_duration_seconds": {"min": 60, "max": 21600, "default": 7200}}
     assert body["capabilities"]["codex"]["limits"]["idle_end_seconds"] == {"min": 30, "max": 1800, "default": 180}
     assert body["capabilities"]["terminal"]["template_mode"] == "env"
     agent = next(a for a in body["agents"] if a["id"] == "claude")
-    assert agent == {"id": "claude", "name": "A", "kind": "claude", "available": True}
+    # Lot 3.5 (C23.1): `kind` is the normalized kind of automation and `ia` what the registry of agents says.
+    assert agent == {"id": "claude", "name": "A", "kind": "claude", "ia": "claude", "available": True}
     assert {"name": "card.title", "label": "Nome do card", "source": "card", "kind": "free_text",
             "env": "TN_CARD_TITLE"} in body["variables"]
     tools = {t["name"]: t for t in body["tools"]}
@@ -125,10 +126,12 @@ def test_capabilities_lists_triggers_and_limits(env):
 
 
 def test_an_agent_of_a_kind_without_executor_is_listed_as_unavailable(env):
-    env.add_agent(id="agy", ia="agy", cmd=["agy"])
+    # Lot 3.5 (F5): the agy has an executor now, and the cursor-agent its own reason (C23.8); a kind nobody runs is
+    # still `agent_kind_unsupported`.
+    env.add_agent(id="aider", ia="aider", cmd=["aider"])
     agents = {a["id"]: a for a in env.client.get("/api/automations/capabilities").json()["agents"]}
 
-    assert agents["agy"]["available"] is False and agents["agy"]["reason"] == "agent_kind_unsupported"
+    assert agents["aider"]["available"] is False and agents["aider"]["reason"] == "agent_kind_unsupported"
 
 
 def test_codex_and_terminal_agents_are_available_only_when_configured(env, tmp_path):
@@ -142,7 +145,7 @@ def test_codex_and_terminal_agents_are_available_only_when_configured(env, tmp_p
     env.add_agent(id="pwsh", ia="terminal", cmd=["powershell"])
     agents = {a["id"]: a for a in env.client.get("/api/automations/capabilities").json()["agents"]}
 
-    assert agents["codex-shim"] == {"id": "codex-shim", "name": "A", "kind": "codex", "available": False,
+    assert agents["codex-shim"] == {"id": "codex-shim", "name": "A", "kind": "codex", "ia": "codex", "available": False,
                                     "reason": "codex_cmd_not_configured"}
     assert agents["codex-ok"]["available"] is True and "reason" not in agents["codex-ok"]
     assert agents["bash"]["available"] is False and agents["bash"]["reason"] == "terminal_shell_unsupported"
@@ -737,6 +740,7 @@ def test_agent_options_marks_incompatible_with_reason(env):
     add_agents(env)
     env.add_agent(id="bash", nome="Bash", ia="terminal", cmd=["no-such-shell-here"])
     env.add_agent(id="agy", nome="Agy", ia="agy", cmd=["agy"])
+    env.add_agent(id="aider", nome="Aider", ia="aider", cmd=["aider"])
     waiting = waiting_run(env, permission_mode="tool_list", allowed_tools=["Read"])
 
     options = {
@@ -752,7 +756,9 @@ def test_agent_options_marks_incompatible_with_reason(env):
     assert verdict("claude-alt") == (True, None, None)
     assert verdict("codex") == (False, "capability_unsupported", "allowed_tools")  # a tool list never leaves claude
     assert verdict("bash") == (False, "capability_unsupported", "agent_id")  # a terminal never trades places
-    assert verdict("agy") == (False, "agent_kind_unsupported", "agent_id")
+    # Lot 3.5 (F5): the agy has an executor now; a tool list never gains its full permission (C23.2).
+    assert verdict("agy") == (False, "capability_unsupported", "allowed_tools") and options["agy"]["kind"] == "gemini"
+    assert verdict("aider") == (False, "agent_kind_unsupported", "agent_id")
 
 
 def test_cancel_waiting_route(env):

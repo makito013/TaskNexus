@@ -174,5 +174,5 @@ export function phoneOccurrence(row) {
 // The "Automação" badge marks a CHAT an automation opened (a run already says "Automação" in its origin word).
 export const showsAutomationBadge = (row) => row.kind !== 'run' && row.origin === 'automation'
 
-const AGENT_LABELS = { claude: 'Claude', codex: 'codex', terminal: 'terminal' }
+const AGENT_LABELS = { claude: 'Claude', codex: 'codex', terminal: 'terminal', gemini: 'Antigravity' }
 export const agentLabel = (kind) => AGENT_LABELS[kind] ?? kind ?? ''

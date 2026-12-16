@@ -29,6 +29,9 @@ REASON_CODES = (
     # Lot 3.5 (contract C19): the card of a run "in the card's folder" has no usable folder, and a "N days before the due
     # date" run whose card left the legacy filter. `card_out_of_scope` above is no longer emitted (old runs only).
     "card_folder_unavailable", "card_outside_filter",
+    # Lot 3.5 (contract C23): the agy's code 3 that is not its time limit; an Antigravity agent whose command is not an
+    # `agy.exe`; the cursor-agent kept out until it can be measured (C23.8, a reason of `/capabilities`).
+    "agent_error", "agy_cmd_unsupported", "cursor_not_verified",
 )
 # The codes of `automation_runs.warnings` (contract C12). Additive: the client keeps one text per code.
 WARNING_CODES = (

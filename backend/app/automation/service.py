@@ -141,9 +141,14 @@ class AutomationService:
         models = await self._enabled_models()
         agents = []
         for agent in self._list_agents():
-            entry = {"id": agent.id, "name": agent.nome, "kind": agent.ia, "available": True}
-            executor = self.runner.registry.get(agent.ia)
-            reason = "agent_kind_unsupported" if executor is None else _unavailable_reason(executor, agent)
+            # `kind` is the kind of automation (C23.1: `antigravity`/`agy` are `gemini`); `ia` is what the registry says.
+            kind = caps_module.agent_kind_of(agent.ia)
+            entry = {"id": agent.id, "name": agent.nome, "kind": kind, "ia": agent.ia, "available": True}
+            executor = self.runner.registry.get(kind)
+            if executor is None:
+                reason = "cursor_not_verified" if kind in caps_module.CURSOR_KINDS else "agent_kind_unsupported"
+            else:
+                reason = _unavailable_reason(executor, agent)
             if reason:
                 entry.update(available=False, reason=reason)
             agents.append(entry)
@@ -388,12 +393,19 @@ class AutomationService:
         agent = self.deps.get_agent(data.agent_id)
         if agent is None:
             raise AutomationError("agent_unavailable", "this agent is not registered", field="agent_id")
-        if self.runner.registry.get(agent.ia) is None:
+        kind = caps_module.agent_kind_of(agent.ia)
+        if self.runner.registry.get(kind) is None:
             raise AutomationError("agent_kind_unsupported", f"agents of kind '{agent.ia}' are not supported", field="agent_id")
-        kind = agent.ia
         caps = caps_module.CAPABILITIES[kind]
         tools = catalog.validate_allowed_tools(data.allowed_tools)
         on_finish, trigger_config, retry_max = self._kept_phase2_fields(data, previous)
+        # Contract C23.3: an agent that always runs with full permission (the agy) takes only "approve all", with the
+        # same one-time confirmation the claude one has.
+        if caps.approve_all_required and not (data.permission_mode == "approve_all" and data.approve_all_confirmed):
+            raise AutomationError(
+                "approve_all_not_confirmed", "this agent runs with full permission: confirm 'approve all'",
+                field="approve_all_confirmed",
+            )
         caps_module.check_snapshot_for_agent({
             "agent_kind": kind, "allowed_tools": tools, "permission_mode": data.permission_mode,
             "command": data.command, "on_finish": on_finish,
@@ -767,7 +779,7 @@ class AutomationService:
             current = agent.id == snapshot.get("agent_id")
             refusal = None if current else self.runner.switch_refusal(snapshot, agent)
             options.append({
-                "id": agent.id, "name": agent.nome, "kind": agent.ia, "current": current,
+                "id": agent.id, "name": agent.nome, "kind": caps_module.agent_kind_of(agent.ia), "current": current,
                 "compatible": refusal is None,
                 "reason": refusal.code if refusal else None, "field": refusal.field if refusal else None,
             })

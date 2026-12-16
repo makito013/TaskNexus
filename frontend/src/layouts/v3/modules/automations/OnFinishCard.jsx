@@ -70,7 +70,7 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
         id="v3-auto-f-onfinish-movebox"
         checked={finish.moveEnabled}
         label="Mover o card para"
-        help="Só move se o card ainda estiver na coluna em que estava quando a execução abriu. Se o agente já moveu o card, o passo é pulado sem erro."
+        help="Só move se o card ainda estiver na coluna em que estava quando a execução abriu. Se o card saiu dessa coluna, o passo é pulado sem erro."
         onChange={(checked) => set({ moveEnabled: checked, moveColumn: checked ? finish.moveColumn : '' })}
       >
         <div className="v3-field">
@@ -99,7 +99,10 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
         {agentCanMoveCard(form, kind) ? (
           <div className="v3-callout v3-callout--warn" role="note">
             <DialogIcon name="alert" />
-            <p>O agente também pode mover o card. Se ele mover antes, este passo é pulado e a execução registra “Mover pulado”.</p>
+            <p>
+              O agente também pode mover o card. Se ele tirar o card da coluna em que estava quando a execução abriu, este
+              passo é pulado e a execução registra “Mover pulado”.
+            </p>
           </div>
         ) : null}
         {ownColumn ? (
@@ -164,7 +167,9 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
           ) : null}
         </Step>
       ) : (
-        <p className="v3-type-body-sm v3-auto-muted">O terminal roda um comando só e não tem segundo passo.</p>
+        <p className="v3-type-body-sm v3-auto-muted">
+          {kind === 'gemini' ? 'O Antigravity roda uma tarefa só e não tem segundo passo.' : 'O terminal roda um comando só e não tem segundo passo.'}
+        </p>
       )}
 
       <WhenEachRuns />

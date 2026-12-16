@@ -126,7 +126,8 @@ def test_on_finish_custom_on_terminal_rejected(env):
 
     assert ok.status_code == 201, ok.text
     assert refusal(refused) == ("capability_unsupported", "on_finish.custom")
-    assert refused.json()["detail"] == "The terminal has no second step."
+    # Lot 3.5 (contract C23.2): the text names any agent without a second step (the terminal and the agy).
+    assert refused.json()["detail"] == "This agent has no second step."
 
 
 def test_on_finish_custom_has_a_limit_per_kind(env):

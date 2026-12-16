@@ -3,14 +3,22 @@ it from `GET /capabilities` and the server validates against the very same table
 from __future__ import annotations
 
 from .errors import AutomationError
-from .executors.base import ExecutorCapabilities
+from .executors.base import IA_ALIASES, ExecutorCapabilities, agent_kind_of
+
+__all__ = [
+    "CAPABILITIES", "CURSOR_KINDS", "IA_ALIASES", "IDLE_END_LIMITS", "MAX_DURATION_LIMITS", "agent_kind_of",
+    "capabilities_of", "check_snapshot_for_agent", "serialize",
+]
 
 # Seconds. (min, max, default); the maximum duration is optional for claude and required for the PTY kinds.
 MAX_DURATION_LIMITS = {
     "claude": (60, 21_600, 7_200),
     "codex": (60, 21_600, 1_800),
     "terminal": (60, 21_600, 1_800),
+    "gemini": (60, 21_600, 1_800),
 }
+# Contract C23.8 (ADR-AUT-36): the cursor-agent has no executor; `/capabilities` names why with a reason of its own.
+CURSOR_KINDS = frozenset({"cursor", "cursor-agent", "cursor_agent"})
 IDLE_END_LIMITS = {"codex": (30, 1_800, 180)}
 
 CAPABILITIES = {
@@ -29,6 +37,13 @@ CAPABILITIES = {
         template_mode="env", send_followup=False, structured_rate_limit=False,
         never_waits_for_approval="not_guaranteed", max_duration_required=True, idle_end=False,
     ),
+    # Lot 3.5 (contract C23.2, ADR-AUT-35): the agy in one-shot mode (`-p`) in a PTY. It always runs with
+    # `--dangerously-skip-permissions`, so it takes only an automation with "Aprovar tudo" confirmed.
+    "gemini": ExecutorCapabilities(
+        agent_kind="gemini", panel="terminal", tool_allowlist=False, approve_all=True, approve_all_required=True,
+        slash_commands=False, template_mode="inline_data", send_followup=False, structured_rate_limit=False,
+        never_waits_for_approval="guaranteed", max_duration_required=True, idle_end=False,
+    ),
 }
 
 
@@ -44,9 +59,12 @@ def check_snapshot_for_agent(snapshot: dict, agent_kind: str) -> None:
     Nothing is dropped to make it fit: dropping a tool list on the way to codex would trade a per-tool allowance for
     the `workspace-write` sandbox, which widens what the run may do. So a claude run with `tool_list` never moves to
     another kind, whatever the length of its list (A2); a terminal never trades places with an agent; a slash command
-    the origin would dispatch needs a target that dispatches it; a final custom step needs a target with a second step."""
+    the origin would dispatch needs a target that dispatches it; a final custom step needs a target with a second step.
+    A target that only runs with full permission (the agy, C23.2) takes only a snapshot already in "approve all": a codex
+    run (sandbox) or a claude run with a tool list never gains full permission in silence."""
+    agent_kind = agent_kind_of(agent_kind)
     caps = CAPABILITIES[agent_kind]
-    origin = snapshot.get("agent_kind") or agent_kind
+    origin = agent_kind_of(snapshot.get("agent_kind")) or agent_kind
     origin_caps = CAPABILITIES.get(origin, caps)
     if (origin == "terminal") != (agent_kind == "terminal"):
         raise AutomationError("capability_unsupported", "a terminal never trades places with an agent", field="agent_id")
@@ -58,11 +76,13 @@ def check_snapshot_for_agent(snapshot: dict, agent_kind: str) -> None:
         )
     if snapshot.get("permission_mode") == "approve_all" and not caps.approve_all:
         raise AutomationError("capability_unsupported", "this agent does not support 'approve all'", field="permission_mode")
+    if caps.approve_all_required and snapshot.get("permission_mode") != "approve_all":
+        raise AutomationError("capability_unsupported", "this agent only runs with 'approve all'", field="permission_mode")
     command = str(snapshot.get("command") or "").lstrip()
     if command.startswith("/") and origin_caps.slash_commands and not caps.slash_commands:
         raise AutomationError("capability_unsupported", "this agent does not run slash commands", field="command")
     if (snapshot.get("on_finish") or {}).get("custom") and not caps.send_followup:
-        raise AutomationError("capability_unsupported", "The terminal has no second step.", field="on_finish.custom")
+        raise AutomationError("capability_unsupported", "This agent has no second step.", field="on_finish.custom")
 
 
 def serialize(kind: str) -> dict:

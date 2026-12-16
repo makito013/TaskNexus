@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
-import { AGENT_KIND_LABELS, TRIGGER_OPTION_LABELS, fieldLabel, onFinishPhrase, triggerWords, usesCardVariable } from './automationModel.js'
+import { AGENT_KIND_LABELS, TRIGGER_OPTION_LABELS, agentChoiceLabel, fieldLabel, onFinishPhrase, triggerWords, usesCardVariable } from './automationModel.js'
 import {
-  agentById, agentChoiceReason, applyProjectMode, capsOfAgent, kindOfAgent, legacyFilterOf, legacyFilterRemoved, needsFolder, triggerHasCard, triggerMeta,
+  agentById, agentChoiceReason, applyProjectMode, capsOfAgent, fullPermissionText, kindOfAgent, legacyFilterOf, legacyFilterRemoved, needsFolder, triggerHasCard, triggerMeta,
 } from './editorModel.js'
 import { SCHEDULE_OPTION_LABELS, formSchedulePhrase, isScheduleKind, offeredKinds, scheduleLimits } from './scheduleModel.js'
 
@@ -138,7 +138,8 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
 
   const permissionValue = !caps ? 'sem agente'
     : kind === 'terminal' ? 'sem restrições do TaskNexus'
-      : !caps.tool_allowlist ? 'numa área restrita fixa'
+      : caps.approve_all_required ? 'com permissão total'
+        : !caps.tool_allowlist ? 'numa área restrita fixa'
         : approveAll ? 'com Aprovar tudo'
           : `com ${form.allowedTools.length} ${form.allowedTools.length === 1 ? 'ferramenta permitida' : 'ferramentas permitidas'}`
   const timeValue = form.maxMinutes === '' ? (caps?.max_duration_required ? 'escolher…' : 'sem tempo definido') : `${form.maxMinutes} min`
@@ -300,7 +301,7 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
                   name="agent"
                   checked={item.id === form.agentId}
                   disabled={!item.available}
-                  label={`${AGENT_KIND_LABELS[item.kind] ?? item.name}${item.name && AGENT_KIND_LABELS[item.kind] !== item.name ? ` (${item.name})` : ''}`}
+                  label={agentChoiceLabel(item.kind, item.name)}
                   note={agentChoiceReason(item) ?? (item.kind === 'claude' ? 'Via chat do TaskNexus' : 'Via terminal')}
                   onChange={() => { onAgentPick(item.id); close() }}
                 />
@@ -343,7 +344,12 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
               )}
             </div>
           ) : null}
-          {openGap === 'permissions' ? (
+          {openGap === 'permissions' && caps?.approve_all_required ? (
+            <p className="v3-callout v3-callout--warn v3-type-body-sm">
+              {fullPermissionText(agentName)}{' '}
+              <button type="button" className="v3-auto-linkbtn" onClick={() => { close(false); onFocusField('v3-auto-f-permissions') }}>Ir para as permissões</button>
+            </p>
+          ) : openGap === 'permissions' ? (
             <p className="v3-type-body-sm">
               {kind === 'terminal' ? 'Sem restrições. O comando roda cru.'
                 : !caps?.tool_allowlist ? 'Área restrita fixa. O codex escreve só na pasta do projeto e não pede aprovação. Você não escolhe ferramentas.'

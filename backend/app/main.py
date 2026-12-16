@@ -33,7 +33,7 @@ from app.automation.clock import AutomationClock
 from app.automation.events import EventBus
 from app.automation.executors.base import ExecutorRegistry
 from app.automation.executors.chat import ChatExecutor
-from app.automation.executors.pty import CodexProfile, PtyExecutor, TerminalProfile
+from app.automation.executors.pty import AgyProfile, CodexProfile, PtyExecutor, TerminalProfile
 from app.automation.notify_registry import NotifyRegistry
 from app.automation.runner import AutomationRunner, RunnerDeps, resolve_max_concurrent
 from app.automation.scheduler import TimeTriggers, wakes_scheduler
@@ -3787,6 +3787,8 @@ automation_registry.register(PtyExecutor(
     host=automation_pty_host, get_agent=_automation_agent,
 ))
 automation_registry.register(PtyExecutor(TerminalProfile(), host=automation_pty_host, get_agent=_automation_agent))
+# Lot 3.5 (ADR-AUT-35): the agy in one-shot mode; agents of `ia` gemini, antigravity or agy (contract C23.1).
+automation_registry.register(PtyExecutor(AgyProfile(), host=automation_pty_host, get_agent=_automation_agent))
 automation_events = EventBus()
 automation_runner = AutomationRunner(
     store=automation_store, registry=automation_registry, deps=automation_deps, events=automation_events,

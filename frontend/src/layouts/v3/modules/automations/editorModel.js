@@ -239,13 +239,17 @@ export function emptyForm(capabilities) {
 }
 
 // The time a kind needs from the start (required for codex and terminal): its default, unless one is already there.
+// A kind that only runs with "Aprovar tudo" (the Antigravity, C23.3) starts in that mode, still to be confirmed.
 export function withKindDefaults(form, capabilities) {
   const caps = capsOfAgent(capabilities, form.agentId)
   if (!caps) return form
   const duration = limitOf(caps, 'max_duration_seconds')
   const idle = limitOf(caps, 'idle_end_seconds')
+  const forced = caps.approve_all_required && form.permissionMode !== 'approve_all'
+    ? { permissionMode: 'approve_all', approveAllConfirmed: false, allowedTools: [] } : {}
   return {
     ...form,
+    ...forced,
     maxMinutes: form.maxMinutes === '' && caps.max_duration_required && duration ? String(secondsToMinutes(duration.default)) : form.maxMinutes,
     idleSeconds: caps.idle_end ? (form.idleSeconds === '' && idle ? String(idle.default) : form.idleSeconds) : '',
   }
@@ -573,7 +577,7 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
     add('allowed_tools', 'Marque ao menos uma ferramenta, ou o agente não consegue fazer nada.')
   }
   if (form.permissionMode === 'approve_all' && !form.approveAllConfirmed) {
-    add('approve_all_confirmed', 'Confirme o Aprovar tudo.')
+    add('approve_all_confirmed', caps?.approve_all_required ? 'Confirme a permissão total deste agente.' : 'Confirme o Aprovar tudo.')
   }
 
   const duration = limitOf(caps, 'max_duration_seconds')
@@ -598,15 +602,28 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
   return problems
 }
 
+// The text of an agent that only runs without asking (the Antigravity, Designer F5.2 with C23.3).
+export const fullPermissionText = (agentName) => `Permissão total. O ${agentName ?? 'agente'} roda sem pedir confirmação e pode agir fora da pasta do projeto. Você não escolhe ferramentas.`
+
+// The text of an agent of "Agente executor" that runs one task and ends when its process exits (Designer F5.2).
+export const ONE_SHOT_NOTICE = 'Roda uma tarefa só e termina quando o processo sai. Sem comandos prontos, sem escolha de modelo e sem segundo passo.'
+
 export function agentChoiceReason(agent) {
   if (agent.available) return null
   if (agent.reason === 'agent_kind_unsupported') {
     return AGENT_KIND_LABELS[agent.kind]
-      ? 'Ainda não disponível: chega na próxima etapa.'
+      ? 'Indisponível: este agente não roda automações nesta versão.'
       : 'Indisponível: não avisa quando termina.'
   }
   if (agent.reason === 'codex_cmd_not_configured') {
     return 'Configure o agente codex na tela de Agentes: o comando precisa ser o caminho completo do node.exe seguido do caminho do codex.js.'
+  }
+  // Lot 3.5 F5 (C23.4, ADR-AUT-36): the Antigravity needs the real executable; the cursor-agent was not measured.
+  if (agent.reason === 'agy_cmd_unsupported') {
+    return 'Indisponível: o Antigravity precisa apontar para o agy.exe na tela de Agentes (não um .cmd, .bat ou .ps1).'
+  }
+  if (agent.reason === 'cursor_not_verified') {
+    return 'Indisponível: não deu para testar o cursor-agent nesta máquina (CLI sem login).'
   }
   return 'Indisponível agora.'
 }

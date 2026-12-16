@@ -21,6 +21,13 @@ export const CAPABILITIES = {
       max_duration_required: true, idle_end: false, never_waits_for_approval: 'not_guaranteed',
       limits: { max_duration_seconds: { min: 60, max: 21600, default: 1800 } },
     },
+    // Lot 3.5 F5: the Antigravity (`agy`), one task per process, only with a confirmed "Aprovar tudo" (C23.3).
+    gemini: {
+      agent_kind: 'gemini', panel: 'terminal', tool_allowlist: false, approve_all: true, approve_all_required: true, slash_commands: false,
+      template_mode: 'inline_data', send_followup: false, structured_rate_limit: false, max_duration_required: true, idle_end: false,
+      never_waits_for_approval: 'guaranteed',
+      limits: { max_duration_seconds: { min: 60, max: 21600, default: 1800 } },
+    },
   },
   variables: [
     { name: 'card.title', label: 'Nome do card', source: 'card', kind: 'free_text', env: 'TN_CARD_TITLE' },

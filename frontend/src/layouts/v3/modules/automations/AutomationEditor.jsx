@@ -4,6 +4,7 @@ import Dialog, { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
 import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
 import { useAutomationsData } from './AutomationsContext.jsx'
+import ApproveAllConfirm from './ApproveAllConfirm.jsx'
 import CapabilityNotice from './CapabilityNotice.jsx'
 import CommandField from './CommandField.jsx'
 import OnFinishCard from './OnFinishCard.jsx'
@@ -16,7 +17,7 @@ import TriggerCard from './TriggerCard.jsx'
 import VariablePalette from './VariablePalette.jsx'
 import { AGENT_KIND_LABELS, formatIn, hasBrokenVariable, secondsToMinutes } from './automationModel.js'
 import {
-  agentById, applyAgentChange, applyTrigger, capsOfAgent, projectScope, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isDirty,
+  agentById, applyAgentChange, applyTrigger, capsOfAgent, fullPermissionText, projectScope, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isDirty,
   isEventTrigger, kindOfAgent, lossesOnAgentChange, modelLabel, modelsOf, modelUnavailable, MODEL_UNAVAILABLE_MESSAGE, toInput, requiredParamNames, slashCommandFolder, slashCommandMode, triggerHasCard,
   triggerMeta, validateForm,
 } from './editorModel.js'
@@ -28,6 +29,36 @@ import { useCommandPreview } from './useCommandPreview.js'
 import { useReadyCommands } from './useReadyCommands.js'
 
 const LEAVE_TITLE_ID = 'v3-auto-leave-title'
+
+// "Permissões do agente" of an agent that only runs with full permission (the Antigravity, Designer F5.2 with C23.3):
+// no list to pick, and the confirmation of "Aprovar tudo" is still asked before saving.
+function FullPermissionCard({ agentName, confirmed, problem, onConfirm }) {
+  const [confirming, setConfirming] = useState(false)
+  return (
+    <section className="v3-auto-card" id="v3-auto-f-permissions" tabIndex={-1} aria-label="Permissões do agente">
+      <h2 className="v3-type-label">Permissões do agente</h2>
+      <div className="v3-callout v3-callout--warn">
+        <DialogIcon name="alert" />
+        <p className="v3-type-body-sm">{fullPermissionText(agentName)}</p>
+      </div>
+      {confirmed ? (
+        <p className="v3-type-caption v3-auto-muted">Permissão total confirmada.</p>
+      ) : (
+        <div className="v3-auto-inline-actions">
+          <Button variant="secondary" size="sm" onClick={() => setConfirming(true)}>Confirmar permissão total</Button>
+        </div>
+      )}
+      {problem ? <p className="v3-msg v3-msg--err">{problem}</p> : null}
+      {confirming ? (
+        <ApproveAllConfirm
+          unrestrictedAgent={agentName}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => { setConfirming(false); onConfirm() }}
+        />
+      ) : null}
+    </section>
+  )
+}
 
 function Skeleton() {
   return (
@@ -447,6 +478,13 @@ function EditorBody({ existing, capabilities }) {
             form={form}
             onChange={setForm}
             problem={problemOf('allowed_tools', 'approve_all_confirmed', 'permission_mode')}
+          />
+        ) : agentCaps?.approve_all_required ? (
+          <FullPermissionCard
+            agentName={AGENT_KIND_LABELS[kind] ?? agent?.name ?? 'agente'}
+            confirmed={form.permissionMode === 'approve_all' && form.approveAllConfirmed}
+            problem={problemOf('approve_all_confirmed', 'permission_mode', 'allowed_tools')}
+            onConfirm={() => setForm({ permissionMode: 'approve_all', approveAllConfirmed: true, allowedTools: [] })}
           />
         ) : (
           <section className="v3-auto-card" id="v3-auto-f-permissions" tabIndex={-1} aria-label="Permissões do agente">

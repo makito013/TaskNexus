@@ -23,7 +23,7 @@ from . import context as run_context
 from . import retry_policy
 from . import schedule_rules
 from . import templating
-from .capabilities import check_snapshot_for_agent
+from .capabilities import agent_kind_of, check_snapshot_for_agent
 from .errors import PROMOTING_WARNING_CODES, AutomationError
 from .events import EventBus
 from .executors.base import (
@@ -677,7 +677,7 @@ class AutomationRunner:
                 "agent_kind_unsupported", f"agents of kind '{getattr(agent, 'ia', '')}' are not supported", field="agent_id",
             )
         try:
-            check_snapshot_for_agent(snapshot, agent.ia)
+            check_snapshot_for_agent(snapshot, agent_kind_of(agent.ia))
         except AutomationError as exc:
             return exc
         return None
@@ -699,11 +699,12 @@ class AutomationRunner:
         refusal = self.switch_refusal(snapshot, agent)
         if refusal is not None:
             raise refusal
+        kind = agent_kind_of(agent.ia)
         switched = {
-            **snapshot, "agent_id": agent_id, "agent_kind": agent.ia,
-            "model": snapshot.get("model") if agent.ia == "claude" else None,
+            **snapshot, "agent_id": agent_id, "agent_kind": kind,
+            "model": snapshot.get("model") if kind == "claude" else None,
         }
-        executor = self.registry.get(agent.ia)
+        executor = self.registry.get(kind)
         spec = self._spec(
             {**switched, "id": run["automation_id"]}, run_id, "preflight", run["attempt_count"] + 1, run["project_ref"],
             run["context"], executor, card_folder=_opens_in_card_folder(run),

@@ -51,7 +51,8 @@ TERMINAL_CAPS = replace(
     send_followup=False, structured_rate_limit=False, never_waits_for_approval="not_guaranteed",
     max_duration_required=True, idle_end=False,
 )
-AGENT_KINDS = {"claude": "claude", "codex": "codex", "bash": "terminal"}
+# Lot 3.5 (F5): an Antigravity agent, registered under one of the aliases of the `gemini` kind (C23.1).
+AGENT_KINDS = {"claude": "claude", "codex": "codex", "bash": "terminal", "agy": "antigravity"}
 
 
 def automation_values(**overrides) -> dict:
@@ -68,11 +69,13 @@ def automation_values(**overrides) -> dict:
 
 
 class Rig:
-    def __init__(self, tmp_path, *, project_exists=None):
+    def __init__(self, tmp_path, *, project_exists=None, cards: CardStore | None = None):
         self.tmp_path = tmp_path
         self.clock = Clock()
         self.timers: list[float] = []  # the delays the runner armed
-        self.cards = CardStore(db_path=str(tmp_path / "cards.db"))
+        # `cards`: the CardStore of the real app (its hooks write there); the rig then neither opens nor closes it.
+        self._own_cards = cards is None
+        self.cards = cards if cards is not None else CardStore(db_path=str(tmp_path / "cards.db"))
         self.store = AutomationStore(db_path=str(tmp_path / "automations.db"), clock=self.clock)
         self.executor = FakeExecutor()
         self.codex = KindExecutor(CODEX_CAPS)
@@ -81,7 +84,8 @@ class Rig:
         self._project_exists = project_exists or (lambda ref: True)
 
     async def start(self) -> "Rig":
-        await self.cards.initialize()
+        if self._own_cards:
+            await self.cards.initialize()
         await self.store.initialize()
         registry = ExecutorRegistry()
         for executor in (self.executor, self.codex, self.terminal):
@@ -101,7 +105,7 @@ class Rig:
         )
         self.runner.start()
         self.dispatcher = TriggerDispatcher(store=self.store, runner=self.runner, deps=self.deps, clock=self.clock)
-        self.cards.add_change_listener(self.dispatcher.on_card_change)
+        self._unsubscribe = self.cards.add_change_listener(self.dispatcher.on_card_change)
         self.dispatcher.start()
         return self
 
@@ -110,10 +114,12 @@ class Rig:
         return SimpleNamespace(cancel=lambda: None)
 
     async def stop(self) -> None:
+        self._unsubscribe()
         await self.dispatcher.shutdown()
         await self.runner.shutdown()
         await self.store.close()
-        await self.cards.close()
+        if self._own_cards:
+            await self.cards.close()
 
     # -- helpers ----------------------------------------------------------------------------------------------
 

@@ -56,8 +56,14 @@ async def test_tool_list_with_bash_event_fire_uses_same_policy_as_run_now(rig):
 # -- Lot 3.5 F4 (CA4.2): `mover_card` in "Lista de ferramentas" -----------------------------------------------------
 
 MOVE_TOOL = "mcp__escritorio-cards__mover_card"
-# The servers the product hands an automation chat (`main._escritorio_mcp_servers`): their tools are the product's.
-PRODUCT_SERVERS = ("escritorio-tarefas", "escritorio-cards", "escritorio-visualizador")
+
+
+def product_servers() -> dict:
+    """The servers the app really hands a chat: what `ChatService` puts in `ChatSpec.mcp_servers` (F4 reservation 2:
+    never a hand-copied list, so renaming `escritorio-cards` in `main.py` turns these tests red)."""
+    import app.main as main_mod
+
+    return main_mod.chat_service.escritorio_mcp_servers("session-1")
 
 
 def product_verdict(mode: str, allowed: list[str], tool: str, tmp_path) -> tuple[str, str | None]:
@@ -67,8 +73,15 @@ def product_verdict(mode: str, allowed: list[str], tool: str, tmp_path) -> tuple
     policy = UnattendedPolicy(mode=mode, allowed_tools=tuple(allowed), run_id="run-1")
     return permissions.unattended_verdict(
         policy, tool, {"id": "7", "coluna": "em_teste"}, str(tmp_path), [], ConnectorPolicy(allowed=()),
-        permissions.product_tool_prefixes(PRODUCT_SERVERS),
+        permissions.product_tool_prefixes(product_servers()),
     )
+
+
+def test_the_real_server_list_carries_the_move_tool_of_the_hook():
+    """The adapter that posts the move is the `escritorio-cards` server of the real list, pointed at the move hook."""
+    servers = product_servers()
+    assert servers["escritorio-cards"]["env"]["ESCRITORIO_HOOK_MOVE_URL"].endswith("/api/hooks/cards/move")
+    assert MOVE_TOOL.startswith("mcp__escritorio-cards__")
 
 
 @pytest.mark.asyncio

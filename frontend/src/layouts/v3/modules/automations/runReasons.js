@@ -92,6 +92,21 @@ const REASONS = {
   agent_unavailable: () => ({ text: 'O agente desta automação não está mais cadastrado.', hint: 'Escolha outro agente na automação.', action: 'edit_automation' }),
   turn_failed: () => ({ text: 'O agente terminou a conversa com erro.', hint: 'Abra o chat para ver o que aconteceu.', action: 'open_chat' }),
   agent_kind_unsupported: () => ({ text: 'Este tipo de agente ainda não roda automações.', hint: 'Escolha o Claude na automação.', action: 'edit_automation' }),
+  // Lot 3.5 F5 (C23.5): the Antigravity ended with an error line of its own (service or agent); it is retried.
+  agent_error: () => ({
+    text: 'O Antigravity terminou com erro do serviço ou do agente.',
+    hint: 'A automação tenta de novo sozinha, se houver tentativas sobrando.',
+    tone: 'limit',
+  }),
+  agy_cmd_unsupported: () => ({
+    text: 'O Antigravity precisa apontar para o agy.exe.',
+    hint: 'Na tela de Agentes, use o caminho do agy.exe (não um .cmd, .bat ou .ps1).',
+  }),
+  cursor_not_verified: () => ({
+    text: 'Não deu para testar o cursor-agent nesta máquina (CLI sem login).',
+    hint: 'Escolha outro agente na automação.',
+    action: 'edit_automation',
+  }),
   // Phase 2: why a run an event fired was skipped (it never opened a chat).
   card_gone: () => ({ text: 'O card foi removido antes de a execução abrir.', hint: 'Nada foi feito.' }),
   card_left_column: () => ({ text: 'O card saiu da coluna antes de a execução abrir.', hint: 'Nada foi feito.' }),
