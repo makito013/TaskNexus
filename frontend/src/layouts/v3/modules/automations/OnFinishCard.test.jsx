@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { useState } from 'react'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import OnFinishCard from './OnFinishCard.jsx'
 import { BOARD_COLUMNS, CAPABILITIES } from './automationsFixtures.js'
@@ -8,7 +9,7 @@ afterEach(() => cleanup())
 
 const capabilities = CAPABILITIES
 
-function setup({ kind = 'claude', form = {}, problem = () => undefined } = {}) {
+function setup({ kind = 'claude', form = {}, problem = () => undefined, slash = null } = {}) {
   const base = emptyForm(capabilities)
   const merged = { ...base, ...form, onFinish: { ...base.onFinish, ...(form.onFinish ?? {}) } }
   const props = {
@@ -19,6 +20,7 @@ function setup({ kind = 'claude', form = {}, problem = () => undefined } = {}) {
     columns: { status: 'ready', columns: BOARD_COLUMNS },
     problem,
     onChange: vi.fn(),
+    slash,
   }
   render(<OnFinishCard {...props} />)
   return props
@@ -118,5 +120,46 @@ describe('OnFinishCard without a card (time trigger)', () => {
     setupNoCard({ hasCard: true })
     expect(screen.getByRole('checkbox', { name: /Mover o card para/ })).toBeTruthy()
     expect(screen.queryByText('Este gatilho não tem card, então não há card para mover.')).toBeNull()
+  })
+})
+
+describe('OnFinishCard, the "/" menu of the custom step (lot 3.5, F2)', () => {
+  const items = [
+    { name: 'review', description: 'Revisa', argument_hint: '', source: 'project', handling: 'dispatch' },
+    { name: 'model', description: '', argument_hint: '', source: 'builtin', handling: 'ui' },
+  ]
+  const slash = {
+    enabled: true, mode: 'fixed', caps: CAPABILITIES.capabilities.claude,
+    commands: { status: 'ready', dispatch: items.filter((item) => item.handling === 'dispatch'), all: items },
+  }
+
+  // The card with its form kept in state, as the editor does (the field is controlled).
+  function Harness() {
+    const base = emptyForm(capabilities)
+    const [form, setForm] = useState({ ...base, onFinish: { ...base.onFinish, customEnabled: true, custom: '' } })
+    return (
+      <OnFinishCard
+        form={form} capabilities={capabilities} kind="claude" agentCaps={capabilities.capabilities.claude}
+        columns={{ status: 'ready', columns: BOARD_COLUMNS }} problem={() => undefined}
+        onChange={(patch) => setForm((current) => ({ ...current, ...patch }))} slash={slash}
+      />
+    )
+  }
+
+  it('offers the dispatch commands in the custom step, with its own ids', () => {
+    render(<Harness />)
+    const field = screen.getByLabelText('Comando personalizado')
+    fireEvent.change(field, { target: { value: '/', selectionStart: 1, selectionEnd: 1 } })
+
+    const list = screen.getByRole('listbox')
+    expect(list.id).toMatch(/^v3-auto-slash-custom/)
+    expect(screen.getByRole('option', { name: /\/review/ })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: /\/model/ })).toBeNull()
+  })
+
+  it('is a plain field without the menu', () => {
+    setup({ form: { onFinish: { customEnabled: true, custom: '' } } })
+    fireEvent.change(screen.getByLabelText('Comando personalizado'), { target: { value: '/' } })
+    expect(screen.queryByRole('listbox')).toBeNull()
   })
 })

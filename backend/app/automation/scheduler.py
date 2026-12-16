@@ -30,7 +30,7 @@ from .models import (
     CHAIN_WINDOW_SECONDS, EVENT_QUEUE_MAX, SCHEDULE_MISSED_WINDOW_SECONDS, SCHEDULE_PASS_GAP_SECONDS,
     SCHEDULE_PENDING_MAX, WALL_KINDS, ScheduleConfig, TriggerContext,
 )
-from .runner import RunnerDeps, ScheduleAdmission, new_run_values
+from .runner import RunnerDeps, ScheduleAdmission, new_run_values, row_project_ref
 from .store import UNREADABLE_KEY, AutomationStore
 
 logger = logging.getLogger(__name__)
@@ -353,7 +353,7 @@ class TimeTriggers:
                 continue
             await self._decide(
                 decisions, automation, config, occurrence, now, card_id=card_id, due_date=card["prazo"],
-                missed_count=0, pair_active=card_id in state["active"], backlog=state["backlog"],
+                card_project=card.get("projeto_id") or None, missed_count=0, pair_active=card_id in state["active"], backlog=state["backlog"],
                 pending_count=state["pending_count"], overlap=False, state=state,
             )
         future = [
@@ -402,7 +402,10 @@ class TimeTriggers:
         else:
             return True  # still no room
         detail = self._detail(config, occurrence, now, missed_count=0, missed=False, due_date=card["prazo"], pending=True)
-        ctx = TriggerContext(source="schedule", card_id=card_id, now_local=occurrence.local, trigger_detail=detail)
+        ctx = TriggerContext(
+            source="schedule", card_id=card_id, now_local=occurrence.local, trigger_detail=detail,
+            card_project=card.get("projeto_id") or None,
+        )
         if late > SCHEDULE_MISSED_WINDOW_SECONDS:
             decisions.skipped.append(self._skipped(automation, ctx, row["occurrence_key"], "schedule_missed"))
         elif card_id in state["active"]:
@@ -414,7 +417,7 @@ class TimeTriggers:
     async def _decide(
         self, decisions: _Decisions, automation: dict, config: ScheduleConfig, occurrence, now: float, *,
         card_id: int | None, due_date: str | None, missed_count: int, pair_active: bool, backlog: int,
-        pending_count: int, overlap: bool, state: dict | None = None,
+        pending_count: int, overlap: bool, state: dict | None = None, card_project: str | None = None,
     ) -> None:
         """Classify an occurrence that entered the window, and record what it becomes."""
         missed = is_missed(occurrence.at, now, first_pass_at=self.first_pass_at, last_pass_end=self.last_pass_end)
@@ -426,7 +429,9 @@ class TimeTriggers:
         detail = self._detail(
             config, occurrence, now, missed_count=missed_count, missed=missed, due_date=due_date, pending=False,
         )
-        ctx = TriggerContext(source="schedule", card_id=card_id, now_local=occurrence.local, trigger_detail=detail)
+        ctx = TriggerContext(
+            source="schedule", card_id=card_id, now_local=occurrence.local, trigger_detail=detail, card_project=card_project,
+        )
         if verdict == ADMIT:
             await self._admit(decisions, automation, ctx, occurrence.key, state)
         elif verdict == DISCARD:
@@ -463,8 +468,10 @@ class TimeTriggers:
 
     @staticmethod
     def _skipped(automation: dict, ctx: TriggerContext, key: str, reason: str) -> dict:
+        """A skipped occurrence. Its `project_ref` is the card's for a `before_due` without a saved folder (C90): the
+        folder alone would be None there, and the pass would fail on it in every tick."""
         return {
-            **new_run_values(automation, ctx, uuid.uuid4().hex, automation["folder_ref"]),
+            **new_run_values(automation, ctx, uuid.uuid4().hex, row_project_ref(automation, ctx)),
             "dedupe_key": key, "failure_kind": reason,
         }
 

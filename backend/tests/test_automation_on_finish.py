@@ -20,7 +20,9 @@ from app.chat.errors import ChatCommandError
 from tests.automation_event_rig import Rig
 from tests.test_automation_runner import FakeExecutor, FakeHandle
 
-AGENT_OF = {"claude": "claude", "codex": "codex", "terminal": "bash"}
+AGENT_OF = {"claude": "claude", "codex": "codex", "terminal": "bash", "gemini": "agy"}
+# Lot 3.5 (F5): the agy runs only with "Aprovar tudo" (C23.3); its agent is registered as `antigravity` (C23.1).
+KIND_FIELDS = {"gemini": {"permission_mode": "approve_all", "allowed_tools": [], "approve_all_confirmed_at": 1.0}}
 
 
 class FollowupHandle(FakeHandle):
@@ -89,7 +91,9 @@ async def rig(tmp_path):
     rig.runner.deps = dataclasses.replace(
         rig.deps, move_card_if_in=rig.cards.move_if_status, notify_run=rig.notices,
     )
-    rig.of = {"claude": rig.executor, "codex": rig.codex, "terminal": rig.terminal}
+    rig.agy = FollowupExecutor("gemini")
+    rig.runner.registry.register(rig.agy)
+    rig.of = {"claude": rig.executor, "codex": rig.codex, "terminal": rig.terminal, "gemini": rig.agy}
     yield rig
     await rig.stop()
 
@@ -110,7 +114,7 @@ async def fire(rig, on_finish, *, kind="claude", with_card=True, title="Ship it"
     """A manual run of an automation with this final step; returns (run, card id, executor) once its attempt is open."""
     created = await rig.automation(
         trigger_type="manual", agent_id=AGENT_OF[kind], agent_kind=kind, on_finish=on_finish,
-        **({"command": "echo $env:TN_CARD_TITLE"} if kind == "terminal" else {}), **automation,
+        **({"command": "echo $env:TN_CARD_TITLE"} if kind == "terminal" else {}), **KIND_FIELDS.get(kind, {}), **automation,
     )
     card_id = await rig.card(title=title) if with_card else None
     run = await rig.runner.enqueue(created["id"], TriggerContext(source="manual", card_id=card_id))
@@ -142,7 +146,7 @@ def end_main(executor, event=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["claude", "codex", "terminal"])
+@pytest.mark.parametrize("kind", ["claude", "codex", "terminal", "gemini"])
 async def test_matrix_notify_runs_for_each_executor(rig, kind):
     run, _card, executor = await fire(rig, {"notify": True}, kind=kind)
 
@@ -156,7 +160,7 @@ async def test_matrix_notify_runs_for_each_executor(rig, kind):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["claude", "codex", "terminal"])
+@pytest.mark.parametrize("kind", ["claude", "codex", "terminal", "gemini"])
 async def test_matrix_move_runs_for_each_executor(rig, kind):
     run, card_id, executor = await fire(rig, {"move_to_column": "feito"}, kind=kind)
 
@@ -196,6 +200,12 @@ async def test_custom_not_offered_for_terminal(rig):
     with pytest.raises(AutomationError) as caught:
         check_snapshot_for_agent({"agent_kind": "terminal", "on_finish": {"custom": "x"}}, "terminal")
     assert caught.value.code == "capability_unsupported" and caught.value.field == "on_finish.custom"
+    # Lot 3.5 (F5): the agy has no second step either (CA5.6).
+    with pytest.raises(AutomationError) as caught:
+        check_snapshot_for_agent({"agent_kind": "gemini", "permission_mode": "approve_all", "on_finish": {"custom": "x"}}, "gemini")
+    assert (caught.value.code, caught.value.field, caught.value.message) == (
+        "capability_unsupported", "on_finish.custom", "This agent has no second step.",
+    )
 
     # A snapshot that got a custom step anyway (a hand edit of the table) fails the step, never the run.
     run, card_id, executor = await fire(rig, {"custom": "x", "move_to_column": "feito"}, kind="terminal")

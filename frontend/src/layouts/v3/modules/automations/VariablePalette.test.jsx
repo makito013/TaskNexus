@@ -19,11 +19,8 @@ function setup(extra = {}) {
     kind: 'claude',
     params: [],
     command: '',
-    commands: null,
-    commandsStatus: 'idle',
     showCommands: true,
     onInsert: vi.fn(),
-    onInsertCommand: vi.fn(),
     onAddParam: vi.fn(),
     onRemoveParam: vi.fn(),
     onParamValue: vi.fn(),
@@ -74,10 +71,11 @@ describe('VariablePalette', () => {
     expect(props.onRemoveParam).toHaveBeenCalledWith('dest')
   })
 
-  it('offers the ready commands only for the agent that has them', () => {
-    const props = setup({ commands: [{ name: 'review', description: 'Revisa' }], commandsStatus: 'ready' })
-    fireEvent.click(screen.getByRole('button', { name: /\/review/ }))
-    expect(props.onInsertCommand).toHaveBeenCalledWith('/review')
+  it('points to the / menu for the ready commands, only for the agent that has them', () => {
+    // Lot 3.5 (F2): the list of ready commands moved to the "/" menu of the command field (CA2.1).
+    setup()
+    expect(screen.getByText(/Digite \/ no começo do comando para ver os comandos prontos/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^\// })).toBeNull()
     cleanup()
     setup({ showCommands: false })
     expect(screen.getByText(/Comandos prontos só valem para o Claude/)).toBeTruthy()

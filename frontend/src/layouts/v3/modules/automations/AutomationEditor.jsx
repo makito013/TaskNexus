@@ -4,6 +4,7 @@ import Dialog, { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
 import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
 import { useAutomationsData } from './AutomationsContext.jsx'
+import ApproveAllConfirm from './ApproveAllConfirm.jsx'
 import CapabilityNotice from './CapabilityNotice.jsx'
 import CommandField from './CommandField.jsx'
 import OnFinishCard from './OnFinishCard.jsx'
@@ -16,8 +17,9 @@ import TriggerCard from './TriggerCard.jsx'
 import VariablePalette from './VariablePalette.jsx'
 import { AGENT_KIND_LABELS, formatIn, hasBrokenVariable, secondsToMinutes } from './automationModel.js'
 import {
-  agentById, applyAgentChange, applyTrigger, capsOfAgent, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isDirty,
-  isEventTrigger, kindOfAgent, lossesOnAgentChange, toInput, requiredParamNames, triggerHasCard, triggerMeta, validateForm,
+  agentById, applyAgentChange, applyTrigger, capsOfAgent, fullPermissionText, projectScope, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isDirty,
+  isEventTrigger, kindOfAgent, lossesOnAgentChange, modelLabel, modelsOf, modelUnavailable, MODEL_UNAVAILABLE_MESSAGE, toInput, requiredParamNames, slashCommandFolder, slashCommandMode, triggerHasCard,
+  triggerMeta, validateForm,
 } from './editorModel.js'
 import { describeSaveRefusal } from './runErrors.js'
 import { isScheduleKind, kindNeedsZone } from './scheduleModel.js'
@@ -27,6 +29,36 @@ import { useCommandPreview } from './useCommandPreview.js'
 import { useReadyCommands } from './useReadyCommands.js'
 
 const LEAVE_TITLE_ID = 'v3-auto-leave-title'
+
+// "Permissões do agente" of an agent that only runs with full permission (the Antigravity, Designer F5.2 with C23.3):
+// no list to pick, and the confirmation of "Aprovar tudo" is still asked before saving.
+function FullPermissionCard({ agentName, confirmed, problem, onConfirm }) {
+  const [confirming, setConfirming] = useState(false)
+  return (
+    <section className="v3-auto-card" id="v3-auto-f-permissions" tabIndex={-1} aria-label="Permissões do agente">
+      <h2 className="v3-type-label">Permissões do agente</h2>
+      <div className="v3-callout v3-callout--warn">
+        <DialogIcon name="alert" />
+        <p className="v3-type-body-sm">{fullPermissionText(agentName)}</p>
+      </div>
+      {confirmed ? (
+        <p className="v3-type-caption v3-auto-muted">Permissão total confirmada.</p>
+      ) : (
+        <div className="v3-auto-inline-actions">
+          <Button variant="secondary" size="sm" onClick={() => setConfirming(true)}>Confirmar permissão total</Button>
+        </div>
+      )}
+      {problem ? <p className="v3-msg v3-msg--err">{problem}</p> : null}
+      {confirming ? (
+        <ApproveAllConfirm
+          unrestrictedAgent={agentName}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => { setConfirming(false); onConfirm() }}
+        />
+      ) : null}
+    </section>
+  )
+}
 
 function Skeleton() {
   return (
@@ -97,14 +129,23 @@ function EditorBody({ existing, capabilities }) {
   const agentCaps = capsOfAgent(caps, form.agentId)
   const projects = useMemo(() => {
     const list = (registry.index?.projects ?? []).filter((project) => !project.archived || project.key === form.folderRef)
-    const options = list.map((project) => ({ key: project.key, name: project.name, label: `${project.workspaceName} / ${project.name}` }))
-    if (form.folderRef && !options.some((option) => option.key === form.folderRef)) {
-      options.push({ key: form.folderRef, name: form.folderRef, label: form.folderRef })
+    const options = list.map((project) => ({
+      key: project.key, name: project.name, label: `${project.workspaceName} / ${project.name}`, workspaceName: project.workspaceName,
+    }))
+    // The saved project stays listed even when the registry lost it (the legacy filter names it by its key).
+    for (const key of [form.folderRef, form.savedFolderRef]) {
+      if (key && !options.some((option) => option.key === key)) options.push({ key, name: key, label: key })
     }
     return options
-  }, [registry.index, form.folderRef])
+  }, [registry.index, form.folderRef, form.savedFolderRef])
 
-  const commandsState = useReadyCommands({ folderRef: form.folderRef, agentId: form.agentId, enabled: Boolean(agentCaps?.slash_commands) })
+  // Lot 3.5 (contract C19.8): the "/" menu lists the global commands, and the project's too only with a fixed project.
+  const slashEnabled = Boolean(agentCaps?.slash_commands)
+  const commandsState = useReadyCommands({ folderRef: slashCommandFolder(form), agentId: form.agentId, enabled: slashEnabled })
+  const slash = useMemo(
+    () => ({ enabled: slashEnabled, commands: commandsState, mode: slashCommandMode(form), caps: agentCaps }),
+    [slashEnabled, commandsState, form, agentCaps],
+  )
   const previewParams = useMemo(() => Object.fromEntries(form.params.map((param) => [param.name, 'exemplo'])), [form.params])
   const previewable = Boolean(agent?.available)
     && form.command.trim() !== ''
@@ -114,7 +155,7 @@ function EditorBody({ existing, capabilities }) {
 
   const clientProblems = useMemo(
     () => validateForm(form, caps, {
-      commands: !form.useCardFolder && commandsState.status === 'ready' ? commandsState.commands : null,
+      commands: commandsState.status === 'ready' ? commandsState.all : null,
       columns: columns.status === 'ready' ? columns.columns : null,
     }),
     [form, caps, commandsState, columns.status, columns.columns],
@@ -136,16 +177,6 @@ function EditorBody({ existing, capabilities }) {
         field?.focus()
         field?.setSelectionRange?.(caret, caret)
       }, 0)
-      return { ...current, command: next }
-    })
-  }, [])
-
-  const insertReadyCommand = useCallback((name) => {
-    setServerProblems([])
-    setFormState((current) => {
-      const rest = current.command.trimStart().replace(/^\/\S*\s*/, '')
-      const next = `${name} ${rest}`.trimEnd()
-      window.setTimeout(() => commandRef.current?.focus(), 0)
       return { ...current, command: next }
     })
   }, [])
@@ -245,11 +276,16 @@ function EditorBody({ existing, capabilities }) {
   const meta = triggerMeta(caps, form.triggerEvent)
   const usedParams = requiredParamNames(form, kind)
   const projectName = projects.find((item) => item.key === form.folderRef)?.label ?? null
+  const scope = projectScope(form, {
+    nameOf: (key) => projects.find((item) => item.key === key)?.name ?? key,
+    filterNameOf: (key) => { const item = projects.find((option) => option.key === key); return item?.workspaceName ?? item?.name ?? key },
+  })
   const openProblems = (saved?.problems ?? []).filter((item) => openProblemText(item))
+  const models = modelsOf(caps)
+  const modelGone = kind === 'claude' && modelUnavailable(form, caps)
+  const modelError = modelGone ? MODEL_UNAVAILABLE_MESSAGE : problemOf('model')
   const limits = agentCaps?.limits?.max_duration_seconds
   const idleLimits = agentCaps?.limits?.idle_end_seconds
-  const commandNote = agentCaps?.slash_commands && form.command.trimStart().startsWith('/') && form.useCardFolder
-    ? 'Vou conferir este comando na hora de rodar.' : null
   const usesDescription = kind === 'terminal' ? form.command.includes('TN_CARD_DESCRIPTION') : form.command.includes('{{card.description}}')
 
   return (
@@ -342,7 +378,7 @@ function EditorBody({ existing, capabilities }) {
           params={form.params}
           preview={previewable ? preview : { status: 'idle', preview: null }}
           error={problemOf('command')}
-          commandNote={commandNote}
+          slash={slash}
           hasDescription={usesDescription}
           triggerVariables={meta?.variables ?? null}
         />
@@ -351,11 +387,8 @@ function EditorBody({ existing, capabilities }) {
           kind={kind}
           params={form.params}
           command={form.command}
-          commands={commandsState.commands}
-          commandsStatus={commandsState.status}
-          showCommands={Boolean(agentCaps?.slash_commands)}
+          showCommands={slashEnabled}
           onInsert={insertAtCursor}
-          onInsertCommand={insertReadyCommand}
           onAddParam={(param) => setForm({ params: [...form.params, { ...param, value: '' }] })}
           onRemoveParam={(name) => setForm({ params: form.params.filter((param) => param.name !== name) })}
           triggerVariables={meta?.variables ?? null}
@@ -371,7 +404,7 @@ function EditorBody({ existing, capabilities }) {
 
       <div className="v3-auto-cards">
         {eventTrigger ? (
-          <TriggerCard capabilities={caps} enabled={form.enabled} onEnabledChange={(enabled) => setForm({ enabled })} projectName={projectName} />
+          <TriggerCard capabilities={caps} enabled={form.enabled} onEnabledChange={(enabled) => setForm({ enabled })} projectName={projectName} scope={scope} />
         ) : null}
         {timed ? (
           <ScheduleCard
@@ -381,6 +414,7 @@ function EditorBody({ existing, capabilities }) {
             saved={saved}
             dirty={dirty}
             projectName={projectName}
+            scope={scope}
             scheduleInfo={scheduleInfo}
             columns={columns}
             toast={toast}
@@ -395,6 +429,33 @@ function EditorBody({ existing, capabilities }) {
             {agent ? `${AGENT_KIND_LABELS[kind] ?? agent.name}${kind === 'claude' ? ' · via chat do TaskNexus' : ' · via terminal'}` : 'Nenhum agente escolhido'}
           </p>
           <p className="v3-type-caption v3-auto-muted">Para trocar, use a lacuna do agente na frase.</p>
+          {kind === 'claude' ? (
+            models ? (
+              <div className="v3-field">
+                <label className="v3-field__label" htmlFor="v3-auto-f-model">Modelo</label>
+                <select
+                  id="v3-auto-f-model"
+                  className="v3-input"
+                  value={form.model ?? ''}
+                  aria-invalid={modelError ? 'true' : undefined}
+                  aria-describedby="v3-auto-model-help"
+                  onChange={(event) => setForm({ model: event.target.value || null })}
+                >
+                  <option value="">Padrão do agente</option>
+                  {modelGone ? <option value={form.model}>{form.model} (indisponível)</option> : null}
+                  {models.map((item) => <option key={item.value} value={item.value}>{item.display_name || item.value}</option>)}
+                </select>
+                <span id="v3-auto-model-help" className={modelError ? 'v3-msg v3-msg--err' : 'v3-field__help'}>
+                  {modelError ?? 'Vale para o trabalho principal e para o ao finalizar.'}
+                </span>
+              </div>
+            ) : (
+              <div className="v3-field">
+                <p className="v3-type-body-sm">Modelo: {form.model ? modelLabel(caps, form.model) : 'Padrão do agente'}</p>
+                <span className="v3-field__help">Não consegui carregar a lista de modelos. O valor salvo foi mantido.</span>
+              </div>
+            )
+          ) : null}
           <CapabilityNotice kind={kind} agent={agent} />
           {pendingAgent ? (
             <div className="v3-callout v3-callout--warn" role="alert">
@@ -417,6 +478,13 @@ function EditorBody({ existing, capabilities }) {
             form={form}
             onChange={setForm}
             problem={problemOf('allowed_tools', 'approve_all_confirmed', 'permission_mode')}
+          />
+        ) : agentCaps?.approve_all_required ? (
+          <FullPermissionCard
+            agentName={AGENT_KIND_LABELS[kind] ?? agent?.name ?? 'agente'}
+            confirmed={form.permissionMode === 'approve_all' && form.approveAllConfirmed}
+            problem={problemOf('approve_all_confirmed', 'permission_mode', 'allowed_tools')}
+            onConfirm={() => setForm({ permissionMode: 'approve_all', approveAllConfirmed: true, allowedTools: [] })}
           />
         ) : (
           <section className="v3-auto-card" id="v3-auto-f-permissions" tabIndex={-1} aria-label="Permissões do agente">
@@ -484,6 +552,7 @@ function EditorBody({ existing, capabilities }) {
           columns={columns}
           problem={problemOf}
           onChange={setForm}
+          slash={slash}
         />
 
       </div>

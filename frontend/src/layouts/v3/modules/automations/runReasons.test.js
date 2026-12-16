@@ -27,7 +27,8 @@ describe('runReasons', () => {
 
   it('reads the phase 2 codes of the backend list (the parser is not cut short by a comment)', () => {
     expect(backendReasonCodes()).toEqual(expect.arrayContaining(['card_gone', 'card_left_column', 'chain_depth_exceeded', 'chain_rate_limited', 'automation_rate_limited', 'queue_full']))
-    expect(backendWarningCodes()).toHaveLength(8)
+    // 9 since lot 3.5: `slash_command_unknown` (contract C20)
+    expect(backendWarningCodes()).toHaveLength(9)
   })
 
   it('has a text for every warning code the backend can answer', () => {
@@ -112,5 +113,54 @@ describe('runReasons', () => {
     expect(denialsOf(run).map((item) => item.tool)).toEqual(['Bash', 'Write'])
     const [long] = denialsOf({ attempts: [{ permission_denials: [{ tool_name: 'Bash', target: 'x'.repeat(200) }] }] })
     expect(long.target.length).toBeLessThanOrEqual(40)
+  })
+})
+
+describe('runReasons, the card folder (lot 3.5)', () => {
+  it('names the project of a card without a folder by the registry, the key without a name, and a generic text without a key', () => {
+    const named = reasonFor({ failure_kind: 'card_folder_unavailable', project_ref: '.w5/.p52' }, { projectName: () => 'Site' })
+    expect(named.text).toBe('O card não tem pasta.')
+    expect(named.hint).toBe('Confira na tela Projetos se o projeto “Site” tem uma pasta que existe e rode de novo.')
+    expect(named.tone).toBe('limit')
+    expect(reasonFor({ failure_kind: 'card_folder_unavailable', project_ref: 'cliente/site' }).hint).toMatch(/“cliente\/site”/)
+    expect(reasonFor({ failure_kind: 'card_folder_unavailable' }).hint).toBe('Confira na tela Projetos se o projeto do card tem uma pasta que existe.')
+  })
+
+  it('says a card left the legacy filter, and the codex trust with the project name', () => {
+    expect(reasonFor({ failure_kind: 'card_outside_filter' }).text).toBe('O card não é mais do projeto do filtro desta automação.')
+    const trust = reasonFor({ failure_kind: 'codex_project_not_trusted', project_ref: 'cliente/site' }, { projectName: () => 'Site' })
+    expect(trust.text).toBe('O codex ainda não confia na pasta do projeto “Site”.')
+    expect(trust.hint).toBe('Abra o codex na pasta desse projeto uma vez, aceite a confiança e rode de novo.')
+    expect(reasonFor({ failure_kind: 'codex_project_not_trusted' }).text).toBe('O codex ainda não confia na pasta deste projeto.')
+  })
+
+  it('keeps a text for the old card_out_of_scope runs', () => {
+    expect(REASON_CODES_WITH_TEXT).toEqual(expect.arrayContaining(['card_out_of_scope', 'card_folder_unavailable', 'card_outside_filter']))
+    expect(reasonText('card_out_of_scope')).toBe('O card está fora do projeto desta automação.')
+  })
+})
+
+describe('runReasons, a slash command nobody has (lot 3.5, F2)', () => {
+  it('names the command and its step, and points to the chat', () => {
+    const lines = warningLines({
+      warnings: [
+        { code: 'slash_command_unknown', command: 'nao-existe', step: 'main' },
+        { code: 'slash_command_unknown', command: 'outro', step: 'custom' },
+        { code: 'slash_command_unknown' },
+      ],
+    })
+    expect(lines.map((line) => line.text)).toEqual([
+      'O comando /nao-existe não foi encontrado. O agente recebeu o texto como está.',
+      'O comando /outro do ao finalizar não foi encontrado. O agente recebeu o texto como está.',
+      'Um comando não foi encontrado. O agente recebeu o texto como está.',
+    ])
+    for (const line of lines) {
+      expect([line.hint, line.action, line.tone]).toEqual(['Confira no chat se ele entendeu.', 'edit_automation', 'limit'])
+    }
+  })
+
+  it('cuts a long command name to 64 characters', () => {
+    const [line] = warningLines({ warnings: [{ code: 'slash_command_unknown', command: 'x'.repeat(200), step: 'main' }] })
+    expect(line.text).toContain(`/${'x'.repeat(64)} não`)
   })
 })

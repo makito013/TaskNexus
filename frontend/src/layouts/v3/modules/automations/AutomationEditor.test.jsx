@@ -77,13 +77,17 @@ describe('AutomationEditor', () => {
     await screen.findByText('Esta automação não existe mais.')
   })
 
-  it('shows the problems and writes nothing when the form is incomplete', async () => {
+  it('shows the problems and writes nothing when the form is incomplete (the project only with a fixed project)', async () => {
     renderEditor()
     await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     const list = await screen.findByRole('status', { name: 'Problemas' })
     expect(list.textContent).toMatch(/Dê um nome/)
-    expect(list.textContent).toMatch(/Escolha o projeto/)
+    // Lot 3.5 (C19.2): a new automation opens in the card's folder, so it needs no project.
+    expect(list.textContent).not.toMatch(/Escolha o projeto/)
+    fireEvent.click(gap('Projeto'))
+    fireEvent.click(screen.getByRole('radio', { name: /Sempre o projeto escolhido/ }))
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Problemas' }).textContent).toMatch(/Escolha o projeto/))
     expect(automationsApi.createAutomation).not.toHaveBeenCalled()
   })
 
@@ -94,13 +98,14 @@ describe('AutomationEditor', () => {
     fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Nova' } })
     fireEvent.change(screen.getByLabelText(/O que o agente executa/), { target: { value: 'do it' } })
     fireEvent.click(gap('Projeto'))
-    fireEvent.change(screen.getByLabelText('Projeto base'), { target: { value: 'tasknexus' } })
+    fireEvent.click(screen.getByRole('radio', { name: /Sempre o projeto escolhido/ }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Projeto' }), { target: { value: 'tasknexus' } })
     fireEvent.click(gap('Permissões'))
     fireEvent.click(screen.getByRole('checkbox', { name: /Read/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(automationsApi.createAutomation).toHaveBeenCalledTimes(1))
     expect(automationsApi.createAutomation.mock.calls[0][0]).toMatchObject({
-      name: 'Nova', command: 'do it', agent_id: 'claude-main', folder_ref: 'tasknexus', permission_mode: 'tool_list',
+      name: 'Nova', command: 'do it', agent_id: 'claude-main', folder_ref: 'tasknexus', use_card_folder: false, permission_mode: 'tool_list',
       allowed_tools: ['Read'], max_duration_seconds: null, trigger_type: 'manual', product: 'board',
     })
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/automations/8'))
@@ -219,8 +224,8 @@ describe('AutomationEditor', () => {
       expect(screen.getByText(/Desligada\. Ligue para começar a disparar sozinha/)).toBeTruthy()
       fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Evento' } })
       fireEvent.change(screen.getByLabelText(/O que o agente executa/), { target: { value: 'do it' } })
-      fireEvent.click(gap('Projeto'))
-      fireEvent.change(screen.getByLabelText('Projeto base'), { target: { value: 'tasknexus' } })
+      // Lot 3.5: in the card's folder a new event automation has no project (it fires for every project).
+      expect(gap('Projeto').textContent).toMatch(/na pasta do card/)
       fireEvent.click(gap('Permissões'))
       fireEvent.click(screen.getByRole('checkbox', { name: /Read/ }))
       fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
@@ -233,6 +238,7 @@ describe('AutomationEditor', () => {
       await waitFor(() => expect(automationsApi.createAutomation).toHaveBeenCalledTimes(1))
       expect(automationsApi.createAutomation.mock.calls[0][0]).toMatchObject({
         trigger_type: 'card_event', trigger_config: { event: 'entered_column', column: 'review' }, enabled: false, retry_max: 6,
+        folder_ref: null, use_card_folder: true,
       })
       await waitFor(() => expect(toast.push).toHaveBeenCalled())
       const pushed = toast.push.mock.calls[0][0]

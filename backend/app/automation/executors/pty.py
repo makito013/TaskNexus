@@ -1,5 +1,5 @@
-"""`PtyExecutor`: a run of a codex agent or of a raw terminal, in a headless PTY owned by `AutomationPtyHost`
-(ADR-AUT-04, ADR-AUT-05, ADR-AUT-11). One executor, two profiles:
+"""`PtyExecutor`: a run of a codex agent, of the agy or of a raw terminal, in a headless PTY owned by
+`AutomationPtyHost` (ADR-AUT-04, ADR-AUT-05, ADR-AUT-11, ADR-AUT-35). One executor, three profiles:
 
 * `TerminalProfile`: the user's script plus an epilogue that turns the result into the exit code, sent to PowerShell
   by `-EncodedCommand` (UTF-16LE base64), so no character of the script is ever parsed by a command line. The values
@@ -9,6 +9,9 @@
   that starts with `-` from becoming an option). The end of the turn comes from codex's `notify`, matched by the
   `NotifyRegistry`; the process ending first is `process_exited`, and no output for `idle_end_seconds` after the first
   byte is `no_turn_end` (a turn that fails, e.g. a 429 of the service, sends no `notify`).
+* `AgyProfile`: `[agy.exe, --dangerously-skip-permissions, --output-format text, --print-timeout <T>s, -p, prompt]`
+  (the native `.EXE`, never a shim). The run ends with the process: 0 is `succeeded`, 3 is its own time limit or a
+  failure of the service (`agent_error`), anything else `nonzero_exit` (contract C23).
 
 `cancel` and `close` kill the whole process tree (`host.kill`). Logs hold ids and codes only (RNF05).
 
@@ -34,9 +37,10 @@ from .. import capabilities
 from ..codex_env import check_command_line, check_env_values, codex_home, is_project_trusted, validate_codex_cmd
 from ..notify_registry import NotifyEntry, NotifyRegistry, prompt_sha256
 from ...chat.agents import expanded_env
+from ...chat.errors import public_detail
 from .base import (
-    AttemptSpec, CapabilityUnavailable, Closed, ExecutorCapabilities, Failed, PreflightError, Sink, StartError,
-    TurnEnded,
+    AttemptSpec, CapabilityUnavailable, Closed, ExecutorCapabilities, ExitInfo, Failed, PreflightError, Sink,
+    StartError, TurnEnded, agent_kind_of,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,6 +57,19 @@ FOLLOWUP_MAX_CHARS = 4_000
 SUBMIT_GAP_SECONDS = 0.3
 _LINE_BREAKS = re.compile(r"\r\n|\r|\n")
 _CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# The agy (contract C23): its time limit is the maximum duration minus a margin, never under a floor; code 3 with an
+# `AGY_ERROR:` line is its own failure. The ConPTY wraps lines and adds escape sequences to the tail (contingency C110).
+AGY_CMD_HELP = "the Antigravity agent's command must be the full path of agy.exe (not a .cmd, .bat or .ps1)"
+AGY_PRINT_TIMEOUT_MARGIN_SECONDS = 20
+AGY_PRINT_TIMEOUT_FLOOR_SECONDS = 40
+AGY_TIMEOUT_SLACK_SECONDS = 2  # a code 3 this close to the limit is the limit, even without a readable error line
+AGY_ERROR_EXIT_CODE = 3
+AGY_ERROR_MARK = "AGY_ERROR:"
+AGY_DETAIL_MAX_CHARS = 120
+EXIT_TAIL_BYTES = 4_096
+_ANSI_CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_ANSI_OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_AGY_STATUS = re.compile(r'"status"\s*:\s*"([A-Z_]+)"')
 
 
 def followup_text(text: str) -> str:
@@ -93,6 +110,7 @@ class Launch:
     env: dict[str, str]  # the agent's env, expanded by the PTY like the V2 does
     literal_env: dict[str, str] = field(default_factory=dict)  # TN_*: reaches the child untouched
     notify: NotifyEntry | None = None
+    time_limit_seconds: int | None = None  # the limit the process is given itself (the agy's `--print-timeout`)
 
 
 class TerminalProfile:
@@ -124,7 +142,8 @@ class TerminalProfile:
         """Nothing to release: a terminal has no notify."""
 
     @staticmethod
-    def exit_event(exit_code: int | None):
+    def exit_event(info: ExitInfo):
+        exit_code = info.exit_code
         if exit_code is None:
             return Closed(exit_code=None)
         if exit_code == 0:
@@ -189,12 +208,111 @@ class CodexProfile:
             self._registry.unregister(entry)
 
     @staticmethod
-    def exit_event(exit_code: int | None):
-        return Closed(exit_code=exit_code)  # before the end of the turn: `process_exited`
+    def exit_event(info: ExitInfo):
+        return Closed(exit_code=info.exit_code)  # before the end of the turn: `process_exited`
 
     @staticmethod
     def idle_seconds(spec: AttemptSpec) -> int | None:
         return spec.idle_end_seconds or DEFAULT_IDLE_END_SECONDS
+
+
+# -- agy (Antigravity) ----------------------------------------------------------------------------------------------
+
+
+def resolve_agy(cmd) -> str:
+    """The absolute path of the agent's `agy.exe` (contract C23.4): only the first item of its command counts, a bare
+    name is looked up on the PATH. Anything but an existing `.exe` (a `.cmd`/`.bat`/`.ps1` shim would put cmd.exe or
+    PowerShell between the card and the process) is `agy_cmd_unsupported`; a shim found first on the PATH is refused,
+    never replaced by another file (contingency C113)."""
+    first = cmd[0] if isinstance(cmd, (list, tuple)) and cmd and isinstance(cmd[0], str) else ""
+    if not first or _CONTROLS.search(first):
+        raise PreflightError("agy_cmd_unsupported", AGY_CMD_HELP)
+    path = first if os.path.isabs(first) else shutil.which(first)
+    if not path or _CONTROLS.search(path) or not path.lower().endswith(".exe") or not os.path.isfile(path):
+        raise PreflightError("agy_cmd_unsupported", AGY_CMD_HELP)
+    return path
+
+
+def agy_print_timeout(max_duration_seconds: int) -> int:
+    """`--print-timeout`, in seconds: the maximum duration minus a margin (more than the 3-10 s the agy takes to start
+    and to exit), never under the floor. The agy then ends by itself, with code 3 and its partial output, before the
+    runner kills the tree at the maximum duration, which stays the last guarantee."""
+    return max(max_duration_seconds - AGY_PRINT_TIMEOUT_MARGIN_SECONDS, AGY_PRINT_TIMEOUT_FLOOR_SECONDS)
+
+
+def agy_argv(agy_exe: str, spec: AttemptSpec) -> list[str]:
+    """The fixed argv of a run (contract C23.4). `-p` and the prompt always come last: the value of `-p` takes a text
+    that starts with `-`, and no item of the agent's own command reaches it."""
+    return [
+        agy_exe, "--dangerously-skip-permissions", "--output-format", "text",
+        "--print-timeout", f"{agy_print_timeout(spec.max_duration_seconds)}s", "-p", spec.prompt,
+    ]
+
+
+def _agy_error_text(tail: str) -> str:
+    """The tail as one line without the ConPTY's escape sequences and line breaks (contingency C110): the PTY wraps the
+    `AGY_ERROR:` line at 120 columns."""
+    return _LINE_BREAKS.sub("", _ANSI_OSC.sub("", _ANSI_CSI.sub("", tail)))
+
+
+class AgyProfile:
+    """The agy in one-shot mode (contract C23, ADR-AUT-35): `agy.exe -p <prompt>` with full permission, in the folder
+    of the run, ended by the exit of its process (no notify, no inactivity end)."""
+
+    agent_kind = "gemini"
+
+    def unavailable_reason(self, agent) -> str | None:
+        try:
+            resolve_agy(agent.cmd)
+        except PreflightError as exc:
+            return exc.code
+        return None
+
+    def preflight(self, spec: AttemptSpec, agent) -> None:
+        self._argv(spec, agent)
+
+    def _argv(self, spec: AttemptSpec, agent) -> list[str]:
+        agy_exe = resolve_agy(agent.cmd)
+        if not spec.prompt:
+            raise PreflightError("prompt_too_long", "the prompt is empty")
+        argv = agy_argv(agy_exe, spec)
+        check_command_line(argv)  # 30 000 UTF-16 units; the spawn fails a little over 32 000 (spike, item 6)
+        return argv
+
+    def launch(self, spec: AttemptSpec, agent, on_turn_end) -> Launch:
+        return Launch(
+            argv=self._argv(spec, agent), env=dict(agent.env or {}), literal_env=dict(spec.extra_env),
+            time_limit_seconds=agy_print_timeout(spec.max_duration_seconds),
+        )
+
+    def release(self, entry) -> None:
+        """Nothing to release: the agy has no notify."""
+
+    @staticmethod
+    def exit_event(info: ExitInfo):
+        """Contract C23.5: 0 is the end of the turn; 3 is its own time limit (the `print_timeout` reason of its
+        `AGY_ERROR:` line, or a run that lasted up to the limit) or else a failure of the service or of the agent; any
+        other code is a value, a flag or an input it refused."""
+        code = info.exit_code
+        if code is None:
+            return Closed(exit_code=None)
+        if code == 0:
+            return TurnEnded(outcome="ok")
+        if code != AGY_ERROR_EXIT_CODE:
+            return Failed(kind="nonzero_exit", detail=f"exit code {code}", exit_code=code)
+        text = _agy_error_text(info.tail)
+        error_at = text.rfind(AGY_ERROR_MARK)
+        error = text[error_at:] if error_at >= 0 else ""
+        limit = info.time_limit_seconds
+        if "print_timeout" in error or (limit is not None and info.elapsed_seconds >= limit - AGY_TIMEOUT_SLACK_SECONDS):
+            return Failed(kind="timeout", detail="the agy reached its print timeout", exit_code=code)
+        status = _AGY_STATUS.search(error)
+        detail = public_detail(status.group(1) if status else "agy error")[:AGY_DETAIL_MAX_CHARS]
+        return Failed(kind="agent_error", detail=detail, exit_code=code)
+
+    @staticmethod
+    def idle_seconds(spec: AttemptSpec) -> int | None:
+        return None
 
 
 # -- the handle -----------------------------------------------------------------------------------------------------
@@ -212,6 +330,7 @@ class PtyHandle:
         self._idle_seconds = idle_seconds
         self._idle_poll_seconds = idle_poll_seconds
         self._monotonic = monotonic  # the clock of the tee's `last_byte_at`
+        self._started_at = monotonic()  # the elapsed time of `ExitInfo` (contingency C109)
         self._submit_gap_seconds = submit_gap_seconds
         self._silenced = False  # after cancel/close/shutdown nothing more reaches the runner
         self.generation = 0  # the turn: 0 for the prompt of the argv, n after the n-th `send`
@@ -240,7 +359,19 @@ class PtyHandle:
     async def _watch_exit(self) -> None:
         await self._hosted.exited.wait()
         # The process ending during the second turn is the end of that turn, not of the main one.
-        self.emit(dataclasses.replace(self._profile.exit_event(self._hosted.exit_code), generation=self.generation))
+        self.emit(dataclasses.replace(self._profile.exit_event(self._exit_info()), generation=self.generation))
+
+    def _exit_info(self) -> ExitInfo:
+        """Contract C23.5: what the profile reads of the end of the process. A tail that cannot be read is empty (only
+        the agy reads it, and then it falls back to the elapsed time)."""
+        try:
+            tail = self._hosted.tee.tail(EXIT_TAIL_BYTES).decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - the end of the process is reported whatever happened to its output
+            tail = ""
+        return ExitInfo(
+            exit_code=self._hosted.exit_code, elapsed_seconds=self._monotonic() - self._started_at, tail=tail,
+            time_limit_seconds=self._launch.time_limit_seconds,
+        )
 
     def _arm_idle(self) -> None:
         if not self._idle_seconds:
@@ -275,7 +406,7 @@ class PtyHandle:
         `CapabilityUnavailable` for the terminal, `ValueError` for a text it refuses, `RuntimeError` when the
         process is gone."""
         if not capabilities.CAPABILITIES[self._profile.agent_kind].send_followup:
-            raise CapabilityUnavailable("the terminal takes no second turn")
+            raise CapabilityUnavailable("this agent takes no second turn")
         line = followup_text(text)
         if self._silenced or not self._hosted.alive:
             raise RuntimeError("the terminal of the attempt is not running")
@@ -349,12 +480,14 @@ class PtyExecutor:
 
     def _agent(self, agent_id: str):
         agent = self._get_agent(agent_id)
-        if agent is None or agent.ia != self.agent_kind:
+        if agent is None or agent_kind_of(agent.ia) != self.agent_kind:
             raise PreflightError("agent_unavailable", "the agent of this automation is not available")
         return agent
 
-    async def preflight(self, spec: AttemptSpec) -> None:
+    async def preflight(self, spec: AttemptSpec) -> tuple:
+        """The profile's checks; a terminal or codex attempt has no warning of its own (contract C20)."""
         self.profile.preflight(spec, self._agent(spec.agent_id))
+        return ()
 
     async def start(self, spec: AttemptSpec, sink: Sink) -> PtyHandle:
         agent = self._agent(spec.agent_id)

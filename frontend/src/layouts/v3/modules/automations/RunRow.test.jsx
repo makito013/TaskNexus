@@ -50,6 +50,16 @@ describe('RunRow', () => {
     expect(screen.getByRole('list', { name: 'O que foi negado' }).textContent).toContain('Bash')
   })
 
+  it('hides the denied block when no tool was denied', () => {
+    // Lot 3.5 (F2): "com avisos" may come from a slash command nobody has, with nothing denied.
+    setup(run({
+      status: 'succeeded_with_warnings', attempts: [{ permission_denials: [] }],
+      warnings: [{ code: 'slash_command_unknown', command: 'nao-existe', step: 'main' }],
+    }))
+    expect(screen.queryByRole('list', { name: 'O que foi negado' })).toBeNull()
+    expect(screen.getByText('O comando /nao-existe não foi encontrado. O agente recebeu o texto como está.')).toBeTruthy()
+  })
+
   it('writes the reason of a failed run and links to edit the automation', () => {
     const data = setup(run({ status: 'failed', failure_kind: 'command_not_found', automation_snapshot: { command: '/missing 1' } }))
     expect(screen.getByText(/O comando \/missing não existe/)).toBeTruthy()

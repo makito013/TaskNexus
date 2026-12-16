@@ -450,19 +450,21 @@ async def test_a_refused_run_leaves_no_row_and_opens_nothing(rig):
 
 
 @pytest.mark.asyncio
-async def test_the_run_uses_the_folder_of_the_card_in_the_same_workspace_and_refuses_another(rig):
+async def test_the_run_uses_the_folder_of_the_card_in_any_workspace(rig):
+    # Contract C19.3 (ADR-AUT-29): the card's folder is the card's project, even in another workspace (it was
+    # `card_out_of_scope` up to phase 3); the saved folder no longer limits where the run opens.
     CARDS[11] = {**CARDS[1], "id": 11, "projeto_id": "proj/.p2"}
     CARDS[12] = {**CARDS[1], "id": 12, "projeto_id": "other-client/proj"}
+    CARDS[13] = {**CARDS[1], "id": 13, "projeto_id": "other-client/proj"}
     try:
         same = await enqueue(rig, 11)
-        with pytest.raises(AutomationError) as foreign:
-            await enqueue(rig, 12)
+        foreign = await enqueue(rig, 12)
         await rig.store.update_automation(rig.automation["id"], {"use_card_folder": False})
-        fixed = await enqueue(rig, 12)
+        fixed = await enqueue(rig, 13)
     finally:
-        del CARDS[11], CARDS[12]
+        del CARDS[11], CARDS[12], CARDS[13]
 
-    assert same["project_ref"] == "proj/.p2" and foreign.value.code == "card_out_of_scope"
+    assert same["project_ref"] == "proj/.p2" and foreign["project_ref"] == "other-client/proj"
     assert fixed["project_ref"] == "proj"  # without use_card_folder the card does not choose the folder
 
 
@@ -474,7 +476,12 @@ async def test_an_unavailable_folder_is_refused_before_a_row_exists(rig):
     rig.runner.deps.resolve_folder = broken
     with pytest.raises(AutomationError) as caught:
         await enqueue(rig, 1)
-    assert caught.value.code == "folder_unavailable" and await rig.store.list_runs() == []
+    # With a card and "the card's folder" the folder that fails is the card's (C92), named by its key.
+    assert caught.value.code == "card_folder_unavailable" and caught.value.extra.get("project_ref") == "proj"
+    await rig.store.update_automation(rig.automation["id"], {"use_card_folder": False})
+    with pytest.raises(AutomationError) as fixed:
+        await enqueue(rig, 1)
+    assert fixed.value.code == "folder_unavailable" and await rig.store.list_runs() == []
 
 
 @pytest.mark.asyncio

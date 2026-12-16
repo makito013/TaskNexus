@@ -43,8 +43,11 @@ function ClockField({ fields, onSchedule, problem, required = true }) {
 //   saved: the automation as the server last answered (for "Próximo disparo"), or null; dirty: the form has unsaved changes
 //   scheduleInfo: useScheduleInfo; columns: useBoardColumns; problemOf(field): the message of a field
 export default function ScheduleCard({
-  form, capabilities, agentKind, saved, dirty, projectName = null, scheduleInfo, columns, toast, problemOf, onEnabledChange, onSchedule,
+  form, capabilities, agentKind, saved, dirty, projectName = null, scope = null, scheduleInfo, columns, toast, problemOf, onEnabledChange, onSchedule,
 }) {
+  // Lot 3.5 (C19.5): "the card's folder" without a saved project watches the cards of every project.
+  const allProjects = scope?.mode === 'all'
+  const scopeName = scope ? scope.name : projectName
   const kind = form.triggerEvent
   const fields = form.schedule
   const limits = scheduleLimits(capabilities)
@@ -55,6 +58,7 @@ export default function ScheduleCard({
     enabled: true,
     config,
     folderRef: kind === 'before_due' ? form.folderRef || null : null,
+    useCardFolder: kind === 'before_due' && Boolean(form.useCardFolder),
     automationId: saved?.id ?? null,
     zoneKey: timezone ? `${timezone.name}|${timezone.source}|${timezone.status}` : '',
   })
@@ -231,7 +235,7 @@ export default function ScheduleCard({
             <FieldError id="v3-auto-f-sch-columns-error" message={problemOf('trigger_config.columns')} />
           </fieldset>
           <p className="v3-type-body-sm">
-            {`Entram os cards de topo do projeto ${projectName ?? 'escolhido'} que têm prazo e não estão na coluna concluída. Cards de outros projetos e subcards não entram. Prazo vazio ou em formato que eu não entenda deixa o card de fora. Mudar o prazo muda o horário do disparo; apagar o prazo cancela; um prazo novo que já passou não dispara. Cada card dispara uma vez por prazo.`}
+            {`${allProjects ? 'Entram os cards de topo de todos os projetos que têm prazo e não estão na coluna concluída. Subcards não entram.' : `Entram os cards de topo do projeto ${scopeName ?? 'escolhido'} que têm prazo e não estão na coluna concluída. Cards de outros projetos e subcards não entram.`} Prazo vazio ou em formato que eu não entenda deixa o card de fora. Mudar o prazo muda o horário do disparo; apagar o prazo cancela; um prazo novo que já passou não dispara. Cada card dispara uma vez por prazo.`}
           </p>
           <div className="v3-callout v3-callout--warn" role="note">
             <DialogIcon name="alert" />
@@ -250,6 +254,8 @@ export default function ScheduleCard({
         kind={kind}
         at={fields.at}
         onFixZone={() => document.getElementById(TIMEZONE_FIX_BUTTON_ID)?.click()}
+        allProjects={allProjects}
+        projectName={scope?.projectName ?? null}
       />
 
       <label className="v3-auto-check">

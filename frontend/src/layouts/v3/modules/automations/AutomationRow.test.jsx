@@ -66,6 +66,42 @@ describe('AutomationRow (phase 2)', () => {
     expect(screen.getByRole('status').textContent).toMatch(/A coluna do gatilho foi apagada\. Ela não dispara\./)
   })
 
+  it('says the saved model is no longer allowed, and keeps the switch free', () => {
+    const { data } = setup(automation({ model: 'haiku', problems: [{ code: 'model_not_allowed', field: 'model' }] }))
+    expect(screen.getByRole('status').textContent).toMatch(/O modelo salvo não está mais liberado\. A execução falha até você escolher outro\./)
+    const toggle = screen.getByRole('switch', { name: /Automação/ })
+    expect(toggle.disabled).toBe(false)
+    fireEvent.click(toggle)
+    expect(data.automations.setEnabled).toHaveBeenCalledTimes(1)
+  })
+
+  // Lot 3.5 F4 (F3 review note 1): one problem never hides another on the line of the list.
+  it.each([
+    ['trigger_config.column', /A coluna do gatilho foi apagada\. Ela não dispara\./],
+    ['trigger_config.columns', /Uma coluna do filtro foi apagada\./],
+    ['on_finish.move_to_column', /A coluna do “Mover o card para” foi apagada\. O passo é pulado\./],
+  ])('shows a deleted column (%s) and the unavailable model together, the column first', (field, columnText) => {
+    setup(eventAutomation({ model: 'haiku', problems: [
+      { code: 'model_not_allowed', field: 'model' },
+      { code: 'column_not_found', field },
+    ] }))
+    const note = screen.getByRole('status').textContent
+    expect(note).toMatch(columnText)
+    expect(note).toMatch(/O modelo salvo não está mais liberado\. A execução falha até você escolher outro\./)
+    const modelAt = note.indexOf('O modelo salvo')
+    const columnAt = note.search(columnText)
+    expect(field === 'on_finish.move_to_column' ? modelAt < columnAt : columnAt < modelAt).toBe(true)
+    expect(screen.getAllByText('Precisa de ajuste')).toHaveLength(1)
+  })
+
+  it('names each problem once, even when the server sends one twice', () => {
+    setup(eventAutomation({ problems: [
+      { code: 'column_not_found', field: 'trigger_config.column' },
+      { code: 'column_not_found', field: 'trigger_config.column' },
+    ] }))
+    expect(screen.getByRole('status').textContent.match(/A coluna do gatilho foi apagada/g)).toHaveLength(1)
+  })
+
   it('keeps "Rodar agora" open for a disabled automation that fires by itself, and closed for a manual one', () => {
     const { data } = setup(eventAutomation({ enabled: false }))
     fireEvent.click(screen.getByRole('button', { name: 'Rodar agora' }))

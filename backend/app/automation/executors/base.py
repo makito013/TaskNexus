@@ -6,9 +6,20 @@ from dataclasses import dataclass, field
 from typing import Callable, Literal, Protocol
 
 
+# Contract C23.1: the registry of agents names the Antigravity `gemini`, `antigravity` or `agy` (the V2 accepts all
+# three); an automation knows one kind, `gemini`. Kept here, beside the registry that reads it, and re-exported by
+# `capabilities` (which imports this module: the other way round would be a cycle).
+IA_ALIASES = {"gemini": "gemini", "antigravity": "gemini", "agy": "gemini"}
+
+
+def agent_kind_of(ia: str | None) -> str:
+    """The kind of automation of an agent's `ia`: the aliases of the agy become `gemini`, the rest passes as it is."""
+    return IA_ALIASES.get((ia or "").lower(), ia or "")
+
+
 @dataclass(frozen=True)
 class ExecutorCapabilities:
-    agent_kind: Literal["claude", "codex", "terminal"]
+    agent_kind: Literal["claude", "codex", "terminal", "gemini"]
     panel: Literal["chat", "terminal"]
     tool_allowlist: bool
     approve_all: bool
@@ -19,6 +30,8 @@ class ExecutorCapabilities:
     never_waits_for_approval: Literal["guaranteed", "sandbox", "not_guaranteed"]
     max_duration_required: bool
     idle_end: bool
+    # Lot 3.5 (contract C23.2): the kind only runs with "Aprovar tudo" confirmed (the agy always gets full permission).
+    approve_all_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -37,6 +50,11 @@ class AttemptSpec:
     model: str | None
     max_duration_seconds: int
     idle_end_seconds: int | None
+
+
+# A warning of an attempt that does not stop it (contract C20): `{"code": <one of WARNING_CODES>, ...}`, never text of a
+# card. The runner adds the step it belongs to and keeps it on the run.
+RunWarning = dict
 
 
 # -- events of an attempt (a closed union) ------------------------------------------------------------------------
@@ -77,6 +95,17 @@ class Closed:
 
 
 ExecutorEvent = TurnEnded | Failed | RateLimited | Closed
+
+
+@dataclass(frozen=True)
+class ExitInfo:
+    """How a PTY process ended (contract C23.5): its code (None when unknown), how long it ran and the last 4 KB of its
+    output, decoded with `replace`. `time_limit_seconds` is the limit the process was given itself (the agy's
+    `--print-timeout`), None for a profile that gives none."""
+    exit_code: int | None
+    elapsed_seconds: float = 0.0
+    tail: str = ""
+    time_limit_seconds: int | None = None
 # Synchronous and never blocking: the runner's queue takes the event.
 Sink = Callable[[ExecutorEvent], None]
 
@@ -130,7 +159,10 @@ class RunExecutor(Protocol):
 
     def has_capacity(self) -> bool: ...
 
-    async def preflight(self, spec: AttemptSpec) -> None: ...
+    async def preflight(self, spec: AttemptSpec) -> tuple[RunWarning, ...]:
+        """Nothing is created. Raises `PreflightError` for what refuses the attempt; returns the warnings of what
+        goes on anyway (contract C20: a slash command nobody has, for the chat). The runner also takes `None` from an
+        executor written before lot 3.5."""
 
     async def start(self, spec: AttemptSpec, sink: Sink) -> AttemptHandle: ...
 
@@ -140,7 +172,8 @@ class RunExecutor(Protocol):
 
 
 class ExecutorRegistry:
-    """One executor per kind of agent (`agent.ia`); a kind with none is `agent_kind_unsupported`."""
+    """One executor per kind of agent (`agent.ia`, normalized by `agent_kind_of`: `antigravity` and `agy` are the
+    `gemini` kind); a kind with none is `agent_kind_unsupported`."""
 
     def __init__(self) -> None:
         self._by_kind: dict[str, RunExecutor] = {}
@@ -151,11 +184,11 @@ class ExecutorRegistry:
     def kinds(self) -> list[str]:
         return list(self._by_kind)
 
-    def get(self, kind: str) -> RunExecutor | None:
-        return self._by_kind.get(kind)
+    def get(self, kind: str | None) -> RunExecutor | None:
+        return self._by_kind.get(agent_kind_of(kind))
 
     def for_agent(self, agent) -> RunExecutor:
-        executor = self._by_kind.get(getattr(agent, "ia", None))
+        executor = self.get(getattr(agent, "ia", None))
         if executor is None:
             raise PreflightError("agent_kind_unsupported", f"agents of kind '{getattr(agent, 'ia', '')}' are not supported")
         return executor

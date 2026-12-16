@@ -234,6 +234,9 @@ def _row(table: str, row: aiosqlite.Row | None) -> dict | None:
                 unreadable.append(name)
     if unreadable:
         data[UNREADABLE_KEY] = tuple(unreadable)
+    # ADR-AUT-30: "no folder saved" is '' in the NOT NULL column and None everywhere else. Only this store sees ''.
+    if table == "automations" and data.get("folder_ref") == "":
+        data["folder_ref"] = None
     for name in _BOOLEAN_COLUMNS:
         if name in data and data[name] is not None:
             data[name] = bool(data[name])
@@ -342,6 +345,9 @@ class AutomationStore:
         for name in _JSON_COLUMNS["automations"]:
             if name in columns:
                 columns[name] = _dump(columns[name])
+        # ADR-AUT-30: the column is NOT NULL, so "no folder saved" (None) is stored as the sentinel ''.
+        if "folder_ref" in columns and columns["folder_ref"] is None:
+            columns["folder_ref"] = ""
         return columns
 
     @staticmethod
@@ -736,6 +742,10 @@ class AutomationStore:
         status = values.get("status", "queued")
         if status not in _INSERTABLE_RUN_STATUSES:
             raise ValueError(f"a run is inserted queued, failed or skipped, not {status}")
+        # Contract C19.6: the folder of a run is always a real key, never the sentinel of an automation without one.
+        project_ref = values.get("project_ref")
+        if not isinstance(project_ref, str) or not project_ref.strip():
+            raise ValueError("a run needs a project_ref")
         row = {
             "id": values["id"], "automation_id": values["automation_id"], "automation_name": values["automation_name"],
             "automation_snapshot": _dump(values["automation_snapshot"]), "status": status,

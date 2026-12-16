@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
+import { resolveProjectName } from '../chat/useProjectName.js'
 import { PROJECTS_HOME_PATH, projectsMonitorPath, workspacePath } from '../../modules.js'
 import MonitorScreen from '../monitor/MonitorScreen.jsx'
 import ProjectScopeSelect from './ProjectScopeSelect.jsx'
@@ -16,6 +17,11 @@ export default function ProjectsMonitorScreen({ workspaceKey = '', navigate }) {
   const h1Ref = useRef(null)
   const workspace = registry.index?.workspaceByKey.get(workspaceKey) ?? null
   const missing = Boolean(workspaceKey) && registry.status === 'ready' && !workspace
+  // Lot 3.5 (CA1.8): the reasons of a run in the monitor name the card's project by the registry, never by a path.
+  const projectName = useCallback(
+    (key) => resolveProjectName(key, registry.index?.projectByKey ? registry.index : null) || null,
+    [registry.index],
+  )
 
   useEffect(() => {
     document.title = 'Monitor de chats · TaskNexus'
@@ -73,7 +79,7 @@ export default function ProjectsMonitorScreen({ workspaceKey = '', navigate }) {
           <p className="v3-type-body v3-state-box__text">Não há um projeto com a chave &quot;{workspaceKey}&quot; no cadastro.</p>
         </div>
       ) : (
-        <MonitorScreen key={workspaceKey} source="project" workspaceKey={workspaceKey} navigate={navigate} />
+        <MonitorScreen key={workspaceKey} source="project" workspaceKey={workspaceKey} navigate={navigate} projectName={projectName} />
       )}
     </div>
   )

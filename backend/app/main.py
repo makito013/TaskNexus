@@ -33,7 +33,7 @@ from app.automation.clock import AutomationClock
 from app.automation.events import EventBus
 from app.automation.executors.base import ExecutorRegistry
 from app.automation.executors.chat import ChatExecutor
-from app.automation.executors.pty import CodexProfile, PtyExecutor, TerminalProfile
+from app.automation.executors.pty import AgyProfile, CodexProfile, PtyExecutor, TerminalProfile
 from app.automation.notify_registry import NotifyRegistry
 from app.automation.runner import AutomationRunner, RunnerDeps, resolve_max_concurrent
 from app.automation.scheduler import TimeTriggers, wakes_scheduler
@@ -3006,6 +3006,14 @@ def _agent_same_cliente(card: dict, own_projeto_id: str) -> bool:
     return same_workspace(card["projeto_id"], own_projeto_id, workspace_store.snapshot)
 
 
+def _card_actor(agent_id: str, run_id: str | None) -> str:
+    """Who a card write from an agent hook is stamped with (contract C22, ADR-AUT-34). The run comes only from the
+    server's own session -> run association (`ChatService.active_run_of`), never from the request body or the card
+    text: inside an active automation run the stamp is `automation:<run_id>`, the same one "Ao finalizar -> mover
+    card" writes; anywhere else (common chat, a run's chat continued after the end, V2 PTY) it is `agente:<id>`."""
+    return f"automation:{run_id}" if run_id else f"agente:{agent_id}"
+
+
 def _validate_card_tipo(tipo: str | None) -> str | None:
     """Validate `tipo` on the AGENT PATH (hooks). Returns the error message,
     or None if valid. `None` = field absent; `""` = the "clear" sentinel
@@ -3105,7 +3113,8 @@ async def hook_cards_create(body: HookCardCreateRequest):
         except ValueError as e:
             return {"success": False, "error": str(e)}
 
-    origem = f"agente:{agent_id}"
+    # `origem` says who created the card and stays `agente:<id>`; the last-change stamp follows the run (C22).
+    run_id = await chat_service.active_run_of(session_key)
     try:
         # Deduplicated: a create whose response timed out in the MCP adapter
         # may still have landed, and the agent's retry must get that card back
@@ -3115,13 +3124,13 @@ async def hook_cards_create(body: HookCardCreateRequest):
             projeto_id=projeto_id,
             status=body.status,
             descricao=body.descricao,
-            origem=origem,
-            ultima_atualizacao_por=origem,
+            origem=f"agente:{agent_id}",
+            ultima_atualizacao_por=_card_actor(agent_id, run_id),
             parent_id=body.parent_id,
             session_key=session_key,
             tipo=body.tipo,
             prioridade=body.prioridade,
-            cause=await chat_service.active_run_of(session_key),
+            cause=run_id,
         )
     except ValueError as e:
         return {"success": False, "error": str(e)}
@@ -3149,10 +3158,9 @@ async def hook_cards_move(body: HookCardMoveRequest):
     if status_erro is not None:
         return {"success": False, "error": status_erro}
 
-    origem = f"agente:{agent_id}"
+    run_id = await chat_service.active_run_of(session_key)
     await card_store.update(
-        body.card_id, status=body.novo_status, ultima_atualizacao_por=origem,
-        cause=await chat_service.active_run_of(session_key),
+        body.card_id, status=body.novo_status, ultima_atualizacao_por=_card_actor(agent_id, run_id), cause=run_id,
     )
     return {"success": True}
 
@@ -3204,10 +3212,11 @@ async def hook_cards_update(body: HookCardUpdateRequest):
         include={"titulo", "descricao", "status", "tipo", "prioridade"},
         exclude_none=True
     )
+    run_id = await chat_service.active_run_of(session_key)
     updated = await card_store.update(
         body.card_id,
-        ultima_atualizacao_por=f"agente:{agent_id}",
-        cause=await chat_service.active_run_of(session_key),
+        ultima_atualizacao_por=_card_actor(agent_id, run_id),
+        cause=run_id,
         **campos,
     )
     if updated is None:
@@ -3778,6 +3787,8 @@ automation_registry.register(PtyExecutor(
     host=automation_pty_host, get_agent=_automation_agent,
 ))
 automation_registry.register(PtyExecutor(TerminalProfile(), host=automation_pty_host, get_agent=_automation_agent))
+# Lot 3.5 (ADR-AUT-35): the agy in one-shot mode; agents of `ia` gemini, antigravity or agy (contract C23.1).
+automation_registry.register(PtyExecutor(AgyProfile(), host=automation_pty_host, get_agent=_automation_agent))
 automation_events = EventBus()
 automation_runner = AutomationRunner(
     store=automation_store, registry=automation_registry, deps=automation_deps, events=automation_events,
@@ -3811,6 +3822,10 @@ card_store.add_change_listener(_wake_scheduler_on_card_change)
 
 
 async def _automation_commands_for(project_ref: str, agent_id: str) -> list[dict]:
+    """The commands an automation of this agent would have in this project. An empty `project_ref` (lot 3.5, C100: the
+    card's folder, or no project chosen yet) is only the global ones: no folder is resolved for it."""
+    if not project_ref:
+        return await automation_chat_executor.commands("", [], agent_id)
     cwd, add_dirs = _automation_resolve_folder(project_ref, agent_id)
     return await automation_chat_executor.commands(cwd, add_dirs, agent_id)
 
@@ -3838,7 +3853,7 @@ async def _monitor_pty_processes() -> list[dict]:
 automation_service = AutomationService(
     store=automation_store, runner=automation_runner, deps=automation_deps,
     list_agents=lambda: list(_global_agents_cache),
-    model_enabled=chat_store.model_enabled,
+    model_enabled=chat_store.model_enabled, list_models=chat_store.list_models,
     commands_for=_automation_commands_for,
     search_cards=card_store.search_for_picker,
     list_chat_sessions=chat_service.list_sessions,

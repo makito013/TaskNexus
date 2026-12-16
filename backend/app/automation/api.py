@@ -57,7 +57,7 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
 
     @router.get("/api/automations/capabilities")
     async def capabilities():
-        return await respond(lambda: _sync(service.capabilities))
+        return await respond(service.capabilities)
 
     @router.get("/api/automations/card-options")
     async def card_options(q: str | None = None, limit: str | None = None):
@@ -316,10 +316,6 @@ def _resize(hosted, cols, rows) -> None:
             hosted.resize(cols, rows)
         except ValueError:
             pass
-
-
-async def _sync(call):
-    return call()
 
 
 async def _with_body(request: Request, call, optional: bool = False):

@@ -40,6 +40,19 @@ TABLE = [
     ("terminal", "timeout", None, False),
     ("terminal", "user_cancelled", None, False),
     ("terminal", "no_turn_end", None, False),
+    # Lot 3.5 (contract C23.5): the agy. Code 3 that is not its time limit retries; codes 1/2 and a timeout do not.
+    ("gemini", "agent_error", None, True),
+    ("gemini", "process_exited", None, True),
+    ("gemini", "spawn_failed", None, True),
+    ("gemini", "server_restart", None, True),
+    ("gemini", "timeout", None, False),
+    ("gemini", "nonzero_exit", None, False),
+    ("gemini", "user_cancelled", None, False),
+    ("gemini", "no_turn_end", None, False),
+    ("gemini", "rate_limited", None, False),
+    ("claude", "agent_error", None, False),
+    ("codex", "agent_error", None, False),
+    ("terminal", "agent_error", None, False),
 ]
 
 PREFLIGHT_CODES = (
@@ -47,6 +60,8 @@ PREFLIGHT_CODES = (
     "codex_cmd_not_configured", "terminal_shell_unsupported", "folder_unavailable", "model_not_allowed",
     "agent_unavailable", "agent_kind_unsupported", "card_out_of_scope", "variable_missing", "column_not_found",
     "card_gone", "card_left_column",
+    "card_folder_unavailable", "card_outside_filter", "card_required",  # lot 3.5 (contract C19)
+    "agy_cmd_unsupported", "cursor_not_verified",  # lot 3.5 (contract C23)
 )
 
 
@@ -60,17 +75,18 @@ def test_the_table_has_exactly_the_retryable_codes_of_c13():
         "claude": {"rate_limited", "turn_failed", "process_exited", "spawn_failed", "server_restart"},
         "codex": {"process_exited", "no_turn_end", "spawn_failed", "server_restart"},
         "terminal": {"nonzero_exit", "process_exited", "spawn_failed", "server_restart"},
+        "gemini": {"agent_error", "process_exited", "spawn_failed", "server_restart"},  # lot 3.5 (contract C23.5)
     }
 
 
 @pytest.mark.parametrize("failure", ["", None, "something_new", "internal_error", "Rate_Limited"])
-@pytest.mark.parametrize("kind", ["claude", "codex", "terminal", "unknown_kind"])
+@pytest.mark.parametrize("kind", ["claude", "codex", "terminal", "gemini", "unknown_kind"])
 def test_unknown_code_never_retries(kind, failure):
     assert is_retryable(kind, failure) is False
 
 
 @pytest.mark.parametrize("code", PREFLIGHT_CODES)
-@pytest.mark.parametrize("kind", ["claude", "codex", "terminal"])
+@pytest.mark.parametrize("kind", ["claude", "codex", "terminal", "gemini"])
 def test_preflight_codes_never_retry(kind, code):
     assert is_retryable(kind, code) is False
 

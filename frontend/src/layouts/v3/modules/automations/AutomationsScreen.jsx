@@ -4,6 +4,8 @@ import Panel from '../../components/Panel/Panel.jsx'
 import { useToast } from '../../components/Toast/toastContext.js'
 import { useIslandReport } from '../../IslandContext.jsx'
 import { moduleById } from '../../modules.js'
+import { resolveProjectName } from '../chat/useProjectName.js'
+import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
 import ActivityTab from './ActivityTab.jsx'
 import AutomationEditor from './AutomationEditor.jsx'
 import AutomationList from './AutomationList.jsx'
@@ -161,9 +163,15 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
   }, [failed, unseen, waitingCount, tab, automations.refetch, go])
   useIslandReport('automations', island)
 
+  // The name of a project by its key (lot 3.5: the reasons of a run name the card's project, never its path).
+  const registry = useWorkspaceRegistry()
+  const projectName = useCallback(
+    (key) => resolveProjectName(key, registry.index?.projectByKey ? registry.index : null) || null,
+    [registry.index],
+  )
   const data = useMemo(
-    () => ({ capabilities, automations, runs, scheduleInfo, go, openRunNow, toast }),
-    [capabilities, automations, runs, scheduleInfo, go, openRunNow, toast],
+    () => ({ capabilities, automations, runs, scheduleInfo, go, openRunNow, toast, projectName }),
+    [capabilities, automations, runs, scheduleInfo, go, openRunNow, toast, projectName],
   )
 
   const handleCreated = useCallback((run) => {

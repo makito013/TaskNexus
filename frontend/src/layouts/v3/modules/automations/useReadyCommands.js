@@ -1,29 +1,38 @@
 import { useEffect, useState } from 'react'
 import { automationsApi } from '../../../../services/automationsApi.js'
 
-// The ready-made commands (`handling: dispatch`) of a project, for the editor. Only for an agent that runs slash
-// commands; without a project it reads nothing.
-//   -> { status: 'idle' | 'loading' | 'ready' | 'failed', commands: [{ name, description }] }
+const IDLE = { status: 'idle', dispatch: [], all: [] }
+
+// The ready-made commands for the "/" menu of the editor (lot 3.5, contract C19.8). Only for an agent that runs slash
+// commands. With `folderRef` the folder's own commands come too; without one (the card's folder, or no project chosen
+// yet) only the global ones, as the agent's profile sees them.
+//   -> { status: 'idle' | 'loading' | 'ready' | 'error', dispatch, all }
+//   dispatch: what the menu offers (`handling: dispatch`); all: every name the server knows, with its `handling`
+//   (`ui` and `terminal_only` too), so the editor tells "not one the app runs" from "unknown".
 export function useReadyCommands({ folderRef, agentId, enabled }) {
-  const [state, setState] = useState({ status: 'idle', commands: [] })
-  const active = enabled && Boolean(folderRef) && Boolean(agentId)
+  const [state, setState] = useState(IDLE)
+  const active = enabled && Boolean(agentId)
+  const folder = folderRef || null
 
   useEffect(() => {
     if (!active) {
-      setState({ status: 'idle', commands: [] })
+      setState(IDLE)
       return undefined
     }
     const controller = new AbortController()
-    setState((current) => ({ status: 'loading', commands: current.commands }))
-    automationsApi.fetchCommands({ folderRef, agentId }, { signal: controller.signal }).then(
-      (commands) => setState({ status: 'ready', commands }),
+    setState((current) => ({ ...current, status: 'loading' }))
+    automationsApi.fetchCommands({ folderRef: folder, agentId }, { signal: controller.signal }).then(
+      (items) => {
+        const all = Array.isArray(items) ? items : []
+        setState({ status: 'ready', dispatch: all.filter((item) => (item?.handling ?? 'dispatch') === 'dispatch'), all })
+      },
       (error) => {
         if (error?.name === 'AbortError') return
-        setState({ status: 'failed', commands: [] })
+        setState({ status: 'error', dispatch: [], all: [] })
       },
     )
     return () => controller.abort()
-  }, [active, folderRef, agentId])
+  }, [active, folder, agentId])
 
   return state
 }

@@ -30,7 +30,7 @@ from .models import (
     AUTOMATION_MAX_FIRES_PER_HOUR, CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, CHAIN_WINDOW_SECONDS, EVENT_QUEUE_MAX,
     TriggerContext,
 )
-from .runner import AutomationRunner, RunnerDeps, event_dedupe_key, new_run_values
+from .runner import AutomationRunner, RunnerDeps, event_dedupe_key, new_run_values, row_project_ref
 from .store import AutomationStore
 
 logger = logging.getLogger(__name__)
@@ -136,8 +136,10 @@ class TriggerDispatcher:
         for automation in await self.store.event_automations():
             if not matches(automation["trigger_config"] or {}, change):
                 continue
-            if not self.deps.same_scope(project, automation["folder_ref"]):
-                continue  # rule 1: a card of another workspace, silently (no row, no error)
+            if automation["folder_ref"] and not self.deps.same_scope(project, automation["folder_ref"]):
+                # rule 1: a card of another workspace, silently (no row, no error). Only with a saved folder: an
+                # automation "in the card's folder" without one fires for the cards of every project (C19.5).
+                continue
             # One automation that fails to admit (a store error, say) never keeps the others matched by the same
             # event from firing. Logged with ids only (RNF04).
             try:
@@ -185,17 +187,23 @@ class TriggerDispatcher:
             "field": config.get("field") if config.get("event") == "field_changed" else None,
             "cause_run_id": change.cause_run_id,
         }
+        row = change.after or change.before or {}
         return TriggerContext(
             source="card_event", card_id=change.card_id, event_id=change.event_id,
             parent_run_id=parent["id"] if parent is not None else None, chain_depth=depth,
-            now_local=self._now_local(), trigger_detail=detail,
+            now_local=self._now_local(), trigger_detail=detail, card_project=row.get("projeto_id") or None,
         )
 
     async def _skip(self, automation: dict, context: TriggerContext, reason: str, now: float) -> None:
         """A run the limits refused: one visible `skipped` row per (automation, card, reason) and hour, its repeats
         counted in `repeat_count`. It never counts as a fire."""
+        project_ref = row_project_ref(automation, context)
+        if project_ref is None:  # `_handle` only admits a card with a project: never expected
+            logger.warning("automation %s: the skipped event of card %s has no project to record; no row",
+                           automation["id"], context.card_id)
+            return
         values = {
-            **new_run_values(automation, context, uuid.uuid4().hex, automation["folder_ref"]),
+            **new_run_values(automation, context, uuid.uuid4().hex, project_ref),
             "dedupe_key": event_dedupe_key(context.event_id, automation["id"]), "failure_kind": reason,
         }
         run = await self.store.insert_skipped(values, group_window_start=now - CHAIN_WINDOW_SECONDS)

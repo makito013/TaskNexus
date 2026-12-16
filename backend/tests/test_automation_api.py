@@ -65,7 +65,7 @@ def slash_review(env):
 # -- capabilities ----------------------------------------------------------------------------------------------
 
 
-def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the_reason_codes(env):
+def test_capabilities_serializes_the_kinds_the_variables_the_tools_the_reason_codes_and_the_models(env):
     body = env.client.get("/api/automations/capabilities").json()
 
     assert set(body) == {
@@ -74,15 +74,18 @@ def test_capabilities_serializes_the_three_kinds_the_variables_the_tools_and_the
         "triggers", "trigger_fields", "codex_lossy_chars_hint", "limits", "warning_codes",
         # phase 3, additive (contract C17)
         "schedule_kinds",
+        # lot 3.5, F3 (ADR-AUT-33): the enabled models of the chat catalog
+        "models",
     }
-    assert set(body["capabilities"]) == {"claude", "codex", "terminal"}
+    assert set(body["capabilities"]) == {"claude", "codex", "terminal", "gemini"}  # gemini: lot 3.5 (C23.2)
     claude = body["capabilities"]["claude"]
     assert claude["panel"] == "chat" and claude["template_mode"] == "inline_data"
     assert claude["limits"] == {"max_duration_seconds": {"min": 60, "max": 21600, "default": 7200}}
     assert body["capabilities"]["codex"]["limits"]["idle_end_seconds"] == {"min": 30, "max": 1800, "default": 180}
     assert body["capabilities"]["terminal"]["template_mode"] == "env"
     agent = next(a for a in body["agents"] if a["id"] == "claude")
-    assert agent == {"id": "claude", "name": "A", "kind": "claude", "available": True}
+    # Lot 3.5 (C23.1): `kind` is the normalized kind of automation and `ia` what the registry of agents says.
+    assert agent == {"id": "claude", "name": "A", "kind": "claude", "ia": "claude", "available": True}
     assert {"name": "card.title", "label": "Nome do card", "source": "card", "kind": "free_text",
             "env": "TN_CARD_TITLE"} in body["variables"]
     tools = {t["name"]: t for t in body["tools"]}
@@ -116,16 +119,19 @@ def test_capabilities_lists_triggers_and_limits(env):
     assert body["warning_codes"] == [
         "tools_denied", "retries_exhausted", "move_skipped", "on_finish_failed", "on_finish_interrupted",
         "on_finish_tools_denied", "notify_unavailable", "agent_switched",
+        "slash_command_unknown",  # lot 3.5 (contract C20)
     ]
     assert {"name": "card.previous_column", "label": "Coluna anterior do card", "source": "card", "kind": "controlled",
             "env": "TN_CARD_PREVIOUS_COLUMN"} in body["variables"]
 
 
 def test_an_agent_of_a_kind_without_executor_is_listed_as_unavailable(env):
-    env.add_agent(id="agy", ia="agy", cmd=["agy"])
+    # Lot 3.5 (F5): the agy has an executor now, and the cursor-agent its own reason (C23.8); a kind nobody runs is
+    # still `agent_kind_unsupported`.
+    env.add_agent(id="aider", ia="aider", cmd=["aider"])
     agents = {a["id"]: a for a in env.client.get("/api/automations/capabilities").json()["agents"]}
 
-    assert agents["agy"]["available"] is False and agents["agy"]["reason"] == "agent_kind_unsupported"
+    assert agents["aider"]["available"] is False and agents["aider"]["reason"] == "agent_kind_unsupported"
 
 
 def test_codex_and_terminal_agents_are_available_only_when_configured(env, tmp_path):
@@ -139,7 +145,7 @@ def test_codex_and_terminal_agents_are_available_only_when_configured(env, tmp_p
     env.add_agent(id="pwsh", ia="terminal", cmd=["powershell"])
     agents = {a["id"]: a for a in env.client.get("/api/automations/capabilities").json()["agents"]}
 
-    assert agents["codex-shim"] == {"id": "codex-shim", "name": "A", "kind": "codex", "available": False,
+    assert agents["codex-shim"] == {"id": "codex-shim", "name": "A", "kind": "codex", "ia": "codex", "available": False,
                                     "reason": "codex_cmd_not_configured"}
     assert agents["codex-ok"]["available"] is True and "reason" not in agents["codex-ok"]
     assert agents["bash"]["available"] is False and agents["bash"]["reason"] == "terminal_shell_unsupported"
@@ -192,7 +198,9 @@ def test_create_refusals_carry_code_detail_and_field_at_the_top_level(env, overr
     assert env.client.get("/api/automations").json() == []
 
 
-def test_a_slash_command_must_exist_and_be_dispatchable_when_the_folder_is_fixed(slash_review):
+def test_a_slash_command_must_be_dispatchable_and_an_unknown_one_is_saved(slash_review):
+    # Lot 3.5 (contract C19.7): a name no command has is no longer refused (the agent gets the text as it is, with
+    # a warning at run time); a command the app does not run still is.
     env = slash_review
     ok = env.client.post("/api/automations", json={**BASE, "use_card_folder": False, "command": "/review {{card.id}}"})
     missing = env.client.post("/api/automations", json={**BASE, "use_card_folder": False, "command": "/nao-existe"})
@@ -200,7 +208,7 @@ def test_a_slash_command_must_exist_and_be_dispatchable_when_the_folder_is_fixed
     terminal_only = env.client.post("/api/automations", json={**BASE, "use_card_folder": False, "command": "/login"})
 
     assert ok.status_code == 201
-    assert (missing.status_code, missing.json()["code"]) == (422, "command_not_found")
+    assert missing.status_code == 201, missing.text
     assert (ui.status_code, ui.json()["code"]) == (422, "command_not_dispatchable")
     assert (terminal_only.status_code, terminal_only.json()["code"]) == (422, "command_not_dispatchable")
 
@@ -375,17 +383,23 @@ def test_a_disabled_automation_and_an_unknown_one_refuse_to_run(env):
     assert junk.status_code == 404
 
 
-def test_a_slash_command_that_does_not_exist_is_refused_before_a_chat_opens(slash_review):
+def test_a_slash_command_that_does_not_exist_runs_and_ends_with_a_warning(slash_review):
+    # Lot 3.5 (contract C20): the chat opens with the text as it is; the run ends "with warnings", naming the command.
     env = slash_review
     automation = create(env, command="/nao-existe now")
 
     response = run(env, automation["id"])
 
-    assert (response.status_code, response.json()["code"]) == (422, "command_not_found")
-    assert env.engine.spawns == 0 and env.client.get("/api/automations/runs").json()["runs"] == []
+    assert response.status_code == 201, response.text
+    final = wait_status(env, response.json()["id"], "succeeded_with_warnings", "succeeded", "failed")
+    assert final["status"] == "succeeded_with_warnings"
+    assert {"code": "slash_command_unknown", "command": "nao-existe", "step": "main"} in final["warnings"]
+    assert env.engine.spawns == 1
 
 
-def test_the_card_of_another_workspace_is_out_of_scope(env):
+def test_the_card_of_an_unregistered_project_has_no_folder(env):
+    # Lot 3.5 (contract C19.3): a card of another workspace is no longer refused for its workspace (it opens in its
+    # own folder, `test_automation_card_folder.py`); here its project is not registered, so it has no folder to open.
     from tests.registry_helpers import insert_card_direct
 
     card = insert_card_direct(str(env.db), titulo="Elsewhere", projeto_id="other-client/proj")
@@ -393,7 +407,9 @@ def test_the_card_of_another_workspace_is_out_of_scope(env):
 
     response = run(env, automation["id"], card_id=card)
 
-    assert (response.status_code, response.json()["code"]) == (422, "card_out_of_scope")
+    body = response.json()
+    assert (response.status_code, body["code"], body["project_ref"]) == (422, "card_folder_unavailable", "other-client/proj")
+    assert env.engine.spawns == 0 and env.client.get("/api/automations/runs").json()["runs"] == []
 
 
 # -- duplicates (CA18) ------------------------------------------------------------------------------------------
@@ -566,12 +582,16 @@ def test_preview_renders_what_the_agent_receives_and_never_creates_a_run(env):
     assert env.client.get("/api/automations/runs").json()["runs"] == [] and env.engine.spawns == 0
 
 
-def test_commands_lists_only_dispatch_commands_of_the_folder(slash_review):
+def test_commands_lists_every_command_of_the_folder_with_its_handling(slash_review):
+    # Lot 3.5 (contract C19.8): every command, each with its handling (the editor offers only `dispatch` ones and
+    # blocks the others); without a folder, the global ones; an unknown folder is still refused.
     env = slash_review
-    names = [c["name"] for c in env.client.get(f"/api/automations/commands?folder_ref={PROJECT}").json()]
+    items = {c["name"]: c for c in env.client.get(f"/api/automations/commands?folder_ref={PROJECT}").json()}
 
-    assert "review" in names and "model" not in names and "login" not in names
-    assert env.client.get("/api/automations/commands").status_code == 422
+    assert items["review"]["handling"] == "dispatch" and items["review"]["source"] == "project"
+    assert items["model"]["handling"] == "ui" and items["login"]["handling"] == "terminal_only"
+    without_folder = env.client.get("/api/automations/commands")
+    assert without_folder.status_code == 200 and "review" not in [c["name"] for c in without_folder.json()]
     assert env.client.get("/api/automations/commands?folder_ref=ghost").status_code == 422
 
 
@@ -720,6 +740,7 @@ def test_agent_options_marks_incompatible_with_reason(env):
     add_agents(env)
     env.add_agent(id="bash", nome="Bash", ia="terminal", cmd=["no-such-shell-here"])
     env.add_agent(id="agy", nome="Agy", ia="agy", cmd=["agy"])
+    env.add_agent(id="aider", nome="Aider", ia="aider", cmd=["aider"])
     waiting = waiting_run(env, permission_mode="tool_list", allowed_tools=["Read"])
 
     options = {
@@ -735,7 +756,9 @@ def test_agent_options_marks_incompatible_with_reason(env):
     assert verdict("claude-alt") == (True, None, None)
     assert verdict("codex") == (False, "capability_unsupported", "allowed_tools")  # a tool list never leaves claude
     assert verdict("bash") == (False, "capability_unsupported", "agent_id")  # a terminal never trades places
-    assert verdict("agy") == (False, "agent_kind_unsupported", "agent_id")
+    # Lot 3.5 (F5): the agy has an executor now; a tool list never gains its full permission (C23.2).
+    assert verdict("agy") == (False, "capability_unsupported", "allowed_tools") and options["agy"]["kind"] == "gemini"
+    assert verdict("aider") == (False, "agent_kind_unsupported", "agent_id")
 
 
 def test_cancel_waiting_route(env):

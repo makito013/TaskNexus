@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, lossyChars, toInput, triggerHasCard, triggerMeta, validateForm,
+  slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice, modelUnavailable, modelsOf,
 } from './editorModel.js'
 import { CAPABILITIES, automation, eventAutomation } from './automationsFixtures.js'
 
@@ -51,6 +52,29 @@ describe('editorModel', () => {
     const approveAll = filled({ permissionMode: 'approve_all', approveAllConfirmed: true })
     expect(toInput(approveAll, caps)).toMatchObject({ permission_mode: 'approve_all', allowed_tools: [], approve_all_confirmed: true })
     expect(toInput(filled(), caps).approve_all_confirmed).toBe(false)
+  })
+
+  describe('approve-all confirmation across agent kinds', () => {
+    const agy = (id) => ({ id, name: 'agy', kind: 'gemini', available: true })
+    const agyCaps = { ...caps, agents: [...caps.agents, agy('agy'), agy('agy-second')] }
+    const agyId = 'agy'
+    const confirmed = (agentId) => filled({ agentId, permissionMode: 'approve_all', approveAllConfirmed: true, allowedTools: [] })
+
+    it('asks again when a confirmed Claude form moves to agy', () => {
+      const changed = applyAgentChange(confirmed('claude-main'), agyCaps, agyId)
+      expect(changed.approveAllConfirmed).toBe(false)
+      expect(validateForm(changed, agyCaps).map((problem) => problem.field)).toContain('approve_all_confirmed')
+    })
+
+    it('keeps the confirmation between two agents of the same kind', () => {
+      const changed = applyAgentChange(confirmed(agyId), agyCaps, 'agy-second')
+      expect(changed.approveAllConfirmed).toBe(true)
+    })
+
+    it('adds nothing new when moving from agy to Claude', () => {
+      const changed = applyAgentChange(confirmed(agyId), agyCaps, 'claude-main')
+      expect(changed.approveAllConfirmed).toBe(true)
+    })
   })
 
   it('sends an empty time as null for Claude', () => {
@@ -270,5 +294,155 @@ describe('triggerHasCard', () => {
     ['entered_column', true], ['created', true], ['moved', true], ['manual', true],
   ])('%s -> %s', (event, expected) => {
     expect(triggerHasCard(event)).toBe(expected)
+  })
+})
+
+describe('editorModel, the card folder (lot 3.5)', () => {
+  it('needs a project only when the run does not open in the card folder of a trigger with a card', async () => {
+    const { needsFolder } = await import('./editorModel.js')
+    expect(needsFolder({ useCardFolder: true, triggerEvent: 'manual' })).toBe(false)
+    expect(needsFolder({ useCardFolder: true, triggerEvent: 'entered_column' })).toBe(false)
+    expect(needsFolder({ useCardFolder: true, triggerEvent: 'before_due' })).toBe(false)
+    expect(needsFolder({ useCardFolder: true, triggerEvent: 'daily' })).toBe(true)
+    expect(needsFolder({ useCardFolder: false, triggerEvent: 'manual' })).toBe(true)
+  })
+
+  it('asks "Escolha o projeto." only when the project is needed', () => {
+    const fields = (form) => validateForm(form, caps).map((problem) => problem.field)
+    expect(fields(filled({ folderRef: '' }))).not.toContain('folder_ref')
+    expect(fields(filled({ folderRef: '', useCardFolder: false }))).toContain('folder_ref')
+  })
+
+  it('sends folder_ref null when the form has none, and reads a null folder_ref as empty', () => {
+    expect(toInput(filled({ folderRef: '' }), caps).folder_ref).toBeNull()
+    expect(toInput(filled({ folderRef: 'proj' }), caps).folder_ref).toBe('proj')
+    const form = formFromAutomation(automation({ folder_ref: null }), caps)
+    expect(form.folderRef).toBe('')
+    expect(form.savedFolderRef).toBe('')
+  })
+
+  it('takes the saved project back as the filter when the card folder is marked again, and never invents one', async () => {
+    const { applyProjectMode } = await import('./editorModel.js')
+    const saved = formFromAutomation(eventAutomation(), caps)
+    const fixed = { ...applyProjectMode(saved, false), folderRef: 'other' }
+    expect(applyProjectMode(fixed, true).folderRef).toBe('tasknexus')
+    const fresh = { ...applyProjectMode(emptyForm(caps), false), folderRef: 'other' }
+    expect(applyProjectMode(fresh, true).folderRef).toBe('')
+  })
+
+  it('tells the scope of the cards for the texts of the trigger', async () => {
+    const { projectScope } = await import('./editorModel.js')
+    const names = { nameOf: (key) => `name ${key}`, filterNameOf: (key) => `ws ${key}` }
+    expect(projectScope(filled({ folderRef: '', triggerEvent: 'entered_column' }), names).mode).toBe('all')
+    expect(projectScope(filled({ triggerEvent: 'entered_column' }), names)).toMatchObject({ mode: 'filter', name: 'ws proj' })
+    expect(projectScope(filled({ useCardFolder: false, triggerEvent: 'entered_column' }), names)).toMatchObject({ mode: 'fixed', name: 'name proj' })
+  })
+})
+
+describe('editorModel, the slash command (lot 3.5, F2)', () => {
+  const claude = CAPABILITIES.capabilities.claude
+  const terminal = CAPABILITIES.capabilities.terminal
+  const LIST = [
+    { name: 'review', handling: 'dispatch' },
+    { name: 'model', handling: 'ui' },
+    { name: 'login', handling: 'terminal_only' },
+  ]
+  const problemsOf = (form, commands = LIST) => validateForm(form, caps, { commands }).filter((p) => ['command', 'on_finish.custom'].includes(p.field))
+
+  it('never blocks an unknown name, in the command or in the custom step', () => {
+    const form = filled({ command: '/nao-existe agora', onFinish: { ...filled().onFinish, customEnabled: true, custom: '/outro-inexistente' } })
+    expect(problemsOf(form)).toEqual([])
+    expect(problemsOf(form, null)).toEqual([]) // the list not loaded yet blocks nothing either
+  })
+
+  it('blocks a variable as the name and a command the app does not run (ui, terminal_only)', () => {
+    expect(slashCommandError('/{{card.title}} x', claude, LIST)).toBe('O nome do comando não pode ser uma variável.')
+    expect(slashCommandError('/model opus', claude, LIST)).toBe('Esse comando não é um que o TaskNexus executa.')
+    expect(slashCommandError('/LOGIN', claude, LIST)).toBe('Esse comando não é um que o TaskNexus executa.')
+    expect(slashCommandError('/review 12', claude, LIST)).toBeNull()
+    expect(slashCommandError('/nao-existe', claude, LIST)).toBeNull()
+    expect(slashCommandError('plain text', claude, LIST)).toBeNull()
+    expect(slashCommandError('/model', terminal, LIST)).toBeNull() // a terminal command is a shell line, never checked
+    const form = filled({ command: '/model opus', onFinish: { ...filled().onFinish, customEnabled: true, custom: '/{{card.id}}' } })
+    expect(problemsOf(form).map((p) => [p.field, p.message])).toEqual([
+      ['command', 'Esse comando não é um que o TaskNexus executa.'],
+      ['on_finish.custom', 'O nome do comando não pode ser uma variável.'],
+    ])
+  })
+
+  it('reads the list of the card folder (globals) or of the fixed project', () => {
+    const card = { ...emptyForm(caps), useCardFolder: true, triggerEvent: 'manual', folderRef: 'proj' }
+    const fixed = { ...card, useCardFolder: false }
+    const unpicked = { ...fixed, folderRef: '' }
+    expect([slashCommandMode(card), slashCommandFolder(card)]).toEqual(['card', ''])
+    expect([slashCommandMode(fixed), slashCommandFolder(fixed)]).toEqual(['fixed', 'proj'])
+    expect([slashCommandMode(unpicked), slashCommandFolder(unpicked)]).toEqual(['unpicked', ''])
+  })
+
+  it('notices an unknown name only once it is finished and the list is ready', () => {
+    const base = { caps: claude, mode: 'fixed', status: 'ready', commands: LIST, settled: true }
+    expect(slashCommandNotice('/nao-existe', base)).toEqual({ tone: 'warn', text: 'Não encontrei este comando; o agente recebe o texto como está.' })
+    expect(slashCommandNotice('/nao-existe', { ...base, mode: 'card' })).toEqual({
+      tone: 'note', text: '/nao-existe não está entre os comandos globais; será conferido na pasta do card ao rodar.',
+    })
+    expect(slashCommandNotice('/nao-existe', { ...base, settled: false })).toBeNull()
+    expect(slashCommandNotice('/nao-existe', { ...base, status: 'loading' })).toBeNull()
+    expect(slashCommandNotice('/nao-existe', { ...base, mode: 'unpicked' })).toBeNull()
+    expect(slashCommandNotice('/review', base)).toBeNull()
+    expect(slashCommandNotice('/', base)).toBeNull()
+    expect(slashCommandNotice('/nao-existe', { ...base, caps: CAPABILITIES.capabilities.codex })).toBeNull()
+  })
+})
+
+describe('the model of the form (lot 3.5, F3)', () => {
+  it('reads the list from the capabilities and tells a missing one from an empty one', () => {
+    expect(modelsOf(caps).map((item) => item.value)).toEqual(['opus', 'sonnet', 'haiku'])
+    expect(modelsOf({ ...caps, models: null })).toBeNull()
+    expect(modelsOf({ ...caps, models: undefined })).toBeNull()
+    expect(modelsOf({ ...caps, models: [] })).toEqual([])
+  })
+
+  it('flags a saved model that left the catalog, and blocks saving with it', () => {
+    const problems = validateForm(filled({ model: 'fable' }), caps)
+    expect(problems.map((problem) => problem.field)).toEqual(['model'])
+    expect(problems[0].message).toMatch(/Este modelo não está mais liberado/)
+    expect(modelUnavailable(filled({ model: 'haiku' }), caps)).toBe(false)
+    expect(modelUnavailable(filled({ model: 'haiku' }), { ...caps, models: [] })).toBe(true)
+  })
+
+  it('flags nothing for the default model or when the catalog could not be read', () => {
+    expect(validateForm(filled({ model: null }), caps)).toEqual([])
+    expect(validateForm(filled({ model: 'fable' }), { ...caps, models: null })).toEqual([])
+    expect(validateForm(filled({ model: 'fable' }), { ...caps, models: undefined })).toEqual([])
+  })
+
+  it('round-trips the model through the form and the payload ("Padrão do agente" is null)', () => {
+    expect(formFromAutomation(automation({ model: 'haiku' }), caps).model).toBe('haiku')
+    expect(formFromAutomation(automation({ model: null }), caps).model).toBeNull()
+    expect(toInput(filled({ model: 'haiku' }), caps).model).toBe('haiku')
+    expect(toInput(filled({ model: null }), caps).model).toBeNull()
+    expect(toInput(filled({ model: '' }), caps).model).toBeNull()
+  })
+
+  it('sends the model field to the control of the picker', () => {
+    expect(fieldIdFor('model')).toBe('v3-auto-f-model')
+  })
+
+  it('lists the model among the losses of a switch to another kind and clears it', () => {
+    const form = filled({ model: 'haiku' })
+    expect(lossesOnAgentChange(form, caps, 'codex')).toContain('o modelo Haiku')
+    expect(lossesOnAgentChange(form, caps, 'pwsh')).toContain('o modelo Haiku')
+    expect(lossesOnAgentChange(form, caps, 'claude-main')).toEqual([])
+    expect(applyAgentChange(form, caps, 'codex').model).toBeNull()
+    expect(applyAgentChange(form, caps, 'pwsh').model).toBeNull()
+    expect(applyAgentChange(form, caps, 'claude-main').model).toBe('haiku')
+  })
+
+  it('names the model by its value when the catalog no longer has it', () => {
+    expect(lossesOnAgentChange(filled({ model: 'fable' }), caps, 'codex')).toContain('o modelo fable')
+  })
+
+  it('lists no model loss when no model was chosen', () => {
+    expect(lossesOnAgentChange(filled({ model: null }), caps, 'codex').some((item) => item.startsWith('o modelo'))).toBe(false)
   })
 })

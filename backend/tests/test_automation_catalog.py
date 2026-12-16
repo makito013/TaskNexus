@@ -45,6 +45,18 @@ def test_agent_and_skill_are_offered_but_not_approved_by_default_and_task_stop_i
     assert "AskUserQuestion" not in tools
 
 
+def test_catalog_board_group_has_only_mover_card():
+    """Lot 3.5 F4 (ADR-AUT-34): the board group offers only the move, last in the catalog; "approve everything"
+    already lets it through (it is a product tool, not an opt-in one)."""
+    tools = catalog.tools()
+    board = [t for t in tools if t["group"] == "board"]
+    assert board == [{"name": "mcp__escritorio-cards__mover_card", "group": "board",
+                      "label": "Mover um card de coluna no Board", "approve_all_default": True}]
+    assert tools[-1]["group"] == "board"
+    assert not any(t["name"].startswith("mcp__escritorio-cards__") and t["group"] != "board" for t in tools)
+    assert catalog.validate_allowed_tools(["mcp__escritorio-cards__mover_card"]) == ["mcp__escritorio-cards__mover_card"]
+
+
 def test_a_dispatch_command_passes_whatever_its_case():
     catalog.check_slash_command("/orquestrador-review 12", AVAILABLE)
     catalog.check_slash_command("/MIXED-case now", AVAILABLE)
@@ -52,12 +64,16 @@ def test_a_dispatch_command_passes_whatever_its_case():
 
 
 @pytest.mark.parametrize("prompt,code", [
-    ("/nao-existe", "command_not_found"),
     ("/model opus", "command_not_dispatchable"),
     ("/login", "command_not_dispatchable"),
     ("/resume", "command_not_dispatchable"),
 ])
-def test_a_missing_command_a_ui_command_and_a_terminal_only_command_are_refused(prompt, code):
+def test_a_ui_command_and_a_terminal_only_command_are_refused(prompt, code):
     with pytest.raises(AutomationError) as caught:
         catalog.check_slash_command(prompt, AVAILABLE)
     assert caught.value.code == code and caught.value.field == "command"
+
+
+def test_a_missing_command_is_no_longer_refused():
+    # Lot 3.5 (contract C19.7): a name no command has goes on as plain text, with a warning at run time.
+    catalog.check_slash_command("/nao-existe", AVAILABLE)

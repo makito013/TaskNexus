@@ -1,12 +1,15 @@
-import { reasonText } from './runReasons.js'
+import { projectLabel, reasonText } from './runReasons.js'
 
 // What the server's refusal of a "Rodar agora" (or a save) says to the person, by `code`. A code that is a reason code
 // of a run uses that text; the rest are the refusals of the request itself. The detail of the server is the fallback
 // (it is already short and never carries the text of a card).
 const REFUSALS = {
-  card_required: () => 'Este comando usa dados de um card. Escolha um card.',
+  card_required: () => 'Escolha um card: a automação precisa dele para rodar.',
   card_not_found: () => 'Esse card não existe mais. Escolha outro.',
   card_out_of_scope: () => 'Esse card é de outro projeto. Escolha um card do mesmo projeto da automação.',
+  card_folder_unavailable: (error, project) => (project
+    ? `O card não tem pasta. Confira na tela Projetos se o projeto “${project}” tem uma pasta que existe e rode de novo.`
+    : 'O card não tem pasta. Confira na tela Projetos se o projeto do card tem uma pasta que existe.'),
   automation_disabled: () => 'Esta automação está desligada. Ligue para rodar.',
   automation_not_found: () => 'Esta automação não existe mais.',
   project_not_found: () => 'Esse projeto não está no cadastro.',
@@ -14,13 +17,17 @@ const REFUSALS = {
   variable_missing: (error) => (error.field === 'card.previous_column'
     ? 'Este comando usa a “Coluna anterior”, que só existe quando um card é movido de verdade. “Rodar agora” não tem essa informação.'
     : `${error.field ? `O parâmetro “${String(error.field).replace(/^params\./, '')}”` : 'Uma variável'} está sem valor.`),
-  codex_project_not_trusted: () => 'O codex ainda não confia na pasta deste projeto. Abra o codex nessa pasta uma vez, aceite a confiança e rode de novo.',
+  codex_project_not_trusted: (error, project) => (project
+    ? `O codex ainda não confia na pasta do projeto “${project}”. Abra o codex na pasta desse projeto uma vez, aceite a confiança e rode de novo.`
+    : 'O codex ainda não confia na pasta deste projeto. Abra o codex nessa pasta uma vez, aceite a confiança e rode de novo.'),
   codex_cmd_not_configured: () => 'Configure o agente codex na tela de Agentes: o comando precisa ser o caminho completo do node.exe seguido do caminho do codex.js.',
 }
 
-export function describeRefusal(error) {
+// `projectName(key)` names the project the refusal carries (`project_ref`, never a path); without it, the key.
+export function describeRefusal(error, { projectName = null } = {}) {
   const code = error?.code
-  if (code && REFUSALS[code]) return REFUSALS[code](error)
+  const project = projectLabel(error?.body?.project_ref ?? error?.project_ref ?? null, projectName)
+  if (code && REFUSALS[code]) return REFUSALS[code](error, project)
   if (code && !reasonText(code).startsWith('Falhou por um motivo')) return reasonText(code)
   return error?.detail || 'Não consegui criar a execução. Nada foi alterado.'
 }
@@ -32,7 +39,9 @@ const SAVE_REFUSALS = {
   tool_unknown: () => 'O servidor não reconhece uma das ferramentas da lista.',
   tool_not_allowed: () => 'Uma das ferramentas da lista não pode ser liberada numa automação.',
   capability_unsupported: (error) => {
-    if (error.field === 'on_finish.custom') return 'O terminal não tem comando personalizado.'
+    // The terminal and the Antigravity take no second turn (Designer F5.2).
+    if (error.field === 'on_finish.custom') return 'Este agente não tem segundo passo.'
+    if (error.field === 'permission_mode') return 'Este agente só roda com permissão total confirmada.'
     if (error.field === 'allowed_tools') return 'Este agente não aceita a lista de ferramentas.'
     return 'Este agente não suporta o que foi escolhido aqui.'
   },
@@ -42,6 +51,8 @@ const SAVE_REFUSALS = {
   max_duration_out_of_range: () => 'O tempo máximo está fora da faixa permitida.',
   idle_end_out_of_range: () => 'O tempo parado sem avisar está fora da faixa permitida.',
   folder_not_found: () => 'Esse projeto não está no cadastro.',
+  // Lot 3.5 (contract C19.2): a fixed project, or a trigger without a card, needs the project chosen.
+  folder_required: () => 'Escolha o projeto.',
   variable_unknown: () => 'Há uma variável desconhecida no comando.',
   variable_not_allowed_for_terminal: () => 'Variáveis {{…}} não valem no terminal. Use $env:TN_…',
   variable_not_allowed_in_command_name: () => 'O nome do comando não pode ser uma variável.',

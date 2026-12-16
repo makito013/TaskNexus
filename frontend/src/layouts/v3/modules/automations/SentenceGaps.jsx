@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
-import { AGENT_KIND_LABELS, TRIGGER_OPTION_LABELS, fieldLabel, onFinishPhrase, triggerWords } from './automationModel.js'
-import { agentById, agentChoiceReason, capsOfAgent, kindOfAgent, triggerHasCard, triggerMeta } from './editorModel.js'
+import { AGENT_KIND_LABELS, TRIGGER_OPTION_LABELS, agentChoiceLabel, fieldLabel, onFinishPhrase, triggerWords, usesCardVariable } from './automationModel.js'
+import {
+  agentById, agentChoiceReason, applyProjectMode, capsOfAgent, fullPermissionText, kindOfAgent, legacyFilterOf, legacyFilterRemoved, needsFolder, triggerHasCard, triggerMeta,
+} from './editorModel.js'
 import { SCHEDULE_OPTION_LABELS, formSchedulePhrase, isScheduleKind, offeredKinds, scheduleLimits } from './scheduleModel.js'
 
 // Where the focus goes when a kind of time trigger is picked: its first field that needs an answer (nothing is dropped silently).
@@ -27,6 +29,46 @@ function Gap({ id, field, value, danger, warn, expanded, controls, onClick, inne
       <span aria-hidden="true">{value}</span>
       <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M5 8l5 5 5-5" /></svg>
     </button>
+  )
+}
+
+// The saved project of "Na pasta do card" (lot 3.5, Designer F1.1): for an event or "N dias antes" it is a filter (only
+// the cards of its workspace fire), for "Rodar agora" the project of a run without a card. Removing it is undone here
+// until the automation is saved; the warning says what changes, and the focus goes to "Desfazer".
+//   usesCard: the command uses a card variable, so "Rodar agora" always asks for a card (and opens in its folder); without
+//   one it runs straight in the fallback project and offers no card (Designer, assumption 4).
+function LegacyFilter({ manual, usesCard = false, name, removed, onRemove, onUndo }) {
+  const undoRef = useRef(null)
+  const wasRemoved = useRef(removed)
+  useEffect(() => {
+    if (removed && !wasRemoved.current) undoRef.current?.focus()
+    wasRemoved.current = removed
+  }, [removed])
+  if (removed) {
+    return (
+      <div className="v3-callout v3-callout--warn v3-auto-legacy">
+        <DialogIcon name="alert" />
+        <p id="v3-auto-legacy-removed" className="v3-type-body-sm">
+          {manual ? 'Depois de salvar, “Rodar agora” passa a pedir um card.' : (
+            <>Depois de salvar, esta automação dispara para cards de <strong>todos os projetos</strong>. O editor não tem um controle para criar esse filtro de novo.</>
+          )}
+        </p>
+        <button ref={undoRef} type="button" className="v3-auto-linkbtn v3-auto-touch" aria-describedby="v3-auto-legacy-removed" onClick={onUndo}>Desfazer</button>
+      </div>
+    )
+  }
+  let heading = `Só cards do projeto ${name}`
+  if (manual) heading = usesCard ? `Projeto reserva: ${name}` : `Sem card, roda no projeto ${name}`
+  return (
+    <div className="v3-auto-legacy v3-auto-legacy--kept">
+      <p className="v3-type-body-sm"><strong>{heading}</strong></p>
+      <p className="v3-type-caption v3-auto-muted">
+        {manual
+          ? (usesCard ? 'O comando usa dados do card: o “Rodar agora” pede um card e roda na pasta dele.' : `O “Rodar agora” não pede card e roda no projeto ${name}.`)
+          : 'Cards de outros projetos não disparam. A execução abre na pasta do próprio card.'}
+      </p>
+      <button type="button" className="v3-auto-linkbtn v3-auto-touch" onClick={onRemove}>{manual ? 'Remover projeto reserva' : 'Remover filtro'}</button>
+    </div>
   )
 }
 
@@ -56,6 +98,9 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
   const kind = kindOfAgent(capabilities, form.agentId)
   const agentName = agent ? (AGENT_KIND_LABELS[kind] ?? agent.name) : null
   const project = projects.find((item) => item.key === form.folderRef)
+  const projectNameOf = (key) => projects.find((item) => item.key === key)?.name ?? key
+  // The legacy filter covers the workspace of the saved project: it is named by that workspace (the key without a name).
+  const filterNameOf = (key) => projects.find((item) => item.key === key)?.workspaceName ?? projectNameOf(key)
   const approveAll = form.permissionMode === 'approve_all'
   const flagged = new Set(problems.map((problem) => problem.field))
   const event = form.triggerEvent
@@ -93,11 +138,23 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
 
   const permissionValue = !caps ? 'sem agente'
     : kind === 'terminal' ? 'sem restrições do TaskNexus'
-      : !caps.tool_allowlist ? 'numa área restrita fixa'
+      : caps.approve_all_required ? 'com permissão total'
+        : !caps.tool_allowlist ? 'numa área restrita fixa'
         : approveAll ? 'com Aprovar tudo'
           : `com ${form.allowedTools.length} ${form.allowedTools.length === 1 ? 'ferramenta permitida' : 'ferramentas permitidas'}`
   const timeValue = form.maxMinutes === '' ? (caps?.max_duration_required ? 'escolher…' : 'sem tempo definido') : `${form.maxMinutes} min`
   const verb = kind === 'terminal' ? 'rodar o comando abaixo' : 'executar o comando abaixo'
+  // Lot 3.5 (contract C19.2): the gap carries the whole clause of where the run opens.
+  const cardFolder = form.useCardFolder && hasCard
+  const filter = legacyFilterOf(form)
+  const filterRemoved = legacyFilterRemoved(form)
+  const folderMissing = needsFolder(form) && !form.folderRef
+  const projectValue = cardFolder
+    ? (filter && event !== 'manual' ? `na pasta do card, só cards do projeto ${filterNameOf(filter)}` : 'na pasta do card')
+    : form.folderRef ? `no projeto ${project?.name ?? form.folderRef}` : 'escolher o projeto…'
+  // A manual fallback is the project itself (the run opens there); an event or "N dias antes" filter covers its workspace.
+  const legacyNameOf = event === 'manual' ? projectNameOf : filterNameOf
+  const removedName = filterRemoved ? legacyNameOf(form.savedFolderRef) : null
 
   const pickTrigger = (next) => {
     onTrigger(next)
@@ -142,8 +199,8 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
         {!timed && meta?.needs === 'field' ? gap('field', 'Campo', form.triggerField ? fieldLabel(form.triggerField) : 'escolher…', { danger: flagged.has('trigger_config.field') || !form.triggerField }) : null}
         <span>, no</span>{gap('product', 'Produto', 'Board')}
         <span>, o</span>{gap('agent', 'Agente', agentName ?? 'escolher…', { danger: !agent || flagged.has('agent_id') })}
-        <span>vai, no projeto</span>
-        {gap('project', 'Projeto', !form.folderRef ? 'escolher…' : form.useCardFolder && hasCard ? 'do card' : (project?.name ?? form.folderRef), { danger: !form.folderRef })}
+        <span>vai,</span>
+        {gap('project', 'Projeto', projectValue, { danger: folderMissing || flagged.has('folder_ref') })}
         <span>,</span>
         <button type="button" className="v3-auto-gap v3-type-body-sm" aria-label={`Comando: ${verb}. Ir para o campo`} onClick={() => onFocusField('v3-auto-f-command')}>
           <span aria-hidden="true">{verb}</span>
@@ -156,6 +213,11 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
         {gap('finish', 'Ao terminar', finishText, { danger: flagged.has('on_finish.move_to_column') || flagged.has('on_finish.custom') })}
         <span>.</span>
       </div>
+      {cardFolder && event === 'manual' && !form.folderRef && !form.savedFolderRef ? (
+        <p className="v3-type-caption v3-auto-muted">
+          “Rodar agora” vai pedir um card: a execução abre na pasta dele. Para rodar sem card, escolha um projeto fixo na lacuna do projeto.
+        </p>
+      ) : null}
 
       {openGap ? (
         <div id="v3-auto-gap-panel" className="v3-auto-gap-panel" ref={panelRef} role="group" aria-label="Escolha">
@@ -239,7 +301,7 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
                   name="agent"
                   checked={item.id === form.agentId}
                   disabled={!item.available}
-                  label={`${AGENT_KIND_LABELS[item.kind] ?? item.name}${item.name && AGENT_KIND_LABELS[item.kind] !== item.name ? ` (${item.name})` : ''}`}
+                  label={agentChoiceLabel(item.kind, item.name)}
                   note={agentChoiceReason(item) ?? (item.kind === 'claude' ? 'Via chat do TaskNexus' : 'Via terminal')}
                   onChange={() => { onAgentPick(item.id); close() }}
                 />
@@ -250,23 +312,44 @@ export default function SentenceGaps({ form, capabilities, projects, columns, pr
             <div>
               <div role="radiogroup" aria-label="Projeto">
                 {hasCard ? (
-                  <Choice name="project-mode" checked={form.useCardFolder} label="O projeto do card" note="Dentro do mesmo workspace do projeto abaixo." onChange={() => onChange({ useCardFolder: true })} />
+                  <Choice
+                    name="project-mode"
+                    checked={form.useCardFolder}
+                    label="Na pasta do card"
+                    note="Cada execução abre na pasta do projeto do card, como um chat novo aberto nele."
+                    onChange={() => onChange(applyProjectMode(form, true))}
+                  />
                 ) : null}
-                <Choice name="project-mode" checked={!hasCard || !form.useCardFolder} label="Sempre o projeto escolhido abaixo" onChange={() => onChange({ useCardFolder: false })} />
+                <Choice name="project-mode" checked={!cardFolder} label="Sempre o projeto escolhido abaixo" onChange={() => onChange(applyProjectMode(form, false))} />
               </div>
-              <div className="v3-field">
-                <label className="v3-field__label" htmlFor="v3-auto-f-project">{form.useCardFolder && hasCard ? 'Projeto base' : 'Projeto'}</label>
-                <select id="v3-auto-f-project" className="v3-input" value={form.folderRef} onChange={(event) => onChange({ folderRef: event.target.value })}>
-                  <option value="">Escolha um projeto</option>
-                  {projects.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}
-                </select>
-                <span className="v3-field__help">
-                  {form.useCardFolder && hasCard ? 'Onde o comando é conferido e o limite de onde o card pode estar.' : 'O agente trabalha nas pastas deste projeto.'}
-                </span>
-              </div>
+              {cardFolder && (filter || filterRemoved) ? (
+                <LegacyFilter
+                  manual={event === 'manual'}
+                  usesCard={usesCardVariable(form.command)}
+                  name={filter ? legacyNameOf(filter) : removedName}
+                  removed={filterRemoved}
+                  onRemove={() => onChange({ folderRef: '' })}
+                  onUndo={() => onChange({ folderRef: form.savedFolderRef })}
+                />
+              ) : null}
+              {cardFolder ? null : (
+                <div className="v3-field">
+                  <label className="v3-field__label" htmlFor="v3-auto-f-project">Projeto</label>
+                  <select id="v3-auto-f-project" className="v3-input" value={form.folderRef} onChange={(event) => onChange({ folderRef: event.target.value })}>
+                    <option value="">Escolha um projeto</option>
+                    {projects.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}
+                  </select>
+                  <span className="v3-field__help">O agente trabalha nas pastas deste projeto.</span>
+                </div>
+              )}
             </div>
           ) : null}
-          {openGap === 'permissions' ? (
+          {openGap === 'permissions' && caps?.approve_all_required ? (
+            <p className="v3-callout v3-callout--warn v3-type-body-sm">
+              {fullPermissionText(agentName)}{' '}
+              <button type="button" className="v3-auto-linkbtn" onClick={() => { close(false); onFocusField('v3-auto-f-permissions') }}>Ir para as permissões</button>
+            </p>
+          ) : openGap === 'permissions' ? (
             <p className="v3-type-body-sm">
               {kind === 'terminal' ? 'Sem restrições. O comando roda cru.'
                 : !caps?.tool_allowlist ? 'Área restrita fixa. O codex escreve só na pasta do projeto e não pede aprovação. Você não escolhe ferramentas.'

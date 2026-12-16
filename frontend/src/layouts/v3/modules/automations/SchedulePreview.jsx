@@ -29,8 +29,11 @@ function DstNote({ dst, at }) {
 
 // What a `before_due` rule watches right now: how many cards enter, a sample (title already cut by the server) and the ones
 // whose due date it cannot read.
-function CardsBlock({ cards, now }) {
+//   projectName(key): the name of a card's project (lot 3.5: a rule without a filter lists cards of every project).
+function CardsBlock({ cards, now, projectName }) {
   const shown = cards.sample.slice(0, SAMPLE_SHOWN)
+  // The project of each line only when the rule has no filter (`projectName` given): a card without one stays as before.
+  const showProject = Boolean(projectName)
   const more = Math.max(0, cards.count - shown.length)
   return (
     <div className="v3-auto-preview__cards">
@@ -41,6 +44,7 @@ function CardsBlock({ cards, now }) {
           {shown.map((card) => (
             <li key={card.id} className="v3-type-body-sm">
               <span className="v3-auto-preview__card">{`#${card.id} · ${card.title}`}</span>
+              {showProject && card.project_ref ? <span className="v3-auto-preview__project">{` · Projeto ${projectName?.(card.project_ref) || card.project_ref}`}</span> : null}
               {card.fire_at <= now ? ' · já passou, não dispara.' : ` · dispara ${formatServerWhen(card.fire_at, { iso: card.local })}`}
             </li>
           ))}
@@ -62,7 +66,8 @@ function CardsBlock({ cards, now }) {
 // "Próximos disparos" (h3) inside the card: the next instants of the rule, in the zone of the server, with the daylight-saving
 // days said in words. `preview` is useSchedulePreview.js; `kind` the kind of the rule; `at` the hour typed (for the "02:30 não
 // existe" note); `onFixZone` opens the panel of the zone. Not a live region: the only `alert` is the network error.
-export default function SchedulePreview({ preview, kind, at = '', onFixZone = null }) {
+//   allProjects: the rule has no filter (each card line names its project); projectName(key) names it from the registry.
+export default function SchedulePreview({ preview, kind, at = '', onFixZone = null, allProjects = false, projectName = null }) {
   useServerClock(true)
   const now = serverNow()
   const data = preview.data
@@ -107,7 +112,7 @@ export default function SchedulePreview({ preview, kind, at = '', onFixZone = nu
             ))}
           </ol>
         )}
-        {data.cards ? <CardsBlock cards={data.cards} now={now} /> : null}
+        {data.cards ? <CardsBlock cards={data.cards} now={now} projectName={allProjects ? (projectName ?? ((key) => key)) : null} /> : null}
         {preview.status === 'failed' ? (
           <p className="v3-type-caption" role="alert">
             Não consegui calcular a prévia. <Button variant="text" size="sm" className="v3-auto-touch" onClick={preview.retry}>Tentar de novo</Button>

@@ -3,6 +3,7 @@ slash command a prompt starts with (pure; the command list itself comes from the
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 from ..chat import commands as chat_commands
 from ..chat import permissions
@@ -57,6 +58,17 @@ VARIABLES_BY_TRIGGER = {
     "before_due": _ALWAYS,
 }
 
+
+def trigger_has_card(trigger_type: str, trigger_config: dict | None) -> bool:
+    """Contract C19.1: whether a run of this trigger may carry a card, so "the card's folder" can stand in for a saved
+    folder. "Run now" (manual) may get one; a card event always has one; of the time triggers only "N days before the
+    due date" fires for a card. Mirrored by `triggerHasCard` of the editor."""
+    if trigger_type in ("manual", "card_event"):
+        return True
+    if trigger_type == "schedule":
+        return isinstance(trigger_config, dict) and trigger_config.get("kind") == "before_due"
+    return False
+
 # (name, group, label in Portuguese). `approve_all_default` is whether "approve everything" already approves it.
 _TOOLS = (
     ("Read", "read", "Ler arquivos dentro das pastas do projeto"),
@@ -74,6 +86,9 @@ _TOOLS = (
     ("Skill", "subagents", "Usar skills"),
     ("WebFetch", "web", "Abrir uma página da web"),
     ("WebSearch", "web", "Pesquisar na web"),
+    # Lot 3.5 F4 (ADR-AUT-34): the only card tool a list may grant; the move carries the stamp of the run. Unchecked by
+    # default and never granted by a migration. `ver_card`/`listar_cards` stay out (card text as a tool result).
+    ("mcp__escritorio-cards__mover_card", "board", "Mover um card de coluna no Board"),
 )
 TOOL_NAMES = frozenset(name for name, _group, _label in _TOOLS)
 _MCP_TOOL = re.compile(r"^mcp__[A-Za-z0-9_\-]{1,64}__[A-Za-z0-9_\-]{1,64}$")
@@ -118,17 +133,36 @@ def slash_name(prompt: str) -> str:
     return chat_commands.command_name(prompt) if prompt.startswith("/") else ""
 
 
-def check_slash_command(prompt: str, available: list[dict]) -> None:
-    """A slash command is run only when it is a command of the folders with `handling: dispatch`: a name that does
-    not exist is `command_not_found`; one the app handles itself (`ui`) or that only works in a terminal is
-    `command_not_dispatchable`. Called before any chat is opened (a missing command is no error for the CLI, it just
-    answers a text)."""
+SlashVerdict = Literal["none", "dispatch", "not_dispatchable", "unknown"]
+
+
+def classify_slash_command(prompt: str, available: list[dict]) -> SlashVerdict:
+    """Contract C19.7: what the slash command a prompt starts with is, against the commands of the folders. In order:
+    no command (`none`); a command with `handling: dispatch` (`dispatch`); one the app handles itself (`ui`) or that
+    only works in a terminal (`not_dispatchable`, a refusal); else a name nobody has (`unknown`: a warning, the CLI takes
+    it as plain text). The terminal-only names need their own branch: the catalog hides them, so they never appear in
+    `available` and would otherwise be `unknown`."""
     name = slash_name(prompt)
     if not name:
-        return
+        return "none"
     item = next((entry for entry in available if entry["name"].lower() == name), None)
-    if item is not None and item["handling"] == "dispatch":
-        return
-    if item is not None or name in chat_commands.TERMINAL_ONLY:
-        raise AutomationError("command_not_dispatchable", f"/{name} is not a command the app runs", field="command")
-    raise AutomationError("command_not_found", f"/{name} is not a command of this project", field="command")
+    if item is not None:
+        return "dispatch" if item["handling"] == "dispatch" else "not_dispatchable"
+    if name in chat_commands.TERMINAL_ONLY:
+        return "not_dispatchable"
+    return "unknown"
+
+
+def check_slash_command(prompt: str, available: list[dict], field: str = "command") -> None:
+    """The refusal of `classify_slash_command`: only `command_not_dispatchable` blocks (an unknown name is a warning
+    since lot 3.5, never `command_not_found`)."""
+    if classify_slash_command(prompt, available) == "not_dispatchable":
+        raise AutomationError(
+            "command_not_dispatchable", f"/{slash_name(prompt)} is not a command the app runs", field=field,
+        )
+
+
+def has_variable_in_command_name(text: str) -> bool:
+    """`/{{card.title}}`: the name of a slash command can never be a variable (ADR-AUT-07, CA2.7)."""
+    text = text.lstrip()
+    return text.startswith("/") and "{{" in first_token(text)

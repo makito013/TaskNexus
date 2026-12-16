@@ -12,10 +12,11 @@ from typing import Any, Awaitable, Callable
 from pydantic import ValidationError
 
 from ..card_events import TRIGGER_FIELDS
+from ..chat import commands as chat_commands
 from . import capabilities as caps_module
 from . import catalog, context as run_context, schedule_rules, templating
 from .clock import AutomationClock, ZoneState
-from .errors import REASON_CODES, WARNING_CODES, AutomationError
+from .errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
     CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, EVENT_DELAY_SECONDS, EVENT_QUEUE_MAX, MAX_ON_FINISH_CUSTOM_CHARS,
     MAX_PARAM_VALUE_CHARS, RETRY_MAX_LIMITS, SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT, SCHEDULE_INTERVAL_MINUTES,
@@ -98,6 +99,7 @@ class AutomationService:
         commands_for: Callable[[str, str], Awaitable[list[dict]]], search_cards: Callable[[str, int], Awaitable[list[dict]]],
         list_chat_sessions: Callable[[], Awaitable[list[dict]]], scope_of: Callable[[str], str],
         list_pty_processes: Callable[[], Awaitable[list[dict]]] | None = None,
+        list_models: Callable[[], Awaitable[list[dict]]] | None = None,
         now_local: Callable[[], datetime] = datetime.now, clock: Callable[[], float] = time.time,
         zone_clock: AutomationClock | None = None,
     ):
@@ -114,17 +116,39 @@ class AutomationService:
         self._list_chat_sessions = list_chat_sessions
         self._scope_of = scope_of
         self._list_pty_processes = list_pty_processes
+        self._list_models = list_models
         self._now_local = now_local
         self._clock = clock
 
     # -- capabilities -----------------------------------------------------------------------------------------
 
-    def capabilities(self) -> dict:
+    async def _enabled_models(self) -> list[dict] | None:
+        """The enabled models of the chat catalog, in its order (ADR-AUT-33): `[{value, display_name}]`. None when
+        there is no catalog or the read failed: the editor then keeps the saved value and nothing is flagged."""
+        if self._list_models is None:
+            return None
+        try:
+            items = await self._list_models()
+        except Exception as exc:  # noqa: BLE001 - a catalog failure must not take the editor or the list down
+            logger.warning("automation: the model catalog could not be read (%s)", type(exc).__name__)
+            return None
+        return [
+            {"value": item["value"], "display_name": item.get("display_name") or item["value"]}
+            for item in items if item.get("enabled", True)
+        ]
+
+    async def capabilities(self) -> dict:
+        models = await self._enabled_models()
         agents = []
         for agent in self._list_agents():
-            entry = {"id": agent.id, "name": agent.nome, "kind": agent.ia, "available": True}
-            executor = self.runner.registry.get(agent.ia)
-            reason = "agent_kind_unsupported" if executor is None else _unavailable_reason(executor, agent)
+            # `kind` is the kind of automation (C23.1: `antigravity`/`agy` are `gemini`); `ia` is what the registry says.
+            kind = caps_module.agent_kind_of(agent.ia)
+            entry = {"id": agent.id, "name": agent.nome, "kind": kind, "ia": agent.ia, "available": True}
+            executor = self.runner.registry.get(kind)
+            if executor is None:
+                reason = "cursor_not_verified" if kind in caps_module.CURSOR_KINDS else "agent_kind_unsupported"
+            else:
+                reason = _unavailable_reason(executor, agent)
             if reason:
                 entry.update(available=False, reason=reason)
             agents.append(entry)
@@ -163,6 +187,7 @@ class AutomationService:
                 "schedule": _schedule_limits(),
             },
             "warning_codes": list(WARNING_CODES),
+            "models": models,
         }
 
     # -- automations ------------------------------------------------------------------------------------------
@@ -199,10 +224,12 @@ class AutomationService:
         last = await self.store.last_runs()
         pending = await self.store.count_pending()
         slugs = {str(column["slug"]) for column in await self.deps.list_columns()}
+        enabled = await self._enabled_models()  # read once per call, not once per row
+        models = None if enabled is None else {item["value"] for item in enabled}
         return [
             self._automation_out(
                 row, active.get(row["id"], 0), last.get(row["id"]), waiting.get(row["id"], 0), slugs,
-                pending.get(row["id"], 0),
+                pending.get(row["id"], 0), models,
             )
             for row in rows
         ]
@@ -269,7 +296,7 @@ class AutomationService:
         return state
 
     async def _next_due_fire(
-        self, config: ScheduleConfig, folder_ref: str, zone, after: float, automation_id: int,
+        self, config: ScheduleConfig, folder_ref: str | None, zone, after: float, automation_id: int,
     ) -> float | None:
         """The earliest fire after `after` among the cards a `before_due` automation watches now."""
         if zone is None:
@@ -279,7 +306,7 @@ class AutomationService:
         return min(future) if future else None
 
     async def _due_occurrences(
-        self, config: ScheduleConfig, folder_ref: str, zone, automation_id: int,
+        self, config: ScheduleConfig, folder_ref: str | None, zone, automation_id: int,
     ) -> tuple[list[tuple[dict, Any]], schedule_rules.DueCandidates]:
         """`(card, occurrence)` of each watched card (by the rule the scheduler uses), and the candidates themselves
         (how many are watched, how many have a due date that cannot fire)."""
@@ -366,12 +393,19 @@ class AutomationService:
         agent = self.deps.get_agent(data.agent_id)
         if agent is None:
             raise AutomationError("agent_unavailable", "this agent is not registered", field="agent_id")
-        if self.runner.registry.get(agent.ia) is None:
+        kind = caps_module.agent_kind_of(agent.ia)
+        if self.runner.registry.get(kind) is None:
             raise AutomationError("agent_kind_unsupported", f"agents of kind '{agent.ia}' are not supported", field="agent_id")
-        kind = agent.ia
         caps = caps_module.CAPABILITIES[kind]
         tools = catalog.validate_allowed_tools(data.allowed_tools)
         on_finish, trigger_config, retry_max = self._kept_phase2_fields(data, previous)
+        # Contract C23.3: an agent that always runs with full permission (the agy) takes only "approve all", with the
+        # same one-time confirmation the claude one has.
+        if caps.approve_all_required and not (data.permission_mode == "approve_all" and data.approve_all_confirmed):
+            raise AutomationError(
+                "approve_all_not_confirmed", "this agent runs with full permission: confirm 'approve all'",
+                field="approve_all_confirmed",
+            )
         caps_module.check_snapshot_for_agent({
             "agent_kind": kind, "allowed_tools": tools, "permission_mode": data.permission_mode,
             "command": data.command, "on_finish": on_finish,
@@ -394,18 +428,27 @@ class AutomationService:
             raise AutomationError("capability_unsupported", "this agent has no inactivity limit", field="idle_end_seconds")
         if caps.idle_end:
             idle_end = self._in_range(data.idle_end_seconds, caps_module.IDLE_END_LIMITS[kind], "idle_end_seconds", "idle_end_out_of_range")
-        if not self.deps.project_exists(data.folder_ref):
-            raise AutomationError("folder_not_found", "this folder is not registered", field="folder_ref")
         columns = await self.deps.list_columns()
         slugs = {str(column["slug"]) for column in columns}
         stored_trigger = self._trigger_config(data.trigger_type, trigger_config, columns)
+        # Contract C19.2: the folder is required unless the run opens in the card's folder and the trigger has a card.
+        # A folder sent with "the card's folder" is kept (the legacy filter of an event, the fallback of "Run now").
+        needs_folder = not (data.use_card_folder and catalog.trigger_has_card(data.trigger_type, stored_trigger))
+        if data.folder_ref is None:
+            if needs_folder:
+                raise AutomationError("folder_required", "pick the project this automation runs in", field="folder_ref")
+        elif not self.deps.project_exists(data.folder_ref):
+            raise AutomationError("folder_not_found", "this folder is not registered", field="folder_ref")
         params = self._params(data, columns)
         if len({spec["name"] for spec in params}) != len(params):
             raise AutomationError("validation_error", "two parameters have the same name", field="params")
         self._check_project_params(params)
-        await self._check_command(data, kind, caps, {spec["name"] for spec in params})
+        # Contract C19.7: a slash command is checked in the saved folder when the run opens there, else (the card's
+        # folder, a legacy filter included) only against the global commands; the run checks it again in its folder.
+        command_folder = data.folder_ref if needs_folder else ""
+        await self._check_command(data, kind, caps, {spec["name"] for spec in params}, command_folder)
         self._check_trigger_variables(data, caps, params, stored_trigger)
-        await self._check_on_finish(data, kind, caps, on_finish, slugs, stored_trigger)
+        await self._check_on_finish(data, kind, caps, on_finish, slugs, stored_trigger, command_folder)
         low, high, _default = RETRY_MAX_LIMITS
         if not low <= retry_max <= high:
             raise AutomationError("retry_max_out_of_range", f"retry_max must be between {low} and {high}", field="retry_max")
@@ -549,11 +592,11 @@ class AutomationService:
                 )
 
     async def _check_on_finish(
-        self, data: AutomationInput, kind: str, caps, on_finish: dict, slugs: set[str], trigger: dict,
+        self, data: AutomationInput, kind: str, caps, on_finish: dict, slugs: set[str], trigger: dict, command_folder: str,
     ) -> None:
         """`on_finish` (stored now, run in phase D): the destination column exists, the custom step fits the agent
-        (contingency C37) and a slash command in it is checked like the main command's. "Move the card" needs a card:
-        a time trigger has one only in `before_due` (decision T10)."""
+        (contingency C37) and a slash command in it is checked like the main command's (lot 3.5: its name can never be a
+        variable either, CA2.7). "Move the card" needs a card: a time trigger has one only in `before_due` (decision T10)."""
         column = on_finish.get("move_to_column")
         if column is not None and data.trigger_type == "schedule" and trigger.get("kind") != "before_due":
             raise AutomationError("on_finish_requires_card", "This trigger has no card to move.", field="on_finish.move_to_column")
@@ -565,15 +608,12 @@ class AutomationService:
         limit = ON_FINISH_CUSTOM_MAX_CHARS[kind]  # a terminal never gets here (check_snapshot_for_agent)
         if len(custom) > limit:
             raise AutomationError("validation_error", f"the final step is at most {limit} characters for this agent", field="on_finish.custom")
-        if caps.slash_commands and custom.lstrip().startswith("/") and not data.use_card_folder:
-            try:
-                available = await self._commands_for(data.folder_ref, data.agent_id)
-            except Exception:  # noqa: BLE001 - a folder that cannot be read is reported when the step runs
-                return
-            try:
-                catalog.check_slash_command(custom, available)
-            except AutomationError as exc:
-                raise AutomationError(exc.code, exc.message, field="on_finish.custom") from None
+        if caps.template_mode != "env" and catalog.has_variable_in_command_name(custom):
+            raise AutomationError(
+                "variable_not_allowed_in_command_name", "the command name cannot be a variable", field="on_finish.custom",
+            )
+        if caps.slash_commands and custom.lstrip().startswith("/"):
+            await self._check_slash_command(custom, data.agent_id, command_folder, "on_finish.custom")
 
     @staticmethod
     def _in_range(value: int | None, limits: tuple[int, int, int], field: str, code: str) -> int:
@@ -584,7 +624,16 @@ class AutomationService:
             raise AutomationError(code, f"{field} must be between {low} and {high} seconds", field=field)
         return value
 
-    async def _check_command(self, data: AutomationInput, kind: str, caps, declared: set[str]) -> None:
+    async def _check_slash_command(self, text: str, agent_id: str, folder: str, field: str) -> None:
+        """Contract C19.7 at save: only a command the app does not run is refused (`command_not_dispatchable`); an
+        unknown name is saved (the editor warns, the run checks it again in its own folder and warns too)."""
+        try:
+            available = await self._commands_for(folder, agent_id)
+        except Exception:  # noqa: BLE001 - a folder that cannot be read is reported when the run starts
+            return
+        catalog.check_slash_command(text, available, field=field)
+
+    async def _check_command(self, data: AutomationInput, kind: str, caps, declared: set[str], command_folder: str) -> None:
         command = data.command
         if caps.template_mode == "env":
             if len(command) > MAX_TERMINAL_COMMAND_CHARS:
@@ -597,17 +646,13 @@ class AutomationService:
         for name in templating.variables_used(command):
             if not templating.is_known(name, declared):
                 raise AutomationError("variable_unknown", f"unknown variable: {name[:60]}", field="command")
-        if command.startswith("/") and "{{" in catalog.first_token(command):
+        if catalog.has_variable_in_command_name(command):
             raise AutomationError("variable_not_allowed_in_command_name", "the command name cannot be a variable", field="command")
-        if caps.slash_commands and command.startswith("/") and not data.use_card_folder:
-            try:
-                available = await self._commands_for(data.folder_ref, data.agent_id)
-            except Exception:  # noqa: BLE001 - a folder that cannot be read is reported when the run starts
-                return
-            catalog.check_slash_command(command, available)
+        if caps.slash_commands and command.startswith("/"):
+            await self._check_slash_command(command, data.agent_id, command_folder, "command")
 
     @staticmethod
-    def _problems(row: dict, slugs: set[str]) -> list[dict]:
+    def _problems(row: dict, slugs: set[str], models: set[str] | None = None) -> list[dict]:
         """What no longer fits the board since the automation was saved (a column deleted): shown by the editor and
         the list, never an HTTP error. A trigger whose column is gone simply stops matching."""
         problems = [
@@ -624,11 +669,14 @@ class AutomationService:
         move_to = (row["on_finish"] or {}).get("move_to_column")
         if move_to and move_to not in slugs:
             problems.append({"code": "column_not_found", "field": "on_finish.move_to_column"})
+        # A saved model that left the catalog or was disabled (CA3.3). Unknown catalog (None): nothing is flagged.
+        if models is not None and row.get("model") and row["model"] not in models:
+            problems.append({"code": "model_not_allowed", "field": "model"})
         return problems
 
     def _automation_out(
         self, row: dict, active_runs: int, last_run: dict | None, waiting_runs: int, slugs: set[str],
-        pending_count: int,
+        pending_count: int, models: set[str] | None = None,
     ) -> dict:
         schedule, schedule_problems = self._schedule_out(row, slugs, pending_count)
         return {
@@ -643,7 +691,7 @@ class AutomationService:
             "trigger_config": row["trigger_config"] or {}, "on_finish": row["on_finish"] or {},
             "retry_max": row["retry_max"], "fire_count": row["fire_count"], "last_fired_at": row["last_fired_at"],
             "dedup_discarded_count": row["dedup_discarded_count"],
-            "problems": self._problems(row, slugs) + schedule_problems,
+            "problems": self._problems(row, slugs, models) + schedule_problems,
             "last_run": {
                 "id": last_run["id"], "status": last_run["status"], "started_at": last_run["started_at"],
                 "ended_at": last_run["ended_at"], "failure_kind": last_run["failure_kind"],
@@ -731,7 +779,7 @@ class AutomationService:
             current = agent.id == snapshot.get("agent_id")
             refusal = None if current else self.runner.switch_refusal(snapshot, agent)
             options.append({
-                "id": agent.id, "name": agent.nome, "kind": agent.ia, "current": current,
+                "id": agent.id, "name": agent.nome, "kind": caps_module.agent_kind_of(agent.ia), "current": current,
                 "compatible": refusal is None,
                 "reason": refusal.code if refusal else None, "field": refusal.field if refusal else None,
             })
@@ -793,18 +841,31 @@ class AutomationService:
         ]
 
     async def commands(self, folder_ref: str | None, agent_id: str | None) -> list[dict]:
-        if not folder_ref:
-            raise AutomationError("validation_error", "folder_ref is required", field="folder_ref")
-        if not self.deps.project_exists(folder_ref):
+        """Contract C19.8: the commands of the "/" menu. Without `folder_ref`, only the global ones (the user's, as the
+        agent's `CLAUDE_CONFIG_DIR` sees them, the plugins' and the registry's). Every item carries its `handling`: the
+        `ui` ones and the terminal-only names come too (`terminal_only`), so the editor tells a command the app does not
+        run from an unknown name. `description` and `source` are text of a third party: shown as text."""
+        folder = folder_ref or ""
+        if folder and not self.deps.project_exists(folder):
             raise AutomationError("folder_not_found", "this folder is not registered", field="folder_ref")
         try:
-            available = await self._commands_for(folder_ref, agent_id or "")
+            available = await self._commands_for(folder, agent_id or "")
         except Exception:  # noqa: BLE001
             raise AutomationError("folder_unavailable", "the folder cannot be read", field="folder_ref") from None
-        return [
-            {"name": item["name"], "description": item.get("description", "")}
-            for item in available if item["handling"] == "dispatch"
+        items = [
+            {
+                "name": item["name"], "description": item.get("description", ""),
+                "argument_hint": item.get("argument_hint", ""), "source": item.get("source", "session"),
+                "handling": item["handling"],
+            }
+            for item in available
         ]
+        listed = {item["name"].lower() for item in items}
+        items += [
+            {"name": name, "description": "", "argument_hint": "", "source": "builtin", "handling": "terminal_only"}
+            for name in sorted(chat_commands.TERMINAL_ONLY) if name not in listed
+        ]
+        return items
 
     async def preview(self, raw: object) -> dict:
         """What the agent would receive, with the card picked (or example values). Never creates a run and never
@@ -890,7 +951,9 @@ class AutomationService:
         automation_id = body.automation_id or 0
         cards = None
         if config.kind == "before_due":
-            upcoming, cards = await self._preview_due_cards(config, body.folder_ref, zone, now, automation_id)
+            upcoming, cards = await self._preview_due_cards(
+                config, body.folder_ref, zone, now, automation_id, use_card_folder=body.use_card_folder,
+            )
         else:
             upcoming = self._preview_next(config, zone, now, automation_id)
         return {
@@ -916,10 +979,13 @@ class AutomationService:
         return upcoming
 
     async def _preview_due_cards(
-        self, config: ScheduleConfig, folder_ref: str | None, zone, now: float, automation_id: int,
+        self, config: ScheduleConfig, folder_ref: str | None, zone, now: float, automation_id: int, *,
+        use_card_folder: bool = False,
     ) -> tuple[list, dict | None]:
-        """`(next fires, cards)` of a `before_due` rule. Without a folder there is no workspace to read: no card."""
-        if folder_ref is None:
+        """`(next fires, cards)` of a `before_due` rule (C19.5): a folder filters by its workspace; no folder with "the
+        card's folder" watches every project; no folder with a fixed project not chosen yet: no card. Each card of the
+        sample says its project (the key, never a path)."""
+        if folder_ref is None and not use_card_folder:
             return [], None
         found, candidates = await self._due_occurrences(config, folder_ref, zone, automation_id)
         upcoming = sorted((occurrence for _card, occurrence in found if occurrence.at > now), key=lambda o: o.at)
@@ -927,7 +993,7 @@ class AutomationService:
         ordered = sorted(found, key=lambda item: (item[1].at <= now, abs(item[1].at - now)))
         sample = [
             {"id": card["id"], "title": (card.get("titulo") or "")[:SCHEDULE_PREVIEW_TITLE_CHARS],
-             "fire_at": occurrence.at, "local": occurrence.local.isoformat()}
+             "fire_at": occurrence.at, "local": occurrence.local.isoformat(), "project_ref": card.get("projeto_id")}
             for card, occurrence in ordered[:SCHEDULE_PREVIEW_SAMPLE]
         ]
         cards = {"count": len(candidates.cards), "invalid_due_dates": candidates.invalid_due_dates, "sample": sample}
@@ -1005,8 +1071,16 @@ class AutomationService:
             row.update(
                 trigger_source=run["trigger_source"], occurrence_at=(run["trigger_detail"] or {}).get("occurrence_at"),
             )
+            # Lot 3.5 (additive): the project key of the run, so the monitor names the card's project (never a path).
+            row["project_ref"] = run["project_ref"]
             if run["status"] == "succeeded_with_warnings":
-                row["warning"] = "tools_denied"
+                # Contract C20: the first warning that made the run "with warnings", in stored order (a run with
+                # warnings from before lot 3.5 was always a denied tool).
+                row["warning"] = next(
+                    (w["code"] for w in run["warnings"] or [] if isinstance(w, dict)
+                     and w.get("code") in PROMOTING_WARNING_CODES),
+                    "tools_denied",
+                )
             rows.append(row)
         return rows
 

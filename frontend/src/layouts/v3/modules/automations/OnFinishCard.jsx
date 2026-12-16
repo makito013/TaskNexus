@@ -1,7 +1,15 @@
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { customMaxChars, hasCustomStep, lossyChars } from './editorModel.js'
+import SlashCommandInput from './SlashCommandInput.jsx'
 
 const COUNTER_FROM = 0.9
+const MOVE_CARD_TOOL = 'mcp__escritorio-cards__mover_card'
+
+// Lot 3.5 F4 (Designer F4.2): a Claude agent may move the card itself when the list grants `mover_card` or "Aprovar
+// tudo" is on (it already lets the product's card tools through).
+function agentCanMoveCard(form, kind) {
+  return kind === 'claude' && (form.permissionMode === 'approve_all' || form.allowedTools.includes(MOVE_CARD_TOOL))
+}
 
 function Step({ id, checked, label, help, onChange, children }) {
   return (
@@ -31,8 +39,9 @@ function WhenEachRuns() {
 
 // The card "Ao finalizar (opcional)": three steps, independent and combinable. Which steps exist comes from the
 // capabilities of the chosen agent (the terminal has no second step: no control, a line of text). `columns` is the
-// Board ({ status, columns }); `problem(field)` is the message of a field (or undefined).
-export default function OnFinishCard({ form, capabilities, kind, agentCaps, columns, problem, onChange, hasCard = true }) {
+// Board ({ status, columns }); `problem(field)` is the message of a field (or undefined). `slash` is the "/" menu of the
+// custom step, the same as the command's (lot 3.5, Designer F2.1); absent = no menu.
+export default function OnFinishCard({ form, capabilities, kind, agentCaps, columns, problem, onChange, hasCard = true, slash = null }) {
   const finish = form.onFinish
   const set = (patch) => onChange({ onFinish: { ...finish, ...patch } })
   const boardColumns = columns?.columns ?? []
@@ -61,7 +70,7 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
         id="v3-auto-f-onfinish-movebox"
         checked={finish.moveEnabled}
         label="Mover o card para"
-        help="Só move se o card ainda estiver na coluna em que estava quando a execução abriu. Se o agente já moveu o card, o passo é pulado sem erro."
+        help="Só move se o card ainda estiver na coluna em que estava quando a execução abriu. Se o card saiu dessa coluna, o passo é pulado sem erro."
         onChange={(checked) => set({ moveEnabled: checked, moveColumn: checked ? finish.moveColumn : '' })}
       >
         <div className="v3-field">
@@ -85,6 +94,15 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
           <div className="v3-callout v3-callout--warn" role="note">
             <DialogIcon name="alert" />
             <p>No codex, as ferramentas de card do Escritório não funcionam dentro da automação. Para mover o card, use este passo.</p>
+          </div>
+        ) : null}
+        {agentCanMoveCard(form, kind) ? (
+          <div className="v3-callout v3-callout--warn" role="note">
+            <DialogIcon name="alert" />
+            <p>
+              O agente também pode mover o card. Se ele tirar o card da coluna em que estava quando a execução abriu, este
+              passo é pulado e a execução registra “Mover pulado”.
+            </p>
           </div>
         ) : null}
         {ownColumn ? (
@@ -119,14 +137,16 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
         >
           <div className="v3-field">
             <label className="v3-field__label" htmlFor="v3-auto-f-onfinish-custom">Comando personalizado</label>
-            <textarea
+            <SlashCommandInput
               id="v3-auto-f-onfinish-custom"
               className="v3-input v3-auto-textarea"
               rows={4}
               value={finish.custom}
-              aria-invalid={customError ? 'true' : undefined}
-              aria-describedby="v3-auto-onfinish-custom-help"
-              onChange={(event) => set({ custom: event.target.value })}
+              onChange={(custom) => set({ custom })}
+              slash={slash}
+              idPrefix="v3-auto-slash-custom"
+              error={Boolean(customError)}
+              describedBy="v3-auto-onfinish-custom-help"
             />
             <span id="v3-auto-onfinish-custom-help" className={customError ? 'v3-msg v3-msg--err' : 'v3-field__help'}>
               {customError ?? (showCounter ? `${finish.custom.length.toLocaleString('pt-BR')} de ${max.toLocaleString('pt-BR')} caracteres.` : '')}
@@ -147,7 +167,9 @@ export default function OnFinishCard({ form, capabilities, kind, agentCaps, colu
           ) : null}
         </Step>
       ) : (
-        <p className="v3-type-body-sm v3-auto-muted">O terminal roda um comando só e não tem segundo passo.</p>
+        <p className="v3-type-body-sm v3-auto-muted">
+          {kind === 'gemini' ? 'O Antigravity roda uma tarefa só e não tem segundo passo.' : 'O terminal roda um comando só e não tem segundo passo.'}
+        </p>
       )}
 
       <WhenEachRuns />

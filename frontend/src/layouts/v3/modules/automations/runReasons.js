@@ -13,7 +13,8 @@ export function formatClock(epochSeconds, options = {}) {
 const minutesOf = (seconds) => (typeof seconds === 'number' && seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : null)
 
 // Each entry: (context) => { text, hint?, action? }.
-//   context: { run, attempt, automation }  (attempt = the last one; automation may be undefined)
+//   context: { run, attempt, automation, project }  (attempt = the last one; automation may be undefined; project = the
+//   name of the run's project in the registry, its key without a name, null without a key)
 //   action: 'view_run' | 'view_parent' | 'view_waiting' | 'edit_automation' | 'open_chat' | 'codex_setup' (the row decides
 //           how to render it)
 //   tone: 'limit' for a limit of the event triggers (shown with the alert glyph), absent for routine
@@ -51,12 +52,32 @@ const REASONS = {
   variable_missing: ({ run }) => ({ text: `${variableName(run)} ficou sem valor.`, hint: 'Preencha o valor e rode de novo.' }),
   column_not_found: ({ run }) => ({ text: `${columnName(run)} não existe mais no Board.`, hint: 'Escolha outra coluna na automação.', action: 'edit_automation' }),
   card_not_found: () => ({ text: 'O card desta execução não existe mais.', hint: 'Escolha outro card e rode de novo.' }),
+  // Kept for the runs written up to phase 3: since lot 3.5 a card of another workspace opens in its own folder.
   card_out_of_scope: () => ({ text: 'O card está fora do projeto desta automação.', hint: 'Escolha um card do mesmo projeto.' }),
   folder_unavailable: () => ({ text: 'A pasta do projeto não está disponível.', hint: 'Confira o projeto na tela Projetos.' }),
-  codex_project_not_trusted: () => ({
-    text: 'O codex ainda não confia na pasta deste projeto.',
-    hint: 'Abra o codex nessa pasta uma vez, aceite a confiança e rode de novo.',
+  // Lot 3.5 (contract C19): the project is named by the registry (by its key), never by a local path.
+  card_folder_unavailable: ({ project }) => ({
+    text: 'O card não tem pasta.',
+    hint: project
+      ? `Confira na tela Projetos se o projeto “${project}” tem uma pasta que existe e rode de novo.`
+      : 'Confira na tela Projetos se o projeto do card tem uma pasta que existe.',
+    tone: 'limit',
   }),
+  card_outside_filter: () => ({
+    text: 'O card não é mais do projeto do filtro desta automação.',
+    hint: 'Se quiser que ele dispare, remova o filtro na lacuna do projeto.',
+    tone: 'limit',
+  }),
+  codex_project_not_trusted: ({ project }) => (project
+    ? {
+      text: `O codex ainda não confia na pasta do projeto “${project}”.`,
+      hint: 'Abra o codex na pasta desse projeto uma vez, aceite a confiança e rode de novo.',
+      tone: 'limit',
+    }
+    : {
+      text: 'O codex ainda não confia na pasta deste projeto.',
+      hint: 'Abra o codex nessa pasta uma vez, aceite a confiança e rode de novo.',
+    }),
   codex_cmd_not_configured: () => ({
     text: 'Faltam os caminhos do node.exe e do codex.js.',
     hint: 'Configure o agente codex na tela de Agentes: o comando precisa ser o caminho completo do node.exe seguido do caminho do codex.js.',
@@ -71,6 +92,21 @@ const REASONS = {
   agent_unavailable: () => ({ text: 'O agente desta automação não está mais cadastrado.', hint: 'Escolha outro agente na automação.', action: 'edit_automation' }),
   turn_failed: () => ({ text: 'O agente terminou a conversa com erro.', hint: 'Abra o chat para ver o que aconteceu.', action: 'open_chat' }),
   agent_kind_unsupported: () => ({ text: 'Este tipo de agente ainda não roda automações.', hint: 'Escolha o Claude na automação.', action: 'edit_automation' }),
+  // Lot 3.5 F5 (C23.5): the Antigravity ended with an error line of its own (service or agent); it is retried.
+  agent_error: () => ({
+    text: 'O Antigravity terminou com erro do serviço ou do agente.',
+    hint: 'A automação tenta de novo sozinha, se houver tentativas sobrando.',
+    tone: 'limit',
+  }),
+  agy_cmd_unsupported: () => ({
+    text: 'O Antigravity precisa apontar para o agy.exe.',
+    hint: 'Na tela de Agentes, use o caminho do agy.exe (não um .cmd, .bat ou .ps1).',
+  }),
+  cursor_not_verified: () => ({
+    text: 'Não deu para testar o cursor-agent nesta máquina (CLI sem login).',
+    hint: 'Escolha outro agente na automação.',
+    action: 'edit_automation',
+  }),
   // Phase 2: why a run an event fired was skipped (it never opened a chat).
   card_gone: () => ({ text: 'O card foi removido antes de a execução abrir.', hint: 'Nada foi feito.' }),
   card_left_column: () => ({ text: 'O card saiu da coluna antes de a execução abrir.', hint: 'Nada foi feito.' }),
@@ -160,25 +196,33 @@ export const REASON_CODES_WITH_TEXT = Object.keys(REASONS)
 
 // The reason of the LAST attempt of a run that waits for another (the run has no `failure_kind` while it waits): the
 // same table, so a new reason of the server enters by one line.
-export function lastFailureReason(run, automation = null) {
+export function lastFailureReason(run, automation = null, { projectName = null } = {}) {
   const attempt = run?.attempts?.at(-1) ?? null
   const code = run?.failure_kind ?? attempt?.error_kind ?? null
   if (!code) return null
-  return reasonFor({ ...run, failure_kind: code }, { attempt, automation })
+  return reasonFor({ ...run, failure_kind: code }, { attempt, automation, projectName })
+}
+
+// The name of a project shown in a reason: the registry's name by `projectName(key)`, else the key itself.
+export function projectLabel(key, projectName = null) {
+  if (!key) return null
+  return (typeof projectName === 'function' ? projectName(key) : null) || key
 }
 
 // -> { text, hint, action } for a failed or refused run; null for a run that carries no reason.
-export function reasonFor(run, { attempt = null, automation = null } = {}) {
+//   projectName(key) -> the name of a project in the registry (optional; without it the key is shown).
+export function reasonFor(run, { attempt = null, automation = null, projectName = null } = {}) {
   const code = run?.failure_kind
   if (!code) return null
   const build = REASONS[code]
-  const reason = (build ?? (() => UNKNOWN))({ run, attempt: attempt ?? run?.attempts?.at(-1) ?? null, automation })
+  const project = projectLabel(run?.project_ref, projectName)
+  const reason = (build ?? (() => UNKNOWN))({ run, attempt: attempt ?? run?.attempts?.at(-1) ?? null, automation, project })
   return { hint: null, action: null, ...reason }
 }
 
 // The motive of a text for a code the list of capabilities knows nothing about is the `unknown` one.
-export function reasonText(code) {
-  return (REASONS[code] ?? (() => UNKNOWN))({}).text
+export function reasonText(code, { project = null } = {}) {
+  return (REASONS[code] ?? (() => UNKNOWN))({ project }).text
 }
 
 // -- the warnings of a run (contract C12 `warnings`) ---------------------------------------------------------------
@@ -225,6 +269,17 @@ const WARNINGS = {
     return { text: count ? `O comando personalizado teve ${count} ${count === 1 ? 'ação negada' : 'ações negadas'}.` : 'O comando personalizado teve ações negadas.' }
   },
   notify_unavailable: () => ({ text: 'Não havia aparelho para receber o aviso. O resultado está aqui.' }),
+  // Lot 3.5 (Designer F2.3): a "/name" that was not found went to the agent as plain text; the run ended "com avisos".
+  slash_command_unknown: (warning) => {
+    const name = typeof warning.command === 'string' && warning.command ? `/${warning.command.replace(/^\//, '').slice(0, 64)}` : null
+    let text = 'Um comando não foi encontrado. O agente recebeu o texto como está.'
+    if (name) {
+      text = warning.step === 'custom'
+        ? `O comando ${name} do ao finalizar não foi encontrado. O agente recebeu o texto como está.`
+        : `O comando ${name} não foi encontrado. O agente recebeu o texto como está.`
+    }
+    return { text, hint: 'Confira no chat se ele entendeu.', action: 'edit_automation', tone: 'limit' }
+  },
 }
 
 export const WARNING_CODES_WITH_TEXT = [...Object.keys(WARNINGS), 'tools_denied']

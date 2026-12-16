@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
-import { agentLabel } from './automationModel.js'
+import { agentChoiceLabel, agentLabel } from './automationModel.js'
 import { describeRefusal, describeSaveRefusal } from './runErrors.js'
 import { useAgentOptions } from './useAgentOptions.js'
 
@@ -11,9 +11,14 @@ function incompatibleText(option, run) {
     if (option.field === 'allowed_tools') return 'não aceita a lista de ferramentas desta execução'
     if (option.field === 'on_finish.custom') return 'não aceita o comando personalizado do ao finalizar'
     if (option.field === 'command') return 'não aceita o comando pronto desta execução'
+    // Lot 3.5 F5 (C23.3): the Antigravity only takes a run that already had a confirmed "Aprovar tudo".
+    if (option.field === 'permission_mode') return 'só roda com permissão total, e esta execução não tem o Aprovar tudo'
+    if (option.field === 'model') return 'não aceita o modelo escolhido nesta execução'
     return 'não aceita o que esta execução precisa'
   }
   if (option.reason === 'agent_kind_unsupported') return 'este tipo de agente ainda não roda automações'
+  if (option.reason === 'cursor_not_verified') return 'não deu para testar o cursor-agent nesta máquina (CLI sem login)'
+  if (option.reason === 'agy_cmd_unsupported') return 'o Antigravity precisa apontar para o agy.exe na tela de Agentes'
   if (option.reason === 'agent_unavailable') return 'indisponível agora'
   return 'não serve para esta execução'
 }
@@ -91,13 +96,18 @@ export default function SwitchAgentPanel({ run, switchAgent, onClose, onSwitched
                   onChange={() => { setChosen(agent.id); setError(null) }}
                 />
                 <span>
-                  <span className="v3-type-body-sm">{`${agentLabel(agent.kind, agent.name)}${agent.name && agentLabel(agent.kind) !== agent.name ? ` (${agent.name})` : ''}${agent.current ? ' (atual)' : ''}`}</span>
+                  <span className="v3-type-body-sm">{`${agentChoiceLabel(agent.kind, agent.name)}${agent.current ? ' (atual)' : ''}`}</span>
                   {disabled ? <span className="v3-type-caption v3-auto-muted v3-auto-block">{incompatibleText(agent, run)}</span> : null}
                 </span>
               </label>
             )
           })}
         </div>
+      ) : null}
+      {target?.kind === 'gemini' && !target.current ? (
+        <p className="v3-callout v3-callout--warn v3-type-body-sm" role="note">
+          Esta execução passa a rodar com permissão total, sem limites de pasta nem de ferramenta.
+        </p>
       ) : null}
       {error ? <p className="v3-msg v3-msg--err" role="alert">{error}</p> : null}
       <div className="v3-auto-inline-actions">

@@ -3,10 +3,19 @@
 import { serverNow } from './serverClock.js'
 import { schedulePhrase } from './scheduleModel.js'
 
-export const AGENT_KIND_LABELS = { claude: 'Claude', codex: 'codex', terminal: 'terminal' }
+// `gemini` is the kind of the Antigravity CLI (`agy`) since lot 3.5 F5: the server normalizes `antigravity`/`agy` to it.
+export const AGENT_KIND_LABELS = { claude: 'Claude', codex: 'codex', terminal: 'terminal', gemini: 'Antigravity' }
 
 export function agentLabel(kind, agentName) {
   return AGENT_KIND_LABELS[kind] ?? agentName ?? kind ?? 'agente'
+}
+
+// "Antigravity (agy-shim)": the label of the kind with the registered name between parentheses only when it is another
+// name (never "Antigravity (antigravity)" nor "cursor-agent (cursor-agent)", Designer F5.1).
+export function agentChoiceLabel(kind, agentName) {
+  const label = agentLabel(kind, agentName)
+  const differs = agentName && label.toLocaleLowerCase('pt-BR') !== String(agentName).toLocaleLowerCase('pt-BR')
+  return differs ? `${label} (${agentName})` : label
 }
 
 const VARIABLE = /\{\{\s*([A-Za-z0-9_.]+)\s*\}\}/g
@@ -33,6 +42,8 @@ export function hasBrokenVariable(command) {
 export function permissionChip(automation) {
   if (automation.agent_kind === 'terminal') return { text: 'Sem restrições', tone: 'neutral' }
   if (automation.agent_kind === 'codex') return { text: 'Área restrita fixa', tone: 'neutral' }
+  // The Antigravity always runs without asking (Designer F5.2): no list, the same neutral tone as the terminal.
+  if (automation.agent_kind === 'gemini') return { text: 'Permissão total', tone: 'neutral' }
   if (automation.permission_mode === 'approve_all') return { text: 'Aprovar tudo', tone: 'warn' }
   const count = automation.allowed_tools?.length ?? 0
   return { text: `Lista: ${count} ${count === 1 ? 'ferramenta' : 'ferramentas'}`, tone: 'neutral' }

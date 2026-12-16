@@ -80,7 +80,7 @@ function dayAndHour(epochSeconds) {
 // says why it was skipped and has no chat.
 //   columnLabel(slug): the name of a Board column (the origin of an event says it by slug)
 export default function RunRow({ run, marked = false, columnLabel = (slug) => slug }) {
-  const { automations, runs, go, openRunNow, toast, capabilities } = useAutomationsData()
+  const { automations, runs, go, openRunNow, toast, capabilities, projectName } = useAutomationsData()
   const automation = automations.automations.find((item) => item.id === run.automation_id) ?? null
   const attempt = run.attempts?.at(-1) ?? null
   const warned = run.status === 'succeeded_with_warnings'
@@ -127,8 +127,8 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
   const warnings = warningLines(run, { agentName })
   const exhausted = warnings.some((line) => line.code === 'retries_exhausted')
   // The line of retries_exhausted already says the last failure: the reason of the run would repeat it.
-  const reason = exhausted ? null : reasonFor(run, { attempt, automation })
-  const lastFailure = waiting ? lastFailureReason(run, automation) : null
+  const reason = exhausted ? null : reasonFor(run, { attempt, automation, projectName })
+  const lastFailure = waiting ? lastFailureReason(run, automation, { projectName }) : null
   const duration = run.started_at && run.ended_at ? formatDuration(run.ended_at - run.started_at) : null
   const started = run.started_at ?? run.queued_at
   const chatKey = attempt?.chat_session_key ?? null
@@ -295,7 +295,8 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
 
       {open ? (
         <div id={`v3-auto-run-detail-${run.id}`} className="v3-auto-run__detail">
-          {warned ? <Denials run={run} automation={automation} go={go} /> : null}
+          {/* Lot 3.5 (Designer F2.3): the block depends on a denial, not on the state (a "/name" not found also warns). */}
+          {warned && denialsOf(run).length > 0 ? <Denials run={run} automation={automation} go={go} /> : null}
           {waiting ? (
             <p className="v3-type-caption v3-auto-muted">
               {`Roda a versão da automação de ${dayAndHour(run.queued_at) ?? 'quando disparou'}. Editar a automação só vale para disparos novos.`}
@@ -313,7 +314,7 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
           ) : null}
           <dl className="v3-auto-run__facts v3-type-caption">
             <dt>Id</dt><dd className="v3-type-mono-sm">{run.id}</dd>
-            {run.project_ref ? <><dt>Projeto</dt><dd>{run.project_ref}</dd></> : null}
+            {run.project_ref ? <><dt>Projeto</dt><dd>{projectName?.(run.project_ref) || run.project_ref}</dd></> : null}
             <dt>Tentativas</dt><dd>{run.attempt_count}</dd>
           </dl>
         </div>

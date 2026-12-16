@@ -19,6 +19,9 @@ describe('automationsApi routes', () => {
     ['fetchCardOptions', [{ q: '#132' }], 'GET', '/api/automations/card-options?q=%23132&limit=20'],
     ['fetchCardOptions', [{}], 'GET', '/api/automations/card-options?limit=20'],
     ['fetchCommands', [{ folderRef: 'a/b', agentId: 'claude-main' }], 'GET', '/api/automations/commands?folder_ref=a%2Fb&agent_id=claude-main'],
+    // Lot 3.5 (C19.8): without a folder (the card's folder, or no project chosen yet) the global commands.
+    ['fetchCommands', [{ agentId: 'claude-main' }], 'GET', '/api/automations/commands?agent_id=claude-main'],
+    ['fetchCommands', [{ folderRef: null, agentId: 'claude-main' }], 'GET', '/api/automations/commands?agent_id=claude-main'],
     ['fetchAgentOptions', ['3f9c'], 'GET', '/api/automations/runs/3f9c/agent-options'],
     ['retryNow', ['3f9c'], 'POST', '/api/automations/runs/3f9c/retry-now'],
     ['ackRun', ['3f9c'], 'POST', '/api/automations/runs/3f9c/ack'],
@@ -87,6 +90,12 @@ describe('automationsApi routes', () => {
     expect(calls[3][0]).toBe('/api/automations/schedule-preview')
     expect(JSON.parse(calls[3][2])).toEqual({ trigger_config: { kind: 'daily', at: '09:00', skip_missed: false } })
     expect(JSON.parse(calls[4][2])).toEqual({ trigger_config: { kind: 'before_due', days_before: 2 }, folder_ref: '.w5/.p52', automation_id: 12 })
+  })
+
+  it('schedule preview of the card folder without a filter sends use_card_folder and no folder (lot 3.5)', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    await automationsApi.schedulePreview({ triggerConfig: { kind: 'before_due', days_before: 1 }, folderRef: null, useCardFolder: true })
+    expect(JSON.parse(spy.mock.calls[0][1].body)).toEqual({ trigger_config: { kind: 'before_due', days_before: 1 }, use_card_folder: true })
   })
 
   it('passes the abort signal to fetch', async () => {

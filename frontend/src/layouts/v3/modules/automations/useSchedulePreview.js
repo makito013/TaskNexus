@@ -11,10 +11,14 @@ export const PREVIEW_DEBOUNCE_MS = 400
 //   -> { status: 'idle' | 'incomplete' | 'loading' | 'ready' | 'refused' | 'failed', data, refusal, retry }
 // `refused` is a 422 of the server about the rule itself (`schedule_in_past`, `schedule_time_invalid`): `refusal` carries its
 // `code` and `field`, and the field shows the message (no list).
-export function useSchedulePreview({ enabled, config, folderRef = null, automationId = null, zoneKey = '' }) {
+//   useCardFolder (lot 3.5): "the card's folder"; with no folder, a `before_due` lists the cards of every project.
+export function useSchedulePreview({ enabled, config, folderRef = null, useCardFolder = false, automationId = null, zoneKey = '' }) {
   const [state, setState] = useState({ status: 'idle', data: null, refusal: null })
   const ticketRef = useRef(0)
-  const body = useMemo(() => (config ? JSON.stringify({ config, folderRef, automationId, zoneKey }) : null), [config, folderRef, automationId, zoneKey])
+  const body = useMemo(
+    () => (config ? JSON.stringify({ config, folderRef, useCardFolder, automationId, zoneKey }) : null),
+    [config, folderRef, useCardFolder, automationId, zoneKey],
+  )
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -31,7 +35,7 @@ export function useSchedulePreview({ enabled, config, folderRef = null, automati
     // The last list stays (dimmed) while the new one is being asked for.
     setState((current) => ({ status: 'loading', data: current.data, refusal: null }))
     const timer = window.setTimeout(() => {
-      automationsApi.schedulePreview({ triggerConfig: config, folderRef, automationId }).then(
+      automationsApi.schedulePreview({ triggerConfig: config, folderRef, useCardFolder, automationId }).then(
         (data) => {
           if (ticket !== ticketRef.current) return
           noteServerNow(data?.server_now)
@@ -45,7 +49,7 @@ export function useSchedulePreview({ enabled, config, folderRef = null, automati
       )
     }, PREVIEW_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-    // `body` stands for config, folderRef, automationId and zoneKey.
+    // `body` stands for config, folderRef, useCardFolder, automationId and zoneKey.
   }, [enabled, body, attempt])
 
   const retry = useCallback(() => setAttempt((value) => value + 1), [])

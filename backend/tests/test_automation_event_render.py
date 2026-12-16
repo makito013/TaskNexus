@@ -109,7 +109,9 @@ async def test_invalid_previous_column_is_delimited_free_text(rig, from_column):
 @pytest.mark.asyncio
 async def test_card_project_raw_only_when_project_exists(rig):
     """A-r1: a project id that passes the format check but is not a registered project is delimited."""
-    await rig.automation(command="Project {{card.project}}")
+    # A fixed project (lot 3.5): with "the card's folder" an unregistered project has no folder and is refused before
+    # the render (`card_folder_unavailable`, test_automation_card_folder.py); the render rule is the same either way.
+    await rig.automation(command="Project {{card.project}}", use_card_folder=False)
     await fire(rig, title="known", project="proj")
     await fire(rig, title="unknown", project="proj/ghost")
     known, unknown = rig.executor.preflighted

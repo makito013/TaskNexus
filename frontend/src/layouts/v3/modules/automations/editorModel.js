@@ -24,6 +24,7 @@ export const FIELD_IDS = {
   allowed_tools: 'v3-auto-f-permissions',
   permission_mode: 'v3-auto-f-permissions',
   approve_all_confirmed: 'v3-auto-f-permissions',
+  model: 'v3-auto-f-model',
   max_duration_seconds: 'v3-auto-f-time',
   idle_end_seconds: 'v3-auto-f-idle',
   params: 'v3-auto-f-params',
@@ -54,6 +55,7 @@ export const FIELD_LABELS = {
   allowed_tools: 'Permissões do agente',
   permission_mode: 'Permissões do agente',
   approve_all_confirmed: 'Permissões do agente',
+  model: 'Modelo',
   max_duration_seconds: 'Tempo máximo',
   idle_end_seconds: 'Tempo parado sem avisar',
   params: 'Parâmetros',
@@ -104,6 +106,19 @@ export function kindOfAgent(capabilities, agentId) {
   return agentById(capabilities, agentId)?.kind ?? null
 }
 
+// -- the model of a Claude agent (lot 3.5, ADR-AUT-33) -----------------------------------------------------------------
+
+// The enabled models of the chat catalog, [{ value, display_name }]; null when the server could not read the catalog (or
+// is older than this screen): the saved value is then kept and nothing is flagged.
+export const modelsOf = (capabilities) => (Array.isArray(capabilities?.models) ? capabilities.models : null)
+export const modelLabel = (capabilities, value) => modelsOf(capabilities)?.find((item) => item.value === value)?.display_name || value
+// A saved model that left the catalog or was disabled. Never for an empty model ("Padrão do agente") or an unknown catalog.
+export const modelUnavailable = (form, capabilities) => {
+  const models = modelsOf(capabilities)
+  return Boolean(form.model) && models !== null && !models.some((item) => item.value === form.model)
+}
+export const MODEL_UNAVAILABLE_MESSAGE = 'Este modelo não está mais liberado. A execução falha antes de abrir o chat. Escolha outro ou “Padrão do agente” para salvar.'
+
 const limitOf = (caps, key) => caps?.limits?.[key] ?? null
 
 // -- the trigger and the phase 2 limits, all read from the capabilities the server answered -----------------------------
@@ -118,8 +133,38 @@ export const triggerMeta = (capabilities, event) => {
 export const isEventTrigger = (event) => Boolean(event) && event !== 'manual' && !isScheduleKind(event)
 // Anything that fires by itself: an event or time. Nobody is there to type a value, so the stored ones are required.
 export const firesByItself = (event) => Boolean(event) && event !== 'manual'
-// Does the trigger carry a card (the final move, the card variables and "o projeto do card" need one)?
+// Does the trigger carry a card (the final move, the card variables and "o projeto do card" need one)? The same rule as
+// `catalog.trigger_has_card` of the server (contract C19.1).
 export const triggerHasCard = (event) => !isScheduleKind(event) || kindHasCard(event)
+// The same, for an automation as the server answered it (`trigger_type` + `trigger_config`).
+export const savedTriggerHasCard = (automation) => (automation?.trigger_type === 'schedule'
+  ? kindHasCard(automation?.trigger_config?.kind) : true)
+
+// Lot 3.5 (contract C19.2): the project is required unless the run opens in the card's folder and the trigger has a card.
+// In that mode a saved project is the legacy filter (event, "N dias antes") or the fallback without a card (manual).
+export const needsFolder = (form) => !(form.useCardFolder && triggerHasCard(form.triggerEvent))
+export const opensInCardFolder = (form) => Boolean(form.useCardFolder) && triggerHasCard(form.triggerEvent)
+// The saved project kept as a filter (or fallback) of "Na pasta do card"; '' when there is none.
+export const legacyFilterOf = (form) => (opensInCardFolder(form) ? form.folderRef : '')
+// The filter (or fallback) was removed in this edit and not saved yet: the warning with "Desfazer".
+export const legacyFilterRemoved = (form) => opensInCardFolder(form) && !form.folderRef && Boolean(form.savedFolderRef)
+
+// Which cards fire and where the run opens, for the texts of "Quando dispara" (Designer F1.2):
+//   { mode: 'all' (card's folder, no filter) | 'filter' (card's folder, legacy filter) | 'fixed', name, projectName }
+//   nameOf(key) names a project; filterNameOf(key) names what a legacy filter covers (its workspace).
+export function projectScope(form, { nameOf = (key) => key, filterNameOf = nameOf } = {}) {
+  if (opensInCardFolder(form)) {
+    return form.folderRef ? { mode: 'filter', name: filterNameOf(form.folderRef), projectName: nameOf } : { mode: 'all', name: null, projectName: nameOf }
+  }
+  return { mode: 'fixed', name: form.folderRef ? nameOf(form.folderRef) : null, projectName: nameOf }
+}
+
+// The person picked a mode on the gap "Projeto". "Na pasta do card" takes back the saved project as the filter, and a new
+// automation never gains one (Designer F1.1); "Sempre o projeto escolhido" keeps the project of the form.
+export function applyProjectMode(form, useCardFolder) {
+  if (!useCardFolder) return { ...form, useCardFolder: false }
+  return { ...form, useCardFolder: true, folderRef: form.savedFolderRef ?? '' }
+}
 
 // {min, max, default} of the extra attempts; the server's own numbers, or the ones of the contract when it sent none.
 export const retryLimits = (capabilities) => capabilities?.limits?.retry_max ?? { min: 0, max: 20, default: 6 }
@@ -171,6 +216,8 @@ export function emptyForm(capabilities) {
     command: '',
     agentId: agent?.id ?? '',
     folderRef: '',
+    // The `folder_ref` the server has (lot 3.5): what "Na pasta do card" takes back as the filter; '' for a new one.
+    savedFolderRef: '',
     useCardFolder: true,
     permissionMode: 'tool_list',
     allowedTools: [],
@@ -192,13 +239,17 @@ export function emptyForm(capabilities) {
 }
 
 // The time a kind needs from the start (required for codex and terminal): its default, unless one is already there.
+// A kind that only runs with "Aprovar tudo" (the Antigravity, C23.3) starts in that mode, still to be confirmed.
 export function withKindDefaults(form, capabilities) {
   const caps = capsOfAgent(capabilities, form.agentId)
   if (!caps) return form
   const duration = limitOf(caps, 'max_duration_seconds')
   const idle = limitOf(caps, 'idle_end_seconds')
+  const forced = caps.approve_all_required && form.permissionMode !== 'approve_all'
+    ? { permissionMode: 'approve_all', approveAllConfirmed: false, allowedTools: [] } : {}
   return {
     ...form,
+    ...forced,
     maxMinutes: form.maxMinutes === '' && caps.max_duration_required && duration ? String(secondsToMinutes(duration.default)) : form.maxMinutes,
     idleSeconds: caps.idle_end ? (form.idleSeconds === '' && idle ? String(idle.default) : form.idleSeconds) : '',
   }
@@ -209,7 +260,9 @@ export function formFromAutomation(automation, capabilities = null) {
     name: automation.name,
     command: automation.command,
     agentId: automation.agent_id,
-    folderRef: automation.folder_ref,
+    // null since lot 3.5 when "the card's folder" has no saved project (C95): the form keeps '' for "none".
+    folderRef: automation.folder_ref ?? '',
+    savedFolderRef: automation.folder_ref ?? '',
     useCardFolder: automation.use_card_folder,
     permissionMode: automation.permission_mode,
     allowedTools: [...(automation.allowed_tools ?? [])],
@@ -264,7 +317,7 @@ export function toInput(form, capabilities) {
     command: form.command,
     params: form.params.map(({ name, type, label, value }) => (value ? { name, type, label, value } : { name, type, label })),
     agent_id: form.agentId,
-    folder_ref: form.folderRef,
+    folder_ref: form.folderRef || null,
     use_card_folder: triggerHasCard(form.triggerEvent) ? form.useCardFolder : false,
     permission_mode: caps?.tool_allowlist === false && !caps?.approve_all ? 'tool_list' : form.permissionMode,
     allowed_tools: caps?.tool_allowlist === false || approveAll ? [] : form.allowedTools,
@@ -329,14 +382,21 @@ export function lossesOnAgentChange(form, capabilities, nextAgentId) {
   const first = form.command.trimStart().split(/\s+/, 1)[0]
   if (first.startsWith('/') && !next.slash_commands) lost.push(`o comando pronto ${first}`)
   if (form.onFinish.customEnabled && form.onFinish.custom.trim() && !hasCustomStep(next)) lost.push('o comando personalizado do ao finalizar')
+  // Only a Claude agent takes a model: the choice goes with a switch to codex, the terminal or another tool.
+  if (form.model && kindOfAgent(capabilities, nextAgentId) !== 'claude') lost.push(`o modelo ${modelLabel(capabilities, form.model)}`)
   return lost
 }
 
 export function applyAgentChange(form, capabilities, nextAgentId) {
   const next = capsOfAgent(capabilities, nextAgentId)
   let changed = { ...form, agentId: nextAgentId }
+  if (kindOfAgent(capabilities, nextAgentId) !== 'claude') changed = { ...changed, model: null }
   if (next && !next.tool_allowlist) changed = { ...changed, allowedTools: [] }
   if (next && !next.approve_all) changed = { ...changed, permissionMode: 'tool_list', approveAllConfirmed: false }
+  // A confirmation is worded for one agent: a different kind that demands full permission asks again (finding R13).
+  if (next?.approve_all_required && kindOfAgent(capabilities, form.agentId) !== kindOfAgent(capabilities, nextAgentId)) {
+    changed = { ...changed, approveAllConfirmed: false }
+  }
   if (next && !next.slash_commands && changed.command.trimStart().startsWith('/')) {
     changed = { ...changed, command: changed.command.trimStart().replace(/^\S+\s*/, '') }
   }
@@ -345,14 +405,45 @@ export function applyAgentChange(form, capabilities, nextAgentId) {
   return withKindDefaults(changed, capabilities)
 }
 
-// The message of a ready-made command (`/name`) that does not exist in the fixed project, or null.
-function missingSlashCommand(text, caps, form, commands) {
-  const first = text.trimStart().split(/\s+/, 1)[0]
-  if (!(caps && first.startsWith('/') && caps.slash_commands && !form.useCardFolder && commands)) return null
-  const wanted = first.slice(1).toLowerCase()
-  return commands.some((item) => String(item.name).toLowerCase() === wanted)
-    ? null
-    : `O comando ${first} não existe neste projeto ou não é um que o TaskNexus executa.`
+// -- the ready-made command of a text (lot 3.5, contract C19.7) -----------------------------------------------------------
+
+const firstTokenOf = (text) => String(text ?? '').trimStart().split(/\s+/, 1)[0]
+const findCommand = (commands, token) => {
+  const wanted = token.slice(1).toLowerCase()
+  return (commands ?? []).find((item) => String(item?.name ?? '').toLowerCase() === wanted) ?? null
+}
+
+// Where the "/" list of the editor comes from: 'card' (the run opens in the card's folder: only the global commands are
+// known here), 'fixed' (a chosen project: its commands and the global ones) or 'unpicked' (a fixed project not chosen yet).
+export function slashCommandMode(form) {
+  if (opensInCardFolder(form)) return 'card'
+  return form.folderRef ? 'fixed' : 'unpicked'
+}
+// The folder whose commands the list reads: '' (only the global ones) unless a fixed project is chosen.
+export const slashCommandFolder = (form) => (slashCommandMode(form) === 'fixed' ? form.folderRef : '')
+
+// What still blocks saving a text that starts with "/" (the server refuses the same): a variable as the name, or a
+// command that exists but the app does not run (`ui`, `terminal_only`). An unknown name never blocks.
+//   commands: every command the server listed ([{ name, handling }]), null while unknown.
+export function slashCommandError(text, caps, commands) {
+  const first = firstTokenOf(text)
+  if (!caps || !first.startsWith('/') || caps.template_mode === 'env') return null
+  if (first.includes('{{')) return 'O nome do comando não pode ser uma variável.'
+  if (!caps.slash_commands) return null
+  const item = findCommand(commands, first)
+  return item && (item.handling ?? 'dispatch') !== 'dispatch' ? 'Esse comando não é um que o TaskNexus executa.' : null
+}
+
+// The notice of a name the list does not have (Designer F2.1): never an error, and only when the list is ready and the name
+// was finished (`settled`: a space or a line break after it, or the field was left), so a name being typed is no notice.
+//   -> null | { tone: 'warn' (a fixed project) | 'note' (the card's folder: checked when it runs), text }
+export function slashCommandNotice(text, { caps, mode, status, commands, settled }) {
+  const first = firstTokenOf(text)
+  if (!settled || !caps?.slash_commands || first.length < 2 || !first.startsWith('/') || first.includes('{{')) return null
+  if (status !== 'ready' || mode === 'unpicked' || findCommand(commands, first)) return null
+  return mode === 'card'
+    ? { tone: 'note', text: `${first} não está entre os comandos globais; será conferido na pasta do card ao rodar.` }
+    : { tone: 'warn', text: 'Não encontrei este comando; o agente recebe o texto como está.' }
 }
 
 const CARD_ENV = /TN_CARD_[A-Z_]+/g
@@ -400,8 +491,8 @@ function validateSchedule(form, capabilities, kind, slugs, add) {
   }
 }
 
-// The problems the editor can see without the server: [{ field, message }]. `commands` is the list of ready-made
-// commands of the fixed project (null while unknown).
+// The problems the editor can see without the server: [{ field, message }]. `commands` is every command the server
+// listed for the "/" menu, with its `handling` (null while unknown): an unknown name is a notice, never a problem.
 //   `columns` is the list of the Board ([{ slug, label }], null while unknown): a column that is gone is a problem.
 export function validateForm(form, capabilities, { commands = null, columns = null } = {}) {
   const problems = []
@@ -413,7 +504,7 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
   if (!form.name.trim()) add('name', 'Dê um nome à automação.')
   if (!agent) add('agent_id', 'Escolha o agente.')
   else if (!agent.available) add('agent_id', `O agente ${agent.name} não está disponível.`)
-  if (!form.folderRef) add('folder_ref', 'Escolha o projeto.')
+  if (!form.folderRef && needsFolder(form)) add('folder_ref', 'Escolha o projeto.')
   if (!form.command.trim()) add('command', 'Escreva o que o agente executa.')
 
   const command = form.command
@@ -429,8 +520,8 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
         if (!known.has(name)) add('command', `Variável desconhecida: ${name}.`)
       }
     }
-    const missingCommand = missingSlashCommand(command, caps, form, commands)
-    if (missingCommand) add('command', missingCommand)
+    const commandError = slashCommandError(command, caps, commands)
+    if (commandError) add('command', commandError)
   }
 
   const slugs = columns ? new Set(columns.map((column) => column.slug)) : null
@@ -473,10 +564,12 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
     if (!text.trim()) add('on_finish.custom', 'Escreva o comando personalizado ou desmarque o passo.')
     else if (max && text.length > max) add('on_finish.custom', `O comando personalizado vai até ${max.toLocaleString('pt-BR')} caracteres.`)
     else {
-      const missingCustom = missingSlashCommand(text, caps, form, commands)
-      if (missingCustom) add('on_finish.custom', missingCustom)
+      const customError = slashCommandError(text, caps, commands)
+      if (customError) add('on_finish.custom', customError)
     }
   }
+
+  if (kind === 'claude' && modelUnavailable(form, capabilities)) add('model', MODEL_UNAVAILABLE_MESSAGE)
 
   const retry = retryLimits(capabilities)
   const retryNumber = Number(form.retryMax)
@@ -488,7 +581,7 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
     add('allowed_tools', 'Marque ao menos uma ferramenta, ou o agente não consegue fazer nada.')
   }
   if (form.permissionMode === 'approve_all' && !form.approveAllConfirmed) {
-    add('approve_all_confirmed', 'Confirme o Aprovar tudo.')
+    add('approve_all_confirmed', caps?.approve_all_required ? 'Confirme a permissão total deste agente.' : 'Confirme o Aprovar tudo.')
   }
 
   const duration = limitOf(caps, 'max_duration_seconds')
@@ -513,15 +606,28 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
   return problems
 }
 
+// The text of an agent that only runs without asking (the Antigravity, Designer F5.2 with C23.3).
+export const fullPermissionText = (agentName) => `Permissão total. O ${agentName ?? 'agente'} roda sem pedir confirmação e pode agir fora da pasta do projeto. Você não escolhe ferramentas.`
+
+// The text of an agent of "Agente executor" that runs one task and ends when its process exits (Designer F5.2).
+export const ONE_SHOT_NOTICE = 'Roda uma tarefa só e termina quando o processo sai. Sem comandos prontos, sem escolha de modelo e sem segundo passo.'
+
 export function agentChoiceReason(agent) {
   if (agent.available) return null
   if (agent.reason === 'agent_kind_unsupported') {
     return AGENT_KIND_LABELS[agent.kind]
-      ? 'Ainda não disponível: chega na próxima etapa.'
+      ? 'Indisponível: este agente não roda automações nesta versão.'
       : 'Indisponível: não avisa quando termina.'
   }
   if (agent.reason === 'codex_cmd_not_configured') {
     return 'Configure o agente codex na tela de Agentes: o comando precisa ser o caminho completo do node.exe seguido do caminho do codex.js.'
+  }
+  // Lot 3.5 F5 (C23.4, ADR-AUT-36): the Antigravity needs the real executable; the cursor-agent was not measured.
+  if (agent.reason === 'agy_cmd_unsupported') {
+    return 'Indisponível: o Antigravity precisa apontar para o agy.exe na tela de Agentes (não um .cmd, .bat ou .ps1).'
+  }
+  if (agent.reason === 'cursor_not_verified') {
+    return 'Indisponível: não deu para testar o cursor-agent nesta máquina (CLI sem login).'
   }
   return 'Indisponível agora.'
 }

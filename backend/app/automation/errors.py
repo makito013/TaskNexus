@@ -26,12 +26,23 @@ REASON_CODES = (
     "timezone_unavailable",
     # A stored JSON column of the automation that cannot be read (a row edited by hand, QA-E1).
     "automation_unreadable",
+    # Lot 3.5 (contract C19): the card of a run "in the card's folder" has no usable folder, and a "N days before the due
+    # date" run whose card left the legacy filter. `card_out_of_scope` above is no longer emitted (old runs only).
+    "card_folder_unavailable", "card_outside_filter",
+    # Lot 3.5 (contract C23): the agy's code 3 that is not its time limit; an Antigravity agent whose command is not an
+    # `agy.exe`; the cursor-agent kept out until it can be measured (C23.8, a reason of `/capabilities`).
+    "agent_error", "agy_cmd_unsupported", "cursor_not_verified",
 )
 # The codes of `automation_runs.warnings` (contract C12). Additive: the client keeps one text per code.
 WARNING_CODES = (
     "tools_denied", "retries_exhausted", "move_skipped", "on_finish_failed", "on_finish_interrupted",
     "on_finish_tools_denied", "notify_unavailable", "agent_switched",
+    # Lot 3.5 (contract C20): a "/name" no command of the run's folder has went to the agent as plain text.
+    "slash_command_unknown",
 )
+# Contract C20 (ADR-AUT-32): the warnings that turn a succeeded run into "succeeded with warnings". The others (a skipped
+# move, a switched agent) are told but never change the state. `runner.promote` is the one reader.
+PROMOTING_WARNING_CODES = frozenset({"tools_denied", "slash_command_unknown"})
 
 
 class AutomationError(Exception):

@@ -8,6 +8,12 @@ const GROUPS = [
   { id: 'shell', label: 'Shell' },
   { id: 'web', label: 'Web' },
   { id: 'subagents', label: 'Subagentes' },
+  // Lot 3.5 F4 (Designer F4.1): last, only `mover_card`; a saved extra of that name shows here, checked.
+  {
+    id: 'board',
+    label: 'Board',
+    caption: 'Libere para escrever no comando “no final, mova o card para…”. O movimento leva a marca desta execução.',
+  },
 ]
 const MCP_TOOL = /^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$/
 
@@ -64,6 +70,7 @@ export default function ToolPermissionList({ tools, form, onChange, problem }) {
                   </button>
                 </div>
                 {group.id === 'shell' ? <p className="v3-type-caption v3-auto-muted">Comandos prontos como /orquestrador-review costumam precisar de Shell.</p> : null}
+                {group.caption ? <p className="v3-type-caption v3-auto-muted">{group.caption}</p> : null}
                 {items.map((tool) => (
                   <label key={tool.name} className="v3-auto-check">
                     <input type="checkbox" checked={form.allowedTools.includes(tool.name)} onChange={() => toggle(tool.name)} />
