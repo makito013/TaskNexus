@@ -393,6 +393,10 @@ export function applyAgentChange(form, capabilities, nextAgentId) {
   if (kindOfAgent(capabilities, nextAgentId) !== 'claude') changed = { ...changed, model: null }
   if (next && !next.tool_allowlist) changed = { ...changed, allowedTools: [] }
   if (next && !next.approve_all) changed = { ...changed, permissionMode: 'tool_list', approveAllConfirmed: false }
+  // A confirmation is worded for one agent: a different kind that demands full permission asks again (finding R13).
+  if (next?.approve_all_required && kindOfAgent(capabilities, form.agentId) !== kindOfAgent(capabilities, nextAgentId)) {
+    changed = { ...changed, approveAllConfirmed: false }
+  }
   if (next && !next.slash_commands && changed.command.trimStart().startsWith('/')) {
     changed = { ...changed, command: changed.command.trimStart().replace(/^\S+\s*/, '') }
   }

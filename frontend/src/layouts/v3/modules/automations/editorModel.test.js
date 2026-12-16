@@ -54,6 +54,29 @@ describe('editorModel', () => {
     expect(toInput(filled(), caps).approve_all_confirmed).toBe(false)
   })
 
+  describe('approve-all confirmation across agent kinds', () => {
+    const agy = (id) => ({ id, name: 'agy', kind: 'gemini', available: true })
+    const agyCaps = { ...caps, agents: [...caps.agents, agy('agy'), agy('agy-second')] }
+    const agyId = 'agy'
+    const confirmed = (agentId) => filled({ agentId, permissionMode: 'approve_all', approveAllConfirmed: true, allowedTools: [] })
+
+    it('asks again when a confirmed Claude form moves to agy', () => {
+      const changed = applyAgentChange(confirmed('claude-main'), agyCaps, agyId)
+      expect(changed.approveAllConfirmed).toBe(false)
+      expect(validateForm(changed, agyCaps).map((problem) => problem.field)).toContain('approve_all_confirmed')
+    })
+
+    it('keeps the confirmation between two agents of the same kind', () => {
+      const changed = applyAgentChange(confirmed(agyId), agyCaps, 'agy-second')
+      expect(changed.approveAllConfirmed).toBe(true)
+    })
+
+    it('adds nothing new when moving from agy to Claude', () => {
+      const changed = applyAgentChange(confirmed(agyId), agyCaps, 'claude-main')
+      expect(changed.approveAllConfirmed).toBe(true)
+    })
+  })
+
   it('sends an empty time as null for Claude', () => {
     expect(toInput(filled(), caps).max_duration_seconds).toBeNull()
   })
