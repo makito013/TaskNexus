@@ -519,10 +519,13 @@ class TimeTriggers:
         for row in result.skipped:
             if not row["repeat"]:
                 self.events.publish("run.finished", {"run_id": row["id"], "status": "skipped"})
-        if result.inserted or result.skipped or result.discarded or decisions.pending_upserts:
+        # A refusal counted on an open row (contract C25) publishes nothing: that row already finished once.
+        if result.inserted or result.repeated or result.skipped or result.discarded or decisions.pending_upserts:
             logger.info(
-                "automation %s: time pass at %.3f: %d run(s), %d skipped (%s), %d discarded, %d pending added",
-                automation["id"], now, len(result.inserted), len(result.skipped),
+                "automation %s: time pass at %.3f: %d run(s), %d repeated (%s), %d skipped (%s), %d discarded, "
+                "%d pending added",
+                automation["id"], now, len(result.inserted), len(result.repeated),
+                ",".join(sorted({row["failure_kind"] for row in result.repeated})) or "-", len(result.skipped),
                 ",".join(sorted({row["failure_kind"] for row in result.skipped})) or "-", result.discarded,
                 len(decisions.pending_upserts),
             )

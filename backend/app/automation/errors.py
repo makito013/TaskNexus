@@ -45,6 +45,10 @@ WARNING_CODES = (
 # Contract C20 (ADR-AUT-32): the warnings that turn a succeeded run into "succeeded with warnings". The others (a skipped
 # move, a switched agent) are told but never change the state. `runner.promote` is the one reader.
 PROMOTING_WARNING_CODES = frozenset({"tools_denied", "slash_command_unknown"})
+# Phase 4 (contract C25, ADR-AUT-42): the preflight refusals of a time trigger that stay the same at every occurrence
+# until the user saves the automation. The scheduler's pass counts a repeat on the open row instead of writing one row
+# per occurrence. Not a list of codes the client maps: it stays apart from the tuples above.
+GROUPED_SCHEDULE_FAILURES = frozenset({"model_not_allowed"})
 
 
 class AutomationError(Exception):

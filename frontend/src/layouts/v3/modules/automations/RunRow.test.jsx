@@ -175,6 +175,24 @@ describe('RunRow', () => {
       expect(screen.getByText(/5 vezes na última hora/)).toBeTruthy()
     })
 
+    it('shows how many times a blocked scheduled run was refused', () => {
+      setup(run({ status: 'failed', trigger_source: 'schedule', failure_kind: 'model_not_allowed', repeat_count: 2 }))
+      expect(screen.getByText(/ · bloqueada 3 vezes/)).toBeTruthy()
+      expect(screen.queryByText(/na última hora/)).toBeNull()
+      cleanup()
+      setup(run({ status: 'failed', trigger_source: 'schedule', failure_kind: 'model_not_allowed', repeat_count: 0 }))
+      expect(screen.queryByText(/bloqueada/)).toBeNull()
+      cleanup()
+      setup(run({ status: 'failed', trigger_source: 'schedule', failure_kind: 'folder_unavailable', repeat_count: 2 }))
+      expect(screen.queryByText(/bloqueada/)).toBeNull()
+    })
+
+    it('keeps the skipped wording for skipped rows', () => {
+      setup(run({ status: 'skipped', failure_kind: 'model_not_allowed', repeat_count: 2 }))
+      expect(screen.getByText(/ · 3 vezes na última hora/)).toBeTruthy()
+      expect(screen.queryByText(/bloqueada/)).toBeNull()
+    })
+
     it('chain chip only with parent', () => {
       setup(run({ trigger_source: 'card_event', chain_depth: 0 }))
       expect(screen.queryByText(/Cadeia/)).toBeNull()

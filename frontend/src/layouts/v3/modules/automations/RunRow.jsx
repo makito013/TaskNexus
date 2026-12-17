@@ -70,6 +70,16 @@ function Denials({ run, automation, go }) {
   )
 }
 
+// How many occurrences a grouped row stands for (the first one + `repeat_count`): a skip repeated within the hour, or a
+// scheduled run refused because its model left the catalog (contract C25), which repeats until the automation is saved.
+function repeatText(run) {
+  if (!(run.repeat_count > 0)) return ''
+  const times = run.repeat_count + 1
+  if (run.status === 'skipped') return ` · ${times} vezes na última hora`
+  if (run.status === 'failed' && run.failure_kind === 'model_not_allowed') return ` · bloqueada ${times} vezes`
+  return ''
+}
+
 function dayAndHour(epochSeconds) {
   if (typeof epochSeconds !== 'number') return null
   return `${formatServerDay(epochSeconds)}, ${formatClock(epochSeconds)}`
@@ -206,7 +216,7 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
         {run.card_id != null && run.trigger_source !== 'manual' ? ` · card #${run.card_id}` : ''}
         {started && !skipped ? ` · ${run.started_at ? 'início' : 'na fila'} ${formatAgo(started)}` : ''}
         {duration ? ` · ${duration}` : ''}
-        {skipped && run.repeat_count > 0 ? ` · ${run.repeat_count + 1} vezes na última hora` : ''}
+        {repeatText(run)}
       </p>
       {run.parent_run_id ? (
         <p className="v3-type-caption v3-auto-muted">

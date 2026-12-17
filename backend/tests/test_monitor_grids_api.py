@@ -295,6 +295,48 @@ def test_stale_delete_is_409_with_current_layout(env):
     assert [row["id"] for row in deleted.json()["layouts"]] == ["automations"]
 
 
+def test_repeated_panels_in_one_body_are_stored_once(env):
+    """C124 (carry-over 2 of the F4.1 review): a panel repeated in the body of a create or of a pin is stored once, the
+    first occurrence wins, and a pin of what the grid already has changes nothing."""
+    created = create(env, panels=[chat("a"), chat("a"), terminal("t"), terminal("a"), terminal("t")])
+    grid = created.json()["layout"]
+    assert created.status_code == 201
+    assert [(panel["kind"], key) for panel, key in zip(grid["panels"], keys(grid))] == [("chat", "a"), ("terminal", "t")]
+
+    pinned = pin(env, grid["id"], chat("b"), chat("b"), terminal("a"), chat("b")).json()["layout"]
+
+    assert keys(pinned) == ["a", "t", "b"] and pinned["revision"] == grid["revision"] + 1
+    assert [panel["kind"] for panel in pinned["panels"]] == ["chat", "terminal", "chat"]
+    again = pin(env, grid["id"], chat("b"), chat("a")).json()["layout"]
+    assert again == pinned
+    assert next(layout for layout in listed(env)["layouts"] if layout["id"] == grid["id"]) == pinned
+
+
+def test_a_phase3_row_beside_other_grids_is_not_the_last_layout(env):
+    """Carry-over 1 of the F4.1 review: a phase 3 server still running on the file writes the default grid again with
+    revision 0 while other grids are in its scope. Only the virtual grid (no `created_at`) is the last one: this row
+    gets the 409 of a grid that changed elsewhere, and once a write gave it a revision it is deleted as any other."""
+    other = create(env).json()["layout"]
+    assert env.client.delete(f"{GRIDS}/automations", params={"revision": 1}).status_code == 200
+    with sqlite3.connect(env.db) as conn:  # the upsert of the phase 3 code, which knows nothing about `revision`
+        conn.execute(
+            "INSERT INTO monitor_layouts (id, name, source, workspace_key, panels, created_at, updated_at) "
+            "VALUES ('automations', 'automations', 'automations', NULL, ?, 30.0, 40.0)",
+            ('[{"kind": "chat", "ref": {"run_id": "a"}}]',),
+        )
+    written = next(layout for layout in listed(env)["layouts"] if layout["id"] == "automations")
+    assert written["revision"] == 0
+
+    refused = env.client.delete(f"{GRIDS}/automations", params={"revision": 1})
+
+    assert refusal(refused) == (409, "layout_conflict", None) and refused.json()["layout"]["revision"] == 0
+    assert {layout["id"] for layout in listed(env)["layouts"]} == {"automations", other["id"]}
+    renamed = env.client.patch(f"{GRIDS}/automations", json={"name": "Old server"}).json()["layout"]
+    assert renamed["revision"] == 1 and keys(renamed) == ["a"]
+    deleted = env.client.delete(f"{GRIDS}/automations", params={"revision": 1})
+    assert deleted.status_code == 200 and [layout["id"] for layout in deleted.json()["layouts"]] == [other["id"]]
+
+
 def test_the_last_grid_is_never_deleted(env):
     assert refusal(env.client.delete(f"{GRIDS}/automations?revision=1")) == (409, "last_layout", None)  # virtual
     pin(env, "automations", chat("a"))
