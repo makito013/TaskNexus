@@ -38,7 +38,34 @@ function useWidth(ref) {
 
 const domId = (key) => `v3-mon-panel-${String(key).replace(/[^A-Za-z0-9_-]/g, '_')}`
 
-const ACTIVE_TAB = '[role="tab"][aria-selected="true"]'
+// Where the focus of the bar goes: the open tab (desktop, tablet) or the grid selector (phone).
+const ACTIVE_TAB = '[role="tab"][aria-selected="true"], [data-grid-selector]'
+
+// A connected terminal that left the screen on the phone lets go after this long (it may only be a scroll past it).
+export const RELEASE_OFF_SCREEN_MS = 3000
+
+const panelWord = (count) => `${count} ${count === 1 ? 'painel' : 'painéis'}`
+
+// The phone's grid selector: a wide button that opens the sheet of grids (GridSheet).
+function GridSelector({ active, ready, onOpen }) {
+  const name = active?.name ?? '…'
+  return (
+    <button
+      type="button"
+      className="v3-mon-gselect v3-type-body-sm"
+      data-grid-selector=""
+      aria-haspopup="dialog"
+      aria-disabled={ready ? undefined : 'true'}
+      aria-label={active ? `Trocar de grade. Atual: ${active.name}, ${panelWord(active.panels.length)}` : 'Trocar de grade'}
+      onClick={() => {
+        if (ready) onOpen?.()
+      }}
+    >
+      <span className="v3-mon-gselect__name">Grade: {name}</span>
+      <span className="v3-mon-gselect__action" aria-hidden="true">Trocar ▾</span>
+    </button>
+  )
+}
 
 // A pinned item the queue no longer lists (it left the 48 h window): nothing connects, nothing is deleted on its own, the
 // person decides with "Soltar".
@@ -58,7 +85,18 @@ function DeadPanel({ panelId, title, onUnpin }) {
 //   grids: what useMonitorLayout returns (the one writer); announce(sentence): the status region of the screen
 //   rowsByKey: the rows of the activity by rowKey; queueReady: the queue was read (a pinned item missing from a read
 //   queue is "Fora da fila"; before that it is only not known yet)
-export default function LiveGrid({ grids, announce, rowsByKey, queueReady = true, panelsPerRow, onPanelsPerRowChange, onUnpin, onOpenChat, onSeeDenied, waiting = null }) {
+//   phone: the "Grade" view of the phone (one column, a selector instead of the tabs, terminals by touch); inView: the
+//   grid is shown (false on the phone's "Fila" view, where the grid stays mounted but hidden); onOpenSheet(): the sheet
+//   of grids; onGoToQueue(): the "Fila" view
+//
+// The gate of every terminal panel lives here, and only here (C26.5, ADR-AUT-41): desktop and tablet connect them all;
+// the phone connects ONE, by touch, lets it go 3 s after it leaves the screen, and none while the grid is hidden.
+// Every slot of the head is `condition ? <A/> : null` in the same place, so the chain down to each panel is the same
+// element at every width and crossing 767/768 never remounts a terminal (C142).
+export default function LiveGrid({
+  grids, announce, rowsByKey, queueReady = true, panelsPerRow, onPanelsPerRowChange, onUnpin, onOpenChat, onSeeDenied, waiting = null,
+  phone = false, inView = true, onOpenSheet = null, onGoToQueue = null,
+}) {
   const { status, layouts, limits, active, activeId, panels, busy, notice, undo } = grids
   const gridRef = useRef(null)
   const barRef = useRef(null)
@@ -67,7 +105,60 @@ export default function LiveGrid({ grids, announce, rowsByKey, queueReady = true
   // Id of the grid the rename dialog was opened on (null = closed): a write made for it never lands on another grid (C26.4).
   const [renamingId, setRenamingId] = useState(null)
   const width = useWidth(gridRef)
-  const columns = effectiveColumns(panelsPerRow, width)
+  const columns = effectiveColumns(phone ? 1 : panelsPerRow, width)
+
+  // -- the gate of the terminals on the phone ---------------------------------------------------------------------
+  const [connectedKey, setConnectedKey] = useState(null)
+  const visibleRef = useRef(new Map()) // panel key -> on screen, as each terminal panel reports it
+  const readingRef = useRef(new Map()) // panel key -> its terminal is mounted and reading, as each panel reports it
+  const connectedRef = useRef(null)
+  const releaseTimerRef = useRef(null)
+  const liveTerminalKeys = panels
+    .filter((panel) => panel.kind === 'terminal' && (!queueReady || rowsByKey.has(panelKey(panel))))
+    .map(panelKey)
+  // Decided while rendering, never in an effect: a commit with every gate closed would unmount the terminal that has to
+  // stay connected across 767/768 (CA17). Falling to the phone keeps the first terminal (grid order) that is on screen
+  // AND really reading (C144): a queued, waiting, blocked or gone terminal before it never takes its place.
+  const [seenPhone, setSeenPhone] = useState(phone)
+  const [seenActiveId, setSeenActiveId] = useState(activeId)
+  if (seenPhone !== phone) {
+    setSeenPhone(phone)
+    const kept = liveTerminalKeys.find((key) => readingRef.current.get(key) === true && visibleRef.current.get(key) !== false)
+    setConnectedKey(phone && inView ? kept ?? null : null)
+  } else if (phone && !inView && connectedKey !== null) {
+    setConnectedKey(null) // the grid is hidden: nothing stays connected, and coming back connects nothing by itself
+  } else if (connectedKey !== null && (seenActiveId !== activeId || !liveTerminalKeys.includes(connectedKey))) {
+    // Another grid became active, or the connected panel left this grid: the key lets go, so the same run pinned again
+    // (here or in the other grid) waits for a touch (CA16).
+    setConnectedKey(null)
+  }
+  if (seenActiveId !== activeId) setSeenActiveId(activeId)
+  connectedRef.current = phone ? connectedKey : null
+
+  const stopReleaseTimer = useCallback(() => {
+    clearTimeout(releaseTimerRef.current)
+    releaseTimerRef.current = null
+  }, [])
+  const releaseLater = useCallback((key) => {
+    stopReleaseTimer()
+    releaseTimerRef.current = setTimeout(() => {
+      releaseTimerRef.current = null
+      setConnectedKey((current) => (current === key ? null : current))
+    }, RELEASE_OFF_SCREEN_MS)
+  }, [stopReleaseTimer])
+  const onTerminalVisible = useCallback((key, visible) => {
+    visibleRef.current.set(key, visible)
+    if (key !== connectedRef.current) return
+    if (visible) stopReleaseTimer()
+    else releaseLater(key)
+  }, [releaseLater, stopReleaseTimer])
+  // A new connected terminal (or none): the timer of the previous one no longer applies.
+  useEffect(() => {
+    stopReleaseTimer()
+    if (connectedRef.current !== null && visibleRef.current.get(connectedRef.current) === false) releaseLater(connectedRef.current)
+  }, [connectedKey, phone, releaseLater, stopReleaseTimer])
+  useEffect(() => stopReleaseTimer, [stopReleaseTimer])
+  const gateOf = (key) => !phone || (inView && connectedKey === key)
   const terminals = countTerminals(panels)
   const ready = status === 'ready' && active
   const deadCount = queueReady ? panels.filter((panel) => !rowsByKey.has(panelKey(panel))).length : 0
@@ -87,8 +178,9 @@ export default function LiveGrid({ grids, announce, rowsByKey, queueReady = true
   useEffect(() => {
     if (notice?.speech) announce(notice.speech)
   }, [notice?.id])
-  // The grid of the open rename dialog is gone (deleted elsewhere): the dialog closes, nothing is written, and the id
-  // cannot reopen it if the same id ever comes back.
+  // The grid of the open rename dialog is gone (deleted elsewhere). The dialog already closes in the render (its `grid`
+  // is null, so GridNameDialog renders nothing and nothing is written); this effect only clears the id, so the dialog
+  // cannot reopen if the same id ever comes back.
   useEffect(() => {
     if (renamingId !== null && ready && !layouts.some((item) => item.id === renamingId)) setRenamingId(null)
   }, [renamingId, ready, layouts])
@@ -138,10 +230,10 @@ export default function LiveGrid({ grids, announce, rowsByKey, queueReady = true
   const renameTo = (name) => grids.rename(renamingId, name)
 
   return (
-    <section className="v3-mon-grid" aria-labelledby="v3-mon-grid-title">
+    <section className={`v3-mon-grid${phone ? ' v3-mon-grid--phone' : ''}`} aria-labelledby="v3-mon-grid-title">
       <div className="v3-mon-grid__head">
-        <h2 id="v3-mon-grid-title" className="v3-type-title-sm">Grade ao vivo</h2>
-        <PanelsPerRowControl value={panelsPerRow} onChange={onPanelsPerRowChange} />
+        <h2 id="v3-mon-grid-title" tabIndex={-1} className="v3-type-title-sm">Grade ao vivo</h2>
+        {phone ? null : <PanelsPerRowControl value={panelsPerRow} onChange={onPanelsPerRowChange} />}
       </div>
       <GridNotice
         notice={notice}
@@ -152,8 +244,12 @@ export default function LiveGrid({ grids, announce, rowsByKey, queueReady = true
         onDismissUndo={grids.dismissUndo}
       />
       <div ref={barRef} className="v3-mon-gbar">
-        <GridTabs status={status} layouts={layouts} activeId={activeId} limits={limits} onSelect={select} onCreate={create} />
-        {ready ? (
+        {phone ? (
+          <GridSelector active={active} ready={Boolean(ready)} onOpen={onOpenSheet} />
+        ) : (
+          <GridTabs status={status} layouts={layouts} activeId={activeId} limits={limits} onSelect={select} onCreate={create} />
+        )}
+        {ready && !phone ? (
           <GridManageBar active={active} layouts={layouts} busy={busy} onRename={() => setRenamingId(active.id)} onMove={move} onDelete={remove} />
         ) : null}
       </div>
@@ -168,9 +264,9 @@ export default function LiveGrid({ grids, announce, rowsByKey, queueReady = true
       <div
         ref={tabPanelRef}
         id={GRID_PANEL_ID}
-        role="tabpanel"
+        role={phone ? undefined : 'tabpanel'}
         tabIndex={-1}
-        aria-labelledby={activeId ? gridTabId(activeId) : undefined}
+        aria-labelledby={activeId && !phone ? gridTabId(activeId) : undefined}
         className="v3-mon-gpanel"
       >
         <p className="v3-mon-grid__info v3-type-caption">
@@ -178,16 +274,24 @@ export default function LiveGrid({ grids, announce, rowsByKey, queueReady = true
           {deadCount > 0 ? (
             <span className="v3-mon-grid__dead"> · <DialogIcon name="alert" size={12} /> {deadCount} fora da fila</span>
           ) : null}
-          {columns < panelsPerRow ? <span> · Cabem {columns} por linha nesta largura.</span> : null}
+          {!phone && columns < panelsPerRow ? <span> · Cabem {columns} por linha nesta largura.</span> : null}
           {atCap ? <span> · {gridText.tooManyLayouts(limits.max_layouts)}</span> : null}
           {ready && onlyOne ? <span id="v3-mon-glast"> · A última grade não pode ser excluída.</span> : null}
         </p>
         <div ref={gridRef} className="v3-mon-grid__area" aria-busy={status === 'loading' ? 'true' : undefined}>
           {status === 'loading' ? null : panels.length === 0 ? (
-            <div className="v3-mon-grid__empty">
-              <p className="v3-type-body-sm"><b>Nenhum painel fixado.</b></p>
-              <p className="v3-type-caption v3-mon-muted">Marque linhas na fila e toque em Fixar.</p>
-            </div>
+            phone ? (
+              <div className="v3-mon-grid__empty">
+                <p className="v3-type-body-sm"><b>Nenhum painel nesta grade.</b></p>
+                <p className="v3-type-caption v3-mon-muted">Na fila, toque em Fixar na grade e volte aqui.</p>
+                <button type="button" className="v3-mon-link v3-mon-touch" onClick={onGoToQueue}>Ir para a fila</button>
+              </div>
+            ) : (
+              <div className="v3-mon-grid__empty">
+                <p className="v3-type-body-sm"><b>Nenhum painel fixado.</b></p>
+                <p className="v3-type-caption v3-mon-muted">Marque linhas na fila e toque em Fixar.</p>
+              </div>
+            )
           ) : (
             <ul className="v3-mon-grid__list" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} data-columns={columns}>
               {panels.map((panel) => {
@@ -211,6 +315,10 @@ export default function LiveGrid({ grids, announce, rowsByKey, queueReady = true
                       waiting={waiting}
                       agentName={agentLabel(row?.agent_kind) || 'terminal'}
                       onUnpin={unpin}
+                      connect={gateOf(key)}
+                      onConnect={() => setConnectedKey(key)}
+                      onVisibleChange={(visible) => onTerminalVisible(key, visible)}
+                      onReadingChange={(reading) => readingRef.current.set(key, reading)}
                     />
                   )
                 } else {
@@ -225,6 +333,7 @@ export default function LiveGrid({ grids, announce, rowsByKey, queueReady = true
                       onUnpin={unpin}
                       onOpenFull={() => onOpenChat(row?.refs?.chat_session_key ?? panel.ref?.chat_session_key)}
                       onSeeDenied={row?.refs?.run_id ? () => onSeeDenied(row.refs.run_id) : null}
+                      connect={inView}
                     />
                   )
                 }

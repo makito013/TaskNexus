@@ -59,15 +59,42 @@ describe('focus on the phone', () => {
     expect(document.activeElement).toBe(queueTitle())
   })
 
-  it('"← Fila" asked by the person does not move the focus on a later change', async () => {
+  // Inherited from the Revisor of F4.3: by keyboard, opening an item and "← Fila" left the focus on <body>.
+  it('opening an item by its row puts the focus on the title of its panel', () => {
+    render(phone([waitingRow('a'), runningRow('b')]))
+    const row = rowButton('Rodar b')
+    act(() => row.focus())
+    fireEvent.click(row)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Rodar b' }))
+  })
+
+  it('"← Fila" puts the focus back on the row it came from', () => {
+    render(phone([waitingRow('a'), runningRow('b')]))
+    fireEvent.click(rowButton('Rodar b'))
+    const back = screen.getByRole('button', { name: '← Fila' })
+    act(() => back.focus())
+    fireEvent.click(back)
+    expect(document.activeElement).toBe(rowButton('Rodar b'))
+  })
+
+  it('an item without a panel (a manual terminal) puts the focus on "← Fila"', () => {
+    const manual = { kind: 'process', id: 'p1', title: 'bash', status: 'running', origin: 'manual', agent_kind: 'terminal', panel: null, refs: { pty_session_key: 'P::terminal::x' } }
+    render(phone([manual]))
+    fireEvent.click(rowButton('bash'))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '← Fila' }))
+  })
+
+  it('"← Fila" asked by the person: a later change of the list does not move the focus again', async () => {
     const { rerender } = render(phone([waitingRow('a'), waitingRow('b')]))
     fireEvent.click(rowButton('Rodar a'))
     const back = screen.getByRole('button', { name: '← Fila' })
     act(() => back.focus())
     fireEvent.click(back)
-    rerender(phone([waitingRow('b')]))
+    expect(document.activeElement).toBe(rowButton('Rodar a'))
+    act(() => rowButton('Rodar b').focus())
+    rerender(phone([waitingRow('b'), waitingRow('c')]))
     await flush()
-    expect(document.activeElement).toBe(document.body)
+    expect(document.activeElement).toBe(rowButton('Rodar b'))
   })
 })
 

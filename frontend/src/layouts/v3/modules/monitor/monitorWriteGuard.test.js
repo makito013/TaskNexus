@@ -108,7 +108,7 @@ describe('write guard of modules/monitor', () => {
     const names = SOURCE_FILES.map((file) => path.basename(file))
     expect(names).toEqual(expect.arrayContaining([
       ...API_OWNERS, CHAT_FEED, STORAGE_OWNER, TERMINAL_SOCKET_OWNER, 'MonitorScreen.jsx', 'LiveGrid.jsx', 'ActivityList.jsx', 'ChatPanel.jsx',
-      'GridTabs.jsx', 'GridManageBar.jsx', 'GridNameDialog.jsx', 'GridNotice.jsx',
+      'GridTabs.jsx', 'GridManageBar.jsx', 'GridNameDialog.jsx', 'GridNotice.jsx', 'GridSheet.jsx',
     ]))
   })
 

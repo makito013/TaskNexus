@@ -44,6 +44,8 @@ describe('GridNotice', () => {
   it.each([
     ['merged', undefined, 'Atualizada com mudanças de outro aparelho.', false],
     ['deleted_elsewhere', 'Grade 1', 'Esta grade foi excluída em outro aparelho. Você está agora em “Grade 1”.', true],
+    ['other_deleted_elsewhere', 'Grade 2', 'A grade “Grade 2” foi excluída em outro aparelho.', true],
+    ['other_deleted_elsewhere', '', 'Uma grade foi excluída em outro aparelho.', true],
     ['delete_conflict', undefined, 'Esta grade mudou em outro aparelho. Confira antes de excluir.', true],
     ['last_layout', undefined, 'A última grade não pode ser excluída.', false],
   ])('%s is a role="note" with its text, dismissable, never a live region', (kind, arg, text, warns) => {

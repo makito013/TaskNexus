@@ -59,9 +59,11 @@ function Feed({ sessionKey, onScreen, title, agentName, onRetry }) {
 // A chat panel of the grid (Claude runs and chats of a project): the last 200 events, live while it is on screen, the
 // connection closed while it is not. Read only, also for a manual chat in phase 1 ("Abrir completo" answers).
 //   row: the row of the activity (null when it left the queue); sessionKey: the conversation (null while a run waits)
-export default function ChatPanel({ panelId, row, title, caption, sessionKey, agentName = 'Claude', onUnpin, onOpenFull, onSeeDenied, waiting = null }) {
+//   connect: false while the panel sits in a hidden view (the phone's other view): no connection at all, not even the
+//   one of the first render, before the observer answers
+export default function ChatPanel({ panelId, row, title, caption, sessionKey, agentName = 'Claude', onUnpin, onOpenFull, onSeeDenied, waiting = null, connect = true }) {
   const ref = useRef(null)
-  const onScreen = useOnScreen(ref)
+  const onScreen = useOnScreen(ref) && connect
   const [retry, setRetry] = useState(0)
   const automation = row?.origin === 'automation'
   // A run that waits keeps the ref of the failed attempt: no connection is opened for it.

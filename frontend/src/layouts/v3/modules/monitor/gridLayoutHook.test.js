@@ -570,6 +570,41 @@ describe('useMonitorLayout: another device (C26.4, C147)', () => {
     expect(result.current.notice).toMatchObject({ kind: 'deleted_elsewhere', speech: GRID_NOTICE.deleted_elsewhere.speech })
   })
 
+  // The phone's "Organizar" writes to any grid: a 404 on a grid that is not the active one must not say "Você está agora
+  // em" (the active did not change), and the active stays.
+  it('on 404 for a grid that is not the active one keeps the active and names the grid that went', async () => {
+    const { result, writes, fetchGrids } = await mount(listOf(A, B, C))
+    writes.renameGrid.mockRejectedValue(refusal(404, 'layout_not_found'))
+    fetchGrids.mockResolvedValue(listOf(A, { ...C, position: 1 }))
+    let outcome
+    await act(async () => {
+      outcome = await result.current.rename('g_b', 'Novo')
+    })
+    expect(outcome).toEqual({ ok: false, code: 'layout_not_found' })
+    expect(writes.renameGrid).toHaveBeenCalledTimes(1)
+    expect(result.current.activeId).toBe('automations')
+    expect(readActiveGrid('automations')).toBeNull()
+    expect(result.current.layouts.map((layout) => layout.id)).toEqual(['automations', 'g_c'])
+    expect(result.current.notice).toMatchObject({
+      kind: 'other_deleted_elsewhere',
+      text: 'A grade “Grade 2” foi excluída em outro aparelho.',
+      speech: GRID_NOTICE.other_deleted_elsewhere.speech,
+    })
+    expect(result.current.notice.text).not.toMatch(/está agora/)
+  })
+
+  it('on 404 for another grid while the active one is gone too, lands on the neighbour of the active', async () => {
+    writeActiveGrid('automations', 'g_b')
+    const { result, writes, fetchGrids } = await mount(listOf(A, B, C))
+    writes.moveGrid.mockRejectedValue(refusal(404, 'layout_not_found'))
+    fetchGrids.mockResolvedValue(listOf(A))
+    await act(async () => {
+      await result.current.move('g_c', 'earlier')
+    })
+    expect(result.current.activeId).toBe('automations')
+    expect(result.current.notice).toMatchObject({ kind: 'deleted_elsewhere', text: 'Esta grade foi excluída em outro aparelho. Você está agora em “Grade 1”.' })
+  })
+
   it('on 409 layout_conflict keeps the grid and shows the current layout', async () => {
     writeActiveGrid('automations', 'g_b')
     const { result, writes } = await mount(listOf(A, B))

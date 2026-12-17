@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
-import TerminalPanel, { BUSY_RECHECK_MS, CLOSE_NOT_FOUND, CLOSE_TAKEN_OVER, terminalSocketUrl } from './TerminalPanel.jsx'
+import TerminalPanel, { BUSY_RECHECK_MS, CLOSE_NOT_FOUND, CLOSE_TAKEN_OVER, estimateTerminalSize, terminalSocketUrl } from './TerminalPanel.jsx'
 
 installDialogElementStub()
 
@@ -30,10 +30,25 @@ const row = (extra = {}) => ({
   refs: { run_id: 'r1', attempt_id: 'a1' }, ...extra,
 })
 
-function renderPanel(props = {}) {
-  return render(
-    <TerminalPanel panelId="p1" row={props.row ?? row()} title="Deploy" caption="Automação · terminal" attemptId={props.attemptId === undefined ? 'a1' : props.attemptId} agentName="terminal" onUnpin={vi.fn()} />,
+function panelOf(props = {}) {
+  return (
+    <TerminalPanel
+      panelId="p1"
+      row={props.row === undefined ? row() : props.row}
+      title="Deploy"
+      caption="Automação · terminal"
+      attemptId={props.attemptId === undefined ? 'a1' : props.attemptId}
+      agentName="terminal"
+      onUnpin={vi.fn()}
+      {...(props.connect === undefined ? {} : { connect: props.connect })}
+      onConnect={props.onConnect}
+      onVisibleChange={props.onVisibleChange}
+      onReadingChange={props.onReadingChange}
+    />
   )
+}
+function renderPanel(props = {}) {
+  return render(panelOf(props))
 }
 
 const latest = () => mounts.at(-1)
@@ -143,5 +158,108 @@ describe('the panel title as a focus destination', () => {
   it('is focusable by script only, out of the Tab order', () => {
     renderPanel()
     expect(screen.getByRole('heading', { name: 'Deploy' }).getAttribute('tabindex')).toBe('-1')
+  })
+})
+
+describe('the gate of the connection (C26.5)', () => {
+  it('does not mount the terminal while connect is false and shows "Tocar para conectar"', () => {
+    const onConnect = vi.fn()
+    const { rerender } = renderPanel({ connect: false, onConnect })
+    expect(mounts).toHaveLength(0)
+    expect(screen.getByText('Terminal desconectado.')).toBeTruthy()
+    // jsdom measures nothing: the hint goes without numbers (C152).
+    expect(screen.getByText('Ao conectar, o terminal passa a ter o tamanho deste painel e muda no outro aparelho.')).toBeTruthy()
+    expect(screen.queryByText(/Desconectado para poupar/)).toBeNull()
+    const button = screen.getByRole('button', { name: 'Tocar para conectar' })
+    act(() => button.focus())
+    fireEvent.click(button)
+    expect(onConnect).toHaveBeenCalledTimes(1)
+    rerender(panelOf({ connect: true, onConnect }))
+    expect(mounts).toHaveLength(1)
+    // The person asked for it: the terminal takes the focus (the button that had it is gone), and never takes over.
+    expect(latest().autoFocus).toBe(true)
+    expect(latest().connection.initFrame({ cols: 1, rows: 1 }).takeover).toBe(false)
+  })
+
+  it('closing the gate unmounts the terminal and says it let go to spare battery and network', () => {
+    const { rerender } = renderPanel({ connect: true })
+    expect(screen.getByTestId('terminal')).toBeTruthy()
+    rerender(panelOf({ connect: false }))
+    expect(screen.queryByTestId('terminal')).toBeNull()
+    expect(screen.getByText('Desconectado para poupar bateria e rede.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Tocar para conectar' })).toBeTruthy()
+  })
+
+  it('a reading that ended blocked starts fresh when the gate opens again', () => {
+    const { rerender } = renderPanel({ connect: true })
+    close(CLOSE_NOT_FOUND)
+    expect(screen.getByText('A saída deste terminal não está mais guardada.')).toBeTruthy()
+    rerender(panelOf({ connect: false }))
+    rerender(panelOf({ connect: true }))
+    expect(screen.getByTestId('terminal')).toBeTruthy()
+  })
+
+  it('"Tocar para conectar" on a terminal another device reads: the focus lands on the block, never on <body>', () => {
+    const { rerender } = renderPanel({ connect: false })
+    const button = screen.getByRole('button', { name: 'Tocar para conectar' })
+    act(() => button.focus())
+    fireEvent.click(button)
+    rerender(panelOf({ connect: true }))
+    busyElsewhere()
+    const block = screen.getByText('Este terminal está aberto em outro aparelho.').closest('.v3-mon-panel__block')
+    expect(document.activeElement).toBe(block)
+    expect(screen.getByRole('button', { name: 'Assumir aqui' })).toBeTruthy()
+  })
+
+  it('a "busy" that comes while the person is elsewhere does not pull the focus', () => {
+    const outside = document.createElement('input')
+    document.body.appendChild(outside)
+    const { rerender } = renderPanel({ connect: false })
+    const button = screen.getByRole('button', { name: 'Tocar para conectar' })
+    act(() => button.focus())
+    fireEvent.click(button)
+    rerender(panelOf({ connect: true }))
+    act(() => outside.focus())
+    busyElsewhere()
+    expect(document.activeElement).toBe(outside)
+    outside.remove()
+  })
+
+  it('reports whether its terminal is reading: yes while mounted, no once blocked, and never for a queued one', () => {
+    const onReadingChange = vi.fn()
+    renderPanel({ onReadingChange })
+    expect(onReadingChange).toHaveBeenLastCalledWith(true)
+    busyElsewhere()
+    expect(onReadingChange).toHaveBeenLastCalledWith(false)
+    cleanup()
+    const queued = vi.fn()
+    renderPanel({ onReadingChange: queued, attemptId: null, row: row({ status: 'queued', refs: { run_id: 'r1' } }) })
+    expect(queued).toHaveBeenLastCalledWith(false)
+    expect(queued).not.toHaveBeenCalledWith(true)
+  })
+
+  it('a dead terminal never offers to connect', () => {
+    renderPanel({ connect: false, row: null, attemptId: null })
+    expect(screen.queryByRole('button', { name: 'Tocar para conectar' })).toBeNull()
+    expect(screen.getByText('Este item saiu da fila.')).toBeTruthy()
+  })
+
+  it('a waiting run shows its waiting block, not the gate', () => {
+    renderPanel({ connect: false, row: row({ status: 'waiting_retry', next_attempt_at: 1765303000, attempt_count: 1, retry_max: 2 }) })
+    expect(screen.queryByRole('button', { name: 'Tocar para conectar' })).toBeNull()
+  })
+
+  it('reports whether it is on screen (no IntersectionObserver counts as on screen)', () => {
+    const onVisibleChange = vi.fn()
+    renderPanel({ onVisibleChange })
+    expect(onVisibleChange).toHaveBeenCalledWith(true)
+  })
+
+  it('estimates the size from the box, and nothing from a box without size', () => {
+    expect(estimateTerminalSize(0, 300)).toBeNull()
+    expect(estimateTerminalSize(390, 0)).toBeNull()
+    const size = estimateTerminalSize(390, 300)
+    expect(size.cols).toBeGreaterThan(30)
+    expect(size.rows).toBeGreaterThan(10)
   })
 })

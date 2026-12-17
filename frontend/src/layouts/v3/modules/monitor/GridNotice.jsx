@@ -1,7 +1,7 @@
 import Button from '../../components/Button/Button.jsx'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 
-const WARN_KINDS = new Set(['deleted_elsewhere', 'delete_conflict'])
+const WARN_KINDS = new Set(['deleted_elsewhere', 'other_deleted_elsewhere', 'delete_conflict'])
 
 // What the grids say that is not a sentence for the status region: the notice of the hook and the undo strip of a
 // deleted grid. Both stay until dismissed (no timer: a keyboard or screen-reader user must not lose the window), neither

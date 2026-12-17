@@ -125,12 +125,16 @@ describe('MonitorScreen', () => {
     expect(screen.getByText('Deploy')).toBeTruthy()
   })
 
-  it('phone: one item at a time with Anterior / Próximo, no grid and no checkbox', async () => {
+  it('phone: one item at a time with Anterior / Próximo, the grid mounted but hidden, no checkbox', async () => {
     viewport(390)
     vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([])))
     const navigate = vi.fn()
-    render(<MonitorScreen source="automations" navigate={navigate} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Revisar/ }))
+    const { container } = render(<MonitorScreen source="automations" navigate={navigate} />)
+    // The "Fila" view: the grid stays mounted (ADR-AUT-41) inside a hidden slot, so no role query can mask it (C141).
+    const gridSlot = container.querySelector('#v3-mon-grid-slot')
+    expect(gridSlot.hidden).toBe(true)
+    expect(gridSlot.querySelector('.v3-mon-grid')).toBeTruthy()
+    fireEvent.click((await screen.findByText('Revisar')).closest('button'))
     expect(screen.queryByRole('heading', { name: 'Grade ao vivo' })).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.getByRole('region', { name: 'Item 1 de 3' })).toBeTruthy()

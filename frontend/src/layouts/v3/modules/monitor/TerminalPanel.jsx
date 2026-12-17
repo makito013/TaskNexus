@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import TerminalFrame from '../chat/terminal/TerminalFrame.jsx'
+import { TERMINAL_FONT_SIZE } from '../chat/terminal/terminalTheme.js'
+import { useOnScreen } from './useOnScreen.js'
 import { isEndedRun, isWaitingRow } from './activityModel.js'
 import { useFocusReturn } from './focusReturn.js'
 import PanelHeader from './PanelHeader.jsx'
@@ -33,10 +35,12 @@ export function terminalSocketUrl(attemptId) {
 //   lost      another device took it over: the screen freezes as it was and offers "Assumir de volta" (never a retry)
 //   gone      the server no longer keeps it (4404)
 //   failed    the panel failed (an error frame, a refusal): "Tentar de novo"
-function Blocked({ phase, onTakeover, onDecline, onRetry }) {
+// The block is focusable (tabIndex -1): when the control that had the focus left with the terminal, the focus lands on
+// what the panel says now, never on <body> (blockRef).
+function Blocked({ phase, blockRef, onTakeover, onDecline, onRetry }) {
   if (phase === 'busy' || phase === 'declined') {
     return (
-      <div className="v3-mon-panel__block">
+      <div ref={blockRef} className="v3-mon-panel__block" tabIndex={-1}>
         <DialogIcon name="lock" />
         <p className="v3-type-body-sm"><b>Este terminal está aberto em outro aparelho.</b></p>
         <p className="v3-type-caption v3-mon-muted">Só um aparelho lê o terminal por vez.</p>
@@ -48,12 +52,44 @@ function Blocked({ phase, onTakeover, onDecline, onRetry }) {
     )
   }
   if (phase === 'gone') {
-    return <p className="v3-mon-panel__empty v3-type-body-sm">A saída deste terminal não está mais guardada.</p>
+    return <p ref={blockRef} className="v3-mon-panel__empty v3-type-body-sm" tabIndex={-1}>A saída deste terminal não está mais guardada.</p>
   }
   return (
-    <div className="v3-mon-panel__block">
+    <div ref={blockRef} className="v3-mon-panel__block" tabIndex={-1}>
       <p className="v3-type-body-sm">Não consegui abrir este terminal.</p>
       <Button variant="secondary" size="sm" className="v3-mon-touch" onClick={onRetry}>Tentar de novo</Button>
+    </div>
+  )
+}
+
+// The size the terminal would take in this body (C152): an estimate from the box and the xterm cell, never a terminal
+// mounted only to measure. Null when the box has no size (not laid out yet).
+const CELL_WIDTH_RATIO = 0.6
+const CELL_HEIGHT_RATIO = 1.2
+export function estimateTerminalSize(width, height) {
+  if (!(width > 0) || !(height > 0)) return null
+  const cols = Math.floor(width / (TERMINAL_FONT_SIZE * CELL_WIDTH_RATIO))
+  const rows = Math.floor(height / (TERMINAL_FONT_SIZE * CELL_HEIGHT_RATIO))
+  return cols > 0 && rows > 0 ? { cols, rows } : null
+}
+
+// The panel while its terminal is not connected (the phone connects one at a time, by a gesture: attaching sends the
+// size of this panel and resizes the real process, which the other device sees).
+function Disconnected({ bodyRef, released, onConnect }) {
+  const [size, setSize] = useState(null)
+  useLayoutEffect(() => {
+    const box = bodyRef.current?.getBoundingClientRect?.()
+    setSize(box ? estimateTerminalSize(box.width, box.height) : null)
+  }, [bodyRef])
+  const hint = size
+    ? `Ao conectar, o terminal passa a ter o tamanho deste painel (cerca de ${size.cols}x${size.rows}) e muda no outro aparelho.`
+    : 'Ao conectar, o terminal passa a ter o tamanho deste painel e muda no outro aparelho.'
+  return (
+    <div className="v3-mon-panel__block v3-mon-connect">
+      {released ? <p className="v3-mon-connect__released v3-type-caption">Desconectado para poupar bateria e rede.</p> : null}
+      <p className="v3-type-body-sm"><b>Terminal desconectado.</b></p>
+      <Button variant="secondary" size="lg" className="v3-mon-connect__button" onClick={onConnect}>Tocar para conectar</Button>
+      <p className="v3-type-caption v3-mon-muted">{hint}</p>
     </div>
   )
 }
@@ -62,8 +98,22 @@ function Blocked({ phase, onTakeover, onDecline, onRetry }) {
 // opening it where another device reads asks before taking it over. The panel never animates its size (fit() of xterm
 // measures the final size) and the process follows the size of the panel.
 //   attemptId: the attempt the socket attaches to (null while the run waits)
-export default function TerminalPanel({ panelId, row, title, caption, attemptId, agentName, onUnpin, waiting = null }) {
+//   connect: the gate of the connection (C26.5), decided by the grid (LiveGrid); false = no TerminalFrame, the panel
+//            offers "Tocar para conectar" (onConnect). onVisibleChange(visible): whether the panel is on screen.
+//   onReadingChange(reading): whether its terminal is mounted and reading here (not waiting, queued, blocked or gone),
+//            so the grid knows which one is really connected when it falls to the phone (C144).
+export default function TerminalPanel({
+  panelId, row, title, caption, attemptId, agentName, onUnpin, waiting = null, connect = true, onConnect = null, onVisibleChange = null,
+  onReadingChange = null,
+}) {
   const articleRef = useRef(null)
+  const bodyRef = useRef(null)
+  const onScreen = useOnScreen(articleRef)
+  const visibleRef = useRef(onVisibleChange)
+  visibleRef.current = onVisibleChange
+  useEffect(() => {
+    visibleRef.current?.(onScreen)
+  }, [onScreen])
   const takeoverRef = useRef(false)
   const [mount, setMount] = useState(0)
   // The attempt whose terminal the person asked to open again: it takes the focus when it mounts, until the server
@@ -71,6 +121,18 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
   const [askedAttempt, setAskedAttempt] = useState(null)
   const [phase, setPhase] = useState('reading')
   const [confirming, setConfirming] = useState(false)
+  // It was connected here and the gate closed (another terminal took the turn, or it left the screen).
+  const [released, setReleased] = useState(false)
+  const [lastConnect, setLastConnect] = useState(connect)
+  if (lastConnect !== connect) {
+    setLastConnect(connect)
+    setReleased(!connect)
+    // An opened gate starts a fresh reading (what the last connection ended in is stale now).
+    if (connect) {
+      setPhase('reading')
+      setConfirming(false)
+    }
+  }
   const [exitCode, setExitCode] = useState(null)
   const recheckedRef = useRef(false)
   const recheckTimerRef = useRef(null)
@@ -122,12 +184,25 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
     setMount((n) => n + 1)
   }
 
+  // "Tocar para conectar": the same way as "Tentar de novo" (the terminal takes the focus when it mounts, the button that
+  // had it goes away), without taking over; the grid opens the gate.
+  const connectHere = () => {
+    recheckedRef.current = false
+    reopen(false)
+    onConnect?.()
+  }
+
   const leave = () => articleRef.current?.querySelector('.v3-mon-panel__head button')?.focus()
 
   const waitingRun = isWaitingRow(row)
   const titleRef = useRef(null)
   useFocusReturn(articleRef, { targetRef: titleRef, when: waitingRun })
+  // The reading ends blocked (busy, gone, failed) while the focus was in this panel (the terminal it had, or "Tocar para
+  // conectar" that went away): the focus goes to the block. A focus the person moved elsewhere is never touched.
+  const blockRef = useRef(null)
+  useFocusReturn(articleRef, { targetRef: blockRef, when: phase })
   let body
+  let reading = false
   if (waitingRun) {
     body = <WaitingBlock row={row} waiting={waiting} />
   } else if (!attemptId) {
@@ -135,7 +210,10 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
     if (row?.status === 'queued') text = 'Na fila. Esperando vaga para abrir o terminal.'
     else if (row?.status === 'running' && row.origin === 'automation') text = 'Nova tentativa começou. Abrindo o terminal…'
     body = <p className="v3-mon-panel__empty v3-type-body-sm">{text}</p>
+  } else if (!connect && row) {
+    body = <Disconnected bodyRef={bodyRef} released={released} onConnect={connectHere} />
   } else if (phase === 'reading' || phase === 'lost') {
+    reading = phase === 'reading'
     body = (
       <div className="v3-mon-term">
         <TerminalFrame
@@ -159,6 +237,7 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
     body = (
       <Blocked
         phase={phase}
+        blockRef={blockRef}
         onTakeover={() => setConfirming(true)}
         onDecline={() => setPhase('declined')}
         onRetry={() => reopen(false)}
@@ -166,11 +245,17 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
     )
   }
 
+  const readingRef = useRef(onReadingChange)
+  readingRef.current = onReadingChange
+  useEffect(() => {
+    readingRef.current?.(reading)
+  }, [reading])
+
   const ended = row && isEndedRun(row)
   return (
     <article ref={articleRef} className="v3-mon-panel v3-mon-panel--terminal" aria-labelledby={`${panelId}-title`}>
       <PanelHeader id={`${panelId}-title`} titleRef={titleRef} row={row} title={title} caption={caption} onUnpin={onUnpin} />
-      <div className="v3-mon-panel__body v3-mon-panel__body--terminal">{body}</div>
+      <div ref={bodyRef} className="v3-mon-panel__body v3-mon-panel__body--terminal">{body}</div>
       {ended ? <ResultStrip row={row} exitCode={exitCode} actions={waiting?.actions} notify={waiting?.notify} /> : null}
       <p className="v3-mon-panel__foot v3-type-caption">F6 sai do terminal · Tamanho do painel = tamanho do terminal</p>
       {confirming ? (

@@ -31,7 +31,8 @@ import { useActiveGrid } from './monitorPrefs.js'
 //   device's own write explains, or ids that differ from what this device expected (on a re-read, also their order). The
 //   first read and a grid still virtual on this device (revision 0) never count.
 // - The active grid is per device (monitorPrefs). A stored one the list lacks falls back to the first grid silently (CA05);
-//   the active grid deleted elsewhere falls to its neighbour with the 'deleted_elsewhere' notice.
+//   the active grid deleted elsewhere falls to its neighbour with the 'deleted_elsewhere' notice; another grid found
+//   deleted by a write (404) keeps the active one and shows 'other_deleted_elsewhere'.
 export const REREAD_MIN_INTERVAL_MS = 2000
 
 export const DEFAULT_GRID_LIMITS = Object.freeze({
@@ -67,6 +68,12 @@ export const GRID_NOTICE = {
   deleted_elsewhere: {
     text: (neighbour) => `Esta grade foi excluída em outro aparelho. Você está agora em “${neighbour}”.`,
     speech: 'Esta grade foi excluída em outro aparelho.',
+  },
+  // A grid that is not the active one (the phone's "Organizar" writes to any grid): the active one does not change.
+  other_deleted_elsewhere: {
+    // Without a known name (the gone grid was never read here) the sentence names none.
+    text: (name) => (name ? `A grade “${name}” foi excluída em outro aparelho.` : 'Uma grade foi excluída em outro aparelho.'),
+    speech: 'Uma grade foi excluída em outro aparelho.',
   },
   delete_conflict: {
     text: () => 'Esta grade mudou em outro aparelho. Confira antes de excluir.',
@@ -196,9 +203,16 @@ export function useMonitorLayout({ source, workspaceKey = null } = {}) {
     chooseRef.current(id)
   }, [])
 
-  // Lands on `landing` because the grid `goneId` is gone from the server.
+  // The grid `goneId` is gone from the server. The active one: lands on its neighbour. Another one, with the active still
+  // there: the active stays and the notice names the grid that went.
   const landAfterGone = useCallback((known, goneId, next) => {
-    const landing = goneId === activeIdRef.current ? neighbourOf(known, goneId, next) : next.find((layout) => layout.id === activeIdRef.current) ?? next[0]
+    const activeId = activeIdRef.current
+    if (goneId !== activeId && next.some((layout) => layout.id === activeId)) {
+      const gone = known.find((layout) => layout.id === goneId)
+      show('other_deleted_elsewhere', gone?.name ?? '')
+      return
+    }
+    const landing = neighbourOf(known, goneId === activeId ? goneId : activeId, next)
     chooseRef.current(landing.id)
     show('deleted_elsewhere', landing.name)
   }, [show])

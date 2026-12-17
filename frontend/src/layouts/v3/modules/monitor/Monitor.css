@@ -50,7 +50,8 @@
 }
 .v3-mon-row--marked { background: var(--v3-surface-2); outline: 2px solid var(--v3-ink); outline-offset: -2px; }
 /* Where the focus lands when the control that had it leaves the page (focusReturn.js), and the phone row button. */
-.v3-mon-row:focus-visible, .v3-mon-panel__title:focus-visible, #v3-mon-queue-title:focus-visible, .v3-mon-phone-row:focus-visible {
+.v3-mon-row:focus-visible, .v3-mon-panel__title:focus-visible, #v3-mon-queue-title:focus-visible, .v3-mon-phone-row:focus-visible,
+.v3-mon-panel__block:focus-visible, .v3-mon-panel__empty:focus-visible {
   outline: 2px solid var(--v3-ink); outline-offset: 2px;
 }
 .v3-mon-row__warning { display: flex; min-width: 0; }
@@ -200,6 +201,46 @@
 .v3-mon-one { display: flex; flex-direction: column; gap: var(--v3-space-3); }
 .v3-mon-one .v3-mon-panel { height: 62vh; }
 .v3-mon-one__nav { display: flex; align-items: center; justify-content: space-between; gap: var(--v3-space-2); }
+.v3-mon-one__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--v3-space-2); }
+
+/* -- phone: the two views over one tree (the grid keeps its place, only `hidden` and classes change) ---------------- */
+.v3-mon-layout__queue, .v3-mon-layout__grid { min-width: 0; }
+.v3-mon-views { display: flex; gap: var(--v3-space-2); }
+.v3-mon-view { flex: 1 1 0; min-width: 0; }
+.v3-mon-phone-target { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--v3-space-2); }
+.v3-mon-phone-target p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.v3-mon-phone-pin { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-2); }
+.v3-mon-phone-refusal { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-2); box-sizing: border-box; width: 100%; }
+.v3-mon-gselect {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--v3-space-2); width: 100%; min-height: 48px;
+  padding: 0 var(--v3-space-4); border-radius: var(--v3-radius-md); border: 1px solid var(--v3-line-strong);
+  background: var(--v3-surface); color: var(--v3-ink); cursor: pointer; text-align: left; box-sizing: border-box;
+}
+.v3-mon-gselect[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.v3-mon-gselect__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.v3-mon-gselect__action { flex: none; color: var(--v3-ink-muted); }
+.v3-mon-gselect:focus-visible, #v3-mon-grid-title:focus-visible { outline: 2px solid var(--v3-ink); outline-offset: 2px; }
+.v3-mon-grid--phone .v3-mon-panel { height: clamp(320px, 56vh, 480px); }
+.v3-mon-connect__released { margin: 0; color: var(--v3-ink-muted); }
+.v3-mon-connect__button { min-height: var(--v3-control-lg); }
+
+/* -- the sheet of grids (a Dialog size="sheet": a <dialog> in the top layer, nothing fixed of ours) ----------------- */
+.v3-mon-sheet { display: flex; flex-direction: column; gap: var(--v3-space-3); min-width: 0; }
+.v3-mon-sheet__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--v3-space-1); }
+.v3-mon-sheet__choice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-1) var(--v3-space-2); min-height: 56px; width: 100%;
+  padding: var(--v3-space-2) var(--v3-space-3); border: 1px solid var(--v3-line); border-radius: var(--v3-radius-md);
+  background: var(--v3-surface); color: var(--v3-ink); text-align: left; cursor: pointer; box-sizing: border-box;
+}
+.v3-mon-sheet__choice--on { border-color: var(--v3-ink); border-width: 2px; background: var(--v3-surface-2); }
+.v3-mon-sheet__name { margin: 0; flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.v3-mon-sheet__mark { font-weight: 600; }
+.v3-mon-sheet__line { display: flex; flex-direction: column; gap: var(--v3-space-1); padding: var(--v3-space-2) 0; border-bottom: 1px solid var(--v3-line); }
+.v3-mon-sheet__line:focus-visible, .v3-mon-sheet__choice:focus-visible { outline: 2px solid var(--v3-ink); outline-offset: 2px; }
+.v3-mon-sheet__line-actions { display: flex; flex-wrap: wrap; gap: var(--v3-space-1); }
+.v3-mon-sheet__line-actions [aria-disabled="true"], .v3-mon-sheet__wide[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.v3-mon-sheet__actions { display: flex; flex-wrap: wrap; gap: var(--v3-space-2); }
+.v3-mon-sheet__wide { min-height: 48px; }
 
 @media (prefers-reduced-motion: reduce) {
   .v3-mon-filter, .v3-mon-row, .v3-mon-perrow__choice { transition: none; }

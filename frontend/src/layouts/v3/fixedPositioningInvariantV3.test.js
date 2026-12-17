@@ -92,6 +92,7 @@ const V3_CHAIN_SOURCES = [
   './modules/monitor/GridManageBar.jsx',
   './modules/monitor/GridNameDialog.jsx',
   './modules/monitor/GridNotice.jsx',
+  './modules/monitor/GridSheet.jsx',
   './modules/monitor/GridTabs.jsx',
   './modules/monitor/LiveGrid.jsx',
   './modules/monitor/MobileMonitor.jsx',
