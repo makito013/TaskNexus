@@ -8,6 +8,8 @@ HTTP_STATUS = {
     "automation_not_found": 404, "run_not_found": 404, "layout_not_found": 404,
     "automation_disabled": 409, "run_already_active": 409, "automation_has_active_run": 409,
     "run_already_finished": 409, "run_not_waiting": 409,
+    # Phase 4 (contract C24.8). Codes of a refused grid, never of a run: they stay out of the lists of run codes below.
+    "layout_conflict": 409, "last_layout": 409,
 }
 
 # Why a run failed or could not start; the client keeps one text per code (`runReasons.js`) and tests that the
@@ -43,6 +45,10 @@ WARNING_CODES = (
 # Contract C20 (ADR-AUT-32): the warnings that turn a succeeded run into "succeeded with warnings". The others (a skipped
 # move, a switched agent) are told but never change the state. `runner.promote` is the one reader.
 PROMOTING_WARNING_CODES = frozenset({"tools_denied", "slash_command_unknown"})
+# Phase 4 (contract C25, ADR-AUT-42): the preflight refusals of a time trigger that stay the same at every occurrence
+# until the user saves the automation. The scheduler's pass counts a repeat on the open row instead of writing one row
+# per occurrence. Not a list of codes the client maps: it stays apart from the tuples above.
+GROUPED_SCHEDULE_FAILURES = frozenset({"model_not_allowed"})
 
 
 class AutomationError(Exception):

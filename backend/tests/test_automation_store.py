@@ -164,11 +164,12 @@ async def test_counts_last_runs_and_the_activity_window(store, automation):
 
 @pytest.mark.asyncio
 async def test_layouts_are_upserted_by_id(store):
-    first = await store.put_layout("automations", "automations", "automations", None, [])
-    again = await store.put_layout("automations", "automations", "automations", None, [{"kind": "chat", "ref": {}}])
+    first = await store.replace_layout_panels("automations", [])
+    again = await store.replace_layout_panels("automations", [{"kind": "chat", "ref": {}}])
 
     assert first["panels"] == [] and again["panels"] == [{"kind": "chat", "ref": {}}]
-    assert await store.get_layout("project:.w1") is None
+    assert (first["name"], first["revision"], again["revision"]) == ("Grade 1", 1, 2)
+    assert (await store.get_layout("project:.w1"))["revision"] == 0  # phase 4: virtual, never stored by a read
 
 
 @pytest.mark.asyncio

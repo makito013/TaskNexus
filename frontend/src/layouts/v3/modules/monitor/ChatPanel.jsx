@@ -4,6 +4,7 @@ import AgentBubble from '../chat/bubbles/AgentBubble.jsx'
 import SystemRow from '../chat/bubbles/SystemRow.jsx'
 import UserBubble from '../chat/bubbles/UserBubble.jsx'
 import { isEndedRun, isWaitingRow } from './activityModel.js'
+import { useFocusReturn } from './focusReturn.js'
 import PanelHeader from './PanelHeader.jsx'
 import ResultStrip from './ResultStrip.jsx'
 import WaitingBlock from './WaitingBlock.jsx'
@@ -58,13 +59,17 @@ function Feed({ sessionKey, onScreen, title, agentName, onRetry }) {
 // A chat panel of the grid (Claude runs and chats of a project): the last 200 events, live while it is on screen, the
 // connection closed while it is not. Read only, also for a manual chat in phase 1 ("Abrir completo" answers).
 //   row: the row of the activity (null when it left the queue); sessionKey: the conversation (null while a run waits)
-export default function ChatPanel({ panelId, row, title, caption, sessionKey, agentName = 'Claude', onUnpin, onOpenFull, onSeeDenied, waiting = null }) {
+//   connect: false while the panel sits in a hidden view (the phone's other view): no connection at all, not even the
+//   one of the first render, before the observer answers
+export default function ChatPanel({ panelId, row, title, caption, sessionKey, agentName = 'Claude', onUnpin, onOpenFull, onSeeDenied, waiting = null, connect = true }) {
   const ref = useRef(null)
-  const onScreen = useOnScreen(ref)
+  const onScreen = useOnScreen(ref) && connect
   const [retry, setRetry] = useState(0)
   const automation = row?.origin === 'automation'
   // A run that waits keeps the ref of the failed attempt: no connection is opened for it.
   const waitingRun = isWaitingRow(row)
+  const titleRef = useRef(null)
+  useFocusReturn(ref, { targetRef: titleRef, when: waitingRun })
   const liveKey = waitingRun ? null : sessionKey
   let body
   if (waitingRun) {
@@ -80,7 +85,7 @@ export default function ChatPanel({ panelId, row, title, caption, sessionKey, ag
   }
   return (
     <article ref={ref} className="v3-mon-panel v3-mon-panel--chat" aria-labelledby={`${panelId}-title`}>
-      <PanelHeader id={`${panelId}-title`} row={row} title={title} caption={caption} onOpenFull={liveKey ? onOpenFull : null} onUnpin={onUnpin} />
+      <PanelHeader id={`${panelId}-title`} titleRef={titleRef} row={row} title={title} caption={caption} onOpenFull={liveKey ? onOpenFull : null} onUnpin={onUnpin} />
       <div className="v3-mon-panel__body">{body}</div>
       {row && isEndedRun(row) ? <ResultStrip row={row} onSeeDenied={onSeeDenied} actions={waiting?.actions} notify={waiting?.notify} /> : null}
       <p className="v3-mon-panel__foot v3-type-caption">

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import { monitorApi } from '../../../../services/monitorApi.js'
+import { gridListOf, gridOf } from '../../../../test/monitorGridFixtures.js'
 import { AutomationsProvider } from '../automations/AutomationsContext.jsx'
 import ActivityTab from '../automations/ActivityTab.jsx'
 import { automation } from '../automations/automationsFixtures.js'
@@ -28,9 +29,9 @@ beforeEach(() => {
   resetMonitorPrefsMemoryForTests()
   vi.stubGlobal('matchMedia', (query) => ({ matches: query.includes('1280'), addEventListener() {}, removeEventListener() {} }))
   vi.spyOn(monitorApi, 'fetchActivity').mockResolvedValue({ rows: [FAILED, WAITING] })
-  vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({
-    panels: [{ kind: 'chat', ref: { run_id: 'r-failed' } }, { kind: 'chat', ref: { run_id: 'r-wait' } }],
-  })
+  vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([
+    { kind: 'chat', ref: { run_id: 'r-failed' } }, { kind: 'chat', ref: { run_id: 'r-wait' } },
+  ])))
 })
 afterEach(() => {
   cleanup()

@@ -136,7 +136,8 @@ def test_the_project_source_needs_a_workspace_key(env):
 
 
 def test_a_layout_starts_empty_and_keeps_what_was_pinned(env):
-    assert env.client.get("/api/monitor/layouts/automations").json()["panels"] == []
+    first = env.client.get("/api/monitor/layouts/automations").json()
+    assert (first["panels"], first["name"], first["persisted"]) == ([], "Grade 1", False)  # phase 4: a read stores nothing
     panels = [{"kind": "chat", "ref": {"run_id": "r1"}}, {"kind": "terminal", "ref": {"run_id": "r2"}}]
 
     saved = env.client.put("/api/monitor/layouts/automations", json={"panels": panels})
@@ -170,8 +171,10 @@ def test_a_layout_id_the_app_could_never_make_is_refused(env, layout_id):
 def test_a_layout_holds_at_most_12_panels_and_6_terminals(env):
     chat = {"kind": "chat", "ref": {"run_id": "r"}}
     terminal = {"kind": "terminal", "ref": {"run_id": "t"}}
+    distinct = [{"kind": "terminal", "ref": {"run_id": f"t{n}"}} for n in range(6)]
+    distinct += [{"kind": "chat", "ref": {"run_id": f"r{n}"}} for n in range(6)]
 
-    twelve = env.client.put("/api/monitor/layouts/automations", json={"panels": [terminal] * 6 + [chat] * 6})
+    twelve = env.client.put("/api/monitor/layouts/automations", json={"panels": distinct})
     thirteen = env.client.put("/api/monitor/layouts/automations", json={"panels": [chat] * 13})
     seven = env.client.put("/api/monitor/layouts/automations", json={"panels": [terminal] * 7})
 
@@ -179,6 +182,15 @@ def test_a_layout_holds_at_most_12_panels_and_6_terminals(env):
     assert (thirteen.status_code, thirteen.json()["code"]) == (422, "too_many_panels")
     assert (seven.status_code, seven.json()["code"]) == (422, "too_many_terminal_panels")
     assert len(env.client.get("/api/monitor/layouts/automations").json()["panels"]) == 12
+
+
+def test_a_repeated_panel_is_stored_once(env):
+    """Phase 4 (contingency C124): a panel has one identity, so the legacy PUT keeps its first occurrence."""
+    chat = {"kind": "chat", "ref": {"run_id": "r"}}
+
+    saved = env.client.put("/api/monitor/layouts/automations", json={"panels": [chat] * 3})
+
+    assert saved.status_code == 200 and saved.json()["panels"] == [chat]
 
 
 def test_a_panel_of_another_kind_or_with_extra_fields_is_a_validation_error(env):

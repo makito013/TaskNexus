@@ -175,6 +175,41 @@ describe('RunRow', () => {
       expect(screen.getByText(/5 vezes na última hora/)).toBeTruthy()
     })
 
+    it('shows how many times a blocked scheduled run was refused', () => {
+      setup(run({ status: 'failed', trigger_source: 'schedule', failure_kind: 'model_not_allowed', repeat_count: 2 }))
+      expect(screen.getByText(/ · bloqueada 3 vezes/)).toBeTruthy()
+      expect(screen.queryByText(/na última hora/)).toBeNull()
+      cleanup()
+      setup(run({ status: 'failed', trigger_source: 'schedule', failure_kind: 'model_not_allowed', repeat_count: 0 }))
+      expect(screen.queryByText(/bloqueada/)).toBeNull()
+      cleanup()
+      setup(run({ status: 'failed', trigger_source: 'schedule', failure_kind: 'folder_unavailable', repeat_count: 2 }))
+      expect(screen.queryByText(/bloqueada/)).toBeNull()
+    })
+
+    it('a grouped failed row says "última há X" from ended_at, never "na fila há X"', () => {
+      const now = Math.floor(Date.now() / 1000)
+      setup(run({
+        status: 'failed', trigger_source: 'schedule', failure_kind: 'model_not_allowed', repeat_count: 2,
+        started_at: null, queued_at: now - 7200, ended_at: now - 300,
+      }))
+      expect(screen.getByText(/ · última há 5 min/)).toBeTruthy()
+      expect(screen.queryByText(/na fila/)).toBeNull()
+    })
+
+    it('a failed row without grouping keeps its start time wording', () => {
+      const now = Math.floor(Date.now() / 1000)
+      setup(run({ status: 'failed', failure_kind: 'folder_unavailable', repeat_count: 0, started_at: null, queued_at: now - 600, ended_at: now - 300 }))
+      expect(screen.getByText(/ · na fila há 10 min/)).toBeTruthy()
+      expect(screen.queryByText(/última/)).toBeNull()
+    })
+
+    it('keeps the skipped wording for skipped rows', () => {
+      setup(run({ status: 'skipped', failure_kind: 'model_not_allowed', repeat_count: 2 }))
+      expect(screen.getByText(/ · 3 vezes na última hora/)).toBeTruthy()
+      expect(screen.queryByText(/bloqueada/)).toBeNull()
+    })
+
     it('chain chip only with parent', () => {
       setup(run({ trigger_source: 'card_event', chain_depth: 0 }))
       expect(screen.queryByText(/Cadeia/)).toBeNull()

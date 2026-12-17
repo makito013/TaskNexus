@@ -295,6 +295,18 @@ export function warningLines(run, { agentName = (id) => id ?? 'agente' } = {}) {
   return lines
 }
 
+// The short warning of a row of the monitor (the row carries only the first warning code): next to the chip
+// "Concluída com avisos". The full text stays in the result strip of the panel.
+const ROW_WARNINGS = {
+  tools_denied: { short: 'ações negadas', title: 'Algumas ações foram negadas. Abra o painel para ver quais.' },
+  slash_command_unknown: { short: 'comando não encontrado', title: 'O comando do início não existe neste projeto. Abra o painel para ver.' },
+}
+const OTHER_ROW_WARNING = { short: 'com avisos', title: 'A execução terminou com avisos. Abra o painel para ver.' }
+
+export function rowWarningText(code) {
+  return Object.hasOwn(ROW_WARNINGS, code) ? ROW_WARNINGS[code] : OTHER_ROW_WARNING
+}
+
 // -- what was denied (a run that ended "com avisos")  -------------------------------------------------------------
 
 // The server keeps only the NAMES of the denied tools (`permission_denials` of an attempt is a list of strings, and

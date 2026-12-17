@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { REASON_CODES_WITH_TEXT, WARNING_CODES_WITH_TEXT, denialsOf, lastFailureReason, reasonFor, reasonText, warningLines } from './runReasons.js'
+import { REASON_CODES_WITH_TEXT, WARNING_CODES_WITH_TEXT, denialsOf, lastFailureReason, reasonFor, reasonText, rowWarningText, warningLines } from './runReasons.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ERRORS_PY = path.resolve(HERE, '../../../../../../backend/app/automation/errors.py')
@@ -162,5 +162,15 @@ describe('runReasons, a slash command nobody has (lot 3.5, F2)', () => {
   it('cuts a long command name to 64 characters', () => {
     const [line] = warningLines({ warnings: [{ code: 'slash_command_unknown', command: 'x'.repeat(200), step: 'main' }] })
     expect(line.text).toContain(`/${'x'.repeat(64)} não`)
+  })
+})
+
+describe('runReasons, the short warning of a monitor row', () => {
+  it('maps tools_denied and slash_command_unknown and falls back to "com avisos"', () => {
+    expect(rowWarningText('tools_denied').short).toBe('ações negadas')
+    expect(rowWarningText('slash_command_unknown').short).toBe('comando não encontrado')
+    for (const code of ['move_skipped', 'constructor', null]) {
+      expect(rowWarningText(code)).toEqual({ short: 'com avisos', title: 'A execução terminou com avisos. Abra o painel para ver.' })
+    }
   })
 })

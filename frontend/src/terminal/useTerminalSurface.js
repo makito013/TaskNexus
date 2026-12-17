@@ -21,6 +21,8 @@ import { FONTS_READY_TIMEOUT_MS, TERMINAL_BASE_OPTIONS } from './xtermDefaults.j
 //  - wsUrl, projectId, agentId: identity of the session. Changing any of them
 //    tears down and recreates the Terminal + WebSocket.
 //  - visible: gates fit()/focus(), applied by the visibility effect.
+//  - autoFocus: false = the terminal never takes the focus by itself (mount and visibility change); the explicit
+//    focus() and refit() still do. For a terminal that is one panel among others. Default true.
 //  - theme: xterm theme object, or a function resolved inside the mount effect.
 //    REACTIVE: a new `theme` identity after mount is applied live through
 //    `term.options.theme` (no new Terminal, no new socket); a function theme is
@@ -72,6 +74,7 @@ export function useTerminalSurface({
   projectId,
   agentId,
   visible,
+  autoFocus = true,
   theme,
   terminalOptions,
   linkProviders,
@@ -106,7 +109,7 @@ export function useTerminalSurface({
   const optionsRef = useRef({});
   optionsRef.current = {
     theme, terminalOptions, linkProviders, onOpenLink, onControlFrame, onStatusChange, fontsReadyTimeoutMs,
-    initFrame, controlFrameTypes, resetOnFrames, terminalCloseCodes, onTerminalClose,
+    initFrame, controlFrameTypes, resetOnFrames, terminalCloseCodes, onTerminalClose, autoFocus,
   };
 
   const updateStatus = (next) => {
@@ -131,7 +134,7 @@ export function useTerminalSurface({
             // Gate 2 de 3 do modo "esconder teclado": trocar de aba não pode
             // refocar a textarea quando o usuário pediu explicitamente que o
             // teclado não abrisse.
-            if (!keyboardSuppressedRef.current) {
+            if (optionsRef.current.autoFocus && !keyboardSuppressedRef.current) {
               terminalRef.current.focus();
             }
           }
@@ -187,7 +190,7 @@ export function useTerminalSurface({
         // momento nenhum durante o boot. `keyboardSuppressedRef` é inicializado
         // no primeiro render, antes deste efeito, então o valor lido aqui é o
         // persistido, não um `false` transitório.
-        if (!keyboardSuppressedRef.current) {
+        if (optionsRef.current.autoFocus && !keyboardSuppressedRef.current) {
           term.focus();
         }
       } catch (e) {

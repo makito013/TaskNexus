@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { monitorApi } from '../../../../services/monitorApi.js'
+import { gridListOf, gridOf } from '../../../../test/monitorGridFixtures.js'
 import { resetServerClock, noteServerZone } from '../automations/serverClock.js'
 import ActivityList from './ActivityList.jsx'
 import MonitorScreen, { DESKTOP_QUERY, PHONE_QUERY } from './MonitorScreen.jsx'
@@ -55,8 +56,8 @@ describe('the queue row whose waiting ends (focus of the monitor row)', () => {
     expect(document.activeElement).toBe(search)
   })
 
-  // The row takes focus whenever its panel was open, even if the person has since moved on to another control.
-  it.fails('does not steal the focus from the search box when an open panel closes because the wait ended', () => {
+  // The row takes the focus only when it was inside the row and got lost: a control the person moved to keeps it.
+  it('does not steal the focus from the search box when an open panel closes because the wait ended', () => {
     const { rerender } = render(<ActivityList {...listProps([waitingRow()])} />)
     fireEvent.click(screen.getByRole('button', { name: 'Ações' }))
     const search = screen.getByRole('searchbox')
@@ -139,7 +140,7 @@ describe('MonitorScreen with schedules', () => {
     resetMonitorPrefsMemoryForTests()
     answers.length = 0
     viewport(1440)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [] })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([])))
     vi.spyOn(monitorApi, 'fetchActivity').mockImplementation(() => Promise.resolve(answers.length > 1 ? answers.shift() : answers[0]))
   })
   afterEach(() => {
@@ -193,7 +194,7 @@ describe('MonitorScreen with schedules', () => {
 
   it('the source "project" shows no schedules block and never announces a missed run', async () => {
     answers.push({ rows: [], schedules: [missed(1, 100)], generated_at: T0 }, { rows: [], schedules: [missed(1, 200)], generated_at: T0 })
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [] })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([])))
     render(<MonitorScreen source="project" workspaceKey="p" navigate={vi.fn()} />)
     await settle()
     await poll()

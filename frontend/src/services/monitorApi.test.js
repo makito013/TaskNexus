@@ -1,0 +1,107 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { monitorApi } from './monitorApi.js'
+
+// The front half of the contract test of the grids (C24.3): the same paths, verbs and body keys that the backend's
+// test_monitor_grids_api.py::test_contract_shapes checks on the server.
+
+function jsonResponse(body, { ok = true, status = 200 } = {}) {
+  return { ok, status, json: async () => body }
+}
+
+const calls = (spy) => spy.mock.calls.map(([url, init]) => [
+  url, init?.method ?? 'GET', init?.body === undefined ? undefined : JSON.parse(init.body),
+])
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('monitorApi grid routes (C24.3)', () => {
+  it.each([
+    ['fetchGrids', [{ source: 'automations' }], 'GET', '/api/monitor/grids?source=automations', undefined],
+    ['fetchGrids', [{ source: 'project', workspaceKey: 'Pessoal/a b' }], 'GET', '/api/monitor/grids?source=project&workspace_key=Pessoal%2Fa+b', undefined],
+    ['createGrid', [{ source: 'automations', name: 'Grade 2' }], 'POST', '/api/monitor/grids', { source: 'automations', name: 'Grade 2' }],
+    [
+      'createGrid',
+      [{ source: 'project', workspaceKey: '.w3', name: 'Grade 1', panels: [{ kind: 'chat', ref: { run_id: 'r1' } }], index: 0 }],
+      'POST', '/api/monitor/grids',
+      { source: 'project', workspace_key: '.w3', name: 'Grade 1', panels: [{ kind: 'chat', ref: { run_id: 'r1' } }], index: 0 },
+    ],
+    ['renameGrid', ['g_1', 'Dev'], 'PATCH', '/api/monitor/grids/g_1', { name: 'Dev' }],
+    ['deleteGrid', ['g_1', 3], 'DELETE', '/api/monitor/grids/g_1?revision=3', undefined],
+    ['pinGrid', ['automations', [{ kind: 'terminal', ref: { run_id: 'r1' } }]], 'POST', '/api/monitor/grids/automations/pin', { panels: [{ kind: 'terminal', ref: { run_id: 'r1' } }] }],
+    ['unpinGrid', ['automations', ['r1']], 'POST', '/api/monitor/grids/automations/unpin', { keys: ['r1'] }],
+    ['moveGrid', ['g_1', 'earlier'], 'POST', '/api/monitor/grids/g_1/move', { direction: 'earlier' }],
+  ])('%s %j asks %s %s', async (method, args, verb, url, body) => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    await monitorApi[method](...args)
+    expect(calls(spy)).toEqual([[url, verb, body]])
+  })
+
+  it('sends the writes as JSON', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    await monitorApi.pinGrid('automations', [])
+    expect(spy.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'application/json' })
+  })
+
+  it('never sends a workspace_key for the automations, nor panels or index it was not given', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    await monitorApi.createGrid({ source: 'automations', workspaceKey: 'ignored', name: 'Grade 3' })
+    expect(Object.keys(JSON.parse(spy.mock.calls[0][1].body)).sort()).toEqual(['name', 'source'])
+  })
+
+  it('encodes the id of a grid in the path', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    await monitorApi.renameGrid('project:a/b?c#d', 'X')
+    await monitorApi.pinGrid('project:a/b', [])
+    await monitorApi.deleteGrid('project:a b', 1)
+    expect(spy.mock.calls.map(([url]) => url)).toEqual([
+      '/api/monitor/grids/project%3Aa%2Fb%3Fc%23d',
+      '/api/monitor/grids/project%3Aa%2Fb/pin',
+      '/api/monitor/grids/project%3Aa%20b?revision=1',
+    ])
+  })
+
+  it('keeps the activity route as it was', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ rows: [] }))
+    await monitorApi.fetchActivity({ source: 'project', workspaceKey: 'Pessoal' })
+    expect(calls(spy)).toEqual([['/api/monitor/activity?source=project&workspace_key=Pessoal', 'GET', undefined]])
+  })
+
+  it('the legacy whole-list routes left the client', () => {
+    expect(monitorApi.fetchLayout).toBeUndefined()
+    expect(monitorApi.putLayout).toBeUndefined()
+    expect(Object.keys(monitorApi).sort()).toEqual([
+      'createGrid', 'deleteGrid', 'fetchActivity', 'fetchGrids', 'moveGrid', 'pinGrid', 'renameGrid', 'unpinGrid',
+    ])
+  })
+})
+
+describe('monitorApi errors', () => {
+  it('a refusal carries status, code, field and the whole body (the 409 brings the current grid)', async () => {
+    const current = { id: 'g_1', name: 'Grade 2', revision: 4, panels: [] }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(
+      { code: 'layout_conflict', detail: 'the grid changed since it was read', layout: current }, { ok: false, status: 409 },
+    ))
+    await expect(monitorApi.deleteGrid('g_1', 3)).rejects.toMatchObject({
+      status: 409, code: 'layout_conflict', field: null, body: { layout: current }, message: 'the grid changed since it was read',
+    })
+  })
+
+  it('a 422 carries its field', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(
+      { code: 'layout_name_invalid', detail: 'bad name', field: 'name' }, { ok: false, status: 422 },
+    ))
+    await expect(monitorApi.renameGrid('g_1', '')).rejects.toMatchObject({ status: 422, code: 'layout_name_invalid', field: 'name' })
+  })
+
+  it('a body that is not JSON leaves code and body null', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false, status: 502, json: async () => { throw new SyntaxError('html') } })
+    await expect(monitorApi.fetchGrids({ source: 'automations' })).rejects.toMatchObject({ status: 502, code: null, body: null, message: 'HTTP 502' })
+  })
+
+  it('a request with no answer rejects with no status', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+    const error = await monitorApi.pinGrid('automations', []).catch((reason) => reason)
+    expect(error).toBeInstanceOf(TypeError)
+    expect(error.status).toBeUndefined()
+  })
+})

@@ -2,11 +2,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { useState } from 'react'
 import { installDialogElementStub, resetDialogElementStubState } from '../../../../test/dialogElementStub.js'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import Dialog from './Dialog.jsx'
 
 installDialogElementStub()
 
-function Harness({ initiallyOpen = false, onClose = () => {}, footer, size, fallback }) {
+function Harness({ initiallyOpen = false, onClose = () => {}, footer, size, placement, fallback }) {
   const [open, setOpen] = useState(initiallyOpen)
   return (
     <div>
@@ -18,6 +21,7 @@ function Harness({ initiallyOpen = false, onClose = () => {}, footer, size, fall
         onClose={() => { onClose(); setOpen(false) }}
         footer={footer}
         size={size}
+        placement={placement}
         returnFocusTo={fallback}
       >
         <label htmlFor="field">Nome</label>
@@ -52,6 +56,20 @@ describe('Dialog', () => {
     expect(dialog.getAttribute('aria-labelledby')).toBe('dlg-title')
     expect(document.getElementById('dlg-title').textContent).toBe('Novo projeto')
     expect(dialog.className).toContain('v3-dialog--narrow')
+  })
+
+  it('places the dialog at the top when asked', () => {
+    const { container, rerender } = render(<Harness initiallyOpen size="narrow" placement="top" />)
+    expect(container.querySelector('dialog').className).toContain('v3-dialog--top')
+    rerender(<Harness initiallyOpen size="narrow" />)
+    expect(container.querySelector('dialog').className).not.toContain('v3-dialog--top')
+  })
+
+  it('anchors the top placement by margin, after the base rule, and never by align-self', () => {
+    const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'Dialog.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css.indexOf('.v3-dialog--top {')).toBeGreaterThan(css.indexOf('.v3-dialog {'))
+    expect(css).toMatch(/\.v3-dialog--top\s*\{[^}]*margin:\s*var\(--v3-space-4\) auto auto/)
+    expect(css).not.toMatch(/align-self/)
   })
 
   it('moves the initial focus to the first field of the body', () => {

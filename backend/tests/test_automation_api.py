@@ -631,7 +631,7 @@ def test_activity_of_a_project_lists_its_chats_and_marks_the_automation_ones(env
     assert env.client.get("/api/monitor/activity?source=project&workspace_key=ghost").json()["rows"] == []
 
 
-def test_layouts_are_created_empty_stored_and_limited(env):
+def test_layouts_start_empty_are_stored_and_limited(env):
     first = env.client.get("/api/monitor/layouts/automations").json()
     panels = [{"kind": "chat", "ref": {"chat_session_key": f"k{n}"}} for n in range(3)]
     saved = env.client.put("/api/monitor/layouts/automations", json={"panels": panels}).json()
@@ -640,6 +640,7 @@ def test_layouts_are_created_empty_stored_and_limited(env):
 
     assert first["panels"] == [] and first["source"] == "automations" and saved["panels"] == panels == again["panels"]
     assert project["source"] == "project" and project["workspace_key"] == ".w1"
+    assert first["persisted"] is project["persisted"] is False and saved["persisted"] is True  # a read never creates
     too_many = env.client.put("/api/monitor/layouts/automations", json={"panels": panels * 5})
     terminals = env.client.put("/api/monitor/layouts/automations", json={"panels": [{"kind": "terminal", "ref": {}}] * 7})
     bad = env.client.get("/api/monitor/layouts/anything")

@@ -24,6 +24,15 @@
 .v3-dialog--wide {
   width: min(960px, calc(100vw - 2 * var(--v3-space-6)));
 }
+/* Must stay after .v3-dialog. `align-self` does not place a modal <dialog> (it sits in the top layer
+   and is centred by `margin: auto`), so the top anchor is the margin: top fixed, sides and bottom auto. */
+.v3-dialog--top {
+  margin: var(--v3-space-4) auto auto;
+}
+.v3-dialog--top .v3-dialog__panel {
+  max-height: calc(100dvh - 2 * var(--v3-space-4));
+  overflow: auto;
+}
 .v3-dialog::backdrop {
   background-color: color-mix(in srgb, var(--v3-scrim) 72%, transparent);
 }

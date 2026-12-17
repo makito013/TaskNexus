@@ -97,6 +97,19 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(sockets).toHaveLength(2))
   })
 
+  it('in a hidden view (connect false) it opens no socket, not even before the observer answers', async () => {
+    vi.spyOn(chatApi, 'fetchEvents').mockResolvedValue({ events: [], last_seq: 0 })
+    const panel = (connect) => (
+      <ChatPanel panelId="p1" row={row()} title="Revisar PR" caption="c" sessionKey={KEY} onUnpin={vi.fn()} onOpenFull={vi.fn()} onSeeDenied={vi.fn()} connect={connect} />
+    )
+    const { rerender } = render(panel(false))
+    await act(async () => {})
+    expect(chatApi.fetchEvents).not.toHaveBeenCalled()
+    expect(sockets).toHaveLength(0)
+    rerender(panel(true))
+    await waitFor(() => expect(sockets).toHaveLength(1))
+  })
+
   it('released from the grid (unmounted), it closes its socket (CA22)', async () => {
     vi.spyOn(chatApi, 'fetchEvents').mockResolvedValue({ events: [], last_seq: 0 })
     const { unmount } = render(
@@ -137,5 +150,12 @@ describe('ChatPanel', () => {
     renderPanel({ row: row({ status: 'failed', failure_kind: 'timeout', max_duration_seconds: 600 }) })
     expect(document.querySelector('.v3-mon-result')).not.toBeNull()
     await waitFor(() => expect(sockets).toHaveLength(1))
+  })
+})
+
+describe('the panel title as a focus destination', () => {
+  it('is focusable by script only, out of the Tab order', () => {
+    renderPanel()
+    expect(screen.getByRole('heading', { name: 'Revisar PR' }).getAttribute('tabindex')).toBe('-1')
   })
 })

@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import { monitorApi } from '../../../../services/monitorApi.js'
 import { ACTIVITY_POLL_MS, useActivity } from './useActivity.js'
+import { resetMonitorPrefsMemoryForTests } from './monitorPrefs.js'
 import { useMonitorLayout } from './useMonitorLayout.js'
 
 afterEach(() => {
@@ -12,49 +13,62 @@ afterEach(() => {
 const terminal = (id) => ({ kind: 'terminal', ref: { run_id: id } })
 const chat = (id) => ({ kind: 'chat', ref: { run_id: id } })
 
+// The server's answers: the list of grids of a scope and the grid a write returned with the whole list.
+const LIMITS = { max_layouts: 8, max_panels: 12, max_terminal_panels: 6, max_name_length: 24 }
+const grid = (panels, { id = 'automations', revision = 1 } = {}) => ({
+  id, name: 'Grade 1', source: 'automations', workspace_key: null, position: 0, revision, persisted: revision > 0, panels, updated_at: 1,
+})
+const listOf = (...layouts) => ({ source: 'automations', workspace_key: null, layouts, limits: LIMITS })
+const written = (layout) => ({ layout, layouts: [layout] })
+
+beforeEach(() => {
+  window.localStorage.clear()
+  resetMonitorPrefsMemoryForTests()
+})
+
 describe('useMonitorLayout (the one writer of a grid)', () => {
-  it('reads the grid of its id', async () => {
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ id: 'automations', panels: [chat('a')] })
-    const { result } = renderHook(() => useMonitorLayout('automations'))
+  it('reads the grids of its source and scope', async () => {
+    const read = vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(listOf(grid([chat('a')], { id: 'project:Pessoal' })))
+    const { result } = renderHook(() => useMonitorLayout({ source: 'project', workspaceKey: 'Pessoal' }))
     await waitFor(() => expect(result.current.status).toBe('ready'))
-    expect(monitorApi.fetchLayout).toHaveBeenCalledWith('automations')
+    expect(read).toHaveBeenCalledWith({ source: 'project', workspaceKey: 'Pessoal' })
     expect(result.current.panels).toEqual([chat('a')])
   })
 
-  it('pins at the end, never twice the same item, writing the whole list once', async () => {
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [chat('a')] })
-    const put = vi.spyOn(monitorApi, 'putLayout').mockImplementation((_id, panels) => Promise.resolve({ panels }))
-    const { result } = renderHook(() => useMonitorLayout('project:Pessoal'))
+  it('pins at the end of the active grid, never twice the same item, writing once', async () => {
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(listOf(grid([chat('a')])))
+    const pinGrid = vi.spyOn(monitorApi, 'pinGrid').mockImplementation((_id, panels) => Promise.resolve(written(grid([chat('a'), ...panels], { revision: 2 }))))
+    const { result } = renderHook(() => useMonitorLayout({ source: 'automations' }))
     await waitFor(() => expect(result.current.status).toBe('ready'))
     let outcome
     await act(async () => {
       outcome = await result.current.pin([chat('a'), terminal('b')])
     })
-    expect(outcome).toEqual({ ok: true })
-    expect(put).toHaveBeenCalledTimes(1)
-    expect(put).toHaveBeenCalledWith('project:Pessoal', [chat('a'), terminal('b')])
+    expect(outcome).toMatchObject({ ok: true })
+    expect(pinGrid).toHaveBeenCalledTimes(1)
+    expect(pinGrid).toHaveBeenCalledWith('automations', [terminal('b')])
     expect(result.current.panels).toEqual([chat('a'), terminal('b')])
   })
 
   it('refuses a 7th terminal before asking the server, and pins nothing', async () => {
     const six = ['1', '2', '3', '4', '5', '6'].map(terminal)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: six })
-    const put = vi.spyOn(monitorApi, 'putLayout')
-    const { result } = renderHook(() => useMonitorLayout('automations'))
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(listOf(grid(six)))
+    const pinGrid = vi.spyOn(monitorApi, 'pinGrid')
+    const { result } = renderHook(() => useMonitorLayout({ source: 'automations' }))
     await waitFor(() => expect(result.current.status).toBe('ready'))
     let outcome
     await act(async () => {
       outcome = await result.current.pin([terminal('7'), chat('c')])
     })
     expect(outcome).toEqual({ ok: false, code: 'too_many_terminal_panels' })
-    expect(put).not.toHaveBeenCalled()
+    expect(pinGrid).not.toHaveBeenCalled()
     expect(result.current.panels).toEqual(six)
   })
 
   it('a refusal of the server keeps the grid as it was and hands the code back', async () => {
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [] })
-    vi.spyOn(monitorApi, 'putLayout').mockRejectedValue(Object.assign(new Error('x'), { code: 'too_many_panels' }))
-    const { result } = renderHook(() => useMonitorLayout('automations'))
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(listOf(grid([])))
+    vi.spyOn(monitorApi, 'pinGrid').mockRejectedValue(Object.assign(new Error('x'), { status: 422, code: 'too_many_panels', body: { code: 'too_many_panels' } }))
+    const { result } = renderHook(() => useMonitorLayout({ source: 'automations' }))
     await waitFor(() => expect(result.current.status).toBe('ready'))
     let outcome
     await act(async () => {
@@ -64,22 +78,24 @@ describe('useMonitorLayout (the one writer of a grid)', () => {
     expect(result.current.panels).toEqual([])
   })
 
-  it('unpins by key', async () => {
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [chat('a'), terminal('b')] })
-    const put = vi.spyOn(monitorApi, 'putLayout').mockImplementation((_id, panels) => Promise.resolve({ panels }))
-    const { result } = renderHook(() => useMonitorLayout('automations'))
+  it('unpins by key from the active grid', async () => {
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(listOf(grid([chat('a'), terminal('b')])))
+    const unpinGrid = vi.spyOn(monitorApi, 'unpinGrid').mockResolvedValue(written(grid([terminal('b')], { revision: 2 })))
+    const { result } = renderHook(() => useMonitorLayout({ source: 'automations' }))
     await waitFor(() => expect(result.current.status).toBe('ready'))
     await act(async () => {
       await result.current.unpin('a')
     })
-    expect(put).toHaveBeenCalledWith('automations', [terminal('b')])
+    expect(unpinGrid).toHaveBeenCalledWith('automations', ['a'])
+    expect(result.current.panels).toEqual([terminal('b')])
   })
 
   it('writes nothing while the read failed, and the server panels survive the retry', async () => {
     const server = [chat('old1'), chat('old2')]
-    vi.spyOn(monitorApi, 'fetchLayout').mockRejectedValueOnce(new Error('down')).mockResolvedValue({ panels: server })
-    const put = vi.spyOn(monitorApi, 'putLayout').mockImplementation((_id, panels) => Promise.resolve({ panels }))
-    const { result } = renderHook(() => useMonitorLayout('automations'))
+    vi.spyOn(monitorApi, 'fetchGrids').mockRejectedValueOnce(new Error('down')).mockResolvedValue(listOf(grid(server)))
+    const pinGrid = vi.spyOn(monitorApi, 'pinGrid').mockImplementation((_id, panels) => Promise.resolve(written(grid([...server, ...panels], { revision: 2 }))))
+    const unpinGrid = vi.spyOn(monitorApi, 'unpinGrid')
+    const { result } = renderHook(() => useMonitorLayout({ source: 'automations' }))
     await waitFor(() => expect(result.current.status).toBe('failed'))
     let outcome
     await act(async () => {
@@ -90,30 +106,33 @@ describe('useMonitorLayout (the one writer of a grid)', () => {
       outcome = await result.current.unpin('old1')
     })
     expect(outcome).toEqual({ ok: false, code: 'layout_not_ready' })
-    expect(put).not.toHaveBeenCalled()
+    expect(pinGrid).not.toHaveBeenCalled()
+    expect(unpinGrid).not.toHaveBeenCalled()
     await act(async () => {
       await result.current.retry()
     })
+    await waitFor(() => expect(result.current.status).toBe('ready'))
     await act(async () => {
       outcome = await result.current.pin([terminal('r1')])
     })
-    expect(outcome).toEqual({ ok: true })
-    expect(put).toHaveBeenCalledWith('automations', [...server, terminal('r1')])
+    expect(outcome).toMatchObject({ ok: true })
+    expect(pinGrid).toHaveBeenCalledWith('automations', [terminal('r1')])
+    expect(result.current.panels).toEqual([...server, terminal('r1')])
   })
 
   it('writes nothing while the read is still pending', async () => {
     let finishRead
-    vi.spyOn(monitorApi, 'fetchLayout').mockReturnValue(new Promise((resolve) => { finishRead = resolve }))
-    const put = vi.spyOn(monitorApi, 'putLayout').mockImplementation((_id, panels) => Promise.resolve({ panels }))
-    const { result } = renderHook(() => useMonitorLayout('automations'))
+    vi.spyOn(monitorApi, 'fetchGrids').mockReturnValue(new Promise((resolve) => { finishRead = resolve }))
+    const pinGrid = vi.spyOn(monitorApi, 'pinGrid')
+    const { result } = renderHook(() => useMonitorLayout({ source: 'automations' }))
     let outcome
     await act(async () => {
       outcome = await result.current.pin([terminal('r1')])
     })
     expect(outcome).toEqual({ ok: false, code: 'layout_not_ready' })
-    expect(put).not.toHaveBeenCalled()
+    expect(pinGrid).not.toHaveBeenCalled()
     await act(async () => {
-      finishRead({ panels: [chat('old1')] })
+      finishRead(listOf(grid([chat('old1')])))
     })
     await waitFor(() => expect(result.current.status).toBe('ready'))
     expect(result.current.panels).toEqual([chat('old1')])
@@ -121,56 +140,56 @@ describe('useMonitorLayout (the one writer of a grid)', () => {
 
   it('two unpins in a row with the first write pending leave both out of the grid', async () => {
     let finishFirst
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [chat('old1'), chat('old2')] })
-    const put = vi.spyOn(monitorApi, 'putLayout')
-      .mockImplementationOnce((_id, panels) => new Promise((resolve) => { finishFirst = () => resolve({ panels }) }))
-      .mockImplementation((_id, panels) => Promise.resolve({ panels }))
-    const { result } = renderHook(() => useMonitorLayout('automations'))
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(listOf(grid([chat('old1'), chat('old2')])))
+    const unpinGrid = vi.spyOn(monitorApi, 'unpinGrid')
+      .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = () => resolve(written(grid([chat('old2')], { revision: 2 }))) }))
+      .mockImplementation(() => Promise.resolve(written(grid([], { revision: 3 }))))
+    const { result } = renderHook(() => useMonitorLayout({ source: 'automations' }))
     await waitFor(() => expect(result.current.status).toBe('ready'))
     let both
     act(() => {
       both = Promise.all([result.current.unpin('old1'), result.current.unpin('old2')])
     })
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
-    expect(put).toHaveBeenLastCalledWith('automations', [chat('old2')])
+    await waitFor(() => expect(unpinGrid).toHaveBeenCalledTimes(1))
+    expect(unpinGrid).toHaveBeenLastCalledWith('automations', ['old1'])
     await act(async () => {
       finishFirst()
       await both
     })
-    expect(put).toHaveBeenCalledTimes(2)
-    expect(put).toHaveBeenLastCalledWith('automations', [])
+    expect(unpinGrid).toHaveBeenCalledTimes(2)
+    expect(unpinGrid).toHaveBeenLastCalledWith('automations', ['old2'])
     expect(result.current.panels).toEqual([])
   })
 
   it('an unpin during a pin in flight keeps what was pinned', async () => {
     let finishPin
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [chat('old1')] })
-    const put = vi.spyOn(monitorApi, 'putLayout')
-      .mockImplementationOnce((_id, panels) => new Promise((resolve) => { finishPin = () => resolve({ panels }) }))
-      .mockImplementation((_id, panels) => Promise.resolve({ panels }))
-    const { result } = renderHook(() => useMonitorLayout('automations'))
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(listOf(grid([chat('old1')])))
+    const pinGrid = vi.spyOn(monitorApi, 'pinGrid')
+      .mockImplementationOnce(() => new Promise((resolve) => { finishPin = () => resolve(written(grid([chat('old1'), terminal('r1')], { revision: 2 }))) }))
+    const unpinGrid = vi.spyOn(monitorApi, 'unpinGrid').mockResolvedValue(written(grid([terminal('r1')], { revision: 3 })))
+    const { result } = renderHook(() => useMonitorLayout({ source: 'automations' }))
     await waitFor(() => expect(result.current.status).toBe('ready'))
     let both
     act(() => {
       both = Promise.all([result.current.pin([terminal('r1')]), result.current.unpin('old1')])
     })
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(pinGrid).toHaveBeenCalledTimes(1))
     await act(async () => {
       finishPin()
       await both
     })
-    expect(put).toHaveBeenLastCalledWith('automations', [terminal('r1')])
+    expect(unpinGrid).toHaveBeenLastCalledWith('automations', ['old1'])
     expect(result.current.panels).toEqual([terminal('r1')])
   })
 
   it('a failed read says so, and retry reads again', async () => {
-    vi.spyOn(monitorApi, 'fetchLayout').mockRejectedValueOnce(new Error('down')).mockResolvedValue({ panels: [] })
-    const { result } = renderHook(() => useMonitorLayout('automations'))
+    vi.spyOn(monitorApi, 'fetchGrids').mockRejectedValueOnce(new Error('down')).mockResolvedValue(listOf(grid([])))
+    const { result } = renderHook(() => useMonitorLayout({ source: 'automations' }))
     await waitFor(() => expect(result.current.status).toBe('failed'))
     await act(async () => {
       await result.current.retry()
     })
-    expect(result.current.status).toBe('ready')
+    await waitFor(() => expect(result.current.status).toBe('ready'))
   })
 })
 

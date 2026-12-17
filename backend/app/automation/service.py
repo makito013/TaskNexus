@@ -2,10 +2,12 @@
 (validated against the capabilities of its agent), what a run needs, what the editor and the monitor read."""
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import re
 import time
+import unicodedata
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
@@ -18,15 +20,19 @@ from . import catalog, context as run_context, schedule_rules, templating
 from .clock import AutomationClock, ZoneState
 from .errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
-    CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, EVENT_DELAY_SECONDS, EVENT_QUEUE_MAX, MAX_ON_FINISH_CUSTOM_CHARS,
-    MAX_PARAM_VALUE_CHARS, RETRY_MAX_LIMITS, SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT, SCHEDULE_INTERVAL_MINUTES,
-    SCHEDULE_KINDS, SCHEDULE_MISSED_WINDOW_SECONDS, SCHEDULE_PASS_GAP_SECONDS, SCHEDULE_PENDING_MAX,
-    SCHEDULE_PREVIEW_COUNT, SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, WALL_KINDS, AutomationInput, EnabledInput,
-    LayoutInput, PreviewRequest, RunRequest, ScheduleConfig, SchedulePreviewRequest, SwitchAgentInput, TimezoneInput,
-    TriggerConfig, TriggerContext, parse,
+    CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, EVENT_DELAY_SECONDS, EVENT_QUEUE_MAX, MAX_LAYOUT_NAME_CHARS,
+    MAX_LAYOUT_PANELS, MAX_LAYOUTS_PER_SCOPE, MAX_ON_FINISH_CUSTOM_CHARS, MAX_PARAM_VALUE_CHARS, MAX_TERMINAL_PANELS,
+    RETRY_MAX_LIMITS, SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT, SCHEDULE_INTERVAL_MINUTES, SCHEDULE_KINDS,
+    SCHEDULE_MISSED_WINDOW_SECONDS, SCHEDULE_PASS_GAP_SECONDS, SCHEDULE_PENDING_MAX, SCHEDULE_PREVIEW_COUNT,
+    SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, WALL_KINDS, AutomationInput, EnabledInput, GridCreateInput,
+    GridMoveInput, GridPinInput, GridRenameInput, GridUnpinInput, LayoutInput, PanelInput, PreviewRequest, RunRequest,
+    ScheduleConfig, SchedulePreviewRequest, SwitchAgentInput, TimezoneInput, TriggerConfig, TriggerContext, parse,
 )
 from .runner import AutomationRunner, RunnerDeps
-from .store import UNREADABLE_KEY, AutomationStore
+from .store import (
+    UNREADABLE_KEY, AutomationStore, LastLayout, LayoutConflict, LayoutNotFound, LayoutPanelLimit, TooManyLayouts,
+    check_panel_caps, default_layout_scope,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +41,22 @@ DEFAULT_CARD_OPTIONS = 20
 MAX_RUNS_PAGE = 200
 MONITOR_WINDOW_SECONDS = 48 * 3600
 MAX_TERMINAL_COMMAND_CHARS = 8_000
-MAX_LAYOUT_PANELS = 12
-MAX_TERMINAL_PANELS = 6
 # A layout of a project is `project:<workspace key>`, with every key the app can make (the rule of `isSafeWorkspaceKey`
 # in the frontend's modules.js): 1..512 characters, no separator, `?`, `#` or control character, never `.` or `..`.
 _PROJECT_LAYOUT = re.compile(r"^project:(?!\.{1,2}$)[^/\\?#\x00-\x1f\x7f]{1,512}$")
-_PANEL_KINDS_TERMINAL = "terminal"
+# A grid the user created (contract C24.1): the id is opaque, the scope is in the columns of the row.
+_CREATED_LAYOUT = re.compile(r"^g_[0-9a-f]{32}$")
+# The revision a DELETE saw: 0 too, the one of a row a phase 3 server wrote (bug 1 of the F4.4 QA). The store compares it
+# with the stored one and still refuses the virtual grid (`last_layout`), which also answers with revision 0.
+_REVISION = re.compile(r"^(?:0|[1-9][0-9]{0,18})$")
+MAX_PANEL_REF_CHARS = 200
+_PANEL_REF_KEYS = frozenset({"run_id", "attempt_id", "chat_session_key"})
+# What a grid name never holds (C24.6): control characters and line separators by category (`Cs`: SQLite cannot store a
+# lone surrogate), and the invisible or direction characters below. U+200D stays: composed emoji need it.
+_NAME_REFUSED_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})
+_NAME_REFUSED_CHARS = frozenset(
+    chr(code) for code in (0x061C, 0x200B, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A), 0xFEFF)
+)
 # What each trigger event asks of `trigger_config` (contract C12): `needs` the editor fills, `required` or optional.
 _TRIGGER_NEEDS = {
     "created": ("column", False),
@@ -1127,35 +1143,181 @@ class AutomationService:
             })
         return rows
 
+    # -- the grids of the monitor (contract C24) -------------------------------------------------------------------
+
+    async def list_grids(self, source: str | None, workspace_key: str | None) -> dict:
+        source, workspace_key = _layout_scope(source, workspace_key)
+        rows = await self.store.list_layouts(source, workspace_key)
+        return {
+            "source": source, "workspace_key": workspace_key, "layouts": [_grid_out(row) for row in rows],
+            "limits": {
+                "max_layouts": MAX_LAYOUTS_PER_SCOPE, "max_panels": MAX_LAYOUT_PANELS,
+                "max_terminal_panels": MAX_TERMINAL_PANELS, "max_name_length": MAX_LAYOUT_NAME_CHARS,
+            },
+        }
+
+    async def create_grid(self, raw: object) -> dict:
+        body = parse(GridCreateInput, raw)
+        source, workspace_key = _layout_scope(body.source, body.workspace_key)
+        name = validate_grid_name(body.name)
+        with _layout_refusals():
+            return _written(await self.store.create_layout(
+                source, workspace_key, name, _checked_panels(body.panels), body.index,
+            ))
+
+    async def rename_grid(self, layout_id: str, raw: object) -> dict:
+        _check_layout_id(layout_id)
+        name = validate_grid_name(parse(GridRenameInput, raw).name)
+        with _layout_refusals():
+            return _written(await self.store.rename_layout(layout_id, name))
+
+    async def delete_grid(self, layout_id: str, revision: str | None) -> dict:
+        _check_layout_id(layout_id)
+        if not _REVISION.fullmatch(revision or ""):
+            raise AutomationError("revision_invalid", "revision must be a whole number of 0 or more", field="revision")
+        with _layout_refusals():
+            return _written(await self.store.delete_layout(layout_id, int(revision)))
+
+    async def pin_grid(self, layout_id: str, raw: object) -> dict:
+        _check_layout_id(layout_id)
+        body = parse(GridPinInput, raw)
+        if not body.panels:
+            raise AutomationError("panel_invalid", "there is no panel to pin", field="panels")
+        with _layout_refusals():
+            return _written(await self.store.pin_panels(layout_id, _checked_panels(body.panels)))
+
+    async def unpin_grid(self, layout_id: str, raw: object) -> dict:
+        _check_layout_id(layout_id)
+        keys = parse(GridUnpinInput, raw).keys
+        if not 1 <= len(keys) <= MAX_LAYOUT_PANELS or not all(map(_is_panel_ref_value, keys)):
+            raise AutomationError("panel_invalid", f"keys takes 1 to {MAX_LAYOUT_PANELS} panel keys", field="keys")
+        with _layout_refusals():
+            return _written(await self.store.unpin_panels(layout_id, keys))
+
+    async def move_grid(self, layout_id: str, raw: object) -> dict:
+        _check_layout_id(layout_id)
+        direction = parse(GridMoveInput, raw).direction
+        with _layout_refusals():
+            return _written(await self.store.move_layout(layout_id, direction))
+
+    # The routes of phase 1 (C24.7), only for a tab opened before the update: the whole list, last writer wins.
+
     async def get_layout(self, layout_id: str) -> dict:
-        source, workspace_key = self._layout_source(layout_id)
-        row = await self.store.get_layout(layout_id)
-        if row is None:
-            row = await self.store.put_layout(layout_id, layout_id, source, workspace_key, [])
-        return self._layout_out(row)
+        _check_layout_id(layout_id)
+        with _layout_refusals():
+            return _grid_out(await self.store.get_layout(layout_id))
 
     async def put_layout(self, layout_id: str, raw: object) -> dict:
-        source, workspace_key = self._layout_source(layout_id)
+        _check_layout_id(layout_id)
         body = parse(LayoutInput, raw)
-        if len(body.panels) > MAX_LAYOUT_PANELS:
-            raise AutomationError("too_many_panels", f"a grid holds at most {MAX_LAYOUT_PANELS} panels", field="panels")
-        if sum(panel.kind == _PANEL_KINDS_TERMINAL for panel in body.panels) > MAX_TERMINAL_PANELS:
-            raise AutomationError("too_many_terminal_panels", f"a grid holds at most {MAX_TERMINAL_PANELS} terminal panels", field="panels")
-        row = await self.store.put_layout(layout_id, layout_id, source, workspace_key, [p.model_dump() for p in body.panels])
-        return self._layout_out(row)
+        with _layout_refusals():
+            return _grid_out(await self.store.replace_layout_panels(layout_id, _checked_panels(body.panels)))
 
-    @staticmethod
-    def _layout_source(layout_id: str) -> tuple[str, str | None]:
-        if layout_id != "automations" and not _PROJECT_LAYOUT.fullmatch(layout_id):
-            raise AutomationError("layout_id_invalid", "the layout id is 'automations' or 'project:<workspace>'", field="layout_id")
-        return ("automations", None) if layout_id == "automations" else ("project", layout_id.split(":", 1)[1])
 
-    @staticmethod
-    def _layout_out(row: dict) -> dict:
-        return {
-            "id": row["id"], "name": row["name"], "source": row["source"], "workspace_key": row["workspace_key"],
-            "panels": row["panels"], "updated_at": row["updated_at"],
-        }
+@contextlib.contextmanager
+def _layout_refusals():
+    """The refusals of the store about a grid, as errors of the contract."""
+    try:
+        yield
+    except LayoutNotFound:
+        raise AutomationError("layout_not_found", "grid not found") from None
+    except LayoutConflict as exc:
+        raise AutomationError(
+            "layout_conflict", "the grid changed since it was read", layout=_grid_out(exc.current),
+        ) from None
+    except LastLayout:
+        raise AutomationError("last_layout", "the last grid cannot be deleted") from None
+    except TooManyLayouts:
+        raise AutomationError("too_many_layouts", f"a source holds at most {MAX_LAYOUTS_PER_SCOPE} grids") from None
+    except LayoutPanelLimit as exc:
+        detail = {
+            "too_many_panels": f"a grid holds at most {MAX_LAYOUT_PANELS} panels",
+            "too_many_terminal_panels": f"a grid holds at most {MAX_TERMINAL_PANELS} terminal panels",
+        }[exc.code]
+        raise AutomationError(exc.code, detail, field="panels") from None
+
+
+def _is_default_layout_id(layout_id: str) -> bool:
+    return layout_id == "automations" or _PROJECT_LAYOUT.fullmatch(layout_id) is not None
+
+
+def _check_layout_id(layout_id: str) -> None:
+    """Refuse an id no grid can have, before any query."""
+    if not _is_default_layout_id(layout_id) and not _CREATED_LAYOUT.fullmatch(layout_id):
+        raise AutomationError(
+            "layout_id_invalid", "the layout id is 'automations', 'project:<workspace>' or 'g_<32 hex digits>'",
+            field="layout_id",
+        )
+
+
+def _has_surrogate(value: str) -> bool:
+    """JSON can carry a lone surrogate, which neither SQLite nor a UTF-8 response can hold."""
+    return any(unicodedata.category(char) == "Cs" for char in value)
+
+
+def _layout_scope(source: object, workspace_key: object) -> tuple[str, str | None]:
+    """The scope of a list or of a new grid, with the same keys the id of a default grid accepts."""
+    if source == "automations" and workspace_key is None:
+        return "automations", None
+    if source == "project" and isinstance(workspace_key, str) and not _has_surrogate(workspace_key):
+        layout_id = f"project:{workspace_key}"
+        if _is_default_layout_id(layout_id):
+            return default_layout_scope(layout_id)
+    field = "workspace_key" if source in ("automations", "project") else "source"
+    raise AutomationError(
+        "layout_scope_invalid", "source is 'automations' alone or 'project' with its workspace_key", field=field,
+    )
+
+
+def validate_grid_name(value: object) -> str:
+    """The trimmed name: 1 to 24 code points, nothing invisible but the joiner of composed emoji (C24.6)."""
+    name = value.strip() if isinstance(value, str) else ""
+    if not 1 <= len(name) <= MAX_LAYOUT_NAME_CHARS or any(
+        char in _NAME_REFUSED_CHARS or unicodedata.category(char) in _NAME_REFUSED_CATEGORIES for char in name
+    ):
+        raise AutomationError(
+            "layout_name_invalid", f"a grid name has 1 to {MAX_LAYOUT_NAME_CHARS} visible characters", field="name",
+        )
+    return name
+
+
+def _is_panel_ref_value(value: object) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= MAX_PANEL_REF_CHARS and not any(
+        unicodedata.category(char) in ("Cc", "Cs") for char in value
+    )
+
+
+def _check_panel_ref(ref: dict) -> None:
+    if (not ref.keys() <= _PANEL_REF_KEYS or ("run_id" in ref) == ("chat_session_key" in ref)
+            or not all(map(_is_panel_ref_value, ref.values()))):
+        raise AutomationError(
+            "panel_invalid", "a panel ref names exactly one run_id or chat_session_key", field="panels",
+        )
+
+
+def _checked_panels(inputs: list[PanelInput]) -> list[dict]:
+    """The panels of a body, in the order of contingency C123: the caps on what was sent, then the content of each
+    `ref` (the shape was already checked by `parse`)."""
+    panels = [panel.model_dump() for panel in inputs]
+    check_panel_caps(panels)
+    for panel in panels:
+        _check_panel_ref(panel["ref"])
+    return panels
+
+
+def _grid_out(row: dict) -> dict:
+    """The one public shape of a grid (C24.2)."""
+    return {
+        "id": row["id"], "name": row["name"], "source": row["source"], "workspace_key": row["workspace_key"],
+        "position": row["position"], "revision": row["revision"], "persisted": row["revision"] > 0,
+        "panels": row["panels"], "updated_at": row["updated_at"],
+    }
+
+
+def _written(result: tuple[dict, list[dict]]) -> dict:
+    """The answer of every write: the grid it touched and every grid of its scope."""
+    layout, layouts = result
+    return {"layout": _grid_out(layout), "layouts": [_grid_out(row) for row in layouts]}
 
 
 def _variables_key(trigger_type: str, trigger: dict) -> str:

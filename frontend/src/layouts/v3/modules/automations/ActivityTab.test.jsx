@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import { monitorApi } from '../../../../services/monitorApi.js'
+import { gridListOf, gridOf } from '../../../../test/monitorGridFixtures.js'
 import { AutomationsProvider } from './AutomationsContext.jsx'
 import ActivityTab from './ActivityTab.jsx'
 import { waitingRun } from './automationsFixtures.js'
@@ -19,7 +20,7 @@ describe('ActivityTab joins the runs to the rows of the activity by run id', () 
       panel: 'chat', refs: { run_id: 'run-wait', chat_session_key: 'old' }, started_at: 100,
     }
     vi.spyOn(monitorApi, 'fetchActivity').mockResolvedValue({ rows: [row, { ...row, id: 'other', title: 'Outra', status: 'running' }] })
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [] })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([])))
     const data = {
       automations: { automations: [] },
       runs: { runs: [waitingRun()], status: 'ready', ack: vi.fn(), retryNow: vi.fn(), switchAgent: vi.fn(), cancel: vi.fn() },
