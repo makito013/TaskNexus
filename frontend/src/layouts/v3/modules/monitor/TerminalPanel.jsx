@@ -250,6 +250,8 @@ export default function TerminalPanel({
   useEffect(() => {
     readingRef.current?.(reading)
   }, [reading])
+  // On unmount the panel is no longer reading: the grid must not keep its (old) key in the map as connected.
+  useEffect(() => () => readingRef.current?.(false), [])
 
   const ended = row && isEndedRun(row)
   return (

@@ -127,6 +127,23 @@ describe('TerminalPanel', () => {
     expect(latest().connection.initFrame({ cols: 1, rows: 1 }).takeover).toBe(true)
   })
 
+  it('tells the grid it stopped reading when it unmounts, so the old key is not kept as connected', () => {
+    const onReadingChange = vi.fn()
+    const view = renderPanel({ onReadingChange })
+    expect(onReadingChange).toHaveBeenLastCalledWith(true)
+    view.unmount()
+    expect(onReadingChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('a terminal taken over elsewhere (lost) reports not reading, so the grid does not keep it connected', () => {
+    const onReadingChange = vi.fn()
+    renderPanel({ onReadingChange })
+    expect(onReadingChange).toHaveBeenLastCalledWith(true)
+    close(CLOSE_TAKEN_OVER)
+    expect(screen.getByText('Outro aparelho assumiu este terminal.')).toBeTruthy()
+    expect(onReadingChange).toHaveBeenLastCalledWith(false)
+  })
+
   it('no longer kept (4404): says so', () => {
     renderPanel()
     close(CLOSE_NOT_FOUND)

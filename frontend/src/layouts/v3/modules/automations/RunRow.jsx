@@ -141,6 +141,8 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
   const lastFailure = waiting ? lastFailureReason(run, automation, { projectName }) : null
   const duration = run.started_at && run.ended_at ? formatDuration(run.ended_at - run.started_at) : null
   const started = run.started_at ?? run.queued_at
+  // A grouped failure (refused again and again) stands for many occurrences: its time is the last one, not the queue entry.
+  const groupedFailure = run.status === 'failed' && repeatText(run) !== ''
   const chatKey = attempt?.chat_session_key ?? null
   const canRerun = Boolean(automation) && run.card_id != null
     && (['failed', 'cancelled', 'interrupted'].includes(run.status) || (skipped && run.failure_kind !== 'card_gone'))
@@ -214,7 +216,8 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
       <p className="v3-type-caption v3-auto-muted">
         {origin}
         {run.card_id != null && run.trigger_source !== 'manual' ? ` · card #${run.card_id}` : ''}
-        {started && !skipped ? ` · ${run.started_at ? 'início' : 'na fila'} ${formatAgo(started)}` : ''}
+        {groupedFailure && typeof run.ended_at === 'number' ? ` · última ${formatAgo(run.ended_at)}` : null}
+        {started && !skipped && !(groupedFailure && typeof run.ended_at === 'number') ? ` · ${run.started_at ? 'início' : 'na fila'} ${formatAgo(started)}` : ''}
         {duration ? ` · ${duration}` : ''}
         {repeatText(run)}
       </p>
