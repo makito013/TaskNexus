@@ -10,7 +10,7 @@ export default function CapabilityNotice({ kind, agent }) {
         <DialogIcon name="alert" />
         <div>
           <p>
-            O codex precisa que a pasta de cada execução já seja de confiança nele. Com a pasta do card, cada projeto novo
+            O codex precisa que a pasta de cada execução já seja de confiança nele. Com a pasta do card, cada pasta nova
             precisa ser aberto no codex uma vez. O fim da execução é aproximado: ele termina quando avisa que acabou, fica
             parado por muito tempo ou o processo sai. Não dá para escolher ferramentas.
           </p>

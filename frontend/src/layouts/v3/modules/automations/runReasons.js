@@ -47,35 +47,35 @@ const REASONS = {
     const at = formatClock(run?.cancel_requested_at ?? run?.ended_at)
     return { text: at ? `Cancelada por você às ${at}.` : 'Cancelada por você.' }
   },
-  command_not_found: ({ run }) => ({ text: `O comando ${commandName(run)} não existe neste projeto.`, hint: 'Corrija o comando na automação.', action: 'edit_automation' }),
+  command_not_found: ({ run }) => ({ text: `O comando ${commandName(run)} não existe nesta pasta.`, hint: 'Corrija o comando na automação.', action: 'edit_automation' }),
   command_not_dispatchable: ({ run }) => ({ text: `O comando ${commandName(run)} não é um que o TaskNexus executa.`, hint: 'Corrija o comando na automação.', action: 'edit_automation' }),
   variable_missing: ({ run }) => ({ text: `${variableName(run)} ficou sem valor.`, hint: 'Preencha o valor e rode de novo.' }),
   column_not_found: ({ run }) => ({ text: `${columnName(run)} não existe mais no Board.`, hint: 'Escolha outra coluna na automação.', action: 'edit_automation' }),
   card_not_found: () => ({ text: 'O card desta execução não existe mais.', hint: 'Escolha outro card e rode de novo.' }),
   // Kept for the runs written up to phase 3: since lot 3.5 a card of another workspace opens in its own folder.
-  card_out_of_scope: () => ({ text: 'O card está fora do projeto desta automação.', hint: 'Escolha um card do mesmo projeto.' }),
-  folder_unavailable: () => ({ text: 'A pasta do projeto não está disponível.', hint: 'Confira o projeto na tela Projetos.' }),
+  card_out_of_scope: () => ({ text: 'O card está fora do escopo desta automação.', hint: 'Escolha um card do mesmo workspace.' }),
+  folder_unavailable: () => ({ text: 'A pasta não está disponível.', hint: 'Confira a pasta na tela Projetos.' }),
   // Lot 3.5 (contract C19): the project is named by the registry (by its key), never by a local path.
   card_folder_unavailable: ({ project }) => ({
     text: 'O card não tem pasta.',
     hint: project
-      ? `Confira na tela Projetos se o projeto “${project}” tem uma pasta que existe e rode de novo.`
-      : 'Confira na tela Projetos se o projeto do card tem uma pasta que existe.',
+      ? `Confira na tela Projetos se a pasta “${project}” existe e rode de novo.`
+      : 'Confira na tela Projetos se a pasta do card existe.',
     tone: 'limit',
   }),
   card_outside_filter: () => ({
-    text: 'O card não é mais do projeto do filtro desta automação.',
-    hint: 'Se quiser que ele dispare, remova o filtro na lacuna do projeto.',
+    text: 'O card não passa mais no filtro desta automação.',
+    hint: 'Se quiser que ele dispare, ajuste o filtro na lacuna da pasta.',
     tone: 'limit',
   }),
   codex_project_not_trusted: ({ project }) => (project
     ? {
-      text: `O codex ainda não confia na pasta do projeto “${project}”.`,
-      hint: 'Abra o codex na pasta desse projeto uma vez, aceite a confiança e rode de novo.',
+      text: `O codex ainda não confia na pasta “${project}”.`,
+      hint: 'Abra o codex nessa pasta uma vez, aceite a confiança e rode de novo.',
       tone: 'limit',
     }
     : {
-      text: 'O codex ainda não confia na pasta deste projeto.',
+      text: 'O codex ainda não confia nesta pasta.',
       hint: 'Abra o codex nessa pasta uma vez, aceite a confiança e rode de novo.',
     }),
   codex_cmd_not_configured: () => ({
@@ -299,7 +299,7 @@ export function warningLines(run, { agentName = (id) => id ?? 'agente' } = {}) {
 // "Concluída com avisos". The full text stays in the result strip of the panel.
 const ROW_WARNINGS = {
   tools_denied: { short: 'ações negadas', title: 'Algumas ações foram negadas. Abra o painel para ver quais.' },
-  slash_command_unknown: { short: 'comando não encontrado', title: 'O comando do início não existe neste projeto. Abra o painel para ver.' },
+  slash_command_unknown: { short: 'comando não encontrado', title: 'O comando do início não existe nesta pasta. Abra o painel para ver.' },
 }
 const OTHER_ROW_WARNING = { short: 'com avisos', title: 'A execução terminou com avisos. Abra o painel para ver.' }
 
@@ -314,7 +314,7 @@ export function rowWarningText(code) {
 // (reported as a pendency). An entry that is an object, if a later version records one, is shown with what it has.
 const DENIAL_REASONS = {
   not_in_tool_list: 'fora da lista de ferramentas da automação',
-  outside_project_folders: 'fora das pastas do projeto',
+  outside_project_folders: 'fora das pastas da execução',
   protected_path: 'caminho protegido',
   question_tool: 'pergunta ao usuário (não havia ninguém para responder)',
   plan_tool: 'plano para aprovar (não havia ninguém para aprovar)',

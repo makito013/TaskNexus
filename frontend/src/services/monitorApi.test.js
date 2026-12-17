@@ -63,7 +63,7 @@ describe('monitorApi grid routes (C24.3)', () => {
   it('keeps the activity route as it was', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ rows: [] }))
     await monitorApi.fetchActivity({ source: 'project', workspaceKey: 'Pessoal' })
-    expect(calls(spy)).toEqual([['/api/monitor/activity?source=project&workspace_key=Pessoal', 'GET', undefined]])
+    expect(calls(spy)).toEqual([['/api/monitor/activity?source=project&workspace_key=Pessoal&include=all', 'GET', undefined]])
   })
 
   it('the legacy whole-list routes left the client', () => {

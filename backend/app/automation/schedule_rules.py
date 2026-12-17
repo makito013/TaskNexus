@@ -372,9 +372,22 @@ def _fire_day(due: date | None, config: ScheduleConfig) -> date | None:
     return day if low <= day.year <= high else None
 
 
+def card_in_scope(
+    project: str, folder_ref: str | None, card_filter: dict | None, same_scope: Callable[[str, str], bool],
+) -> bool:
+    """Whether the card of `project` is watched. With a `card_filter`: in one of its workspaces, or exactly in one of its
+    folders. Without one, the saved folder limits to its workspace, and no folder watches every project."""
+    if card_filter:
+        keys = card_filter.get("keys") or ()
+        if card_filter.get("kind") == "workspaces":
+            return any(same_scope(project, key) for key in keys)
+        return project in keys
+    return not folder_ref or same_scope(project, folder_ref)
+
+
 def before_due_candidates(
     cards: Iterable[dict], config: ScheduleConfig, folder_ref: str | None, same_scope: Callable[[str, str], bool],
-    done_slug: str | None,
+    done_slug: str | None, card_filter: dict | None = None,
 ) -> DueCandidates:
     """The cards a `before_due` automation watches, from the top-level cards with a due date: in the workspace of
     `folder_ref` (of every project when there is none: "the card's folder" without a filter, C19.5), not in the done
@@ -385,7 +398,7 @@ def before_due_candidates(
     watched, invalid = [], 0
     for card in cards:
         project = card.get("projeto_id")
-        if not project or (folder_ref and not same_scope(project, folder_ref)):
+        if not project or not card_in_scope(project, folder_ref, card_filter, same_scope):
             continue
         if done_slug is not None and card.get("status") == done_slug:
             continue

@@ -26,7 +26,7 @@ function ParamField({ spec, value, onChange, columns, projects, invalid }) {
   } else if (spec.type === 'project') {
     control = (
       <select id={id} className="v3-input" value={value} aria-invalid={invalid || undefined} onChange={(event) => onChange(event.target.value)}>
-        <option value="">Escolha um projeto</option>
+        <option value="">Escolha uma pasta</option>
         {projects.map((project) => <option key={project.key} value={project.key}>{project.name}</option>)}
       </select>
     )
@@ -149,7 +149,7 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
       ) : (
         <p className="v3-type-body-sm v3-auto-muted">Este comando só usa variáveis que o app preenche sozinho. Pode rodar direto.</p>
       )}
-      {fallbackName ? <p className="v3-type-caption v3-auto-muted">Sem card, roda no projeto {fallbackName}.</p> : null}
+      {fallbackName ? <p className="v3-type-caption v3-auto-muted">Sem card, roda na pasta {fallbackName}.</p> : null}
 
       {specs.some((spec) => spec.value) ? (
         <p className="v3-type-caption v3-auto-muted">Valor guardado na automação. Mudar aqui vale só para esta execução.</p>
@@ -174,7 +174,7 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
       ) : null}
       {needsProjects && registry.status === 'failed' ? (
         <p className="v3-msg v3-msg--err" role="alert">
-          Não consegui carregar os projetos.{' '}
+          Não consegui carregar as pastas.{' '}
           <Button variant="text" size="sm" onClick={() => registry.refetch().catch(() => {})}>Tentar de novo</Button>
         </p>
       ) : null}

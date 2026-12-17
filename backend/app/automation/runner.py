@@ -54,7 +54,7 @@ _CANCEL = object()  # put in the queue of an attempt by `cancel`
 # What the snapshot of a run freezes of its automation: a waiting run uses the command as it was when it fired.
 _SNAPSHOT_KEYS = (
     "id", "name", "product", "command", "params", "agent_id", "agent_kind", "model", "folder_ref",
-    "use_card_folder", "permission_mode", "allowed_tools", "max_duration_seconds", "idle_end_seconds",
+    "use_card_folder", "card_filter", "permission_mode", "allowed_tools", "max_duration_seconds", "idle_end_seconds",
     "trigger_config", "on_finish", "retry_max",
 )
 # The column triggers whose card must still be in the column it entered when the run opens (contract C10).
@@ -130,6 +130,8 @@ class RunnerDeps:
     # Phase 3: the top-level cards with a due date (`CardStore.list_due_cards`) for "N days before the due date".
     # Without it no card is watched.
     list_due_cards: Callable[[], Awaitable[list[dict]]] | None = None
+    # A workspace key of a card filter. Without it, the same check as a folder.
+    workspace_exists: Callable[[str], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -884,7 +886,10 @@ class AutomationRunner:
             return "card_left_column"
         folder = snapshot.get("folder_ref")
         project = card.get("projeto_id")
-        if folder and (not project or not self.deps.same_scope(project, folder)):
+        card_filter = snapshot.get("card_filter")
+        if (folder or card_filter) and (
+            not project or not schedule_rules.card_in_scope(project, folder, card_filter, self.deps.same_scope)
+        ):
             return "card_outside_filter"
         return None
 

@@ -41,8 +41,8 @@ afterEach(() => {
 
 async function expectNamedProject() {
   // ResultStrip: the reason of the failed run; WaitingBlock: "Última falha" of the waiting run.
-  expect(await screen.findByText(/^· O codex ainda não confia na pasta do projeto “TaskNexus Core”/, { selector: 'span' })).toBeTruthy()
-  expect(await screen.findByText(/Última falha: O codex ainda não confia na pasta do projeto “TaskNexus Core”/)).toBeTruthy()
+  expect(await screen.findByText(/^· O codex ainda não confia na pasta “TaskNexus Core”/, { selector: 'span' })).toBeTruthy()
+  expect(await screen.findByText(/Última falha: O codex ainda não confia na pasta “TaskNexus Core”/)).toBeTruthy()
   expect(screen.queryByText(/Pessoal\/tn-core/)).toBeNull()
 }
 
@@ -56,8 +56,8 @@ describe('the project name reaches the reasons of the monitor', () => {
   it('MonitorScreen without a resolver falls back to the key of the project', async () => {
     render(<MonitorScreen source="project" workspaceKey="Pessoal" navigate={vi.fn()} />)
 
-    expect(await screen.findByText(/^· O codex ainda não confia na pasta do projeto “Pessoal\/tn-core”/, { selector: 'span' })).toBeTruthy()
-    expect(await screen.findByText(/Última falha: O codex ainda não confia na pasta do projeto “Pessoal\/tn-core”/)).toBeTruthy()
+    expect(await screen.findByText(/^· O codex ainda não confia na pasta “Pessoal\/tn-core”/, { selector: 'span' })).toBeTruthy()
+    expect(await screen.findByText(/Última falha: O codex ainda não confia na pasta “Pessoal\/tn-core”/)).toBeTruthy()
   })
 
   it('ActivityTab takes projectName from the automations data and gives it to the monitor', async () => {

@@ -327,7 +327,7 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
           ) : null}
           <dl className="v3-auto-run__facts v3-type-caption">
             <dt>Id</dt><dd className="v3-type-mono-sm">{run.id}</dd>
-            {run.project_ref ? <><dt>Projeto</dt><dd>{projectName?.(run.project_ref) || run.project_ref}</dd></> : null}
+            {run.project_ref ? <><dt>Pasta</dt><dd>{projectName?.(run.project_ref) || run.project_ref}</dd></> : null}
             <dt>Tentativas</dt><dd>{run.attempt_count}</dd>
           </dl>
         </div>

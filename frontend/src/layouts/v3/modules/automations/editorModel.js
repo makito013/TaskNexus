@@ -11,7 +11,7 @@ export const PARAM_NAME = /^[a-z][a-z0-9_]{0,31}$/
 export const MAX_PARAMS = 10
 export const PARAM_TYPES = [
   { id: 'column', label: 'Coluna do Board' },
-  { id: 'project', label: 'Projeto' },
+  { id: 'project', label: 'Pasta' },
   { id: 'text', label: 'Texto' },
 ]
 
@@ -20,6 +20,7 @@ export const FIELD_IDS = {
   name: 'v3-auto-f-name',
   agent_id: 'v3-auto-gap-agent',
   folder_ref: 'v3-auto-gap-project',
+  card_filter: 'v3-auto-gap-project',
   command: 'v3-auto-f-command',
   allowed_tools: 'v3-auto-f-permissions',
   permission_mode: 'v3-auto-f-permissions',
@@ -50,7 +51,8 @@ export const FIELD_IDS = {
 export const FIELD_LABELS = {
   name: 'Nome da automação',
   agent_id: 'Agente',
-  folder_ref: 'Projeto',
+  folder_ref: 'Pasta',
+  card_filter: 'Pasta',
   command: 'O que o agente executa',
   allowed_tools: 'Permissões do agente',
   permission_mode: 'Permissões do agente',
@@ -133,7 +135,7 @@ export const triggerMeta = (capabilities, event) => {
 export const isEventTrigger = (event) => Boolean(event) && event !== 'manual' && !isScheduleKind(event)
 // Anything that fires by itself: an event or time. Nobody is there to type a value, so the stored ones are required.
 export const firesByItself = (event) => Boolean(event) && event !== 'manual'
-// Does the trigger carry a card (the final move, the card variables and "o projeto do card" need one)? The same rule as
+// Does the trigger carry a card (the final move, the card variables and "a pasta do card" need one)? The same rule as
 // `catalog.trigger_has_card` of the server (contract C19.1).
 export const triggerHasCard = (event) => !isScheduleKind(event) || kindHasCard(event)
 // The same, for an automation as the server answered it (`trigger_type` + `trigger_config`).
@@ -144,23 +146,42 @@ export const savedTriggerHasCard = (automation) => (automation?.trigger_type ===
 // In that mode a saved project is the legacy filter (event, "N dias antes") or the fallback without a card (manual).
 export const needsFolder = (form) => !(form.useCardFolder && triggerHasCard(form.triggerEvent))
 export const opensInCardFolder = (form) => Boolean(form.useCardFolder) && triggerHasCard(form.triggerEvent)
-// The saved project kept as a filter (or fallback) of "Na pasta do card"; '' when there is none.
-export const legacyFilterOf = (form) => (opensInCardFolder(form) ? form.folderRef : '')
-// The filter (or fallback) was removed in this edit and not saved yet: the warning with "Desfazer".
-export const legacyFilterRemoved = (form) => opensInCardFolder(form) && !form.folderRef && Boolean(form.savedFolderRef)
+// The automation fires by itself and opens in the card's folder: it can watch only some workspaces or folders.
+export const isFilterable = (form) => opensInCardFolder(form) && form.triggerEvent !== 'manual'
+// -> { kind: 'workspaces' | 'folders', keys } of the cards that fire, or null (every card, or a filter does not apply).
+export const cardFilterOf = (form) => (isFilterable(form) && form.cardFilterKind
+  ? { kind: form.cardFilterKind, keys: form.cardFilterKind === 'workspaces' ? form.workspaceKeys : form.folderKeys }
+  : null)
+// The saved folder kept as the fallback of "Rodar agora" in "Na pasta do card"; '' when there is none.
+export const fallbackFolderOf = (form) => (opensInCardFolder(form) && form.triggerEvent === 'manual' ? form.folderRef : '')
+// The fallback was removed in this edit and not saved yet: the warning with "Desfazer".
+export const fallbackRemoved = (form) => opensInCardFolder(form) && form.triggerEvent === 'manual' && !form.folderRef && Boolean(form.savedFolderRef)
 
 // Which cards fire and where the run opens, for the texts of "Quando dispara" (Designer F1.2):
-//   { mode: 'all' (card's folder, no filter) | 'filter' (card's folder, legacy filter) | 'fixed', name, projectName }
-//   nameOf(key) names a project; filterNameOf(key) names what a legacy filter covers (its workspace).
-export function projectScope(form, { nameOf = (key) => key, filterNameOf = nameOf } = {}) {
+//   { mode: 'all' (card's folder, every card) | 'workspaces' | 'folders' (card's folder, filtered) | 'fixed', name, names, projectName }
+//   nameOf(key) names a folder; workspaceNameOf(key) names a workspace.
+export function projectScope(form, { nameOf = (key) => key, workspaceNameOf = (key) => key } = {}) {
   if (opensInCardFolder(form)) {
-    return form.folderRef ? { mode: 'filter', name: filterNameOf(form.folderRef), projectName: nameOf } : { mode: 'all', name: null, projectName: nameOf }
+    const filter = cardFilterOf(form)
+    if (!filter?.keys.length) return { mode: 'all', name: null, names: [], projectName: nameOf }
+    const names = filter.keys.map(filter.kind === 'workspaces' ? workspaceNameOf : nameOf)
+    return { mode: filter.kind, name: joinNames(names), names, projectName: nameOf }
   }
-  return { mode: 'fixed', name: form.folderRef ? nameOf(form.folderRef) : null, projectName: nameOf }
+  return { mode: 'fixed', name: form.folderRef ? nameOf(form.folderRef) : null, names: [], projectName: nameOf }
 }
 
-// The person picked a mode on the gap "Projeto". "Na pasta do card" takes back the saved project as the filter, and a new
-// automation never gains one (Designer F1.1); "Sempre o projeto escolhido" keeps the project of the form.
+// "A", "A e B", "A, B e C".
+export const joinNames = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`)
+
+// "do workspace A" / "dos workspaces A e B" / "da pasta C" / "das pastas C e D" of a filtered scope.
+export function filterPhrase(scope) {
+  const many = scope.names.length > 1
+  if (scope.mode === 'workspaces') return `${many ? 'dos workspaces' : 'do workspace'} ${scope.name}`
+  return `${many ? 'das pastas' : 'da pasta'} ${scope.name}`
+}
+
+// The person picked a mode on the gap "Pasta". "Na pasta do card" takes back the saved folder as the fallback of "Rodar
+// agora", and a new automation never gains one (Designer F1.1); "Sempre a pasta escolhida" keeps the folder of the form.
 export function applyProjectMode(form, useCardFolder) {
   if (!useCardFolder) return { ...form, useCardFolder: false }
   return { ...form, useCardFolder: true, folderRef: form.savedFolderRef ?? '' }
@@ -219,6 +240,10 @@ export function emptyForm(capabilities) {
     // The `folder_ref` the server has (lot 3.5): what "Na pasta do card" takes back as the filter; '' for a new one.
     savedFolderRef: '',
     useCardFolder: true,
+    // The filter of the cards that fire: '' (every card), 'workspaces' or 'folders'; both lists stay while editing.
+    cardFilterKind: '',
+    workspaceKeys: [],
+    folderKeys: [],
     permissionMode: 'tool_list',
     allowedTools: [],
     approveAllConfirmed: false,
@@ -255,8 +280,20 @@ export function withKindDefaults(form, capabilities) {
   }
 }
 
+// An automation saved before the filters kept a folder that filtered by its whole workspace: it opens as that filter.
+function cardFilterFields(automation) {
+  const filter = automation.card_filter
+    ?? (automation.folder_filter_workspace ? { kind: 'workspaces', keys: [automation.folder_filter_workspace] } : null)
+  return {
+    cardFilterKind: filter?.kind ?? '',
+    workspaceKeys: filter?.kind === 'workspaces' ? [...filter.keys] : [],
+    folderKeys: filter?.kind === 'folders' ? [...filter.keys] : [],
+  }
+}
+
 export function formFromAutomation(automation, capabilities = null) {
   return {
+    ...cardFilterFields(automation),
     name: automation.name,
     command: automation.command,
     agentId: automation.agent_id,
@@ -294,7 +331,7 @@ export function formFromAutomation(automation, capabilities = null) {
 
 // A trigger picked on the gap "Quando": what the new trigger does not need is cleared (nothing stays hidden: the old
 // column, field or schedule fields go, without a dialog), and a NEW automation that fires by itself starts switched off
-// (it must not fire before the person says so). A trigger without a card cannot use "o projeto do card".
+// (it must not fire before the person says so). A trigger without a card cannot use "a pasta do card".
 export function applyTrigger(form, event, { isNew = false, capabilities = null } = {}) {
   const next = { ...form, triggerEvent: event, unknownTrigger: null, triggerColumn: '', triggerField: '', schedule: emptySchedule(capabilities) }
   if (isNew) next.enabled = !firesByItself(event)
@@ -317,7 +354,9 @@ export function toInput(form, capabilities) {
     command: form.command,
     params: form.params.map(({ name, type, label, value }) => (value ? { name, type, label, value } : { name, type, label })),
     agent_id: form.agentId,
-    folder_ref: form.folderRef || null,
+    // A filterable automation never saves a folder: without a control for it, it would filter by itself.
+    folder_ref: isFilterable(form) ? null : form.folderRef || null,
+    card_filter: cardFilterOf(form),
     use_card_folder: triggerHasCard(form.triggerEvent) ? form.useCardFolder : false,
     permission_mode: caps?.tool_allowlist === false && !caps?.approve_all ? 'tool_list' : form.permissionMode,
     allowed_tools: caps?.tool_allowlist === false || approveAll ? [] : form.allowedTools,
@@ -504,7 +543,10 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
   if (!form.name.trim()) add('name', 'Dê um nome à automação.')
   if (!agent) add('agent_id', 'Escolha o agente.')
   else if (!agent.available) add('agent_id', `O agente ${agent.name} não está disponível.`)
-  if (!form.folderRef && needsFolder(form)) add('folder_ref', 'Escolha o projeto.')
+  if (!form.folderRef && needsFolder(form)) add('folder_ref', 'Escolha a pasta.')
+  if (cardFilterOf(form)?.keys.length === 0) {
+    add('card_filter', form.cardFilterKind === 'workspaces' ? 'Marque pelo menos um workspace.' : 'Marque pelo menos uma pasta.')
+  }
   if (!form.command.trim()) add('command', 'Escreva o que o agente executa.')
 
   const command = form.command
@@ -607,7 +649,7 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
 }
 
 // The text of an agent that only runs without asking (the Antigravity, Designer F5.2 with C23.3).
-export const fullPermissionText = (agentName) => `Permissão total. O ${agentName ?? 'agente'} roda sem pedir confirmação e pode agir fora da pasta do projeto. Você não escolhe ferramentas.`
+export const fullPermissionText = (agentName) => `Permissão total. O ${agentName ?? 'agente'} roda sem pedir confirmação e pode agir fora da pasta da execução. Você não escolhe ferramentas.`
 
 // The text of an agent of "Agente executor" that runs one task and ends when its process exits (Designer F5.2).
 export const ONE_SHOT_NOTICE = 'Roda uma tarefa só e termina quando o processo sai. Sem comandos prontos, sem escolha de modelo e sem segundo passo.'

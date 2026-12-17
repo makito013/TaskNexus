@@ -66,6 +66,26 @@ function SelectAll({ keys, selected, onChange }) {
   )
 }
 
+// The switch that also lists the older chats of a project, to organize the grid before starting them.
+export function AllChatsToggle({ allChats }) {
+  return (
+    <label className="v3-mon-check v3-type-caption">
+      <input type="checkbox" checked={allChats.checked} onChange={(event) => allChats.onChange(event.target.checked)} />
+      Mostrar todos os chats
+    </label>
+  )
+}
+
+// The empty queue of a project that has only older chats.
+export function OnlyOlderChats({ onShow }) {
+  return (
+    <div className="v3-mon-state">
+      <p className="v3-type-body-sm"><b>Nenhum chat ativo ou recente.</b></p>
+      <Button variant="text" size="sm" className="v3-mon-touch" onClick={onShow}>Mostrar todos os chats</Button>
+    </div>
+  )
+}
+
 function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, now, waiting }) {
   const key = rowKey(row)
   const itemRef = useRef(null)
@@ -141,6 +161,7 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
 //   gridName: the active grid, where "Fixar" sends the rows; onPin(rows) -> Promise<{ ok, code? }>; onUnpin(key); onOpenProcess(row)
 export default function ActivityList({
   status, rows, error = null, pinnedKeys, pinnedTerminals, gridName = null, onPin, onUnpin, onRetry, onOpenProcess = null, markedKey = null, waiting = null,
+  allChats = null,
 }) {
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -207,6 +228,8 @@ export default function ActivityList({
         <Button variant="secondary" size="sm" className="v3-mon-touch" onClick={onRetry}>Tentar de novo</Button>
       </div>
     )
+  } else if (rows.length === 0 && allChats?.hidden > 0) {
+    list = <OnlyOlderChats onShow={() => allChats.onChange(true)} />
   } else if (rows.length === 0) {
     list = (
       <div className="v3-mon-state">
@@ -265,6 +288,7 @@ export default function ActivityList({
         <span className="v3-mon-sr-only">Buscar na fila</span>
         <input type="search" className="v3-type-body-sm" placeholder="Buscar na fila" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>
+      {allChats && status === 'ready' ? <AllChatsToggle allChats={allChats} /> : null}
       {error && status === 'ready' ? <p className="v3-type-caption v3-mon-muted">A última atualização falhou. Tentando de novo…</p> : null}
       {status === 'ready' && rows.length > 0 ? <SelectAll keys={selectableVisible} selected={selected} onChange={selectAll} /> : null}
       {list}

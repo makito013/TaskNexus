@@ -52,7 +52,7 @@ export function permissionChip(automation) {
 // -- the trigger, in words ------------------------------------------------------------------------------------
 
 export const TRIGGER_FIELD_LABELS = {
-  titulo: 'Título', descricao: 'Descrição', tipo: 'Tipo', prioridade: 'Prioridade', prazo: 'Prazo', projeto_id: 'Projeto',
+  titulo: 'Título', descricao: 'Descrição', tipo: 'Tipo', prioridade: 'Prioridade', prazo: 'Prazo', projeto_id: 'Pasta',
 }
 export const fieldLabel = (field) => TRIGGER_FIELD_LABELS[field] ?? field
 

@@ -1,13 +1,14 @@
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
+import { filterPhrase } from './editorModel.js'
 
 const FALLBACK_CHAIN = { max_depth: 3, max_fires_per_hour: 3, queue_max: 20, event_delay_seconds: 5 }
 
 // The card "Quando dispara" of an automation that fires by itself: the switch (the only control that turns the
 // automatic firing on), what it does with a card, and the limit of the attribution that nobody may miss. The numbers
 // are the server's (`limits.chain`); the words are ours. A "Rodar agora" automation has no such card.
-//   enabled / onEnabledChange: the switch; projectName: the workspace of the fixed project (or null)
-//   scope (lot 3.5, editorModel.projectScope): { mode: 'all' | 'filter' | 'fixed', name } of the cards that fire and of
-//   where the run opens; without it, the fixed project of `projectName`
+//   enabled / onEnabledChange: the switch; projectName: the fixed folder (or null)
+//   scope (lot 3.5, editorModel.projectScope): { mode: 'all' | 'workspaces' | 'folders' | 'fixed', name, names } of the
+//   cards that fire and of where the run opens; without it, the fixed folder of `projectName`
 export default function TriggerCard({ capabilities, enabled, onEnabledChange, projectName = null, scope = null }) {
   const mode = scope?.mode ?? 'fixed'
   const name = scope ? scope.name : projectName
@@ -36,10 +37,10 @@ export default function TriggerCard({ capabilities, enabled, onEnabledChange, pr
       </div>
 
       <p className="v3-type-body-sm">
-        {mode === 'all' ? 'Dispara para cards de todos os projetos. Subcards não disparam. Cada execução abre na pasta do próprio card.'
-          : mode === 'filter' ? `Dispara só para cards do projeto ${name}. Cards de outros projetos e subcards não disparam. Cada execução abre na pasta do próprio card.`
-            : name ? `Dispara para cards do projeto ${name}. Cards de outros projetos e subcards não disparam. Cada execução abre na pasta do projeto ${name}.`
-              : 'Dispara para cards do projeto da pasta escolhida. Cards de outros projetos e subcards não disparam.'}
+        {mode === 'all' ? 'Dispara para cards de todas as pastas. Subcards não disparam. Cada execução abre na pasta do próprio card.'
+          : mode === 'workspaces' || mode === 'folders' ? `Dispara só para cards ${filterPhrase(scope)}. Outros cards e subcards não disparam. Cada execução abre na pasta do próprio card.`
+            : name ? `Dispara para cards do workspace da pasta ${name}. Cards de outros workspaces e subcards não disparam. Cada execução abre na pasta ${name}.`
+              : 'Dispara para cards do workspace da pasta escolhida. Cards de outros workspaces e subcards não disparam.'}
       </p>
       <p className="v3-type-body-sm">
         {`Espera ${chain.event_delay_seconds} segundos antes de abrir o chat e confere o card de novo. Se ele já saiu da coluna, a execução é pulada.`}

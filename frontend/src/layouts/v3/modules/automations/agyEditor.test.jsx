@@ -131,7 +131,7 @@ describe('an automation of the Antigravity in the editor', () => {
     expect(gap('Permissões').textContent).toMatch(/com permissão total/)
     const card = screen.getByRole('region', { name: 'Permissões do agente' })
     expect(card.querySelector('.v3-callout--warn').textContent).toBe(
-      'Permissão total. O Antigravity roda sem pedir confirmação e pode agir fora da pasta do projeto. Você não escolhe ferramentas.',
+      'Permissão total. O Antigravity roda sem pedir confirmação e pode agir fora da pasta da execução. Você não escolhe ferramentas.',
     )
     expect(screen.queryByRole('radio', { name: /Lista de ferramentas/ })).toBeNull()
     expect(screen.queryByText(/Área restrita fixa/)).toBeNull()
@@ -170,7 +170,7 @@ describe('an automation of the Antigravity in the editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar permissão total' }))
     const dialog = document.querySelector('dialog')
     expect(dialog.getAttribute('role')).toBe('alertdialog')
-    expect(dialog.textContent).toMatch(/O Antigravity roda sem pedir confirmação e pode agir fora da pasta do projeto\./)
+    expect(dialog.textContent).toMatch(/O Antigravity roda sem pedir confirmação e pode agir fora da pasta da execução\./)
     expect(dialog.textContent).not.toMatch(/Continua negado/)
     const confirm = within(dialog).getByRole('button', { name: 'Confirmar permissão total' })
     fireEvent.click(confirm)

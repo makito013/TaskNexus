@@ -3758,6 +3758,7 @@ automation_deps = RunnerDeps(
     resolve_folder=_automation_resolve_folder,
     same_scope=lambda a, b: same_workspace(a, b, workspace_store.snapshot),
     project_exists=_automation_project_exists,
+    workspace_exists=lambda key: key in workspace_store.snapshot.workspace_by_key or _automation_project_exists(key),
     move_card_if_in=card_store.move_if_status,
     notify_run=_automation_notify_run,
     list_due_cards=card_store.list_due_cards,

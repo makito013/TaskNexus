@@ -332,9 +332,10 @@ describe('editorModel, the card folder (lot 3.5)', () => {
 
   it('tells the scope of the cards for the texts of the trigger', async () => {
     const { projectScope } = await import('./editorModel.js')
-    const names = { nameOf: (key) => `name ${key}`, filterNameOf: (key) => `ws ${key}` }
+    const names = { nameOf: (key) => `name ${key}`, workspaceNameOf: (key) => `ws ${key}` }
     expect(projectScope(filled({ folderRef: '', triggerEvent: 'entered_column' }), names).mode).toBe('all')
-    expect(projectScope(filled({ triggerEvent: 'entered_column' }), names)).toMatchObject({ mode: 'filter', name: 'ws proj' })
+    const byWorkspace = filled({ triggerEvent: 'entered_column', cardFilterKind: 'workspaces', workspaceKeys: ['a', 'b'] })
+    expect(projectScope(byWorkspace, names)).toMatchObject({ mode: 'workspaces', name: 'ws a e ws b' })
     expect(projectScope(filled({ useCardFolder: false, triggerEvent: 'entered_column' }), names)).toMatchObject({ mode: 'fixed', name: 'name proj' })
   })
 })

@@ -294,3 +294,48 @@ describe('MonitorScreen', () => {
     })
   })
 })
+
+describe('MonitorScreen, older chats of a project', () => {
+  const chat = (id, title, recent) => ({ kind: 'chat', id, title, status: recent ? 'idle' : 'closed', origin: 'manual', agent_kind: 'claude', panel: 'chat', refs: { chat_session_key: id }, started_at: 1, recent })
+  const projectGrid = (panels) => gridListOf(gridOf(panels, { id: 'project:P', source: 'project', workspaceKey: 'P' }))
+  const open = (width, panels = [], rows = [chat('k1', 'Atual', true), chat('k2', 'Antigo', false)]) => {
+    viewport(width)
+    monitorApi.fetchActivity.mockResolvedValue({ rows })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(projectGrid(panels))
+    render(<MonitorScreen source="project" workspaceKey="P" navigate={vi.fn()} />)
+  }
+  const toggle = () => screen.getByRole('checkbox', { name: 'Mostrar todos os chats' })
+  const listed = () => within(screen.getByRole('list', { name: 'Itens da fila' })).getAllByRole('listitem').map((item) => item.dataset.key)
+
+  it.each([['desktop', 1440], ['phone', 390]])('%s: lists them only when asked', async (_name, width) => {
+    open(width)
+    await screen.findByText('Atual')
+    expect(listed()).toEqual(['k1'])
+    fireEvent.click(toggle())
+    expect(listed().sort()).toEqual(['k1', 'k2'])
+    fireEvent.click(toggle())
+    expect(listed()).toEqual(['k1'])
+  })
+
+  it.each([['desktop', 1440], ['phone', 390]])('%s: a project with only older chats offers to show them', async (_name, width) => {
+    open(width, [], [chat('k2', 'Antigo', false)])
+    fireEvent.click(await screen.findByRole('button', { name: 'Mostrar todos os chats' }))
+    expect(listed()).toEqual(['k2'])
+  })
+
+  it('a pinned older chat stays in the queue and in the grid', async () => {
+    open(1440, [{ kind: 'chat', ref: { chat_session_key: 'k2' } }])
+    await screen.findByRole('article', { name: 'painel Antigo' })
+    expect(toggle().checked).toBe(false)
+    expect(listed().sort()).toEqual(['k1', 'k2'])
+    expect(screen.queryByText('Item fora da fila')).toBeNull()
+  })
+
+  it('the automations have no such switch', async () => {
+    viewport(1440)
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([])))
+    render(<MonitorScreen source="automations" navigate={vi.fn()} />)
+    await screen.findByText('Deploy')
+    expect(screen.queryByRole('checkbox', { name: 'Mostrar todos os chats' })).toBeNull()
+  })
+})
