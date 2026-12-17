@@ -13,13 +13,33 @@ const runRow = (id, panel) => ({
   panel, refs: { run_id: id, attempt_id: `${id}-a`, chat_session_key: panel === 'chat' ? `k-${id}` : null },
 })
 
+const LIMITS = { max_layouts: 8, max_panels: 12, max_terminal_panels: 6, max_name_length: 24 }
+const savedGrid = (id, name, panels = []) => ({ id, name, panels, revision: 1, position: 0, persisted: true })
+
+// What useMonitorLayout returns, for a grid the test describes; every action is a spy.
+function fakeGrids({ panels = [], layouts = null, status = 'ready', ...rest } = {}) {
+  const list = layouts ?? [savedGrid('g1', 'Grade 1', panels)]
+  const active = list[0]
+  return {
+    status, layouts: status === 'ready' ? list : [], limits: LIMITS, activeId: status === 'ready' ? active.id : null,
+    active: status === 'ready' ? active : null, panels: status === 'ready' ? active.panels : [], busy: false, notice: null, undo: null,
+    select: vi.fn(), create: vi.fn(), rename: vi.fn(), remove: vi.fn(), undoRemove: vi.fn(), dismissUndo: vi.fn(), dismissNotice: vi.fn(),
+    move: vi.fn(), pin: vi.fn(), unpin: vi.fn(), retry: vi.fn(),
+    ...rest,
+  }
+}
+
 function renderGrid(props = {}) {
   const rows = [runRow('r1', 'terminal'), runRow('r2', 'chat')]
   const onChange = vi.fn()
+  const announce = vi.fn()
+  const grids = props.grids ?? fakeGrids({ panels: props.panels ?? [{ kind: 'chat', ref: { run_id: 'r2' } }, { kind: 'terminal', ref: { run_id: 'r1' } }] })
   render(
     <LiveGrid
-      panels={props.panels ?? [{ kind: 'chat', ref: { run_id: 'r2' } }, { kind: 'terminal', ref: { run_id: 'r1' } }]}
-      rowsByKey={new Map(rows.map((row) => [row.id, row]))}
+      grids={grids}
+      announce={announce}
+      queueReady={props.queueReady ?? true}
+      rowsByKey={new Map((props.rows ?? rows).map((row) => [row.id, row]))}
       panelsPerRow={props.panelsPerRow ?? 3}
       onPanelsPerRowChange={onChange}
       onUnpin={vi.fn()}
@@ -27,7 +47,7 @@ function renderGrid(props = {}) {
       onSeeDenied={vi.fn()}
     />,
   )
-  return { onChange }
+  return { onChange, announce, grids }
 }
 
 describe('effectiveColumns', () => {
@@ -69,6 +89,31 @@ describe('LiveGrid', () => {
     const { onChange } = renderGrid()
     fireEvent.click(screen.getByRole('radio', { name: '5' }))
     expect(onChange).toHaveBeenCalledWith(5)
+  })
+
+  it('counts the panels out of the queue', () => {
+    renderGrid({ rows: [runRow('r1', 'terminal')] })
+    expect(screen.getByText(/1 fora da fila/)).toBeTruthy()
+    expect(screen.getByText('Fora da fila')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Soltar Item fora da fila da grade/ })).toBeTruthy()
+  })
+
+  it('a dead terminal panel never connects', () => {
+    renderGrid({ panels: [{ kind: 'terminal', ref: { run_id: 'gone' } }], rows: [] })
+    expect(screen.queryByRole('article', { name: /terminal/ })).toBeNull()
+    expect(screen.getByText(/saiu da janela de 48 horas/)).toBeTruthy()
+  })
+
+  it('does not call a panel out of the queue before the queue was read', () => {
+    renderGrid({ panels: [{ kind: 'terminal', ref: { run_id: 'gone' } }], rows: [], queueReady: false })
+    expect(screen.queryByText(/fora da fila$/)).toBeNull()
+    expect(screen.getByRole('article', { name: 'terminal Item fora da fila' })).toBeTruthy()
+  })
+
+  it('only the active grid is mounted, in a tabpanel named by its tab', () => {
+    renderGrid({ grids: fakeGrids({ layouts: [savedGrid('g1', 'Grade 1', [{ kind: 'terminal', ref: { run_id: 'r1' } }]), savedGrid('g2', 'Grade 2', [{ kind: 'chat', ref: { run_id: 'r2' } }])] }) })
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(screen.getByRole('tabpanel', { name: /^Grade 1/ })).toBeTruthy()
   })
 
   it('an empty grid says how to fill it', () => {

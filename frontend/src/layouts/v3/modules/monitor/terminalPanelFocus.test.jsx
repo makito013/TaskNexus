@@ -32,8 +32,19 @@ const screenData = vi.hoisted(() => ({ rows: [], panels: [] }))
 vi.mock('./useActivity.js', () => ({
   useActivity: () => ({ status: 'ready', rows: screenData.rows, schedules: null, error: null, refetch: () => {} }),
 }))
-vi.mock('./useMonitorLayout.js', () => ({
-  useMonitorLayout: () => ({ status: 'ready', panels: screenData.panels, pin: () => {}, unpin: () => {}, retry: () => {} }),
+// Only the hook is replaced (the texts of the grids stay the real ones): one saved grid holding the panels of the test.
+vi.mock('./useMonitorLayout.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useMonitorLayout: () => {
+    const active = { id: 'g1', name: 'Grade 1', panels: screenData.panels, revision: 1, position: 0, persisted: true }
+    const done = () => Promise.resolve({ ok: true, layout: active })
+    return {
+      status: 'ready', layouts: [active], limits: { max_layouts: 8, max_panels: 12, max_terminal_panels: 6, max_name_length: 24 },
+      activeId: 'g1', active, panels: screenData.panels, busy: false, notice: null, undo: null,
+      select: () => {}, create: done, rename: done, remove: done, undoRemove: done, dismissUndo: () => {}, dismissNotice: () => {},
+      move: done, pin: done, unpin: done, retry: () => {},
+    }
+  },
 }))
 
 const sockets = []

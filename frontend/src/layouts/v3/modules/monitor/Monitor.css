@@ -2,6 +2,7 @@
    (fixedPositioningInvariantV3.test.js) and NO transition of size or padding anywhere around a terminal panel: fit()
    of xterm measures the final size (monitorCss.test.js). State changes animate colour only. */
 
+.v3-mon [hidden] { display: none !important; } /* the class `display` of the queue and the grid would beat the attribute */
 .v3-mon { display: flex; flex-direction: column; gap: var(--v3-space-4); min-width: 0; }
 
 .v3-mon-sr-only {
@@ -101,6 +102,42 @@
   transition: background-color var(--v3-dur-fast), border-color var(--v3-dur-fast);
 }
 .v3-mon-perrow__choice--on { background: var(--v3-surface-2); border-color: var(--v3-ink); font-weight: 600; }
+
+/* -- saved grids: the bar, the actions, the notices. Colour only, nothing animates; no fixed/sticky ------------------ */
+.v3-mon-gpanel { display: flex; flex-direction: column; gap: var(--v3-space-3); min-width: 0; }
+.v3-mon-gpanel:focus-visible { outline: 2px solid var(--v3-ink); outline-offset: 2px; }
+.v3-mon-gbar { display: flex; flex-direction: column; gap: var(--v3-space-2); min-width: 0; }
+.v3-mon-gtabs { display: flex; align-items: center; gap: var(--v3-space-2); min-width: 0; }
+.v3-mon-gtabs__strip { display: flex; flex: 1 1 auto; gap: var(--v3-space-2); min-width: 0; overflow-x: auto; }
+.v3-mon-gtabs__add { flex: none; width: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.v3-mon-gtabs__skeleton { width: 96px; border-radius: var(--v3-radius-pill); flex: none; }
+.v3-mon-gtab { flex: none; display: inline-flex; align-items: center; gap: var(--v3-space-2); max-width: 240px; }
+.v3-mon-gtab--on { font-weight: 600; border-width: 2px; }
+.v3-mon-gtab__name { min-width: 0; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3-mon-gtab__count { color: var(--v3-ink-muted); }
+.v3-mon-gmanage { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-1); }
+.v3-mon-gmanage [aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.v3-mon-gtabs__add[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.v3-mon-grid__dead { color: var(--v3-fin-ink); display: inline-flex; align-items: center; gap: var(--v3-space-1); }
+.v3-mon-gnotices { display: flex; flex-direction: column; gap: var(--v3-space-2); }
+.v3-mon-gnotice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-2); padding: var(--v3-space-1) var(--v3-space-3);
+  border: 1px solid var(--v3-line); border-radius: var(--v3-radius-md); background: var(--v3-surface-2); color: var(--v3-ink);
+}
+.v3-mon-gnotice--warn { background: var(--v3-fin-tint); color: var(--v3-fin-ink); border-color: transparent; }
+.v3-mon-gnotice__text { margin: 0; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.v3-mon-gnotice__refusal { margin: 0; flex-basis: 100%; }
+.v3-mon-gname { display: flex; flex-direction: column; gap: var(--v3-space-2); }
+.v3-mon-gname__row { display: flex; align-items: center; gap: var(--v3-space-2); }
+.v3-mon-gname__input {
+  flex: 1; min-width: 0; min-height: var(--v3-control); padding: 0 var(--v3-space-3); border-radius: var(--v3-radius-md);
+  border: 1px solid var(--v3-line-strong); background: var(--v3-surface); color: var(--v3-ink); box-sizing: border-box;
+}
+.v3-mon-gname__input[aria-invalid="true"] { border-color: var(--v3-danger-ink); }
+.v3-mon-gname__count { color: var(--v3-ink-muted); }
+.v3-mon-gname__count--over { color: var(--v3-danger-ink); font-weight: 600; }
+.v3-mon-gname__problem { margin: 0; color: var(--v3-danger-ink); }
+.v3-mon-selbar__target { margin: 0; flex-basis: 100%; }
 
 /* -- panels: a fixed height, never animated ---------------------------------------------------------------------- */
 .v3-mon-panel {

@@ -52,3 +52,10 @@ describe('the stylesheets around a terminal panel never move its box', () => {
     expect(scanPanelCss('/* transition: width */ .a { transition: background-color 1s, border-color 1s; } .b { transition: none; }')).toEqual([])
   })
 })
+
+describe('the monitor stylesheet', () => {
+  it('makes the hidden attribute real for the queue and the grid, whose classes declare a display', () => {
+    const css = stripComments(readFileSync(path.join(HERE, './Monitor.css'), 'utf8'))
+    expect(css).toMatch(/\.v3-mon \[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/)
+  })
+})

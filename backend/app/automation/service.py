@@ -46,7 +46,9 @@ MAX_TERMINAL_COMMAND_CHARS = 8_000
 _PROJECT_LAYOUT = re.compile(r"^project:(?!\.{1,2}$)[^/\\?#\x00-\x1f\x7f]{1,512}$")
 # A grid the user created (contract C24.1): the id is opaque, the scope is in the columns of the row.
 _CREATED_LAYOUT = re.compile(r"^g_[0-9a-f]{32}$")
-_REVISION = re.compile(r"^[1-9][0-9]{0,18}$")
+# The revision a DELETE saw: 0 too, the one of a row a phase 3 server wrote (bug 1 of the F4.4 QA). The store compares it
+# with the stored one and still refuses the virtual grid (`last_layout`), which also answers with revision 0.
+_REVISION = re.compile(r"^(?:0|[1-9][0-9]{0,18})$")
 MAX_PANEL_REF_CHARS = 200
 _PANEL_REF_KEYS = frozenset({"run_id", "attempt_id", "chat_session_key"})
 # What a grid name never holds (C24.6): control characters and line separators by category (`Cs`: SQLite cannot store a
@@ -1172,7 +1174,7 @@ class AutomationService:
     async def delete_grid(self, layout_id: str, revision: str | None) -> dict:
         _check_layout_id(layout_id)
         if not _REVISION.fullmatch(revision or ""):
-            raise AutomationError("revision_invalid", "revision must be a whole number of 1 or more", field="revision")
+            raise AutomationError("revision_invalid", "revision must be a whole number of 0 or more", field="revision")
         with _layout_refusals():
             return _written(await self.store.delete_layout(layout_id, int(revision)))
 

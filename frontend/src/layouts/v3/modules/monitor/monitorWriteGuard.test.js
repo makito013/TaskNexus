@@ -1,9 +1,10 @@
-// Guard of the writes of the monitor (phase F). The monitor REST client is imported ONLY by its two hooks: useActivity.js
-// reads (and may never call a write), useMonitorLayout.js is the one writer of a layout (putLayout). The panels of a chat
-// read through useChatPanelFeed.js (guarded by chatWriteGuard.test.js: it reads the chat socket and never sends on it);
-// a terminal panel reaches its socket through TerminalFrame with the address TerminalPanel.jsx builds. No other file
-// fetches, opens a connection, builds an API address by hand or touches web storage (only monitorPrefs.js may, for the
-// "Painéis por linha" of a device).
+// Guard of the writes of the monitor (phase F, allow list of phase 4, C26.3). The monitor REST client is imported ONLY by
+// its two hooks: useActivity.js reads the activity (monitorApi.fetchActivity, the one member any other file may call), and
+// useMonitorLayout.js is the one caller of the grid routes. The panels of a chat read through useChatPanelFeed.js
+// (guarded by chatWriteGuard.test.js: it reads the chat socket and never sends on it); a terminal panel reaches its
+// socket through TerminalFrame with the address TerminalPanel.jsx builds. No other file fetches, opens a connection,
+// builds an API address by hand or touches web storage (only monitorPrefs.js may, for the preferences of a device). No
+// file of the module renders HTML from a string (a grid name is text, never markup).
 //
 // The scanner is exported and a fixture battery proves it goes red (a source-reading test that never fails proves
 // nothing). Comments are read out first, so a word in a comment never counts.
@@ -13,10 +14,14 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+const SRC = path.resolve(HERE, '../../../..')
 
 export const LAYOUT_WRITER = 'useMonitorLayout.js'
 export const ACTIVITY_READER = 'useActivity.js'
 const API_OWNERS = [LAYOUT_WRITER, ACTIVITY_READER]
+// The member of monitorApi each owner other than the writer may call.
+const ALLOWED_CALLS = { [ACTIVITY_READER]: ['fetchActivity'] }
+const GRID_ROUTES = ['fetchGrids', 'createGrid', 'renameGrid', 'deleteGrid', 'pinGrid', 'unpinGrid', 'moveGrid']
 const CHAT_FEED = 'useChatPanelFeed.js'
 const STORAGE_OWNER = 'monitorPrefs.js'
 const TERMINAL_SOCKET_OWNER = 'TerminalPanel.jsx'
@@ -60,7 +65,16 @@ export function scanMonitorSource(file, source) {
     if (banned) problems.push(`imports ${banned}`)
   }
 
-  if (name !== LAYOUT_WRITER && /monitorApi\s*\.\s*put\w*/.test(code)) problems.push(`writes a layout outside ${LAYOUT_WRITER}`)
+  if (name !== LAYOUT_WRITER) {
+    const allowed = ALLOWED_CALLS[name] ?? []
+    // Not preceded by "/" or ".": the import path `…/services/monitorApi.js` is not a call.
+    for (const [, member] of code.matchAll(/(?<![\w$./])monitorApi\s*(?:\?\.|\.)\s*(\w+)/g)) {
+      if (!allowed.includes(member)) problems.push(`calls monitorApi.${member} outside ${LAYOUT_WRITER}`)
+    }
+    if (/(?<![\w$./])monitorApi\s*(?:\?\.\s*)?\[/.test(code)) problems.push(`reaches monitorApi by a computed member outside ${LAYOUT_WRITER}`)
+  }
+  if (/\bdangerouslySetInnerHTML\b/.test(code)) problems.push('renders HTML with dangerouslySetInnerHTML')
+  if (/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b/.test(code)) problems.push('writes HTML with innerHTML')
   if (/\bfetch\s*\(/.test(code)) problems.push('calls fetch( directly')
   if (/\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b/.test(code)) problems.push('opens its own connection')
   if (/(?<![\w$.])alert\s*\(|\bwindow\.alert\b/.test(code)) problems.push('uses alert(')
@@ -94,6 +108,7 @@ describe('write guard of modules/monitor', () => {
     const names = SOURCE_FILES.map((file) => path.basename(file))
     expect(names).toEqual(expect.arrayContaining([
       ...API_OWNERS, CHAT_FEED, STORAGE_OWNER, TERMINAL_SOCKET_OWNER, 'MonitorScreen.jsx', 'LiveGrid.jsx', 'ActivityList.jsx', 'ChatPanel.jsx',
+      'GridTabs.jsx', 'GridManageBar.jsx', 'GridNameDialog.jsx', 'GridNotice.jsx',
     ]))
   })
 
@@ -102,10 +117,18 @@ describe('write guard of modules/monitor', () => {
   })
 
   it('the owners really use what only they may (the rule has something to guard)', () => {
-    expect(readFileSync(path.join(HERE, LAYOUT_WRITER), 'utf8')).toMatch(/monitorApi\.putLayout/)
+    const writer = readFileSync(path.join(HERE, LAYOUT_WRITER), 'utf8')
+    for (const route of GRID_ROUTES) expect(writer).toMatch(new RegExp(`monitorApi\\.${route}\\(`))
     expect(readFileSync(path.join(HERE, ACTIVITY_READER), 'utf8')).toMatch(/monitorApi\.fetchActivity/)
     expect(readFileSync(path.join(HERE, STORAGE_OWNER), 'utf8')).toMatch(/localStorage/)
     expect(readFileSync(path.join(HERE, TERMINAL_SOCKET_OWNER), 'utf8')).toMatch(/\/ws\/automation-terminal\//)
+  })
+
+  it('the whole-list routes of phase 3 left the front: no source file of src calls them', () => {
+    const offenders = listSources(SRC)
+      .filter((file) => /fetchLayout\(|putLayout\(/.test(readFileSync(file, 'utf8')))
+      .map((file) => path.relative(SRC, file))
+    expect(offenders).toEqual([])
   })
 })
 
@@ -119,7 +142,17 @@ describe('scanMonitorSource (fixtures prove the detector goes red)', () => {
     ['the chat socket in a component', "import { connect } from '../../../../services/chatSocket.js'", /chat client/],
     ['the generic api client', "import { api } from '../../../../services/api.js'", /services\/api/],
     ['the automations client', "import { automationsApi } from '../../../../services/automationsApi.js'", /automationsApi/],
-    ['a write of a layout in a component', 'monitorApi.putLayout(id, [])', /writes a layout/],
+    ['a write of a layout in a component', 'monitorApi.putLayout(id, [])', /calls monitorApi\.putLayout outside useMonitorLayout\.js/],
+    ['a grid created in a component', "monitorApi.createGrid({ source, name: 'Grade 2' })", /calls monitorApi\.createGrid outside/],
+    ['a grid deleted in a component', 'monitorApi.deleteGrid(id, revision)', /calls monitorApi\.deleteGrid outside/],
+    ['a pin in a component', 'monitorApi.pinGrid(id, panels)', /calls monitorApi\.pinGrid outside/],
+    ['a move in a component', "monitorApi.moveGrid(id, 'later')", /calls monitorApi\.moveGrid outside/],
+    ['even the activity read in a component', 'monitorApi.fetchActivity({ source })', /calls monitorApi\.fetchActivity outside/],
+    ['an optional call', 'monitorApi?.unpinGrid(id, [key])', /calls monitorApi\.unpinGrid outside/],
+    ['a computed member', "monitorApi['renameGrid'](id, name)", /computed member/],
+    ['dangerouslySetInnerHTML', '<div dangerouslySetInnerHTML={{__html: name}} />', /dangerouslySetInnerHTML/],
+    ['innerHTML', 'el.innerHTML = name', /innerHTML/],
+    ['insertAdjacentHTML', "el.insertAdjacentHTML('beforeend', name)", /innerHTML/],
     ['a direct fetch', "await fetch('/x', { method: 'PUT' })", /fetch\(/],
     ['a socket', "new WebSocket('ws://x')", /own connection/],
     ['alert', "alert('Falhou')", /alert\(/],
@@ -135,11 +168,13 @@ describe('scanMonitorSource (fixtures prove the detector goes red)', () => {
     expect(problems.join('\n')).toMatch(expected)
   })
 
-  it('the reading hook may read and never write; the layout hook may write', () => {
+  it('the reading hook may only read the activity; the layout hook may call every grid route', () => {
     const imports = "import { monitorApi } from '../../../../services/monitorApi.js'\n"
     expect(scan(`${imports}monitorApi.fetchActivity({})`, ACTIVITY_READER)).toEqual([])
-    expect(scan(`${imports}monitorApi.putLayout(id, [])`, ACTIVITY_READER).join()).toMatch(/writes a layout/)
-    expect(scan(`${imports}monitorApi.fetchLayout(id)\nmonitorApi.putLayout(id, [])`, LAYOUT_WRITER)).toEqual([])
+    expect(scan(`${imports}monitorApi.fetchGrids({ source })`, ACTIVITY_READER).join()).toMatch(/calls monitorApi\.fetchGrids outside useMonitorLayout\.js/)
+    expect(scan(`${imports}monitorApi.pinGrid(id, [])`, ACTIVITY_READER).join()).toMatch(/calls monitorApi\.pinGrid outside/)
+    expect(scan(`${imports}${GRID_ROUTES.map((route) => `monitorApi.${route}(id)`).join('\n')}`, LAYOUT_WRITER)).toEqual([])
+    expect(scan(`${imports}el.innerHTML = name`, LAYOUT_WRITER).join()).toMatch(/innerHTML/)
   })
 
   it('only monitorPrefs.js may touch web storage, and only TerminalPanel.jsx may name a socket path', () => {

@@ -11,7 +11,7 @@ import MobileMonitor from './MobileMonitor.jsx'
 import { usePanelsPerRow } from './monitorPrefs.js'
 import { ProjectNameProvider } from './projectNameContext.js'
 import { useActivity } from './useActivity.js'
-import { useMonitorLayout } from './useMonitorLayout.js'
+import { gridText, useMonitorLayout } from './useMonitorLayout.js'
 import './Monitor.css'
 
 export const PHONE_QUERY = '(max-width: 767px)'
@@ -42,8 +42,11 @@ export function missedSentence(fresh) {
   return `${fresh.length} horários foram perdidos e não rodaram.`
 }
 
+// The sentence a person's own action asks for (`announce`) is written at once, ahead of the 2 s limit, and restarts the
+// clock; the state changes of the queue keep the limit. The same sentence twice in a row still counts as a new write.
 function useStateAnnouncer(rows, ready, schedules = null) {
   const [text, setText] = useState('')
+  const [repeat, setRepeat] = useState(false)
   const previousRef = useRef(null)
   const queueRef = useRef(null)
   const lastRef = useRef(0)
@@ -82,12 +85,20 @@ function useStateAnnouncer(rows, ready, schedules = null) {
     else if (!timerRef.current) timerRef.current = setTimeout(flush, wait)
   }, [rows, ready, schedules])
   useEffect(() => () => clearTimeout(timerRef.current), [])
-  return text
+  const announce = useCallback((sentence) => {
+    clearTimeout(timerRef.current)
+    timerRef.current = null
+    queueRef.current = null
+    lastRef.current = Date.now()
+    setText(sentence)
+    setRepeat((current) => !current)
+  }, [])
+  return { text: repeat ? `${text}\u200b` : text, announce }
 }
 
 // The monitor: the activity queue and the live grid of one source.
-//   source: 'automations' (the runs, layout 'automations') | 'project' (the chats and terminals of one project,
-//           layout 'project:<workspaceKey>')
+//   source: 'automations' (the runs) | 'project' (the chats and terminals of one project, `workspaceKey`); each source has
+//           its own saved grids (useMonitorLayout)
 //   markedKey: the row the address asked for ("Abrir no monitor" of a run): it starts selected and in view
 //   navigate: the shell's navigate (open a chat, a terminal, the runs)
 // Phone: a list and one item at a time (MobileMonitor). Tablet: the queue folds above the grid. Desktop: side by side.
@@ -95,9 +106,8 @@ function useStateAnnouncer(rows, ready, schedules = null) {
 //   run that waits), both only for the automations
 //   projectName(key): the name of a project in the registry the host already reads (lot 3.5: the reasons name it)
 export default function MonitorScreen({ source, workspaceKey = null, markedKey = null, navigate, runDetails = null, waiting = null, scheduleInfo = null, toast = null, projectName = null }) {
-  const layoutId = source === 'project' ? `project:${workspaceKey}` : 'automations'
   const activity = useActivity({ source, workspaceKey })
-  const layout = useMonitorLayout(layoutId)
+  const grids = useMonitorLayout({ source, workspaceKey })
   const [panelsPerRow, setPanelsPerRow] = usePanelsPerRow()
   const phone = useMediaQuery(PHONE_QUERY)
   const desktop = useMediaQuery(DESKTOP_QUERY)
@@ -106,8 +116,8 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
     [activity.rows, runDetails],
   )
   const rowsByKey = useMemo(() => new Map(rows.map((row) => [rowKey(row), row])), [rows])
-  const pinnedKeys = useMemo(() => new Set(layout.panels.map(panelKey)), [layout.panels])
-  const announcement = useStateAnnouncer(rows, activity.status === 'ready', source === 'automations' ? activity.schedules : null)
+  const pinnedKeys = useMemo(() => new Set(grids.panels.map(panelKey)), [grids.panels])
+  const { text: announcement, announce } = useStateAnnouncer(rows, activity.status === 'ready', source === 'automations' ? activity.schedules : null)
   const [queueOpen, setQueueOpen] = useState(null)
 
   const openChat = useCallback((key) => key && navigate(chatPath(key)), [navigate])
@@ -115,18 +125,33 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
   const seeDenied = useCallback((runId) => navigate(`/automations/runs?run=${encodeURIComponent(runId)}`), [navigate])
   const openAutomation = useCallback((id) => navigate(id == null ? '/automations' : `/automations/${id}`), [navigate])
   const createAutomation = useCallback(() => navigate('/automations/new'), [navigate])
-  const pin = useCallback((selected) => layout.pin(selected.map(panelOf)), [layout])
+  const gridName = grids.active?.name ?? null
+  const pin = useCallback(async (selected) => {
+    const result = await grids.pin(selected.map(panelOf))
+    if (result.ok && selected.length > 0) {
+      const name = result.layout?.name ?? gridName
+      announce(selected.length === 1 ? gridText.pinned(selected[0].title, name) : `${selected.length} itens fixados na grade “${name}”.`)
+    }
+    return result
+  }, [grids, gridName, announce])
+  const unpin = useCallback(async (key) => {
+    const title = rowsByKey.get(key)?.title ?? 'Item fora da fila'
+    const result = await grids.unpin(key)
+    if (result.ok && result.layout) announce(gridText.unpinned(title, result.layout.name))
+    return result
+  }, [grids, rowsByKey, announce])
 
-  const status = activity.status === 'ready' && layout.status === 'failed' ? 'ready' : activity.status
+  const status = activity.status === 'ready' && grids.status === 'failed' ? 'ready' : activity.status
   const queue = (
     <ActivityList
       status={status}
       rows={rows}
       error={activity.error}
       pinnedKeys={pinnedKeys}
-      pinnedTerminals={countTerminals(layout.panels)}
+      pinnedTerminals={countTerminals(grids.panels)}
+      gridName={gridName}
       onPin={pin}
-      onUnpin={layout.unpin}
+      onUnpin={unpin}
       onRetry={activity.refetch}
       onOpenProcess={openProcess}
       markedKey={markedKey}
@@ -149,21 +174,23 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
       />
     )
   } else {
-    const grid = layout.status === 'failed' ? (
+    const grid = grids.status === 'failed' ? (
       <section className="v3-mon-grid" aria-labelledby="v3-mon-grid-title">
         <h2 id="v3-mon-grid-title" className="v3-type-title-sm">Grade ao vivo</h2>
         <div className="v3-mon-state" role="alert">
           <p className="v3-type-body-sm"><b>Não consegui carregar a grade.</b></p>
-          <button type="button" className="v3-mon-link v3-mon-touch" onClick={layout.retry}>Tentar de novo</button>
+          <button type="button" className="v3-mon-link v3-mon-touch" onClick={grids.retry}>Tentar de novo</button>
         </div>
       </section>
     ) : (
       <LiveGrid
-        panels={layout.panels}
+        grids={grids}
+        announce={announce}
+        queueReady={activity.status === 'ready'}
         rowsByKey={rowsByKey}
         panelsPerRow={panelsPerRow}
         onPanelsPerRowChange={setPanelsPerRow}
-        onUnpin={layout.unpin}
+        onUnpin={unpin}
         onOpenChat={openChat}
         onSeeDenied={seeDenied}
         waiting={waiting}
@@ -171,7 +198,7 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
     )
     // ONE tree for desktop and tablet (same elements in the same places): crossing 1280 px only folds the queue, it never
     // remounts the grid, so no terminal panel lets go of its terminal and attaches again.
-    const open = desktop || (queueOpen ?? (layout.panels.length === 0 || Boolean(markedKey)))
+    const open = desktop || (queueOpen ?? (grids.panels.length === 0 || Boolean(markedKey)))
     content = (
       <div className={`v3-mon-layout ${desktop ? 'v3-mon-layout--side' : 'v3-mon-layout--stacked'}`}>
         {desktop ? null : (

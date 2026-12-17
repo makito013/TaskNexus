@@ -138,9 +138,9 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
 // with "Fixar (N)". At most 6 terminals in the grid: a selection that would pass it leaves "Fixar" aria-disabled with an
 // alert, and nothing is pinned partially. A manual terminal is listed but opens on its own screen (phase 1).
 //   rows: already in the fixed order; pinnedKeys: Set of rowKey on the grid; markedKey: the row the address asked for
-//   onPin(rows) -> Promise<{ ok, code? }>; onUnpin(key); onOpenProcess(row)
+//   gridName: the active grid, where "Fixar" sends the rows; onPin(rows) -> Promise<{ ok, code? }>; onUnpin(key); onOpenProcess(row)
 export default function ActivityList({
-  status, rows, error = null, pinnedKeys, pinnedTerminals, onPin, onUnpin, onRetry, onOpenProcess = null, markedKey = null, waiting = null,
+  status, rows, error = null, pinnedKeys, pinnedTerminals, gridName = null, onPin, onUnpin, onRetry, onOpenProcess = null, markedKey = null, waiting = null,
 }) {
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -282,6 +282,7 @@ export default function ActivityList({
             Fixar ({selectedRows.length})
           </Button>
           <Button variant="text" size="sm" className="v3-mon-touch" onClick={() => { setSelected(new Set()); setRefusal(null) }}>Limpar</Button>
+          {gridName ? <p className="v3-mon-selbar__target v3-type-caption v3-mon-muted">Fixar vai para a grade “{gridName}”.</p> : null}
           {problem || refusal ? (
             <p id="v3-mon-pin-problem" className="v3-mon-selbar__alert v3-type-body-sm" role="alert">{problem ?? refusal}</p>
           ) : null}

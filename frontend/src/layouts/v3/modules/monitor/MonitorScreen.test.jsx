@@ -1,8 +1,12 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react'
 import { monitorApi } from '../../../../services/monitorApi.js'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import MonitorScreen, { DESKTOP_QUERY, PHONE_QUERY } from './MonitorScreen.jsx'
+import { gridListOf, gridOf, gridWritten } from '../../../../test/monitorGridFixtures.js'
 import { resetMonitorPrefsMemoryForTests } from './monitorPrefs.js'
+
+installDialogElementStub()
 
 // The panels have their own tests: here they only say which item they show.
 vi.mock('./ChatPanel.jsx', () => ({ default: ({ title }) => <article aria-label={`painel ${title}`} /> }))
@@ -57,8 +61,8 @@ afterEach(() => {
 describe('MonitorScreen', () => {
   it('desktop: the queue and the grid side by side; pinning puts the panel in the grid', async () => {
     viewport(1440)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [] })
-    const put = vi.spyOn(monitorApi, 'putLayout').mockImplementation((_id, panels) => Promise.resolve({ panels }))
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([])))
+    const pin = vi.spyOn(monitorApi, 'pinGrid').mockResolvedValue(gridWritten(gridOf([{ kind: 'terminal', ref: { run_id: 'r1' } }], { revision: 2 })))
     render(<MonitorScreen source="automations" navigate={vi.fn()} />)
     await screen.findByText('Deploy')
     expect(screen.getByRole('heading', { name: 'Fila de atividade' })).toBeTruthy()
@@ -69,22 +73,23 @@ describe('MonitorScreen', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Selecionar Deploy' }))
     fireEvent.click(screen.getByRole('button', { name: 'Fixar (1)' }))
     await screen.findByRole('article', { name: 'painel Deploy' })
-    expect(put).toHaveBeenCalledWith('automations', [{ kind: 'terminal', ref: { run_id: 'r1' } }])
+    expect(pin).toHaveBeenCalledWith('automations', [{ kind: 'terminal', ref: { run_id: 'r1' } }])
     expect(screen.getAllByRole('status')).toHaveLength(1)
+    expect(screen.getByRole('status').textContent).toContain('“Deploy” fixado na grade “Grade 1”.')
   })
 
   it('a project reads its own source and its own grid', async () => {
     viewport(1440)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [] })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([], { id: 'project:Pessoal', source: 'project', workspaceKey: 'Pessoal' })))
     render(<MonitorScreen source="project" workspaceKey="Pessoal" navigate={vi.fn()} />)
     await screen.findByText('Deploy')
     expect(monitorApi.fetchActivity).toHaveBeenCalledWith({ source: 'project', workspaceKey: 'Pessoal' })
-    expect(monitorApi.fetchLayout).toHaveBeenCalledWith('project:Pessoal')
+    expect(monitorApi.fetchGrids).toHaveBeenCalledWith({ source: 'project', workspaceKey: 'Pessoal' })
   })
 
   it('a manual terminal opens on its own screen', async () => {
     viewport(1440)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [] })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([])))
     const navigate = vi.fn()
     render(<MonitorScreen source="project" workspaceKey="P" navigate={navigate} />)
     const row = (await screen.findByText('bash')).closest('li')
@@ -94,7 +99,7 @@ describe('MonitorScreen', () => {
 
   it('tablet: the queue folds above the grid, folded once something is pinned', async () => {
     viewport(1000)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [{ kind: 'chat', ref: { run_id: 'r2' } }] })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([{ kind: 'chat', ref: { run_id: 'r2' } }])))
     render(<MonitorScreen source="automations" navigate={vi.fn()} />)
     await screen.findByRole('article', { name: 'painel Revisar' })
     const fold = screen.getByRole('button', { name: 'Fila de atividade · 3' })
@@ -105,7 +110,7 @@ describe('MonitorScreen', () => {
 
   it('tablet: a row the address marks opens the queue even with panels pinned (Abrir no monitor)', async () => {
     viewport(1000)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [{ kind: 'chat', ref: { run_id: 'r2' } }] })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([{ kind: 'chat', ref: { run_id: 'r2' } }])))
     render(<MonitorScreen source="automations" markedKey="r1" navigate={vi.fn()} />)
     await screen.findByRole('article', { name: 'painel Revisar' })
     expect(screen.getByRole('button', { name: 'Fila de atividade · 3' }).getAttribute('aria-expanded')).toBe('true')
@@ -114,7 +119,7 @@ describe('MonitorScreen', () => {
 
   it('a grid that fails to load says so and keeps the queue', async () => {
     viewport(1440)
-    vi.spyOn(monitorApi, 'fetchLayout').mockRejectedValue(new Error('down'))
+    vi.spyOn(monitorApi, 'fetchGrids').mockRejectedValue(new Error('down'))
     render(<MonitorScreen source="automations" navigate={vi.fn()} />)
     expect(await screen.findByText('Não consegui carregar a grade.')).toBeTruthy()
     expect(screen.getByText('Deploy')).toBeTruthy()
@@ -122,7 +127,7 @@ describe('MonitorScreen', () => {
 
   it('phone: one item at a time with Anterior / Próximo, no grid and no checkbox', async () => {
     viewport(390)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [] })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([])))
     const navigate = vi.fn()
     render(<MonitorScreen source="automations" navigate={navigate} />)
     fireEvent.click(await screen.findByRole('button', { name: /Revisar/ }))
@@ -142,14 +147,14 @@ describe('MonitorScreen', () => {
 
   it('phone: the item of the address opens directly', async () => {
     viewport(390)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [] })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([])))
     render(<MonitorScreen source="automations" markedKey="r1" navigate={vi.fn()} />)
     await waitFor(() => expect(screen.getByRole('article', { name: 'painel Deploy' })).toBeTruthy())
   })
 
   it('crossing 1280 px folds the queue but never remounts a terminal panel (it would let go of its terminal)', async () => {
     viewport(1440)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [{ kind: 'terminal', ref: { run_id: 'r1' } }] })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([{ kind: 'terminal', ref: { run_id: 'r1' } }])))
     render(<MonitorScreen source="automations" navigate={vi.fn()} />)
     await screen.findByRole('article', { name: 'painel Deploy' })
     expect(terminalMounts).toEqual(['Deploy'])
@@ -162,21 +167,21 @@ describe('MonitorScreen', () => {
 
   it('"Soltar" writes the grid without that panel and the panel leaves (its connection closes on unmount) (CA22)', async () => {
     viewport(1440)
-    vi.spyOn(monitorApi, 'fetchLayout').mockResolvedValue({ panels: [{ kind: 'terminal', ref: { run_id: 'r1' } }, { kind: 'chat', ref: { run_id: 'r2' } }] })
-    const put = vi.spyOn(monitorApi, 'putLayout').mockImplementation((_id, panels) => Promise.resolve({ panels }))
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([{ kind: 'terminal', ref: { run_id: 'r1' } }, { kind: 'chat', ref: { run_id: 'r2' } }])))
+    const unpin = vi.spyOn(monitorApi, 'unpinGrid').mockResolvedValue(gridWritten(gridOf([{ kind: 'chat', ref: { run_id: 'r2' } }], { revision: 2 })))
     render(<MonitorScreen source="automations" navigate={vi.fn()} />)
     await screen.findByRole('article', { name: 'painel Deploy' })
     fireEvent.click(screen.getByRole('button', { name: 'Soltar Deploy da grade' }))
     await waitFor(() => expect(screen.queryByRole('article', { name: 'painel Deploy' })).toBeNull())
-    expect(put).toHaveBeenCalledWith('automations', [{ kind: 'chat', ref: { run_id: 'r2' } }])
+    expect(unpin).toHaveBeenCalledWith('automations', ['r1'])
     expect(screen.getByRole('article', { name: 'painel Revisar' })).toBeTruthy()
   })
 
   it('"Fixar" with the grid unread writes nothing and says why; after "Tentar de novo" it works', async () => {
     viewport(1440)
     const server = [{ kind: 'chat', ref: { run_id: 'old1' } }]
-    vi.spyOn(monitorApi, 'fetchLayout').mockRejectedValueOnce(new Error('down')).mockResolvedValue({ panels: server })
-    const put = vi.spyOn(monitorApi, 'putLayout').mockImplementation((_id, panels) => Promise.resolve({ panels }))
+    vi.spyOn(monitorApi, 'fetchGrids').mockRejectedValueOnce(new Error('down')).mockResolvedValue(gridListOf(gridOf(server)))
+    const put = vi.spyOn(monitorApi, 'pinGrid').mockResolvedValue(gridWritten(gridOf([...server, { kind: 'terminal', ref: { run_id: 'r1' } }], { revision: 2 })))
     render(<MonitorScreen source="automations" navigate={vi.fn()} />)
     await screen.findByText('Não consegui carregar a grade.')
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Selecionar Deploy' }))
@@ -187,6 +192,101 @@ describe('MonitorScreen', () => {
     await waitFor(() => expect(screen.queryByText('Não consegui carregar a grade.')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Fixar (1)' }))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
-    expect(put).toHaveBeenCalledWith('automations', [...server, { kind: 'terminal', ref: { run_id: 'r1' } }])
+    expect(put).toHaveBeenCalledWith('automations', [{ kind: 'terminal', ref: { run_id: 'r1' } }])
+  })
+
+  describe('saved grids', () => {
+    const chatPanel = { kind: 'chat', ref: { run_id: 'r2' } }
+    const terminalPanel = { kind: 'terminal', ref: { run_id: 'r1' } }
+    const two = () => gridListOf(
+      gridOf([terminalPanel], { id: 'automations', name: 'Grade 1', position: 0 }),
+      gridOf([chatPanel], { id: 'g_two', name: 'Grade 2', position: 1 }),
+    )
+
+    it('opens the grid of the device, shows only its panels and tells where "Fixar" goes', async () => {
+      viewport(1440)
+      vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(two())
+      render(<MonitorScreen source="automations" navigate={vi.fn()} />)
+      await screen.findByRole('article', { name: 'painel Deploy' })
+      expect(screen.queryByRole('article', { name: 'painel Revisar' })).toBeNull()
+      fireEvent.click(screen.getByRole('tab', { name: /^Grade 2/ }))
+      await screen.findByRole('article', { name: 'painel Revisar' })
+      expect(screen.queryByRole('article', { name: 'painel Deploy' })).toBeNull()
+      expect(screen.getByRole('status').textContent).toContain('Grade “Grade 2” aberta. 1 painel.')
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Selecionar Deploy' }))
+      expect(screen.getByText('Fixar vai para a grade “Grade 2”.')).toBeTruthy()
+    })
+
+    it('switching grades does not remount the queue, and there is one status region', async () => {
+      viewport(1440)
+      vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(two())
+      render(<MonitorScreen source="automations" navigate={vi.fn()} />)
+      await screen.findByRole('article', { name: 'painel Deploy' })
+      const queueBefore = screen.getByRole('list', { name: 'Itens da fila' })
+      fireEvent.click(screen.getByRole('tab', { name: /^Grade 2/ }))
+      await screen.findByRole('article', { name: 'painel Revisar' })
+      expect(screen.getByRole('list', { name: 'Itens da fila' })).toBe(queueBefore)
+      expect(screen.getAllByRole('status')).toHaveLength(1)
+    })
+
+    it('"Nova grade" creates the next one, makes it active, puts the focus on its tab and says it', async () => {
+      viewport(1440)
+      vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(two())
+      const created = gridOf([], { id: 'g_new', name: 'Grade 3', position: 2 })
+      const create = vi.spyOn(monitorApi, 'createGrid').mockResolvedValue(gridWritten(created, ...two().layouts))
+      render(<MonitorScreen source="automations" navigate={vi.fn()} />)
+      await screen.findByRole('article', { name: 'painel Deploy' })
+      fireEvent.click(screen.getByRole('button', { name: 'Nova grade' }))
+      await waitFor(() => expect(screen.getByRole('tab', { name: /^Grade 3/ }).getAttribute('aria-selected')).toBe('true'))
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ source: 'automations', name: 'Grade 3' }))
+      expect(document.activeElement).toBe(screen.getByRole('tab', { name: /^Grade 3/ }))
+      expect(screen.getByRole('status').textContent).toContain('Grade “Grade 3” criada.')
+    })
+
+    it('renames to a name that looks like HTML and shows it as text (CA01)', async () => {
+      viewport(1440)
+      vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([terminalPanel])))
+      const renamed = gridOf([terminalPanel], { name: '<img src=x onerror=1>', revision: 2 })
+      const rename = vi.spyOn(monitorApi, 'renameGrid').mockResolvedValue(gridWritten(renamed))
+      const { container } = render(<MonitorScreen source="automations" navigate={vi.fn()} />)
+      await screen.findByRole('article', { name: 'painel Deploy' })
+      fireEvent.click(screen.getByRole('button', { name: 'Renomear a grade “Grade 1”' }))
+      fireEvent.change(screen.getByLabelText('Nome da grade'), { target: { value: '<img src=x onerror=1>' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+      await waitFor(() => expect(screen.getByRole('tab').title).toBe('<img src=x onerror=1>'))
+      expect(rename).toHaveBeenCalledWith('automations', '<img src=x onerror=1>')
+      expect(container.querySelector('img')).toBeNull()
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Renomear a grade/ }))
+    })
+
+    it('deleting shows the undo strip, falls to the neighbour and "Desfazer" brings the grade back', async () => {
+      viewport(1440)
+      vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(two())
+      const left = gridOf([chatPanel], { id: 'g_two', name: 'Grade 2', position: 0 })
+      vi.spyOn(monitorApi, 'deleteGrid').mockResolvedValue({ layout: gridOf([terminalPanel], { id: 'automations', name: 'Grade 1', position: 0 }), layouts: [left] })
+      const restored = gridOf([terminalPanel], { id: 'g_back', name: 'Grade 1', position: 0 })
+      const create = vi.spyOn(monitorApi, 'createGrid').mockResolvedValue(gridWritten(restored, { ...left, position: 1 }))
+      render(<MonitorScreen source="automations" navigate={vi.fn()} />)
+      await screen.findByRole('article', { name: 'painel Deploy' })
+      fireEvent.click(screen.getByRole('button', { name: 'Excluir a grade “Grade 1”' }))
+      await screen.findByText('Grade “Grade 1” excluída.')
+      expect(screen.getByRole('article', { name: 'painel Revisar' })).toBeTruthy()
+      expect(document.activeElement).toBe(screen.getByRole('tab', { name: /^Grade 2/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Desfazer' }))
+      await waitFor(() => expect(screen.getByRole('article', { name: 'painel Deploy' })).toBeTruthy())
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Grade 1', panels: [terminalPanel], index: 0 }))
+      expect(screen.queryByText('Grade “Grade 1” excluída.')).toBeNull()
+    })
+
+    it('a pinned item that left the queue is "Fora da fila", never connected, and "Soltar" clears it', async () => {
+      viewport(1440)
+      vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([{ kind: 'terminal', ref: { run_id: 'gone' } }])))
+      const unpin = vi.spyOn(monitorApi, 'unpinGrid').mockResolvedValue(gridWritten(gridOf([], { revision: 2 })))
+      render(<MonitorScreen source="automations" navigate={vi.fn()} />)
+      expect(await screen.findByText(/1 fora da fila/)).toBeTruthy()
+      expect(terminalMounts).toEqual([])
+      fireEvent.click(screen.getByRole('button', { name: 'Soltar Item fora da fila da grade' }))
+      await waitFor(() => expect(unpin).toHaveBeenCalledWith('automations', ['gone']))
+    })
   })
 })

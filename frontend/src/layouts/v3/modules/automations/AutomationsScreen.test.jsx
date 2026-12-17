@@ -19,9 +19,10 @@ vi.mock('../projects/useWorkspaceRegistry.js', () => ({
 }))
 vi.mock('../../../../services/api.js', () => ({ api: { fetchBoardColumns: vi.fn().mockResolvedValue([]) } }))
 vi.mock('../../../../services/monitorApi.js', () => ({
-  monitorApi: { fetchActivity: vi.fn(), fetchLayout: vi.fn(), putLayout: vi.fn() },
+  monitorApi: { fetchActivity: vi.fn(), fetchGrids: vi.fn(), pinGrid: vi.fn(), unpinGrid: vi.fn() },
 }))
 const { monitorApi } = await import('../../../../services/monitorApi.js')
+const { gridListOf, gridOf } = await import('../../../../test/monitorGridFixtures.js')
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { default: AutomationsScreen } = await import('./AutomationsScreen.jsx')
 const { CAPABILITIES, automation, run , SCHEDULE_INFO, SCHEDULE_PREVIEW } = await import('./automationsFixtures.js')
@@ -151,14 +152,14 @@ describe('AutomationsScreen', () => {
   })
 
   it('the tab "Fila de atividade" is the monitor of the runs, with the run of the address marked (phase F)', async () => {
-    monitorApi.fetchLayout.mockResolvedValue({ id: 'automations', panels: [] })
+    monitorApi.fetchGrids.mockResolvedValue(gridListOf(gridOf([])))
     monitorApi.fetchActivity.mockResolvedValue({ rows: [
       { kind: 'run', id: 'r9', title: 'Revisar · #132', status: 'running', origin: 'automation', agent_kind: 'claude', panel: 'chat', refs: { run_id: 'r9' }, started_at: 1 },
     ] })
     renderScreen({ tab: 'activity', automationId: null }, '?run=r9')
     expect(await screen.findByRole('checkbox', { name: 'Selecionar Revisar · #132' })).toHaveProperty('checked', true)
     expect(monitorApi.fetchActivity).toHaveBeenCalledWith({ source: 'automations', workspaceKey: null })
-    expect(monitorApi.fetchLayout).toHaveBeenCalledWith('automations')
+    expect(monitorApi.fetchGrids).toHaveBeenCalledWith({ source: 'automations', workspaceKey: null })
     expect(screen.getByRole('button', { name: 'Fixar (1)' })).toBeTruthy()
   })
 

@@ -53,6 +53,8 @@ function resolveElement(target) {
 // trigger. Nothing is rendered inside the dialog while it is closed.
 //
 // size: 'md' (720px) | 'narrow' (520px).
+// placement: 'center' (default) | 'top'. 'top' anchors the dialog to the top of the visible area so a
+// virtual keyboard on a tablet does not cover the field (the panel scrolls inside when it is too tall).
 // role: optional, 'alertdialog' for a confirmation that interrupts (a dialog that asks for a decision about a risk).
 export default function Dialog({
   open,
@@ -62,6 +64,7 @@ export default function Dialog({
   children,
   footer = null,
   size = 'md',
+  placement = 'center',
   returnFocusTo = null,
   role,
 }) {
@@ -116,7 +119,7 @@ export default function Dialog({
   return (
     <dialog
       ref={dialogRef}
-      className={`v3-dialog v3-dialog--${size}`}
+      className={`v3-dialog v3-dialog--${size}${placement === 'top' ? ' v3-dialog--top' : ''}`}
       role={role}
       aria-labelledby={titleId}
       onCancel={handleCancel}

@@ -233,11 +233,23 @@ def test_index_parsing(env, index):
     assert rows(env) == []
 
 
-@pytest.mark.parametrize("revision", [None, "", "0", "-1", "1.0", "abc", "true", " 1", "1_0", "٣", "9" * 30])
+# "0" is a revision a DELETE may carry (a row a phase 3 server wrote has it): its cases are below. A leading zero or a
+# signed zero is still not a revision.
+@pytest.mark.parametrize("revision", [None, "", "00", "01", "-0", "+0", "-1", "1.0", "abc", "true", " 1", "1_0", "٣",
+                                      "9" * 30])
 def test_revision_parsing(env, revision):
     params = {} if revision is None else {"revision": revision}
 
     assert refusal(env.client.delete(f"{GRIDS}/automations", params=params)) == (422, "revision_invalid", "revision")
+
+
+def test_revision_0_on_the_virtual_grid_is_the_last_layout(env):
+    """The virtual default grid also answers with revision 0, and it is still never deleted (it has no `created_at`)."""
+    refused = env.client.delete(f"{GRIDS}/automations", params={"revision": "0"})
+
+    assert refusal(refused) == (409, "last_layout", None)
+    assert rows(env) == []
+    assert [layout["id"] for layout in listed(env)["layouts"]] == ["automations"]
 
 
 def test_an_unreadable_body_or_an_unknown_field_is_a_validation_error(env):
@@ -335,6 +347,55 @@ def test_a_phase3_row_beside_other_grids_is_not_the_last_layout(env):
     assert renamed["revision"] == 1 and keys(renamed) == ["a"]
     deleted = env.client.delete(f"{GRIDS}/automations", params={"revision": 1})
     assert deleted.status_code == 200 and [layout["id"] for layout in deleted.json()["layouts"]] == [other["id"]]
+
+
+def phase3_row_beside(env) -> dict:
+    """A stored default grid with revision 0 (the upsert of a phase 3 server) beside another grid of its scope."""
+    other = create(env).json()["layout"]
+    assert env.client.delete(f"{GRIDS}/automations", params={"revision": 1}).status_code == 200
+    with sqlite3.connect(env.db) as conn:
+        conn.execute(
+            "INSERT INTO monitor_layouts (id, name, source, workspace_key, panels, created_at, updated_at) "
+            "VALUES ('automations', 'automations', 'automations', NULL, ?, 30.0, 40.0)",
+            ('[{"kind": "chat", "ref": {"run_id": "a"}}]',),
+        )
+    return other
+
+
+def test_a_phase3_row_is_deleted_with_the_revision_0_it_was_read_with(env):
+    """Bug 1 of the F4.4 QA: the list shows the row with revision 0, and the DELETE the screen sends with it deletes it."""
+    other = phase3_row_beside(env)
+    seen = next(layout for layout in listed(env)["layouts"] if layout["id"] == "automations")
+    assert (seen["revision"], seen["persisted"]) == (0, False)
+
+    deleted = env.client.delete(f"{GRIDS}/automations", params={"revision": seen["revision"]})
+
+    assert deleted.status_code == 200
+    assert (deleted.json()["layout"]["id"], deleted.json()["layout"]["revision"], keys(deleted.json()["layout"])) == (
+        "automations", 0, ["a"])
+    assert [layout["id"] for layout in deleted.json()["layouts"]] == [other["id"]]
+    assert listed(env)["layouts"] == deleted.json()["layouts"]
+    assert [row[0] for row in rows(env)] == [other["id"]]
+
+
+def test_a_phase3_row_refuses_a_revision_it_does_not_have(env):
+    other = phase3_row_beside(env)
+
+    refused = env.client.delete(f"{GRIDS}/automations", params={"revision": 1})
+
+    assert refusal(refused) == (409, "layout_conflict", None) and refused.json()["layout"]["revision"] == 0
+    assert {layout["id"] for layout in listed(env)["layouts"]} == {"automations", other["id"]}
+
+
+def test_a_grid_written_since_refuses_the_revision_0_of_an_old_read(env):
+    """Revision 0 is compared as any other: once a write gave the row revision 1, the old read is a conflict."""
+    phase3_row_beside(env)
+    assert env.client.patch(f"{GRIDS}/automations", json={"name": "Renamed"}).json()["layout"]["revision"] == 1
+
+    refused = env.client.delete(f"{GRIDS}/automations", params={"revision": 0})
+
+    assert refusal(refused) == (409, "layout_conflict", None) and refused.json()["layout"]["revision"] == 1
+    assert len(listed(env)["layouts"]) == 2
 
 
 def test_the_last_grid_is_never_deleted(env):
