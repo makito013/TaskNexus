@@ -37,6 +37,7 @@ _SCHEMA = (
         model TEXT,
         folder_ref TEXT NOT NULL,
         use_card_folder INTEGER NOT NULL DEFAULT 1,
+        card_filter TEXT,
         permission_mode TEXT NOT NULL DEFAULT 'tool_list',
         allowed_tools TEXT NOT NULL DEFAULT '[]',
         approve_all_confirmed_at REAL,
@@ -152,6 +153,7 @@ _AUTOMATION_COLUMNS_PHASE3 = {
     "schedule_checked_at": "REAL",  # the watermark: occurrences up to this instant were already evaluated
     "schedule_zone": "TEXT",  # the IANA name `next_fire_at` was computed with (NULL for `interval`, C59)
 }
+_AUTOMATION_COLUMNS_CARD_FILTER = {"card_filter": "TEXT"}  # JSON {kind, keys}; NULL = no filter
 # The schedule columns a save writes together with the automation (decision T3).
 _SCHEDULE_COLUMNS = ("next_fire_at", "schedule_checked_at", "schedule_zone")
 
@@ -182,7 +184,7 @@ _LAYOUTS_PHASE4_STEPS = (
 )
 
 _JSON_COLUMNS = {
-    "automations": ("trigger_config", "params", "allowed_tools", "on_finish"),
+    "automations": ("trigger_config", "params", "allowed_tools", "on_finish", "card_filter"),
     "automation_runs": ("automation_snapshot", "context", "warnings", "trigger_detail"),
     "automation_run_attempts": ("permission_denials", "process_identity"),
     "monitor_layouts": ("panels",),
@@ -204,11 +206,12 @@ _ATTEMPT_UPDATABLE = frozenset({
 # here on purpose: a PUT never resets them (contingency C35).
 _AUTOMATION_COLUMNS = (
     "name", "product", "trigger_type", "command", "params", "agent_id", "agent_kind", "model", "folder_ref",
-    "use_card_folder", "permission_mode", "allowed_tools", "approve_all_confirmed_at", "max_duration_seconds",
+    "use_card_folder", "card_filter", "permission_mode", "allowed_tools", "approve_all_confirmed_at",
+    "max_duration_seconds",
     "idle_end_seconds", "enabled", "trigger_config", "on_finish", "retry_max",
 )
 # Columns a caller may leave out of `create_automation`: the table default applies ({}, {}, 6).
-_AUTOMATION_OPTIONAL = frozenset({"trigger_config", "on_finish", "retry_max"})
+_AUTOMATION_OPTIONAL = frozenset({"trigger_config", "on_finish", "retry_max", "card_filter"})
 # The fields `insert_run` takes besides the required ones, with their default.
 _RUN_INSERT_OPTIONAL = {
     "trigger_event_id": None, "dedupe_key": None, "chain_depth": 0, "parent_run_id": None, "card_id": None,
@@ -358,6 +361,7 @@ class AutomationStore:
         await self._add_dedup_column_and_reset_phase1_retries()
         await self._add_missing_columns("automation_runs", _RUN_COLUMNS_PHASE2)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_PHASE3)
+        await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_CARD_FILTER)
         await self._migrate_layouts_phase4()
 
     async def _columns(self, table: str) -> set[str]:

@@ -138,6 +138,12 @@ function EditorBody({ existing, capabilities }) {
     }
     return options
   }, [registry.index, form.folderRef, form.savedFolderRef])
+  // What the card filter offers. The root folder of a workspace is left out: the workspace filter covers its cards.
+  const workspaces = useMemo(() => (registry.index?.workspaces ?? []).filter((workspace) => !workspace.archived).map((workspace) => ({
+    key: workspace.key,
+    name: workspace.name,
+    folders: workspace.projects.filter((project) => !project.archived && project.key !== workspace.key).map(({ key, name }) => ({ key, name })),
+  })), [registry.index])
 
   // Lot 3.5 (contract C19.8): the "/" menu lists the global commands, and the project's too only with a fixed project.
   const slashEnabled = Boolean(agentCaps?.slash_commands)
@@ -278,7 +284,7 @@ function EditorBody({ existing, capabilities }) {
   const projectName = projects.find((item) => item.key === form.folderRef)?.label ?? null
   const scope = projectScope(form, {
     nameOf: (key) => projects.find((item) => item.key === key)?.name ?? key,
-    filterNameOf: (key) => { const item = projects.find((option) => option.key === key); return item?.workspaceName ?? item?.name ?? key },
+    workspaceNameOf: (key) => workspaces.find((item) => item.key === key)?.name ?? key,
   })
   const openProblems = (saved?.problems ?? []).filter((item) => openProblemText(item))
   const models = modelsOf(caps)
@@ -327,6 +333,7 @@ function EditorBody({ existing, capabilities }) {
         form={form}
         capabilities={caps}
         projects={projects}
+        workspaces={workspaces}
         columns={columns}
         problems={shown}
         onChange={setForm}
@@ -361,7 +368,7 @@ function EditorBody({ existing, capabilities }) {
       ) : <div role="status" aria-live="polite" className="v3-auto-sr-only" />}
       {registry.status === 'failed' ? (
         <Panel notice="fin" role="alert">
-          Não consegui carregar o cadastro de projetos.{' '}
+          Não consegui carregar o cadastro de pastas.{' '}
           <Button variant="secondary" size="sm" onClick={() => registry.refetch().catch(() => {})}>Tentar de novo</Button>
         </Panel>
       ) : null}
@@ -492,7 +499,7 @@ function EditorBody({ existing, capabilities }) {
             <p className="v3-type-body-sm">
               {kind === 'terminal'
                 ? 'Sem restrições. O comando roda cru.'
-                : 'Área restrita fixa. O codex escreve só na pasta do projeto e não pede aprovação. Você não escolhe ferramentas.'}
+                : 'Área restrita fixa. O codex escreve só na pasta da execução e não pede aprovação. Você não escolhe ferramentas.'}
             </p>
           </section>
         )}

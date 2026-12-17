@@ -370,7 +370,7 @@ class TimeTriggers:
     ) -> dict[int, tuple[dict, schedule_rules.Occurrence]]:
         """`card id -> (card, occurrence)` of every card the rule watches now (the same rule as the preview)."""
         candidates = schedule_rules.before_due_candidates(
-            due_cards, config, automation["folder_ref"], self.deps.same_scope, done,
+            due_cards, config, automation["folder_ref"], self.deps.same_scope, done, automation.get("card_filter"),
         )
         found = {}
         for card in candidates.cards:

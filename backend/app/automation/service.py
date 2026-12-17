@@ -87,7 +87,7 @@ SCHEDULE_OVERDUE_SECONDS = SCHEDULE_PASS_GAP_SECONDS
 SCHEDULE_PREVIEW_SAMPLE = 10  # cards listed by the preview of "N days before the due date"
 SCHEDULE_PREVIEW_TITLE_CHARS = 60  # a card title is cut on the server: the preview never carries more of a card
 # What makes a time automation fire at other moments: a PUT that changes one of them re-arms its schedule.
-_SCHEDULE_DEFINITION = ("trigger_type", "trigger_config", "folder_ref")
+_SCHEDULE_DEFINITION = ("trigger_type", "trigger_config", "folder_ref", "card_filter")
 
 
 def _schedule_limits() -> dict:
@@ -296,7 +296,9 @@ class AutomationService:
                 state["next_fire_at"] = now + config.every_minutes * 60.0
             return state
         if config.kind == "before_due":
-            state["next_fire_at"] = await self._next_due_fire(config, values["folder_ref"], zone, after, automation_id)
+            state["next_fire_at"] = await self._next_due_fire(
+                config, values["folder_ref"], zone, after, automation_id, values.get("card_filter"),
+            )
             return state
         if zone is None:
             state["next_fire_at"] = None  # shown as a problem (`timezone_unavailable`)
@@ -313,23 +315,27 @@ class AutomationService:
 
     async def _next_due_fire(
         self, config: ScheduleConfig, folder_ref: str | None, zone, after: float, automation_id: int,
+        card_filter: dict | None = None,
     ) -> float | None:
         """The earliest fire after `after` among the cards a `before_due` automation watches now."""
         if zone is None:
             return None
-        found, _invalid = await self._due_occurrences(config, folder_ref, zone, automation_id)
+        found, _invalid = await self._due_occurrences(config, folder_ref, zone, automation_id, card_filter)
         future = [occurrence.at for _card, occurrence in found if occurrence.at > after]
         return min(future) if future else None
 
     async def _due_occurrences(
         self, config: ScheduleConfig, folder_ref: str | None, zone, automation_id: int,
+        card_filter: dict | None = None,
     ) -> tuple[list[tuple[dict, Any]], schedule_rules.DueCandidates]:
         """`(card, occurrence)` of each watched card (by the rule the scheduler uses), and the candidates themselves
         (how many are watched, how many have a due date that cannot fire)."""
         cards = await self.deps.list_due_cards() if self.deps.list_due_cards is not None else []
         columns = await self.deps.list_columns()
         done = next((str(column["slug"]) for column in columns if column.get("is_done")), None)
-        candidates = schedule_rules.before_due_candidates(cards, config, folder_ref, self.deps.same_scope, done)
+        candidates = schedule_rules.before_due_candidates(
+            cards, config, folder_ref, self.deps.same_scope, done, card_filter,
+        )
         found = []
         for card in candidates.cards:
             occurrence = schedule_rules.due_occurrence(config, automation_id=automation_id, card=card, zone=zone)
@@ -450,6 +456,9 @@ class AutomationService:
         # Contract C19.2: the folder is required unless the run opens in the card's folder and the trigger has a card.
         # A folder sent with "the card's folder" is kept (the legacy filter of an event, the fallback of "Run now").
         needs_folder = not (data.use_card_folder and catalog.trigger_has_card(data.trigger_type, stored_trigger))
+        card_filter = self._card_filter(data, previous, filterable=not needs_folder and data.trigger_type != "manual")
+        # The filter replaces the filter a saved folder used to be.
+        folder_ref = None if card_filter else data.folder_ref
         if data.folder_ref is None:
             if needs_folder:
                 raise AutomationError("folder_required", "pick the project this automation runs in", field="folder_ref")
@@ -461,7 +470,7 @@ class AutomationService:
         self._check_project_params(params)
         # Contract C19.7: a slash command is checked in the saved folder when the run opens there, else (the card's
         # folder, a legacy filter included) only against the global commands; the run checks it again in its folder.
-        command_folder = data.folder_ref if needs_folder else ""
+        command_folder = folder_ref if needs_folder else ""
         await self._check_command(data, kind, caps, {spec["name"] for spec in params}, command_folder)
         self._check_trigger_variables(data, caps, params, stored_trigger)
         await self._check_on_finish(data, kind, caps, on_finish, slugs, stored_trigger, command_folder)
@@ -471,11 +480,27 @@ class AutomationService:
         return {
             "name": data.name, "product": data.product, "trigger_type": data.trigger_type, "command": data.command,
             "params": params, "agent_id": data.agent_id, "agent_kind": kind, "model": model,
-            "folder_ref": data.folder_ref, "use_card_folder": data.use_card_folder,
+            "folder_ref": folder_ref, "use_card_folder": data.use_card_folder, "card_filter": card_filter,
             "permission_mode": data.permission_mode, "allowed_tools": tools, "approve_all_confirmed_at": confirmed_at,
             "max_duration_seconds": max_duration, "idle_end_seconds": idle_end, "enabled": data.enabled,
             "trigger_config": stored_trigger, "on_finish": on_finish, "retry_max": retry_max,
         }
+
+    def _card_filter(self, data: AutomationInput, previous: dict | None, *, filterable: bool) -> dict | None:
+        """The filter to store: None where it does not apply. A PUT that does not send the field keeps the stored one."""
+        if not filterable:
+            return None
+        if previous is not None and "card_filter" not in data.model_fields_set:
+            return previous.get("card_filter") or None
+        if data.card_filter is None:
+            return None
+        kind, keys = data.card_filter.kind, list(dict.fromkeys(data.card_filter.keys))
+        if not keys:
+            raise AutomationError("validation_error", "pick at least one", field="card_filter")
+        exists = self.deps.workspace_exists if kind == "workspaces" else None
+        if not all((exists or self.deps.project_exists)(key) for key in keys):
+            raise AutomationError("folder_not_found", "this folder is not registered", field="card_filter")
+        return {"kind": kind, "keys": keys}
 
     @staticmethod
     def _kept_phase2_fields(data: AutomationInput, previous: dict | None) -> tuple[dict, Any, int]:
@@ -699,6 +724,12 @@ class AutomationService:
             "id": row["id"], "name": row["name"], "product": row["product"], "trigger_type": row["trigger_type"],
             "command": row["command"], "params": row["params"] or [], "agent_id": row["agent_id"],
             "agent_kind": row["agent_kind"], "folder_ref": row["folder_ref"], "use_card_folder": row["use_card_folder"],
+            "card_filter": row.get("card_filter") or None,
+            # An automation saved before the filters: its saved folder filtered by the whole workspace of that folder.
+            "folder_filter_workspace": self._scope_of(row["folder_ref"]) if (
+                row["folder_ref"] and row["use_card_folder"] and row["trigger_type"] != "manual"
+                and catalog.trigger_has_card(row["trigger_type"], row["trigger_config"] or {})
+            ) else None,
             "permission_mode": row["permission_mode"], "allowed_tools": row["allowed_tools"] or [],
             "approve_all_confirmed": row["approve_all_confirmed_at"] is not None,
             "approve_all_confirmed_at": row["approve_all_confirmed_at"], "model": row["model"],
@@ -969,6 +1000,7 @@ class AutomationService:
         if config.kind == "before_due":
             upcoming, cards = await self._preview_due_cards(
                 config, body.folder_ref, zone, now, automation_id, use_card_folder=body.use_card_folder,
+                card_filter=body.card_filter.model_dump() if body.card_filter and body.use_card_folder else None,
             )
         else:
             upcoming = self._preview_next(config, zone, now, automation_id)
@@ -996,14 +1028,14 @@ class AutomationService:
 
     async def _preview_due_cards(
         self, config: ScheduleConfig, folder_ref: str | None, zone, now: float, automation_id: int, *,
-        use_card_folder: bool = False,
+        use_card_folder: bool = False, card_filter: dict | None = None,
     ) -> tuple[list, dict | None]:
         """`(next fires, cards)` of a `before_due` rule (C19.5): a folder filters by its workspace; no folder with "the
         card's folder" watches every project; no folder with a fixed project not chosen yet: no card. Each card of the
         sample says its project (the key, never a path)."""
         if folder_ref is None and not use_card_folder:
             return [], None
-        found, candidates = await self._due_occurrences(config, folder_ref, zone, automation_id)
+        found, candidates = await self._due_occurrences(config, folder_ref, zone, automation_id, card_filter)
         upcoming = sorted((occurrence for _card, occurrence in found if occurrence.at > now), key=lambda o: o.at)
         # The cards about to fire first, then the ones whose fire already passed (the most recent first).
         ordered = sorted(found, key=lambda item: (item[1].at <= now, abs(item[1].at - now)))
@@ -1021,14 +1053,14 @@ class AutomationService:
 
     # -- monitor ----------------------------------------------------------------------------------------------
 
-    async def activity(self, source: str | None, workspace_key: str | None) -> dict:
+    async def activity(self, source: str | None, workspace_key: str | None, *, include_all: bool = False) -> dict:
         if source == "automations":
             # Phase 3 (contract C17, decision A of the Designer): the block of the time automations of the monitor.
             return {"rows": await self._automation_rows(), "schedules": await self._schedule_rows(), "generated_at": self._clock()}
         if source == "project":
             if not workspace_key:
                 raise AutomationError("source_invalid", "workspace_key is required for source=project", field="workspace_key")
-            return {"rows": await self._project_rows(workspace_key), "generated_at": self._clock()}
+            return {"rows": await self._project_rows(workspace_key, include_all), "generated_at": self._clock()}
         raise AutomationError("source_invalid", "source is 'automations' or 'project'", field="source")
 
     async def _schedule_rows(self) -> list[dict]:
@@ -1100,13 +1132,18 @@ class AutomationService:
             rows.append(row)
         return rows
 
-    async def _project_rows(self, workspace_key: str) -> list[dict]:
+    async def _project_rows(self, workspace_key: str, include_all: bool = False) -> list[dict]:
+        """The chats of the project that are live or had activity inside the monitor window, plus its live terminals.
+        `include_all` also lists the older chats; each chat row then says which kind it is in `recent`."""
+        processes = await self._process_rows(workspace_key)
+        process_keys = {row["id"] for row in processes}
         since = self._clock() - MONITOR_WINDOW_SECONDS
         rows = []
         for session in await self._list_chat_sessions():
             if self._scope_of(session["project_ref"]) != workspace_key:
                 continue
-            if session["live_status"] is None and session["updated_at"] < since:
+            recent = session["live_status"] is not None or session["updated_at"] >= since
+            if not recent and not include_all:
                 continue
             refs = {"chat_session_key": session["session_key"]}
             if session.get("automation_run_id"):
@@ -1118,11 +1155,13 @@ class AutomationService:
                 "origin": "automation" if session["origin"] == "automation" else "manual",
                 "agent_kind": "claude", "panel": "chat", "refs": refs, "card": None,
                 "started_at": session["created_at"], "ended_at": None,
+                # A chat whose terminal is open stays in sight: its chat row takes the place of the process row.
+                "recent": recent or session["session_key"] in process_keys,
             })
         # A chat switched to the terminal keeps its chat row and its PTY reuses the same session key: the session is
         # listed once, as the chat (the pinnable row; its panel only reads the log, it never starts the engine).
         chat_keys = {row["id"] for row in rows}
-        rows.extend(row for row in await self._process_rows(workspace_key) if row["id"] not in chat_keys)
+        rows.extend(row for row in processes if row["id"] not in chat_keys)
         return rows
 
     async def _process_rows(self, workspace_key: str) -> list[dict]:

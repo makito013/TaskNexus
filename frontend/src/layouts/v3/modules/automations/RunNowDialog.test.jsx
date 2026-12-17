@@ -147,7 +147,7 @@ describe('RunNowDialog, the card folder (lot 3.5)', () => {
 
   it('runs straight away in the fallback project, and says so', async () => {
     const { runNow } = setup(automation({ command: 'Responda só OK.' }))
-    expect(screen.getByText('Sem card, roda no projeto tasknexus.')).toBeTruthy()
+    expect(screen.getByText('Sem card, roda na pasta tasknexus.')).toBeTruthy()
     fireEvent.click(runButton())
     await waitFor(() => expect(runNow).toHaveBeenCalledWith(7, { params: {} }))
   })
@@ -156,7 +156,7 @@ describe('RunNowDialog, the card folder (lot 3.5)', () => {
     const refusal = Object.assign(new Error('x'), { code: 'card_folder_unavailable', field: 'card_id', body: { code: 'card_folder_unavailable', project_ref: 'cliente/site' } })
     setup(automation(), { runNow: vi.fn().mockRejectedValue(refusal), initialCard: { id: 132, title: 'T', column: 'Todo' } })
     fireEvent.click(runButton())
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/O card não tem pasta\. Confira na tela Projetos se o projeto “cliente\/site” tem uma pasta que existe/))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/O card não tem pasta\. Confira na tela Projetos se a pasta “cliente\/site” existe/))
   })
 
   it('says card_required in words', async () => {

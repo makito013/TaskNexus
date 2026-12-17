@@ -7,7 +7,7 @@ import { formatClock } from '../automations/runReasons.js'
 import { serverNow } from '../automations/serverClock.js'
 import ChainChip from './ChainChip.jsx'
 import ActivityStateChip from './ActivityStateChip.jsx'
-import { RowWarning } from './ActivityList.jsx'
+import { AllChatsToggle, OnlyOlderChats, RowWarning } from './ActivityList.jsx'
 import { useFocusRescue, useFocusReturn } from './focusReturn.js'
 import ChatPanel from './ChatPanel.jsx'
 import TerminalPanel from './TerminalPanel.jsx'
@@ -117,6 +117,7 @@ function PhoneRow({ row, now, waiting, onOpen, pin = null }) {
 export default function MobileMonitor({
   status, rows, onRetry, onOpenChat, onOpenProcess, onSeeDenied, markedKey = null, waiting = null,
   gridName = null, pinnedKeys = null, onPin = null, onUnpin = null, onOpenSheet = null, onOpenGrid = null, inView = true, notice = null,
+  allChats = null,
 }) {
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -221,6 +222,8 @@ export default function MobileMonitor({
         <Button variant="secondary" size="sm" className="v3-mon-touch" onClick={onRetry}>Tentar de novo</Button>
       </div>
     )
+  } else if (rows.length === 0 && allChats?.hidden > 0) {
+    list = <OnlyOlderChats onShow={() => allChats.onChange(true)} />
   } else if (visible.length === 0) {
     list = <p className="v3-type-body-sm">{rows.length === 0 ? 'Nada rodando agora.' : 'Nada nesta busca.'}</p>
   } else {
@@ -255,6 +258,7 @@ export default function MobileMonitor({
         <span className="v3-mon-sr-only">Buscar na fila</span>
         <input type="search" className="v3-type-body-sm" placeholder="Buscar na fila" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>
+      {allChats && status === 'ready' ? <AllChatsToggle allChats={allChats} /> : null}
       {list}
     </section>
   )

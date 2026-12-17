@@ -44,7 +44,7 @@ function CardsBlock({ cards, now, projectName }) {
           {shown.map((card) => (
             <li key={card.id} className="v3-type-body-sm">
               <span className="v3-auto-preview__card">{`#${card.id} · ${card.title}`}</span>
-              {showProject && card.project_ref ? <span className="v3-auto-preview__project">{` · Projeto ${projectName?.(card.project_ref) || card.project_ref}`}</span> : null}
+              {showProject && card.project_ref ? <span className="v3-auto-preview__project">{` · Pasta ${projectName?.(card.project_ref) || card.project_ref}`}</span> : null}
               {card.fire_at <= now ? ' · já passou, não dispara.' : ` · dispara ${formatServerWhen(card.fire_at, { iso: card.local })}`}
             </li>
           ))}

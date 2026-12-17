@@ -120,16 +120,16 @@ describe('the "/" menu of the automation editor', () => {
   it('says per mode what the list holds', () => {
     const card = setup({ mode: 'card' })
     type(card.field, '/')
-    expect(screen.getByText(/Comandos do projeto do card não aparecem aqui/)).toBeTruthy()
+    expect(screen.getByText(/Comandos da pasta do card não aparecem aqui/)).toBeTruthy()
     cleanup()
     const unpicked = setup({ mode: 'unpicked' })
     type(unpicked.field, '/')
-    expect(screen.getByText('Escolha o projeto para ver também os comandos dele.')).toBeTruthy()
+    expect(screen.getByText('Escolha a pasta para ver também os comandos dela.')).toBeTruthy()
     cleanup()
     const fixed = setup({ mode: 'fixed' })
     type(fixed.field, '/')
-    expect(screen.queryByText(/Comandos do projeto do card/)).toBeNull()
-    expect(screen.queryByText(/Escolha o projeto para ver/)).toBeNull()
+    expect(screen.queryByText(/Comandos da pasta do card/)).toBeNull()
+    expect(screen.queryByText(/Escolha a pasta para ver/)).toBeNull()
   })
 
   it('warns of an unknown name only once the name is finished, never while it is typed', () => {

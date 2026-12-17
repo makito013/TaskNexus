@@ -154,13 +154,13 @@ describe('SchedulePreview, the card folder without a filter (lot 3.5)', () => {
   it('names the project of each card when the rule watches every project', () => {
     render(<SchedulePreview preview={preview({ data: withProjects })} kind="before_due" allProjects projectName={(key) => (key === 'cliente/site' ? 'Site' : null)} />)
     const items = screen.getByRole('list', { name: 'Cards que entram agora' }).querySelectorAll('li')
-    expect(items[0].textContent).toMatch(/^#406 · B9 prazo em 3 dias · Projeto Site · /)
-    expect(items[1].textContent).not.toMatch(/Projeto/)  // the answer did not say its project: the line stays as before
+    expect(items[0].textContent).toMatch(/^#406 · B9 prazo em 3 dias · Pasta Site · /)
+    expect(items[1].textContent).not.toMatch(/Pasta/)  // the answer did not say its project: the line stays as before
   })
 
   it('keeps the lines as before with a filter', () => {
     render(<SchedulePreview preview={preview({ data: withProjects })} kind="before_due" />)
     const items = screen.getByRole('list', { name: 'Cards que entram agora' }).querySelectorAll('li')
-    expect(items[0].textContent).not.toMatch(/Projeto/)
+    expect(items[0].textContent).not.toMatch(/Pasta/)
   })
 })

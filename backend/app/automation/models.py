@@ -87,6 +87,19 @@ def _lstrip_command(value: str) -> str:
     return value.lstrip()
 
 
+MAX_CARD_FILTER_KEYS = 200
+
+
+class CardFilterInput(BaseModel):
+    """Which cards of the Board fire an automation that runs in the card's folder: the cards of whole workspaces, or of
+    the exact folders (project keys) picked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["workspaces", "folders"]
+    keys: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(max_length=MAX_CARD_FILTER_KEYS)
+
+
 class AutomationInput(BaseModel):
     """What POST and PUT take. Ranges that depend on the agent (the time limit, the tool list) are checked by the
     service against the capabilities of the chosen agent."""
@@ -103,6 +116,8 @@ class AutomationInput(BaseModel):
     # folder saved"; the service says when one is required (`folder_required`).
     folder_ref: str | None = Field(default=None, max_length=512)
     use_card_folder: bool = True
+    # Only with "the card's folder" and a trigger that fires by itself. On a PUT, left out keeps what is stored.
+    card_filter: CardFilterInput | None = None
     permission_mode: Literal["tool_list", "approve_all"] = "tool_list"
     allowed_tools: list[str] = Field(default_factory=list, max_length=200)
     approve_all_confirmed: bool = False
@@ -199,6 +214,7 @@ class SchedulePreviewRequest(BaseModel):
     folder_ref: str | None = Field(default=None, min_length=1, max_length=512)
     # Lot 3.5 (C19.5): with the card's folder and no folder, a `before_due` rule watches the cards of every project.
     use_card_folder: bool = False
+    card_filter: CardFilterInput | None = None
     automation_id: SqliteInt | None = None
 
 

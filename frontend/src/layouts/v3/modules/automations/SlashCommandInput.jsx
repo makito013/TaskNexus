@@ -10,8 +10,8 @@ const SLASH_TEXT = /^\/[^\s]*$/
 const CLOSED_TOKEN = /^\s*\S+\s/
 const ERROR_TEXT = 'Não consegui carregar os comandos. Você pode escrever o nome e salvar.'
 const MODE_CAPTIONS = {
-  card: 'Comandos do projeto do card não aparecem aqui. Escreva o nome; ele é conferido ao rodar.',
-  unpicked: 'Escolha o projeto para ver também os comandos dele.',
+  card: 'Comandos da pasta do card não aparecem aqui. Escreva o nome; ele é conferido ao rodar.',
+  unpicked: 'Escolha a pasta para ver também os comandos dela.',
 }
 
 // A textarea of the automation editor that is also the combobox of the "/" menu (lot 3.5, Designer F2.1): the keys are

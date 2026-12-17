@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
 import {
-  countTerminals, isQueueRow, isWaitingRow, oneRowPerKey, panelKey, panelOf, rowKey, rowState, sortRows, waitingSummary, withRunDetails,
+  countTerminals, isQueueRow, isWaitingRow, oneRowPerKey, panelKey, panelOf, queueRows, rowKey, rowState, sortRows, waitingSummary, withRunDetails,
 } from './activityModel.js'
 import ActivityList from './ActivityList.jsx'
 import ScheduleBlock from './ScheduleBlock.jsx'
@@ -170,6 +170,15 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
   const pinnedKeys = useMemo(() => new Set(grids.panels.map(panelKey)), [grids.panels])
   const { text: announcement, announce } = useStateAnnouncer(rows, activity.status === 'ready', source === 'automations' ? activity.schedules : null)
   const [queueOpen, setQueueOpen] = useState(null)
+  // Only a project has older chats to show. The grid keeps reading every row; this narrows the queue alone.
+  const [showAllChats, setShowAllChats] = useState(false)
+  const listed = useMemo(
+    () => queueRows(rows, { showAll: showAllChats, keep: new Set([...pinnedKeys, markedKey]) }),
+    [rows, showAllChats, pinnedKeys, markedKey],
+  )
+  const allChats = source === 'project'
+    ? { checked: showAllChats, hidden: rows.length - listed.length, onChange: setShowAllChats }
+    : null
 
   const openChat = useCallback((key) => key && navigate(chatPath(key)), [navigate])
   const openProcess = useCallback((row) => navigate(chatPath(row.refs?.pty_session_key ?? row.id)), [navigate])
@@ -244,7 +253,8 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
   const queue = phone ? (
     <MobileMonitor
       status={activity.status}
-      rows={rows}
+      rows={listed}
+      allChats={allChats}
       onRetry={activity.refetch}
       onOpenChat={openChat}
       onOpenProcess={openProcess}
@@ -263,7 +273,8 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
   ) : (
     <ActivityList
       status={status}
-      rows={rows}
+      rows={listed}
+      allChats={allChats}
       error={activity.error}
       pinnedKeys={pinnedKeys}
       pinnedTerminals={countTerminals(grids.panels)}
@@ -317,7 +328,7 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
     // monitor"), folded otherwise once something is pinned (until the person chooses).
     strip = (
       <button type="button" className="v3-mon-fold v3-type-body-sm" aria-expanded={open} aria-controls="v3-mon-fold-body" onClick={() => setQueueOpen(!open)}>
-        Fila de atividade · {rows.length}
+        Fila de atividade · {listed.length}
       </button>
     )
   }

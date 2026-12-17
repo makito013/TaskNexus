@@ -98,6 +98,13 @@ export const ROW_FILTERS = [
   { id: 'terminals', label: 'Terminais', test: (row) => row.panel === 'terminal' || row.kind === 'process' },
 ]
 
+// What the queue lists: without `showAll`, the older chats of a project (`recent: false`) stay out, except the ones
+// whose key is in `keep` (pinned to the grid, or asked for by the address).
+export function queueRows(rows, { showAll = false, keep = new Set() } = {}) {
+  if (showAll) return rows
+  return rows.filter((row) => row.recent !== false || keep.has(rowKey(row)))
+}
+
 export function filterRows(rows, { filter = 'all', query = '' } = {}) {
   const test = ROW_FILTERS.find((item) => item.id === filter)?.test ?? (() => true)
   const needle = query.trim().toLocaleLowerCase('pt-BR')

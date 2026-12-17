@@ -39,13 +39,13 @@ export default function ApproveAllConfirm({ onConfirm, onCancel, unrestrictedAge
         <div className="v3-callout v3-callout--warn v3-auto-strong">
           <DialogIcon name="alert" />
           <p>
-            <b>O {unrestrictedAgent} roda sem pedir confirmação e pode agir fora da pasta do projeto.</b> O TaskNexus não
+            <b>O {unrestrictedAgent} roda sem pedir confirmação e pode agir fora da pasta da execução.</b> O TaskNexus não
             nega nada do que ele fizer. O título e a descrição do card vêm de fora e podem tentar enganar o agente.
           </p>
         </div>
         <label className="v3-auto-check v3-type-body-sm">
           <input type="checkbox" checked={understood} onChange={(event) => setUnderstood(event.target.checked)} />
-          Entendi que o {unrestrictedAgent} não fica preso à pasta do projeto.
+          Entendi que o {unrestrictedAgent} não fica preso à pasta da execução.
         </label>
       </Dialog>
     )
@@ -78,7 +78,7 @@ export default function ApproveAllConfirm({ onConfirm, onCancel, unrestrictedAge
       <div className="v3-callout v3-callout--warn v3-auto-strong">
         <DialogIcon name="alert" />
         <p>
-          <b>O shell não fica preso à pasta do projeto.</b> Um comando pode ler ou alterar arquivos em qualquer lugar deste
+          <b>O shell não fica preso à pasta da execução.</b> Um comando pode ler ou alterar arquivos em qualquer lugar deste
           computador. O título e a descrição do card vêm de fora e podem tentar enganar o agente.
         </p>
       </div>
@@ -86,7 +86,7 @@ export default function ApproveAllConfirm({ onConfirm, onCancel, unrestrictedAge
         <section>
           <h3 className="v3-type-label">Passa a ser aprovado sem perguntar</h3>
           <ul className="v3-type-body-sm">
-            <li>editar arquivos dentro das pastas do projeto</li>
+            <li>editar arquivos dentro das pastas da execução</li>
             <li>ler</li>
             <li>rodar comandos no shell (Bash e PowerShell)</li>
             <li>usar conectores liberados</li>
@@ -95,7 +95,7 @@ export default function ApproveAllConfirm({ onConfirm, onCancel, unrestrictedAge
         <section>
           <h3 className="v3-type-label">Continua negado</h3>
           <ul className="v3-type-body-sm">
-            <li>arquivos fora das pastas do projeto</li>
+            <li>arquivos fora das pastas da execução</li>
             <li>caminhos protegidos</li>
             <li>perguntas e planos que esperariam por você</li>
           </ul>
@@ -103,7 +103,7 @@ export default function ApproveAllConfirm({ onConfirm, onCancel, unrestrictedAge
       </div>
       <label className="v3-auto-check v3-type-body-sm">
         <input type="checkbox" checked={understood} onChange={(event) => setUnderstood(event.target.checked)} />
-        Entendi que o shell não fica preso à pasta do projeto.
+        Entendi que o shell não fica preso à pasta da execução.
       </label>
     </Dialog>
   )

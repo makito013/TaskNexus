@@ -76,7 +76,7 @@ function ParamValue({ param, columns, projects, required, error, onChange }) {
   } else if (param.type === 'project') {
     control = (
       <select id={id} className="v3-input" value={value} aria-invalid={error ? 'true' : undefined} onChange={(event) => onChange(event.target.value)}>
-        <option value="">Escolha um projeto</option>
+        <option value="">Escolha uma pasta</option>
         {projects.map((project) => <option key={project.key} value={project.key}>{project.name}</option>)}
       </select>
     )

@@ -41,9 +41,12 @@ const GRIDS = '/api/monitor/grids'
 const gridPath = (id, action = '') => `${GRIDS}/${encodeURIComponent(id)}${action ? `/${action}` : ''}`
 
 export const monitorApi = {
-  // -> { rows, generated_at, ... }
+  // -> { rows, generated_at, ... }. A project also asks for its older chats (rows with `recent: false`): the queue
+  // decides what to show, and the grid can always resolve a pinned chat.
   fetchActivity({ source, workspaceKey } = {}, options) {
-    return request(`/api/monitor/activity?${scopeSearch(source, workspaceKey).toString()}`, {}, options)
+    const search = scopeSearch(source, workspaceKey)
+    if (source === 'project') search.set('include', 'all')
+    return request(`/api/monitor/activity?${search.toString()}`, {}, options)
   },
 
   // -> { source, workspace_key, layouts: [layout] (never empty), limits }. Never writes on the server.

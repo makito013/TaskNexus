@@ -146,8 +146,8 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
         )
 
     @router.get("/api/monitor/activity")
-    async def activity(source: str | None = None, workspace_key: str | None = None):
-        return await respond(lambda: service.activity(source, workspace_key))
+    async def activity(source: str | None = None, workspace_key: str | None = None, include: str | None = None):
+        return await respond(lambda: service.activity(source, workspace_key, include_all=include == "all"))
 
     # Phase 4 (contract C24.3): the named grids. Every write answers `{layout, layouts}`.
 

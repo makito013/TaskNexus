@@ -126,6 +126,35 @@ def test_the_project_source_drops_chats_idle_for_more_than_48_hours(no_scan):
     assert fresh in ids and stale not in ids
 
 
+def test_include_all_also_lists_the_older_chats_and_marks_them(no_scan):
+    env = no_scan
+    fresh = env.create()
+    stale = env.create()
+    env.client.post(f"/api/chat/sessions/{stale}/close")
+    with sqlite3.connect(env.db) as conn:
+        conn.execute("UPDATE chat_sessions SET updated_at = ? WHERE session_key = ?", (time.time() - 3 * DAY, stale))
+
+    rows = activity(env, source="project", workspace_key=scope_of_project(env), include="all").json()["rows"]
+
+    assert {row["id"]: row["recent"] for row in rows} == {fresh: True, stale: False}
+
+
+def test_an_old_chat_with_an_open_terminal_counts_as_recent(no_scan, monkeypatch):
+    env = no_scan
+    key = env.create()
+    env.client.post(f"/api/chat/sessions/{key}/close")
+    with sqlite3.connect(env.db) as conn:
+        conn.execute("UPDATE chat_sessions SET updated_at = ? WHERE session_key = ?", (time.time() - 3 * DAY, key))
+    monkeypatch.setattr(env.main.pty_manager, "_sessions", {key: FakePty()})
+    scope = scope_of_project(env)
+
+    listed = activity(env, source="project", workspace_key=scope, include="all").json()["rows"]
+    default = activity(env, source="project", workspace_key=scope).json()["rows"]
+
+    assert [(row["kind"], row["id"], row["recent"]) for row in listed] == [("chat", key, True)]
+    assert [(row["kind"], row["id"]) for row in default] == [("process", key)]
+
+
 def test_the_project_source_needs_a_workspace_key(env):
     response = activity(env, source="project")
 

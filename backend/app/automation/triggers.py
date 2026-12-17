@@ -31,6 +31,7 @@ from .models import (
     TriggerContext,
 )
 from .runner import AutomationRunner, RunnerDeps, event_dedupe_key, new_run_values, row_project_ref
+from .schedule_rules import card_in_scope
 from .store import AutomationStore
 
 logger = logging.getLogger(__name__)
@@ -136,9 +137,9 @@ class TriggerDispatcher:
         for automation in await self.store.event_automations():
             if not matches(automation["trigger_config"] or {}, change):
                 continue
-            if automation["folder_ref"] and not self.deps.same_scope(project, automation["folder_ref"]):
-                # rule 1: a card of another workspace, silently (no row, no error). Only with a saved folder: an
-                # automation "in the card's folder" without one fires for the cards of every project (C19.5).
+            if not card_in_scope(project, automation["folder_ref"], automation.get("card_filter"), self.deps.same_scope):
+                # rule 1: a card outside the filter, silently (no row, no error). An automation "in the card's folder"
+                # without a filter or a saved folder fires for the cards of every project (C19.5).
                 continue
             # One automation that fails to admit (a store error, say) never keeps the others matched by the same
             # event from firing. Logged with ids only (RNF04).

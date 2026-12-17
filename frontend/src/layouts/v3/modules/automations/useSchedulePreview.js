@@ -12,12 +12,14 @@ export const PREVIEW_DEBOUNCE_MS = 400
 // `refused` is a 422 of the server about the rule itself (`schedule_in_past`, `schedule_time_invalid`): `refusal` carries its
 // `code` and `field`, and the field shows the message (no list).
 //   useCardFolder (lot 3.5): "the card's folder"; with no folder, a `before_due` lists the cards of every project.
-export function useSchedulePreview({ enabled, config, folderRef = null, useCardFolder = false, automationId = null, zoneKey = '' }) {
+export function useSchedulePreview({ enabled, config, folderRef = null, cardFilter = null, useCardFolder = false, automationId = null, zoneKey = '' }) {
   const [state, setState] = useState({ status: 'idle', data: null, refusal: null })
   const ticketRef = useRef(0)
+  // The filter is a new object on every render: its text is what says it changed.
+  const filterKey = JSON.stringify(cardFilter)
   const body = useMemo(
-    () => (config ? JSON.stringify({ config, folderRef, useCardFolder, automationId, zoneKey }) : null),
-    [config, folderRef, useCardFolder, automationId, zoneKey],
+    () => (config ? JSON.stringify({ config, folderRef, filterKey, useCardFolder, automationId, zoneKey }) : null),
+    [config, folderRef, filterKey, useCardFolder, automationId, zoneKey],
   )
   const [attempt, setAttempt] = useState(0)
 
@@ -35,7 +37,7 @@ export function useSchedulePreview({ enabled, config, folderRef = null, useCardF
     // The last list stays (dimmed) while the new one is being asked for.
     setState((current) => ({ status: 'loading', data: current.data, refusal: null }))
     const timer = window.setTimeout(() => {
-      automationsApi.schedulePreview({ triggerConfig: config, folderRef, useCardFolder, automationId }).then(
+      automationsApi.schedulePreview({ triggerConfig: config, folderRef, ...(cardFilter ? { cardFilter } : {}), useCardFolder, automationId }).then(
         (data) => {
           if (ticket !== ticketRef.current) return
           noteServerNow(data?.server_now)
@@ -49,7 +51,7 @@ export function useSchedulePreview({ enabled, config, folderRef = null, useCardF
       )
     }, PREVIEW_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-    // `body` stands for config, folderRef, useCardFolder, automationId and zoneKey.
+    // `body` stands for config, folderRef, cardFilter, useCardFolder, automationId and zoneKey.
   }, [enabled, body, attempt])
 
   const retry = useCallback(() => setAttempt((value) => value + 1), [])
