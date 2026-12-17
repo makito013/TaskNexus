@@ -4,6 +4,7 @@ import AgentBubble from '../chat/bubbles/AgentBubble.jsx'
 import SystemRow from '../chat/bubbles/SystemRow.jsx'
 import UserBubble from '../chat/bubbles/UserBubble.jsx'
 import { isEndedRun, isWaitingRow } from './activityModel.js'
+import { useFocusReturn } from './focusReturn.js'
 import PanelHeader from './PanelHeader.jsx'
 import ResultStrip from './ResultStrip.jsx'
 import WaitingBlock from './WaitingBlock.jsx'
@@ -65,6 +66,8 @@ export default function ChatPanel({ panelId, row, title, caption, sessionKey, ag
   const automation = row?.origin === 'automation'
   // A run that waits keeps the ref of the failed attempt: no connection is opened for it.
   const waitingRun = isWaitingRow(row)
+  const titleRef = useRef(null)
+  useFocusReturn(ref, { targetRef: titleRef, when: waitingRun })
   const liveKey = waitingRun ? null : sessionKey
   let body
   if (waitingRun) {
@@ -80,7 +83,7 @@ export default function ChatPanel({ panelId, row, title, caption, sessionKey, ag
   }
   return (
     <article ref={ref} className="v3-mon-panel v3-mon-panel--chat" aria-labelledby={`${panelId}-title`}>
-      <PanelHeader id={`${panelId}-title`} row={row} title={title} caption={caption} onOpenFull={liveKey ? onOpenFull : null} onUnpin={onUnpin} />
+      <PanelHeader id={`${panelId}-title`} titleRef={titleRef} row={row} title={title} caption={caption} onOpenFull={liveKey ? onOpenFull : null} onUnpin={onUnpin} />
       <div className="v3-mon-panel__body">{body}</div>
       {row && isEndedRun(row) ? <ResultStrip row={row} onSeeDenied={onSeeDenied} actions={waiting?.actions} notify={waiting?.notify} /> : null}
       <p className="v3-mon-panel__foot v3-type-caption">

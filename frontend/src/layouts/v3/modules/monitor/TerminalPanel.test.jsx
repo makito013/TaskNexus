@@ -138,3 +138,10 @@ describe('TerminalPanel', () => {
     expect(mounts).toHaveLength(0)
   })
 })
+
+describe('the panel title as a focus destination', () => {
+  it('is focusable by script only, out of the Tab order', () => {
+    renderPanel()
+    expect(screen.getByRole('heading', { name: 'Deploy' }).getAttribute('tabindex')).toBe('-1')
+  })
+})

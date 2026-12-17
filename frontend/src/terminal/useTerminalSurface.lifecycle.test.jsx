@@ -286,6 +286,28 @@ describe('useTerminalSurface lifecycle and data paths', () => {
     })
   })
 
+  describe('autoFocus', () => {
+    it('set to false never takes the focus by itself, and focus() still works', () => {
+      vi.useFakeTimers()
+      render(<StrictMode><Harness autoFocus={false} /></StrictMode>)
+      act(() => { vi.advanceTimersByTime(50) })
+      const live = Terminal.instances[1]
+      expect(Terminal.instances[0].focus).not.toHaveBeenCalled()
+      expect(live.focus).not.toHaveBeenCalled()
+      expect(live.textarea.readOnly).toBe(false)
+      act(() => { surface.focus() })
+      expect(live.focus).toHaveBeenCalledTimes(1)
+    })
+
+    it('set to false does not take the focus when the terminal becomes visible', () => {
+      vi.useFakeTimers()
+      const { rerender } = render(<Harness autoFocus={false} visible={false} />)
+      rerender(<Harness autoFocus={false} visible />)
+      act(() => { vi.advanceTimersByTime(50) })
+      expect(Terminal.instances[0].focus).not.toHaveBeenCalled()
+    })
+  })
+
   describe('keyboardSuppressedRef', () => {
     it('is optional: mounting without it does not throw and focuses the terminal', () => {
       render(<Harness />)

@@ -139,3 +139,10 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(sockets).toHaveLength(1))
   })
 })
+
+describe('the panel title as a focus destination', () => {
+  it('is focusable by script only, out of the Tab order', () => {
+    renderPanel()
+    expect(screen.getByRole('heading', { name: 'Revisar PR' }).getAttribute('tabindex')).toBe('-1')
+  })
+})

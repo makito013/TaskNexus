@@ -2,11 +2,23 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, within, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, within, waitFor, act } from '@testing-library/react'
 import ActivityList from './ActivityList.jsx'
 import MobileMonitor from './MobileMonitor.jsx'
 import ChatPanel from './ChatPanel.jsx'
+import MonitorScreen from './MonitorScreen.jsx'
+import TerminalPanel from './TerminalPanel.jsx'
 import { isQueueRow, sortRows, waitingSummary, withRunDetails } from './activityModel.js'
+
+// The screen test drives the rows by hand: neither the polling nor the stored grid is under test here.
+const screenData = vi.hoisted(() => ({ rows: [], panels: [] }))
+vi.mock('./useActivity.js', () => ({
+  useActivity: () => ({ status: 'ready', rows: screenData.rows, schedules: null, error: null, refetch: () => {} }),
+}))
+vi.mock('./useMonitorLayout.js', () => ({
+  useMonitorLayout: () => ({ status: 'ready', panels: screenData.panels, pin: () => {}, unpin: () => {}, retry: () => {} }),
+}))
+vi.mock('../chat/terminal/TerminalFrame.jsx', () => ({ default: () => <div data-testid="terminal" /> }))
 
 afterEach(cleanup)
 
@@ -130,5 +142,95 @@ describe('waiting panel', () => {
   it('says a new attempt began while the new session is not there yet', () => {
     render(<ChatPanel panelId="p" row={{ ...runningRow('w'), refs: { run_id: 'w' } }} title="t" caption="" sessionKey={null} />)
     expect(screen.getByText('Nova tentativa começou. Abrindo o chat…')).toBeTruthy()
+  })
+})
+
+// Focus moves with the real element.focus(): a synthetic focusout would give a false green.
+describe('focus when a run leaves the waiting state', () => {
+  const listProps = { status: 'ready', pinnedKeys: new Set(), pinnedTerminals: 0, onPin: vi.fn(), onUnpin: vi.fn(), onRetry: vi.fn() }
+  const flush = () => act(async () => {})
+  const openActions = (title) => {
+    const item = screen.getByText(title).closest('li')
+    fireEvent.click(within(item).getByRole('button', { name: 'Ações' }))
+    return within(item).getByRole('button', { name: /Retentar agora/ })
+  }
+  const queueTitle = () => screen.getByRole('heading', { name: 'Fila de atividade' })
+
+  it('keeps focus on the queue row when a run leaves waiting after "Retentar agora"', async () => {
+    const waiting = { actions: actions(), notify: vi.fn() }
+    const { rerender } = render(<ActivityList {...listProps} rows={[waitingRow('w')]} waiting={waiting} />)
+    const retry = openActions('Rodar w')
+    act(() => retry.focus())
+    fireEvent.click(retry)
+    await flush()
+    rerender(<ActivityList {...listProps} rows={[runningRow('w')]} waiting={waiting} />)
+    expect(document.activeElement).toBe(screen.getByText('Rodar w').closest('li'))
+  })
+
+  it('keeps focus in the search field when another row leaves waiting (CA22)', async () => {
+    const waiting = { actions: actions(), notify: vi.fn() }
+    const { rerender } = render(<ActivityList {...listProps} rows={[waitingRow('a'), waitingRow('b')]} waiting={waiting} />)
+    const retry = openActions('Rodar a')
+    act(() => retry.focus())
+    const search = screen.getByRole('searchbox', { name: 'Buscar na fila' })
+    act(() => search.focus())
+    await flush()
+    rerender(<ActivityList {...listProps} rows={[runningRow('a'), waitingRow('b')]} waiting={waiting} />)
+    expect(document.activeElement).toBe(search)
+  })
+
+  it('focuses the queue title when the focused row leaves the list (CA23)', async () => {
+    const waiting = { actions: actions(), notify: vi.fn() }
+    const { rerender } = render(<ActivityList {...listProps} rows={[waitingRow('a'), waitingRow('b')]} waiting={waiting} />)
+    const retry = openActions('Rodar a')
+    act(() => retry.focus())
+    rerender(<ActivityList {...listProps} rows={[waitingRow('b')]} waiting={waiting} />)
+    await flush()
+    expect(document.activeElement).toBe(queueTitle())
+  })
+
+  it('focuses the queue title when the list itself gives way to "Nada nesta busca" (CA23)', async () => {
+    const waiting = { actions: actions(), notify: vi.fn() }
+    const { rerender } = render(<ActivityList {...listProps} rows={[waitingRow('a'), waitingRow('b')]} waiting={waiting} />)
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar na fila' }), { target: { value: 'Rodar a' } })
+    const retry = openActions('Rodar a')
+    act(() => retry.focus())
+    rerender(<ActivityList {...listProps} rows={[waitingRow('b')]} waiting={waiting} />)
+    await flush()
+    expect(screen.getByText('Nada nesta busca.')).toBeTruthy()
+    expect(document.activeElement).toBe(queueTitle())
+  })
+
+  it.each([
+    ['chat', ChatPanel, { sessionKey: null }],
+    ['terminal', TerminalPanel, { attemptId: null }],
+  ])('focuses the panel title of the grid when the waiting block goes away (%s)', async (_kind, Panel, extra) => {
+    const waiting = { actions: actions(), notify: vi.fn() }
+    const panel = (row) => <Panel panelId="p" row={row} title="Rodar w" caption="" waiting={waiting} {...extra} />
+    const { rerender } = render(panel(waitingRow('w')))
+    const retry = screen.getByRole('button', { name: /Retentar agora/ })
+    act(() => retry.focus())
+    fireEvent.click(retry)
+    await flush()
+    rerender(panel({ ...runningRow('w'), refs: { run_id: 'w' } }))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Rodar w' }))
+  })
+
+  it('the status region announces once', async () => {
+    const waiting = { actions: actions(), notify: vi.fn() }
+    screenData.rows = [{ ...waitingRow('w'), panel: 'chat' }]
+    screenData.panels = [{ kind: 'chat', ref: { run_id: 'w' } }]
+    const element = () => <MonitorScreen source="project" workspaceKey="w1" navigate={vi.fn()} waiting={waiting} />
+    const { rerender } = render(element())
+    const grid = screen.getByRole('region', { name: 'Grade ao vivo' })
+    const retry = within(grid).getByRole('button', { name: /Retentar agora/ })
+    act(() => retry.focus())
+    screenData.rows = [{ ...runningRow('w'), refs: { run_id: 'w' } }]
+    rerender(element())
+    await flush()
+    const regions = screen.getAllByRole('status')
+    expect(regions).toHaveLength(1)
+    expect(regions[0].textContent).toBe('Rodar w: rodando.')
+    expect(document.activeElement).toBe(within(grid).getByRole('heading', { name: 'Rodar w' }))
   })
 })

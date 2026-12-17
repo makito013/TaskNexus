@@ -162,3 +162,20 @@ describe('ActivityList', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 })
+
+describe('the short warning of a run "com avisos"', () => {
+  const warned = (extra = {}) => run('w', { status: 'succeeded_with_warnings', ...extra })
+
+  it('shows the short warning line only when row.warning exists', () => {
+    renderList({ rows: [warned({ warning: 'tools_denied' }), run('ok', { status: 'succeeded' })] })
+    const [first, second] = within(screen.getByRole('list', { name: 'Itens da fila' })).getAllByRole('listitem')
+    expect(within(first).getByTitle('Algumas ações foram negadas. Abra o painel para ver quais.').textContent).toContain('ações negadas')
+    expect(second.querySelector('.v3-mon-warn')).toBeNull()
+  })
+
+  it('reads chip and warning in order in the accessible name', () => {
+    renderList({ rows: [warned({ warning: 'slash_command_unknown' })] })
+    const item = screen.getByRole('listitem')
+    expect(item.textContent).toMatch(/Concluída com avisos.*Rodar w.*, comando não encontrado.*/)
+  })
+})

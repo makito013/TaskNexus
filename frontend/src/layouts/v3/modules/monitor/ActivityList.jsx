@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
+import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { formatAgo } from '../automations/automationModel.js'
+import { rowWarningText } from '../automations/runReasons.js'
 import { serverNow } from '../automations/serverClock.js'
 import {
   MAX_PANELS, MAX_TERMINAL_PANELS, ROW_FILTERS, agentLabel, filterRows, isPinnable, isWaitingRow, oneRowPerKey, occurrenceNote, originLabel, rowKey, showsAutomationBadge, waitingSummary,
@@ -8,6 +10,7 @@ import {
 import WaitingActions from '../automations/WaitingActions.jsx'
 import ActivityStateChip from './ActivityStateChip.jsx'
 import ChainChip from './ChainChip.jsx'
+import { useFocusRescue, useFocusReturn } from './focusReturn.js'
 
 // What the bar says when the marked rows do not fit the grid (nothing is pinned partially), or null when they fit.
 export function pinProblem({ selectedRows, pinnedCount, pinnedTerminals }) {
@@ -21,6 +24,18 @@ export function pinProblem({ selectedRows, pinnedCount, pinnedTerminals }) {
     return `A grade comporta ${MAX_PANELS} painéis. Desmarque ${pinnedCount + selectedRows.length - MAX_PANELS} ou solte algum da grade.`
   }
   return null
+}
+
+// The short warning of a run that ended "com avisos". The hidden comma makes it read after the chip as one sentence.
+export function RowWarning({ code }) {
+  const { short, title } = rowWarningText(code)
+  return (
+    <span className="v3-mon-warn v3-type-caption" title={title}>
+      <span className="v3-mon-sr-only">, </span>
+      <DialogIcon name="alert" size={12} />
+      {short}
+    </span>
+  )
 }
 
 function Skeleton() {
@@ -55,17 +70,14 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
   const key = rowKey(row)
   const itemRef = useRef(null)
   const [open, setOpen] = useState(false)
-  const openRef = useRef(false)
-  openRef.current = open
   const isWaiting = isWaitingRow(row) && Boolean(waiting)
   const panelId = `v3-mon-waiting-${String(key).replace(/[^A-Za-z0-9_-]/g, '_')}`
   const summary = isWaitingRow(row) ? waitingSummary(row) : null
-  // The row stopped waiting (a new attempt began, or it was cancelled): the panel of actions goes away with it.
+  // The row stopped waiting (a new attempt began, or it was cancelled): the panel of actions goes away with it, and
+  // the focus that was on one of its controls goes to the row.
+  useFocusReturn(itemRef, { when: isWaiting })
   useEffect(() => {
-    if (isWaitingRow(row)) return
-    // The button "Ações" leaves the DOM with the waiting state: focus goes to the row, not to the page.
-    if (openRef.current) itemRef.current?.focus()
-    setOpen(false)
+    if (!isWaitingRow(row)) setOpen(false)
   }, [row])
   const onKeyDown = (event) => {
     if (event.key === 'Escape' && open) {
@@ -79,7 +91,7 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
   }, [marked])
   const when = formatAgo(row.started_at ?? row.ended_at, now)
   return (
-    <li ref={itemRef} tabIndex={-1} className={`v3-mon-row${marked ? ' v3-mon-row--marked' : ''}${open ? ' v3-mon-row--open' : ''}`} data-key={key} onKeyDown={onKeyDown}>
+    <li ref={itemRef} tabIndex={-1} className={`v3-mon-row${marked ? ' v3-mon-row--marked' : ''}${open ? ' v3-mon-row--open' : ''}`} data-key={key} data-focus-unit="" onKeyDown={onKeyDown}>
       <div className="v3-mon-row__lead">
         {pinned ? (
           <span className="v3-mon-row__pinned v3-type-caption">Na grade</span>
@@ -94,6 +106,7 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
           <ActivityStateChip row={row} />
           <span className="v3-mon-row__title v3-type-body-sm" title={row.title}>{row.title}</span>
         </div>
+        {row.warning ? <div className="v3-mon-row__warning"><RowWarning code={row.warning} /></div> : null}
         <p className="v3-mon-row__meta v3-type-caption">
           {showsAutomationBadge(row) ? <span className="v3-mon-badge">Automação</span> : null}
           <ChainChip row={row} />
@@ -142,6 +155,11 @@ export default function ActivityList({
 
   const unique = useMemo(() => oneRowPerKey(rows), [rows])
   const visible = useMemo(() => filterRows(unique, { filter, query }), [unique, filter, query])
+  // A row that left the queue with the focus inside (it ran and no longer passes the filter): the focus goes to the
+  // title of the queue.
+  const queueRef = useRef(null)
+  const titleRef = useRef(null)
+  useFocusRescue(queueRef, titleRef, [status, visible.map(rowKey).join('\n')])
   const byKey = useMemo(() => new Map(unique.map((row) => [rowKey(row), row])), [unique])
   // A marked row that went to the grid (or left the queue) is no longer marked.
   const selectedRows = [...selected].map((key) => byKey.get(key)).filter((row) => row && isPinnable(row) && !pinnedKeys.has(rowKey(row)))
@@ -228,8 +246,8 @@ export default function ActivityList({
   }
 
   return (
-    <section className="v3-mon-queue" aria-labelledby="v3-mon-queue-title">
-      <h2 id="v3-mon-queue-title" className="v3-type-title-sm">Fila de atividade</h2>
+    <section ref={queueRef} className="v3-mon-queue" aria-labelledby="v3-mon-queue-title">
+      <h2 ref={titleRef} id="v3-mon-queue-title" tabIndex={-1} className="v3-type-title-sm">Fila de atividade</h2>
       <div className="v3-mon-filters" role="group" aria-label="Filtrar a fila">
         {ROW_FILTERS.map((item) => (
           <button

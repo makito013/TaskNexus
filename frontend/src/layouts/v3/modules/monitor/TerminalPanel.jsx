@@ -3,6 +3,7 @@ import Button from '../../components/Button/Button.jsx'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import TerminalFrame from '../chat/terminal/TerminalFrame.jsx'
 import { isEndedRun, isWaitingRow } from './activityModel.js'
+import { useFocusReturn } from './focusReturn.js'
 import PanelHeader from './PanelHeader.jsx'
 import ResultStrip from './ResultStrip.jsx'
 import WaitingBlock from './WaitingBlock.jsx'
@@ -65,6 +66,9 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
   const articleRef = useRef(null)
   const takeoverRef = useRef(false)
   const [mount, setMount] = useState(0)
+  // The attempt whose terminal the person asked to open again: it takes the focus when it mounts, until the server
+  // answers "ready" (a first "busy" remounts it on the way there).
+  const [askedAttempt, setAskedAttempt] = useState(null)
   const [phase, setPhase] = useState('reading')
   const [confirming, setConfirming] = useState(false)
   const [exitCode, setExitCode] = useState(null)
@@ -76,13 +80,19 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
     if (frame.type === 'busy') {
       if (!recheckedRef.current && !takeoverRef.current) {
         recheckedRef.current = true
-        recheckTimerRef.current = setTimeout(() => setMount((n) => n + 1), BUSY_RECHECK_MS)
+        recheckTimerRef.current = setTimeout(() => {
+          // Who moved elsewhere during the pause keeps the focus: the request ends there.
+          const active = document.activeElement
+          if (active !== document.body && !articleRef.current?.contains(active)) setAskedAttempt(null)
+          setMount((n) => n + 1)
+        }, BUSY_RECHECK_MS)
         return
       }
       setPhase('busy')
     } else if (frame.type === 'ready') {
       takeoverRef.current = false // a reconnection after a network drop must not take the terminal back silently
       recheckedRef.current = false
+      setAskedAttempt(null)
       if (frame.state === 'exited') setExitCode(typeof frame.exit_code === 'number' ? frame.exit_code : null)
     } else if (frame.type === 'exited') setExitCode(typeof frame.exit_code === 'number' ? frame.exit_code : null)
     else if (frame.type === 'error') setPhase('failed')
@@ -108,12 +118,15 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
     takeoverRef.current = takeover
     setConfirming(false)
     setPhase('reading')
+    setAskedAttempt(attemptId)
     setMount((n) => n + 1)
   }
 
   const leave = () => articleRef.current?.querySelector('.v3-mon-panel__head button')?.focus()
 
   const waitingRun = isWaitingRow(row)
+  const titleRef = useRef(null)
+  useFocusReturn(articleRef, { targetRef: titleRef, when: waitingRun })
   let body
   if (waitingRun) {
     body = <WaitingBlock row={row} waiting={waiting} />
@@ -130,6 +143,7 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
           agentName={agentName}
           folderLabel={title}
           connection={connection}
+          autoFocus={askedAttempt !== null && askedAttempt === attemptId}
           onControlFrame={handleFrame}
           onLeave={leave}
         />
@@ -155,7 +169,7 @@ export default function TerminalPanel({ panelId, row, title, caption, attemptId,
   const ended = row && isEndedRun(row)
   return (
     <article ref={articleRef} className="v3-mon-panel v3-mon-panel--terminal" aria-labelledby={`${panelId}-title`}>
-      <PanelHeader id={`${panelId}-title`} row={row} title={title} caption={caption} onUnpin={onUnpin} />
+      <PanelHeader id={`${panelId}-title`} titleRef={titleRef} row={row} title={title} caption={caption} onUnpin={onUnpin} />
       <div className="v3-mon-panel__body v3-mon-panel__body--terminal">{body}</div>
       {ended ? <ResultStrip row={row} exitCode={exitCode} actions={waiting?.actions} notify={waiting?.notify} /> : null}
       <p className="v3-mon-panel__foot v3-type-caption">F6 sai do terminal · Tamanho do painel = tamanho do terminal</p>

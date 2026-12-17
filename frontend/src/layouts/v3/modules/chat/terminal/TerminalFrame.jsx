@@ -32,6 +32,7 @@ import { TERMINAL_FONT_SIZE, readTerminalOptions, useTerminalTheme } from './ter
 //
 // Ref: { sendControlByte(bytes), setCtrlArmed(boolean), focus() }, for the phone key bar.
 //   sessionKey, agentName, folderLabel
+//   autoFocus                false = the terminal does not take the focus when it mounts (default true)
 //   onStatusChange(status)   connecting | open | reconnecting | evicted
 //   onControlFrame(frame)    spawn_failed | resume_failed | viewer_open (the view decides what each means)
 //   onCtrlConsumed()         the armed Ctrl was spent on a key typed in the terminal
@@ -89,7 +90,7 @@ export function controlByteFor(key) {
   return null
 }
 
-const TerminalSurface = forwardRef(function TerminalSurface({ sessionKey, connection, onStatus, onControlFrame, onSize, onCtrlConsumed, onLeave }, ref) {
+const TerminalSurface = forwardRef(function TerminalSurface({ sessionKey, connection, autoFocus, onStatus, onControlFrame, onSize, onCtrlConsumed, onLeave }, ref) {
   const containerRef = useRef(null)
   const ctrlArmedRef = useRef(false)
   const consumedRef = useRef(onCtrlConsumed)
@@ -123,6 +124,7 @@ const TerminalSurface = forwardRef(function TerminalSurface({ sessionKey, connec
     projectId: projectKey,
     agentId,
     visible: true,
+    autoFocus,
     theme,
     terminalOptions,
     linkProviders,
@@ -195,7 +197,7 @@ const TerminalSurface = forwardRef(function TerminalSurface({ sessionKey, connec
 })
 
 const TerminalFrame = forwardRef(function TerminalFrame(
-  { sessionKey, agentName, folderLabel = '', failed = false, connection = null, onStatusChange, onControlFrame, onCtrlConsumed, onLeave },
+  { sessionKey, agentName, folderLabel = '', failed = false, connection = null, autoFocus = true, onStatusChange, onControlFrame, onCtrlConsumed, onLeave },
   ref,
 ) {
   const fontsReady = useFontsReady()
@@ -240,6 +242,7 @@ const TerminalFrame = forwardRef(function TerminalFrame(
             ref={surfaceRef}
             sessionKey={sessionKey}
             connection={connection}
+            autoFocus={autoFocus}
             onStatus={handleStatus}
             onControlFrame={onControlFrame}
             onSize={setSize}

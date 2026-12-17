@@ -55,8 +55,8 @@ describe('the queue row whose waiting ends (focus of the monitor row)', () => {
     expect(document.activeElement).toBe(search)
   })
 
-  // The row takes focus whenever its panel was open, even if the person has since moved on to another control.
-  it.fails('does not steal the focus from the search box when an open panel closes because the wait ended', () => {
+  // The row takes the focus only when it was inside the row and got lost: a control the person moved to keeps it.
+  it('does not steal the focus from the search box when an open panel closes because the wait ended', () => {
     const { rerender } = render(<ActivityList {...listProps([waitingRow()])} />)
     fireEvent.click(screen.getByRole('button', { name: 'Ações' }))
     const search = screen.getByRole('searchbox')
