@@ -41,6 +41,13 @@ CHAIN_WINDOW_SECONDS = 3600.0
 LIMIT_SKIP_KINDS = ("chain_depth_exceeded", "chain_rate_limited", "automation_rate_limited", "queue_full")
 RETRY_MAX_LIMITS = (0, 20, 6)  # (min, max, default)
 
+# The grids of the monitor (phase 4, contract C24). A scope is one source of rows: `automations` or one workspace.
+MAX_LAYOUTS_PER_SCOPE = 8
+MAX_LAYOUT_PANELS = 12
+MAX_TERMINAL_PANELS = 6
+MAX_LAYOUT_NAME_CHARS = 24  # code points
+DEFAULT_LAYOUT_NAME = "Grade 1"  # product text: the name of the default grid until the user renames it
+
 TRIGGER_EVENTS = ("created", "moved", "entered_column", "left_column", "field_changed")
 
 
@@ -196,16 +203,58 @@ class SchedulePreviewRequest(BaseModel):
 
 
 class PanelInput(BaseModel):
+    """One panel of a grid. The content of `ref` is checked by the service (`panel_invalid`), after the caps."""
+
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["chat", "terminal"]
-    ref: dict[str, str] = Field(default_factory=dict)
+    ref: dict[str, Any] = Field(default_factory=dict)
 
 
 class LayoutInput(BaseModel):
+    """The body of the legacy `PUT /api/monitor/layouts/{id}`: the whole list of panels."""
+
     model_config = ConfigDict(extra="forbid")
 
     panels: list[PanelInput] = Field(default_factory=list)
+
+
+# The grids of phase 4 (contract C24.3). A value typed `Any` is checked by the service, so its refusal carries the code
+# of the contract (`layout_scope_invalid`, `layout_name_invalid`, `panel_invalid`), not a generic `validation_error`.
+
+
+class GridCreateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: Any = None
+    workspace_key: Any = None
+    name: Any = None
+    panels: list[PanelInput] = Field(default_factory=list)
+    index: int | None = Field(default=None, strict=True, ge=0, le=MAX_LAYOUTS_PER_SCOPE)
+
+
+class GridRenameInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Any = None
+
+
+class GridPinInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    panels: list[PanelInput]
+
+
+class GridUnpinInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    keys: list[Any]
+
+
+class GridMoveInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    direction: Literal["earlier", "later"]
 
 
 @dataclass(frozen=True)

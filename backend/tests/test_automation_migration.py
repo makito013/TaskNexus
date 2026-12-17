@@ -12,7 +12,7 @@ from app.conversation_store import ConversationStore
 TABLES = {"automations", "automation_runs", "automation_run_attempts", "monitor_layouts"}
 INDEXES = {
     "ux_automation_runs_active_pair", "ux_automation_runs_dedupe", "ix_automation_runs_status",
-    "ix_automation_runs_automation", "ix_automation_runs_wake",
+    "ix_automation_runs_automation", "ix_automation_runs_wake", "ix_monitor_layouts_scope",
 }
 PHASE2_RUN_COLUMNS = ("trigger_detail", "repeat_count", "main_outcome", "on_finish_state", "attention_at")
 

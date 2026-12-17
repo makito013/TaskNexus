@@ -17,7 +17,10 @@ from typing import Callable
 
 import aiosqlite
 
-from .models import ACTIVE_RUN_STATUSES, LIMIT_SKIP_KINDS
+from .models import (
+    ACTIVE_RUN_STATUSES, DEFAULT_LAYOUT_NAME, LIMIT_SKIP_KINDS, MAX_LAYOUT_PANELS, MAX_LAYOUTS_PER_SCOPE,
+    MAX_TERMINAL_PANELS,
+)
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS automations (
@@ -118,6 +121,8 @@ _SCHEMA = (
         created_at REAL NOT NULL,
         updated_at REAL NOT NULL
     )""",
+    # `revision` (phase 4) is missing above on purpose: only `_migrate_layouts_phase4` creates it, on every database.
+    "CREATE INDEX IF NOT EXISTS ix_monitor_layouts_scope ON monitor_layouts(source, workspace_key, position)",
     # Phase 3 (ADR-AUT-24): one active run without a card per time automation, so a recurrence never overlaps itself.
     # Only `trigger_source = 'schedule'`: "Run now" and the card runs never meet it. Its columns exist since phase 1.
     """CREATE UNIQUE INDEX IF NOT EXISTS ux_automation_runs_active_schedule ON automation_runs(automation_id)
@@ -159,6 +164,21 @@ _RUN_COLUMNS_PHASE2 = {
 }
 # Its own migration (contingency C34): created together with the reset of the phase 1 retries, in one transaction.
 _DEDUP_COLUMN = "dedup_discarded_count"
+
+# Phase 4 (ADR-AUT-38): the grids get a revision and a readable name. A stored row has revision 0 only when the code of
+# phase 3 wrote it: before the migration, or after it, when the server went back to that version for a while. The first
+# step drops the empty rows its GET wrote when the screen was just opened (`name = id`, no panel): nothing the user made
+# is in them, and a default grid deleted in phase 4 does not come back through them. `position` stays as it is: phase 3
+# never wrote it, and the scope may already have other grids.
+_LAYOUTS_NORMALIZE_STEPS = (
+    "DELETE FROM monitor_layouts WHERE revision = 0 AND name = id AND panels = '[]'",
+    f"UPDATE monitor_layouts SET name = '{DEFAULT_LAYOUT_NAME}' WHERE revision = 0 AND name = id",
+    "UPDATE monitor_layouts SET revision = 1 WHERE revision = 0",
+)
+_LAYOUTS_PHASE4_STEPS = (
+    "ALTER TABLE monitor_layouts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0",
+    *_LAYOUTS_NORMALIZE_STEPS,
+)
 
 _JSON_COLUMNS = {
     "automations": ("trigger_config", "params", "allowed_tools", "on_finish"),
@@ -215,6 +235,73 @@ class DuplicateEventError(Exception):
     """A run with this `dedupe_key` exists: the same card event reached this automation twice."""
 
 
+class LayoutNotFound(Exception):
+    """No grid with this id, and the id is not the default grid of an empty scope."""
+
+
+class LayoutConflict(Exception):
+    """The grid changed since the caller read it; `current` is the stored one."""
+
+    def __init__(self, current: dict):
+        super().__init__("the grid changed")
+        self.current = current
+
+
+class LastLayout(Exception):
+    """The only grid of a scope is never deleted."""
+
+
+class TooManyLayouts(Exception):
+    """The scope already has `MAX_LAYOUTS_PER_SCOPE` grids."""
+
+
+class LayoutPanelLimit(Exception):
+    """The panels do not fit in one grid; `code` is `too_many_panels` or `too_many_terminal_panels`."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def check_panel_caps(panels: list[dict]) -> None:
+    if len(panels) > MAX_LAYOUT_PANELS:
+        raise LayoutPanelLimit("too_many_panels")
+    if sum(panel["kind"] == "terminal" for panel in panels) > MAX_TERMINAL_PANELS:
+        raise LayoutPanelLimit("too_many_terminal_panels")
+
+
+def default_layout_scope(layout_id: str) -> tuple[str, str | None] | None:
+    """The scope `(source, workspace_key)` whose default grid has this id, or None for the id of a created grid."""
+    if layout_id == "automations":
+        return "automations", None
+    prefix, separator, workspace_key = layout_id.partition(":")
+    return ("project", workspace_key) if prefix == "project" and separator else None
+
+
+def _virtual_layout(source: str, workspace_key: str | None) -> dict:
+    """The default grid of a scope nobody wrote to yet (ADR-AUT-39): shown, never stored."""
+    return {
+        "id": "automations" if source == "automations" else f"project:{workspace_key}", "name": DEFAULT_LAYOUT_NAME,
+        "source": source, "workspace_key": workspace_key, "panels": [], "position": 0, "revision": 0,
+        "created_at": None, "updated_at": None,
+    }
+
+
+def _panel_key(panel: dict) -> str | None:
+    """The identity of a panel (the `panelKey` of the frontend)."""
+    return panel["ref"].get("run_id") or panel["ref"].get("chat_session_key")
+
+
+def _merge_panels(current: list[dict], added: list[dict]) -> list[dict]:
+    """`current` followed by the panels of `added` it does not have yet, in their order."""
+    merged, seen = list(current), {_panel_key(panel) for panel in current}
+    for panel in added:
+        if _panel_key(panel) not in seen:
+            merged.append(panel)
+            seen.add(_panel_key(panel))
+    return merged
+
+
 def _row(table: str, row: aiosqlite.Row | None) -> dict | None:
     if row is None:
         return None
@@ -268,6 +355,7 @@ class AutomationStore:
         await self._add_dedup_column_and_reset_phase1_retries()
         await self._add_missing_columns("automation_runs", _RUN_COLUMNS_PHASE2)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_PHASE3)
+        await self._migrate_layouts_phase4()
 
     async def _columns(self, table: str) -> set[str]:
         async with self._conn.execute(f"PRAGMA table_info({table})") as cursor:
@@ -296,6 +384,19 @@ class AutomationStore:
 
     async def _reset_phase1_retries(self) -> None:
         await self._conn.execute("UPDATE automations SET retry_max = 0")
+
+    async def _migrate_layouts_phase4(self) -> None:
+        """All the steps or none: a failure rolls the column back and the next boot starts over. Once the column is
+        there only the rows with revision 0 are normalized, whatever name the other grids have; without any, the boot
+        writes nothing."""
+        steps = _LAYOUTS_PHASE4_STEPS
+        if "revision" in await self._columns("monitor_layouts"):
+            if not await self._query("SELECT 1 FROM monitor_layouts WHERE revision = 0 LIMIT 1"):
+                return
+            steps = _LAYOUTS_NORMALIZE_STEPS
+        async with self._write():
+            for statement in steps:
+                await self._conn.execute(statement)
 
     async def close(self) -> None:
         if self._conn:
@@ -995,18 +1096,160 @@ class AutomationStore:
                 f"UPDATE automation_run_attempts SET {assignments} WHERE id = ?", (*values.values(), attempt_id)
             )
 
-    # -- monitor layouts -------------------------------------------------------------------------------------
+    # -- monitor layouts (contract C24) ----------------------------------------------------------------------
+    # Every write is one `_write()`: the read it decides on, the caps, the write and the list it returns see the same
+    # state. Inside it only `_layout_rows_locked` reads: `_query` would wait forever for the lock the write holds.
+    # `workspace_key IS ?` because the key of `automations` is NULL, which `=` never matches.
 
-    async def get_layout(self, layout_id: str) -> dict | None:
-        return await self._one("monitor_layouts", "SELECT * FROM monitor_layouts WHERE id = ?", (layout_id,))
+    _SCOPE_QUERY = (
+        "SELECT * FROM monitor_layouts WHERE source = ? AND workspace_key IS ? ORDER BY position, created_at, id"
+    )
 
-    async def put_layout(self, layout_id: str, name: str, source: str, workspace_key: str | None, panels: list) -> dict:
-        now = self._clock()
+    async def list_layouts(self, source: str, workspace_key: str | None) -> list[dict]:
+        """The grids of a scope in their order; the virtual default grid when it has none. Never writes."""
+        rows = await self._fetch("monitor_layouts", self._SCOPE_QUERY, (source, workspace_key))
+        return rows or [_virtual_layout(source, workspace_key)]
+
+    async def get_layout(self, layout_id: str) -> dict:
+        """One grid; the virtual one for the default id of an empty scope. Never writes."""
+        scope = default_layout_scope(layout_id)
+        if scope is None:
+            rows = await self._fetch("monitor_layouts", "SELECT * FROM monitor_layouts WHERE id = ?", (layout_id,))
+        else:
+            rows = await self.list_layouts(*scope)
+        found = next((row for row in rows if row["id"] == layout_id), None)
+        if found is None:
+            raise LayoutNotFound(layout_id)
+        return found
+
+    async def create_layout(
+        self, source: str, workspace_key: str | None, name: str, panels: list[dict], index: int | None = None,
+    ) -> tuple[dict, list[dict]]:
+        """Add a grid at `index` (at the end without it). In an empty scope the virtual default grid the user was
+        seeing is stored first, so it does not vanish."""
         async with self._write():
-            await self._conn.execute(
-                "INSERT INTO monitor_layouts (id, name, source, workspace_key, panels, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET panels = excluded.panels, "
-                "updated_at = excluded.updated_at",
-                (layout_id, name, source, workspace_key, _dump(panels), now, now),
+            now = self._clock()
+            rows = await self._layout_rows_locked(self._SCOPE_QUERY, (source, workspace_key))
+            if not rows:
+                rows = [await self._save_layout_locked(_virtual_layout(source, workspace_key), {}, now)]
+            if len(rows) >= MAX_LAYOUTS_PER_SCOPE:
+                raise TooManyLayouts
+            position = len(rows) if index is None else min(index, len(rows))
+            created = await self._save_layout_locked(
+                {**_virtual_layout(source, workspace_key), "id": f"g_{uuid.uuid4().hex}", "position": position},
+                {"name": name, "panels": _merge_panels([], panels)}, now,
             )
-        return await self.get_layout(layout_id)
+            await self._renumber_layouts_locked([*rows[:position], created, *rows[position:]])
+            return await self._layout_result_locked(created)
+
+    async def rename_layout(self, layout_id: str, name: str) -> tuple[dict, list[dict]]:
+        async with self._write():
+            layout = await self._target_layout_locked(layout_id)
+            if layout["name"] != name or not layout["revision"]:
+                layout = await self._save_layout_locked(layout, {"name": name}, self._clock())
+            return await self._layout_result_locked(layout)
+
+    async def pin_panels(self, layout_id: str, panels: list[dict]) -> tuple[dict, list[dict]]:
+        """Append the panels the stored grid does not have yet; over a cap nothing is written."""
+        async with self._write():
+            layout = await self._target_layout_locked(layout_id)
+            merged = _merge_panels(layout["panels"], panels)
+            if len(merged) > len(layout["panels"]):
+                check_panel_caps(merged)
+                layout = await self._save_layout_locked(layout, {"panels": merged}, self._clock())
+            return await self._layout_result_locked(layout)
+
+    async def unpin_panels(self, layout_id: str, keys: list[str]) -> tuple[dict, list[dict]]:
+        """Remove the panels with these identities; an unknown key is ignored."""
+        async with self._write():
+            layout = await self._target_layout_locked(layout_id)
+            kept = [panel for panel in layout["panels"] if _panel_key(panel) not in keys]
+            if len(kept) < len(layout["panels"]):
+                layout = await self._save_layout_locked(layout, {"panels": kept}, self._clock())
+            return await self._layout_result_locked(layout)
+
+    async def replace_layout_panels(self, layout_id: str, panels: list[dict]) -> dict:
+        """The legacy PUT: the whole list, last writer wins. A repeated panel is stored once (contingency C124)."""
+        async with self._write():
+            layout = await self._target_layout_locked(layout_id)
+            return await self._save_layout_locked(layout, {"panels": _merge_panels([], panels)}, self._clock())
+
+    async def move_layout(self, layout_id: str, direction: str) -> tuple[dict, list[dict]]:
+        """Swap with the neighbour in the stored order; at the edge nothing changes. The revision stays."""
+        async with self._write():
+            layout = await self._target_layout_locked(layout_id)
+            rows = await self._layout_rows_locked(self._SCOPE_QUERY, (layout["source"], layout["workspace_key"]))
+            if rows:  # none while the default grid is still virtual
+                here = next(n for n, row in enumerate(rows) if row["id"] == layout_id)
+                there = here - 1 if direction == "earlier" else here + 1
+                if 0 <= there < len(rows):
+                    rows[here], rows[there] = rows[there], rows[here]
+                    await self._renumber_layouts_locked(rows)
+            return await self._layout_result_locked(layout)
+
+    async def delete_layout(self, layout_id: str, revision: int) -> tuple[dict, list[dict]]:
+        """Delete the grid the caller saw (`revision`); returns it as it was stored and the grids that are left."""
+        async with self._write():
+            layout = await self._target_layout_locked(layout_id)
+            if not layout["revision"]:  # the virtual default grid is the only one of its scope
+                raise LastLayout
+            if layout["revision"] != revision:
+                raise LayoutConflict(layout)
+            scope = (layout["source"], layout["workspace_key"])
+            rows = await self._layout_rows_locked(self._SCOPE_QUERY, scope)
+            if len(rows) == 1:
+                raise LastLayout
+            await self._conn.execute("DELETE FROM monitor_layouts WHERE id = ?", (layout_id,))
+            await self._renumber_layouts_locked([row for row in rows if row["id"] != layout_id])
+            return layout, await self._layout_rows_locked(self._SCOPE_QUERY, scope)
+
+    async def _layout_rows_locked(self, query: str, params: tuple) -> list[dict]:
+        """A read of `monitor_layouts` inside the open transaction."""
+        async with self._conn.execute(query, params) as cursor:
+            return [_row("monitor_layouts", row) for row in await cursor.fetchall()]
+
+    async def _target_layout_locked(self, layout_id: str) -> dict:
+        """The grid a write applies to: the stored one, or the virtual default grid while its scope is empty. A default
+        grid deleted from a scope that still has others is gone: an old write never brings it back (C24.5)."""
+        rows = await self._layout_rows_locked("SELECT * FROM monitor_layouts WHERE id = ?", (layout_id,))
+        if rows:
+            return rows[0]
+        scope = default_layout_scope(layout_id)
+        if scope is None or await self._layout_rows_locked(self._SCOPE_QUERY, scope):
+            raise LayoutNotFound(layout_id)
+        return _virtual_layout(*scope)
+
+    async def _save_layout_locked(self, layout: dict, changes: dict, now: float) -> dict:
+        """Store `layout` with `changes` (`name`, `panels`) and return it: one more revision, or a new row born with
+        revision 1 and the changes already in it (contingency C126). Only the virtual grid has no `created_at`; a
+        stored row may have revision 0, when a phase 3 server still running on the file wrote it."""
+        saved = {**layout, **changes, "revision": layout["revision"] + 1, "updated_at": now}
+        if layout["created_at"] is not None:
+            await self._conn.execute(
+                "UPDATE monitor_layouts SET name = ?, panels = ?, revision = ?, updated_at = ? WHERE id = ?",
+                (saved["name"], _dump(saved["panels"]), saved["revision"], now, saved["id"]),
+            )
+            return saved
+        saved["created_at"] = now
+        await self._conn.execute(
+            "INSERT INTO monitor_layouts (id, name, source, workspace_key, panels, position, revision, created_at, "
+            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (saved["id"], saved["name"], saved["source"], saved["workspace_key"], _dump(saved["panels"]),
+             saved["position"], saved["revision"], now, now),
+        )
+        return saved
+
+    async def _renumber_layouts_locked(self, rows: list[dict]) -> None:
+        """Store the order of `rows` as the dense positions `0..n-1`."""
+        for position, row in enumerate(rows):
+            if row["position"] != position:
+                await self._conn.execute(
+                    "UPDATE monitor_layouts SET position = ? WHERE id = ?", (position, row["id"])
+                )
+
+    async def _layout_result_locked(self, layout: dict) -> tuple[dict, list[dict]]:
+        """What a write returns: the grid and every grid of its scope, as they are now."""
+        rows = await self._layout_rows_locked(self._SCOPE_QUERY, (layout["source"], layout["workspace_key"]))
+        if not rows:  # an unpin or a move that left the default grid virtual
+            return layout, [layout]
+        return next(row for row in rows if row["id"] == layout["id"]), rows

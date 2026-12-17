@@ -149,6 +149,38 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
     async def activity(source: str | None = None, workspace_key: str | None = None):
         return await respond(lambda: service.activity(source, workspace_key))
 
+    # Phase 4 (contract C24.3): the named grids. Every write answers `{layout, layouts}`.
+
+    @router.get("/api/monitor/grids")
+    async def list_grids(source: str | None = None, workspace_key: str | None = None):
+        return await respond(lambda: service.list_grids(source, workspace_key))
+
+    @router.post("/api/monitor/grids")
+    async def create_grid(request: Request):
+        return await respond(lambda: _with_body(request, service.create_grid), 201)
+
+    @router.patch("/api/monitor/grids/{layout_id}")
+    async def rename_grid(layout_id: str, request: Request):
+        return await respond(lambda: _with_body(request, lambda raw: service.rename_grid(layout_id, raw)))
+
+    @router.delete("/api/monitor/grids/{layout_id}")
+    async def delete_grid(layout_id: str, revision: str | None = None):
+        return await respond(lambda: service.delete_grid(layout_id, revision))
+
+    @router.post("/api/monitor/grids/{layout_id}/pin")
+    async def pin_grid(layout_id: str, request: Request):
+        return await respond(lambda: _with_body(request, lambda raw: service.pin_grid(layout_id, raw)))
+
+    @router.post("/api/monitor/grids/{layout_id}/unpin")
+    async def unpin_grid(layout_id: str, request: Request):
+        return await respond(lambda: _with_body(request, lambda raw: service.unpin_grid(layout_id, raw)))
+
+    @router.post("/api/monitor/grids/{layout_id}/move")
+    async def move_grid(layout_id: str, request: Request):
+        return await respond(lambda: _with_body(request, lambda raw: service.move_grid(layout_id, raw)))
+
+    # The routes of phase 1, kept for a tab opened before the update (C24.7); the new frontend never calls them.
+
     @router.get("/api/monitor/layouts/{layout_id}")
     async def get_layout(layout_id: str):
         return await respond(lambda: service.get_layout(layout_id))
