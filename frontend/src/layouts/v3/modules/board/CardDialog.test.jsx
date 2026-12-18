@@ -83,7 +83,7 @@ describe('CardDialog: creating', () => {
     fireEvent.click(button('Criar card'))
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
     expect(onSave).toHaveBeenCalledWith({
-      titulo: 'Novo', projeto_id: 'Pessoal/tn-sandbox', status: 'em_andamento', descricao: '', tipo: null, prazo: null, prioridade: null,
+      titulo: 'Novo', projeto_id: 'Pessoal/tn-sandbox', status: 'em_andamento', descricao: '', tipo: 'historia', prazo: null, prioridade: 'media',
     })
     expect(await screen.findByText('Card criado em tn-sandbox (Pessoal).')).toBeTruthy()
   })
