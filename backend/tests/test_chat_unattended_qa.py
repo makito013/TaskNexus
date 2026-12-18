@@ -16,6 +16,8 @@ from app.chat.permissions import unattended_verdict
 
 CONNECTORS = ConnectorPolicy(allowed=("claude.ai Claude Docs",))
 MODES = ("tool_list", "approve_all")
+# "approve_all" has none of these denials: only "tool_list" does.
+LIMITED = ("tool_list",)
 
 
 @pytest.fixture
@@ -35,7 +37,7 @@ def verdict(folders, mode, tool, tool_input=None, allowed=(), prefixes=("mcp__es
 # -- connectors and product prefixes: look-alike names must not inherit an allowance ---------------------------
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 @pytest.mark.parametrize("tool", [
     "mcp__claude_ai_Claude_Docs_evil__read",   # shares the text prefix, not the server
     "mcp__claude_ai_Claude_Doc__read",
@@ -46,9 +48,9 @@ def test_a_lookalike_connector_name_is_not_the_allowed_connector(folders, mode, 
     assert (behavior, reason) == ("deny", permissions.REASON_CONNECTOR_NOT_ALLOWED)
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 @pytest.mark.parametrize("tool", ["mcp__escritorio-cards-evil__x", "mcp__escritorio-cardsx__y", "mcp__escritorio__z"])
-def test_a_lookalike_product_server_is_an_unknown_tool_in_both_modes(folders, mode, tool):
+def test_a_lookalike_product_server_is_an_unknown_tool_in_tool_list(folders, mode, tool):
     assert verdict(folders, mode, tool) == ("deny", permissions.REASON_UNKNOWN_TOOL)
 
 
@@ -58,7 +60,7 @@ def test_empty_or_non_string_tool_names_are_denied(folders):
             assert verdict(folders, mode, name)[0] == "deny"
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 def test_tool_names_are_case_sensitive(folders, mode):
     """`read` is not `Read`: an unknown tool is denied unless listed, never mapped onto a known one."""
     assert verdict(folders, mode, "read", {"file_path": "/etc/passwd"}) == ("deny", permissions.REASON_UNKNOWN_TOOL)
@@ -68,7 +70,7 @@ def test_tool_names_are_case_sensitive(folders, mode):
 # -- read paths --------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 @pytest.mark.parametrize("tool,key", [("Read", "file_path"), ("Grep", "path"), ("Glob", "path")])
 def test_a_relative_dotdot_that_climbs_out_is_denied(folders, mode, tool, key):
     assert verdict(folders, mode, tool, {key: os.path.join("..", "outside", "a.txt")}, allowed=(tool,)) == (
@@ -80,7 +82,7 @@ def test_a_relative_dotdot_that_stays_inside_is_allowed(folders, mode):
     assert verdict(folders, mode, "Read", {"file_path": os.path.join("sub", "..", "a.txt")}, allowed=("Read",))[0] == "allow"
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 @pytest.mark.parametrize("value", [123, ["a"], {"x": 1}, True])
 def test_a_non_string_path_fails_closed(folders, mode, value):
     assert verdict(folders, mode, "Read", {"file_path": value}, allowed=("Read",)) == ("deny", permissions.REASON_OUTSIDE)
@@ -114,7 +116,7 @@ def test_an_absolute_glob_inside_is_allowed(folders, mode, suffix):
     assert verdict(folders, mode, "Glob", {"pattern": inside}, allowed=("Glob",))[0] == "allow", inside
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 def test_an_absolute_glob_outside_is_denied(folders, mode):
     cwd, outside = folders
     assert verdict(folders, mode, "Glob", {"pattern": outside.replace("\\", "/") + "/*"}, allowed=("Glob",))[0] == "deny"
@@ -123,7 +125,7 @@ def test_an_absolute_glob_outside_is_denied(folders, mode):
 # -- the five fixed denials against the listing --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 @pytest.mark.parametrize("tool", ["AskUserQuestion", "ExitPlanMode", *sorted(permissions.ALWAYS_ASK_TOOLS)])
 def test_a_fixed_denial_beats_a_listing_in_the_form_agent_or_task(folders, mode, tool):
     for listed in (tool, "Agent", "Task", "*", "mcp__"):
@@ -136,12 +138,9 @@ def test_listing_a_wildcard_never_allows_anything(folders, mode):
         assert verdict(folders, "tool_list", "Bash", allowed=(listed,))[0] == "deny"
 
 
-@pytest.mark.parametrize("mode", MODES)
-def test_agent_never_passes_unlisted_even_with_a_task_lookalike_in_the_list(folders, mode):
-    # `approve_all` denies Agent unless marked; "Tasks" or "agent" (wrong case) is not the mark.
-    for listed in ("Tasks", "agent", "Agent ", "task"):
-        if mode == "approve_all":
-            assert verdict(folders, mode, "Agent", allowed=(listed,))[0] == "deny", listed
+@pytest.mark.parametrize("listed", ["Tasks", "agent", "Agent ", "task"])
+def test_agent_never_passes_tool_list_with_a_lookalike_in_the_list(folders, listed):
+    assert verdict(folders, "tool_list", "Agent", allowed=(listed,))[0] == "deny"
 
 
 # -- rate limit signal ----------------------------------------------------------------------------------------------

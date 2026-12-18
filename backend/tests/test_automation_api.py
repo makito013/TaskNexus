@@ -89,7 +89,7 @@ def test_capabilities_serializes_the_kinds_the_variables_the_tools_the_reason_co
     assert {"name": "card.title", "label": "Nome do card", "source": "card", "kind": "free_text",
             "env": "TN_CARD_TITLE"} in body["variables"]
     tools = {t["name"]: t for t in body["tools"]}
-    assert tools["Agent"]["approve_all_default"] is False and tools["TaskStop"]["group"] == "shell"
+    assert tools["Agent"]["approve_all_default"] is True and tools["TaskStop"]["group"] == "shell"
     assert "rate_limited" in body["reason_codes"] and "turn_failed" in body["reason_codes"]
 
 

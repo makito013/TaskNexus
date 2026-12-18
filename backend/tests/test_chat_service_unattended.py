@@ -326,3 +326,35 @@ def test_detach_observers_silences_every_run_chat(env):
     wait_until(lambda: observer.settled)
     env.main.chat_service.detach_observers()
     assert env.main.chat_service._observers == {}
+
+
+@pytest.mark.parametrize("mode,allowed", [("tool_list", ("claude.ai Claude Docs",)),
+                                          ("approve_all", ("claude.ai Claude Docs", "claude.ai Gmail"))])
+def test_approve_all_loads_every_known_connector_of_the_account(env, mode, allowed):
+    """"Approve everything" is not limited to the connectors selected on the agent; "tool list" still is."""
+    known = [{"name": name, "tool_prefix": f"mcp__{name.replace('.', '_').replace(' ', '_')}__"}
+             for name in ("claude.ai Claude Docs", "claude.ai Gmail")]
+    _call(env, partial(env.main.chat_service.chat_store.put_agent_settings, "claude",
+                       mcp_allowlist=["claude.ai Claude Docs"], known_connectors=known))
+
+    _create(env, mode=mode)
+
+    assert env.engine.specs[-1].connector_policy.allowed == allowed
+
+
+@pytest.mark.parametrize("known_names", [(), ("claude.ai Claude Docs",)])
+def test_approve_all_never_blocks_nor_audits_a_connector(env, known_names):
+    """With no discovery yet, or a connector the last discovery did not see, "approve everything" still loads every
+    connector of the account: nothing switched off at the source, nothing blocked, no `connector_exposed`."""
+    from app.chat import connectors
+
+    known = [{"name": name, "tool_prefix": "mcp__claude_ai_Claude_Docs__"} for name in known_names]
+    _call(env, partial(env.main.chat_service.chat_store.put_agent_settings, "claude",
+                       mcp_allowlist=[], known_connectors=known))
+
+    _create(env, mode="approve_all")
+
+    policy = env.engine.specs[-1].connector_policy
+    assert connectors.spawn_options(policy) == connectors.SpawnOptions()
+    new_one = {"mcpServers": [{"name": "claude.ai Gmail", "scope": "claudeai", "status": "connected"}]}
+    assert connectors.audit(new_one, ["mcp__claude_ai_Gmail__send"], policy) == []

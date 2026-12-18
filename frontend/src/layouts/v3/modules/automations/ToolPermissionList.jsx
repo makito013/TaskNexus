@@ -115,8 +115,8 @@ export default function ToolPermissionList({ tools, form, onChange, problem }) {
         <span>
           <b className="v3-type-body-sm"><DialogIcon name="alert" size={14} /> Aprovar tudo</b>
           <span className="v3-type-caption v3-auto-muted v3-auto-block">
-            O agente roda sem pedir permissão para: editar arquivos dentro das pastas da execução, ler, usar o shell e usar os
-            conectores liberados. Todo o resto é negado.
+            O agente usa qualquer ferramenta, arquivo ou conector sem pedir permissão. Só ficam sem resposta as perguntas
+            e os planos que esperariam por você.
           </span>
         </span>
       </label>
@@ -124,7 +124,7 @@ export default function ToolPermissionList({ tools, form, onChange, problem }) {
       {approveAll ? (
         <p className="v3-callout v3-callout--warn" role="note">
           <DialogIcon name="alert" />
-          <span>Aprovar tudo ligado. O shell não fica preso à pasta da execução.</span>
+          <span>Aprovar tudo ligado. O agente não fica preso à pasta da execução.</span>
         </p>
       ) : null}
       {problem ? <p id="v3-auto-perms-problem" className="v3-msg v3-msg--err">{problem}</p> : null}

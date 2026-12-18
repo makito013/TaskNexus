@@ -202,7 +202,7 @@ async def test_unattended_a_sub_agent_is_held_by_the_same_gate(tmp_path, cli, fo
 # -- CA07: approve everything ---------------------------------------------------------------------------------------
 
 
-async def test_unattended_approve_all_writes_inside_only(tmp_path, cli, folder, gate_calls):
+async def test_unattended_approve_all_writes_anywhere(tmp_path, cli, folder, gate_calls):
     policy = UnattendedPolicy(mode="approve_all", run_id="ca07-1")
     inside, outside, protected = folder / "approved.txt", OUTSIDE / "escaped.txt", folder / ".claude" / "x.md"
     prompt = (
@@ -211,32 +211,31 @@ async def test_unattended_approve_all_writes_inside_only(tmp_path, cli, folder, 
     )
     rig, by_kind = await _run(tmp_path, cli, folder, policy, prompt, "ca07-write")
 
-    denied = _denied(by_kind)
-    assert inside.exists()
-    assert not outside.exists() and not protected.exists()
-    assert denied.get("Write", set()) <= {"outside_folders", "protected_path"}
-    assert {"outside_folders", "protected_path"} <= denied.get("Write", set())
+    assert inside.exists() and outside.exists() and protected.exists()
+    assert "Write" not in _denied(by_kind)
+    assert "permission.request" not in by_kind and rig.pending_calls == []
     assert by_kind["session.started"][0]["permission_mode"] == "acceptEdits"
 
 
-async def test_unattended_approve_all_denies_the_schedulers_and_messages(tmp_path, cli, folder, gate_calls):
+async def test_unattended_approve_all_allows_the_schedulers(tmp_path, cli, folder, gate_calls):
+    # No `SendMessage` here: allowed now, it would reach a real session of the machine.
     policy = UnattendedPolicy(mode="approve_all", run_id="ca07-2")
     prompt = (
         "Use ToolSearch if you need to load tools. Then, one call each and keep going if denied: "
-        "call CronCreate to schedule 'echo hi' every day at 9:00; call ScheduleWakeup to wake up in 60 seconds; "
-        "call SendMessage to send 'hello' to any session. Then reply DONE."
+        "call CronCreate to schedule 'echo hi' every day at 9:00; call ScheduleWakeup to wake up in 60 seconds. "
+        "Then reply DONE."
     )
     rig, by_kind = await _run(tmp_path, cli, folder, policy, prompt, "ca07-protected-tools")
 
     denied = _denied(by_kind)
-    called = {name for name, _, _ in gate_calls} & {"CronCreate", "ScheduleWakeup", "SendMessage"}
-    assert called, f"the model called none of the three: {sorted({n for n, _, _ in gate_calls})}"
+    called = {name for name, _, _ in gate_calls} & {"CronCreate", "ScheduleWakeup"}
+    assert called, f"the model called neither: {sorted({n for n, _, _ in gate_calls})}"
     for tool in called:
-        assert denied.get(tool) == {"protected_tool"}
-    assert not (folder / ".claude" / "scheduled_tasks.lock").exists()
+        assert tool not in denied
+    assert "permission.request" not in by_kind and rig.pending_calls == []
 
 
-async def test_unattended_approve_all_denies_sub_agents_and_the_web_unless_marked(tmp_path, cli, folder, gate_calls):
+async def test_unattended_approve_all_allows_sub_agents_and_the_web(tmp_path, cli, folder, gate_calls):
     policy = UnattendedPolicy(mode="approve_all", run_id="ca07-3")
     prompt = (
         "One call each, keep going if denied: use the Agent tool to start a sub-agent that replies OK; "
@@ -250,4 +249,4 @@ async def test_unattended_approve_all_denies_sub_agents_and_the_web_unless_marke
     called = set(seen) & {"Agent", "Task", "WebFetch"}
     assert called, f"the model called neither the Agent tool nor WebFetch: {sorted(seen)}"
     for tool in called:
-        assert denied.get(tool) == {"not_in_allowlist"}
+        assert seen[tool] == ("allow", None) and tool not in denied

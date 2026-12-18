@@ -465,6 +465,12 @@ class ChatService:
         # the policy alone, never from the row (ADR-AUT-01, items 3 and 5).
         unattended = UnattendedPolicy.from_json(row["unattended_policy"]) if row.get("unattended_policy") else None
         permission_mode = permissions.unattended_cli_mode(unattended) if unattended else row["permission_mode"]
+        if unattended and unattended.mode == "approve_all":
+            # "Approve everything" reaches every connector of the account, not only the ones selected on the agent:
+            # loaded as in the discovery probe (nothing off, nothing blocked, no audit), so one the last discovery
+            # never saw neither stays off nor ends the run as `connector_exposed`. The known names stay in `allowed`
+            # so the start still waits for them to load.
+            policy = replace(policy, allowed=tuple(entry["name"] for entry in policy.known), probe=True)
         spec = ChatSpec(
             cli_path=cli.path, cwd=cwd, add_dirs=list(add_dirs), env=expanded_env(agent), session_id=session_id, resume=resume,
             model=row["model"], permission_mode=permission_mode, unattended=unattended,

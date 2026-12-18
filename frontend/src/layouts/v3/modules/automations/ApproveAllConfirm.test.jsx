@@ -34,3 +34,14 @@ describe('ApproveAllConfirm', () => {
     expect(onCancel).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('ApproveAllConfirm: what it promises', () => {
+  it('says everything is approved and lists only questions and plans as unanswered', () => {
+    render(<ApproveAllConfirm onConfirm={() => {}} onCancel={() => {}} />)
+    const text = screen.getByRole('alertdialog').textContent
+    expect(text).toContain('subagentes, skills e web')
+    expect(text).toContain('em qualquer lugar deste computador')
+    expect(text).not.toContain('Continua negado')
+    expect(text).not.toContain('arquivos fora das pastas da execução')
+  })
+})

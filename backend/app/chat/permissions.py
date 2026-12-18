@@ -504,11 +504,11 @@ READ_PATH_KEYS = {"Read": "file_path", "Glob": "path", "Grep": "path", "Notebook
 # The shell family: the shells and `TaskStop`, which only stops a background task the session itself started (so it
 # widens no reach). Without it a background shell that never ends would hold a run until its time limit (card 339).
 UNATTENDED_SHELL_TOOLS = ACCEPT_EDITS_ASK_TOOLS | frozenset({"TaskStop"})
-# What "approve everything" approves with nothing listed (decision A of 2026-12-09): file tools inside the folders,
-# reads, shells and infrastructure; plus the allowed claude.ai connectors and the product's MCP tools, by prefix.
-APPROVE_ALL_TOOLS = EDIT_GATED_TOOLS | frozenset(READ_PATH_KEYS) | UNATTENDED_SHELL_TOOLS | UNATTENDED_INFRA_TOOLS
-# Known tools "approve everything" denies unless the automation marks them one by one in `allowed_tools`.
-APPROVE_ALL_OPT_IN_TOOLS = frozenset({"Agent", "Task", "Skill", "WebFetch", "WebSearch"})
+# The tools "tool list" knows: an unlisted one is `not_in_allowlist`, any other name is `unknown_tool`. The claude.ai
+# connectors and the product's MCP tools are known too, by prefix.
+KNOWN_UNATTENDED_TOOLS = EDIT_GATED_TOOLS | frozenset(READ_PATH_KEYS) | UNATTENDED_SHELL_TOOLS | UNATTENDED_INFRA_TOOLS
+# Sub-agents, skills and the web: known as well.
+KNOWN_OPT_IN_TOOLS = frozenset({"Agent", "Task", "Skill", "WebFetch", "WebSearch"})
 # The hook sees a sub-agent as `Agent`, `permission_denials` names it `Task` (phase A, CA04a): one tool, two names.
 _SAME_TOOL = {"Agent": "Task", "Task": "Agent"}
 _GLOB_WILDCARDS = "*?[{"
@@ -617,14 +617,17 @@ def unattended_verdict(
 ) -> tuple[str, str | None]:
     """The rule of an automation chat, read from the top down (table C3): ("allow", None) or ("deny", reason).
 
-    The five fixed denials come first and no `allowed_tools` entry beats them; then what each mode lets through.
+    "Approve everything" allows every tool and path; only what waits for a person is denied. In "tool list" the fixed
+    denials come first and no `allowed_tools` entry beats them.
     Resolves paths (blocking): the hook and `can_use_tool` call `unattended_verdict_off_loop`."""
     allowed = tuple(policy.allowed_tools)
-    approve_all = policy.mode == "approve_all"
     tool_name = str(tool_name or "")
-    # 1-2. Nobody to answer; tools that act outside every gate.
+    # 1. Nobody to answer.
     if tool_name in (QUESTION_TOOL, PLAN_TOOL):
         return "deny", REASON_NO_USER
+    if policy.mode == "approve_all":
+        return ("allow", None) if tool_name.strip() else ("deny", REASON_UNKNOWN_TOOL)
+    # 2. Tools that act outside every gate.
     if tool_name in ALWAYS_ASK_TOOLS:
         return "deny", REASON_PROTECTED_TOOL
     # 3. claude.ai connectors: only the agent's allowlist.
@@ -648,13 +651,13 @@ def unattended_verdict(
         return "allow", None
     # 7-10. The default set of "approve everything"; listed one by one in "tool list".
     in_default_set = (
-        tool_name in APPROVE_ALL_TOOLS or is_connector
+        tool_name in KNOWN_UNATTENDED_TOOLS or is_connector
         or bool(product_prefixes) and tool_name.startswith(tuple(product_prefixes))
     )
     if in_default_set:
-        return ("allow", None) if approve_all or _listed(tool_name, allowed) else ("deny", REASON_NOT_IN_ALLOWLIST)
-    # 11. Sub-agents, skills and the web: listed, in either mode.
-    if tool_name in APPROVE_ALL_OPT_IN_TOOLS:
+        return ("allow", None) if _listed(tool_name, allowed) else ("deny", REASON_NOT_IN_ALLOWLIST)
+    # 11. Sub-agents, skills and the web.
+    if tool_name in KNOWN_OPT_IN_TOOLS:
         return ("allow", None) if _listed(tool_name, allowed) else ("deny", REASON_NOT_IN_ALLOWLIST)
     # 12. Anything else, a tool a newer CLI adds included.
     return ("allow", None) if _listed(tool_name, allowed) else ("deny", REASON_UNKNOWN_TOOL)
@@ -668,7 +671,8 @@ async def unattended_verdict_off_loop(
     tool has a path to resolve. Not finished in time: denied (`outside_folders`), the same as an unreadable path.
     A cancellation propagates as it is: nothing is answered, so nothing is let through."""
     args = (policy, tool_name, tool_input, cwd, tuple(add_dirs), connector_policy, tuple(product_prefixes))
-    if tool_name not in EDIT_GATED_TOOLS and tool_name not in READ_PATH_KEYS:
+    resolves_paths = policy.mode != "approve_all" and (tool_name in EDIT_GATED_TOOLS or tool_name in READ_PATH_KEYS)
+    if not resolves_paths:
         return unattended_verdict(*args)
     try:
         return await asyncio.wait_for(

@@ -78,32 +78,30 @@ export default function ApproveAllConfirm({ onConfirm, onCancel, unrestrictedAge
       <div className="v3-callout v3-callout--warn v3-auto-strong">
         <DialogIcon name="alert" />
         <p>
-          <b>O shell não fica preso à pasta da execução.</b> Um comando pode ler ou alterar arquivos em qualquer lugar deste
-          computador. O título e a descrição do card vêm de fora e podem tentar enganar o agente.
+          <b>O agente não fica preso à pasta da execução.</b> Ele pode fazer qualquer coisa neste computador e nas contas
+          conectadas. O título e a descrição do card vêm de fora e podem tentar enganar o agente.
         </p>
       </div>
       <div className="v3-auto-twolists">
         <section>
           <h3 className="v3-type-label">Passa a ser aprovado sem perguntar</h3>
           <ul className="v3-type-body-sm">
-            <li>editar arquivos dentro das pastas da execução</li>
-            <li>ler</li>
+            <li>qualquer ferramenta, incluindo subagentes, skills e web</li>
+            <li>ler e alterar arquivos em qualquer lugar deste computador, inclusive caminhos protegidos</li>
             <li>rodar comandos no shell (Bash e PowerShell)</li>
-            <li>usar conectores liberados</li>
+            <li>usar todos os conectores da conta</li>
           </ul>
         </section>
         <section>
-          <h3 className="v3-type-label">Continua negado</h3>
+          <h3 className="v3-type-label">Continua sem resposta</h3>
           <ul className="v3-type-body-sm">
-            <li>arquivos fora das pastas da execução</li>
-            <li>caminhos protegidos</li>
             <li>perguntas e planos que esperariam por você</li>
           </ul>
         </section>
       </div>
       <label className="v3-auto-check v3-type-body-sm">
         <input type="checkbox" checked={understood} onChange={(event) => setUnderstood(event.target.checked)} />
-        Entendi que o shell não fica preso à pasta da execução.
+        Entendi que o agente não fica preso à pasta da execução.
       </label>
     </Dialog>
   )

@@ -204,7 +204,7 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
       {automation.permission_mode === 'approve_all' ? (
         <p className="v3-callout v3-callout--warn" role="note">
           <DialogIcon name="alert" />
-          <span>Esta automação roda com Aprovar tudo. O shell não fica preso à pasta.</span>
+          <span>Esta automação roda com Aprovar tudo. O agente não fica preso à pasta.</span>
         </p>
       ) : null}
 
