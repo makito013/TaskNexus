@@ -40,7 +40,7 @@ def test_the_variables_come_with_their_environment_name_and_kind():
 
 def test_agent_and_skill_are_offered_but_not_approved_by_default_and_task_stop_is_a_shell_tool():
     tools = {t["name"]: t for t in catalog.tools()}
-    assert tools["Agent"]["approve_all_default"] is False and tools["Skill"]["approve_all_default"] is False
+    assert tools["Agent"]["approve_all_default"] is True and tools["Skill"]["approve_all_default"] is True
     assert tools["Bash"]["approve_all_default"] is True and tools["TaskStop"]["group"] == "shell"
     assert "AskUserQuestion" not in tools
 

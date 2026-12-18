@@ -100,7 +100,7 @@ def tools() -> list[dict]:
     return [
         {
             "name": name, "group": group, "label": label,
-            "approve_all_default": name not in permissions.APPROVE_ALL_OPT_IN_TOOLS,
+            "approve_all_default": True,
         }
         for name, group, label in _TOOLS
     ]

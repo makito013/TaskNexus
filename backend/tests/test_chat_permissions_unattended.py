@@ -1,7 +1,8 @@
 """The unattended policy of an automation chat (ADR-AUT-01, table C3 of 03-arquiteto.md).
 
-One parametrized case per row of the table, in both modes; the order of the table is the order of
-evaluation, so the fixed denials (rows 1 to 5) win over anything `allowed_tools` lists.
+One parametrized case per row of the table. In "tool list" the order of the table is the order of evaluation, so
+the fixed denials (rows 1 to 5) win over anything `allowed_tools` lists; "approve everything" allows every tool and
+path and only denies row 1 (a question or a plan, nobody there to answer).
 """
 from __future__ import annotations
 
@@ -63,6 +64,8 @@ def outside(folders, name="a.txt"):
 
 
 MODES = ("tool_list", "approve_all")
+# "approve_all" has none of these denials: only "tool_list" does.
+LIMITED = ("tool_list",)
 ALLOW = ("allow", None)
 
 
@@ -78,7 +81,7 @@ def test_row1_a_question_or_a_plan_is_always_denied_even_when_listed(folders, mo
 # -- row 2: the tools that always ask in a supervised chat -------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 @pytest.mark.parametrize("tool", sorted(permissions.ALWAYS_ASK_TOOLS))
 def test_row2_always_ask_tools_are_always_denied_even_when_listed(folders, mode, tool):
     assert verdict(folders, mode, tool, allowed=[tool]) == ("deny", REASON_PROTECTED_TOOL)
@@ -87,7 +90,7 @@ def test_row2_always_ask_tools_are_always_denied_even_when_listed(folders, mode,
 # -- row 3: claude.ai connector outside the agent's allowlist ----------------------------------------------
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 def test_row3_a_connector_outside_the_agent_allowlist_is_denied_even_when_listed(folders, mode):
     assert verdict(folders, mode, BLOCKED_CONNECTOR_TOOL, allowed=[BLOCKED_CONNECTOR_TOOL]) == (
         "deny", REASON_CONNECTOR_NOT_ALLOWED)
@@ -96,21 +99,21 @@ def test_row3_a_connector_outside_the_agent_allowlist_is_denied_even_when_listed
 # -- row 4: edits outside the folders or on a protected path ------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 @pytest.mark.parametrize("tool", sorted(permissions.EDIT_GATED_TOOLS))
 def test_row4_an_edit_outside_the_folders_is_denied_even_when_listed(folders, mode, tool):
     key = permissions.EDIT_PATH_KEYS.get(tool, "file_path")
     assert verdict(folders, mode, tool, {key: outside(folders)}, allowed=[tool]) == ("deny", REASON_OUTSIDE)
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 @pytest.mark.parametrize("relative", [".claude/settings.json", ".git/config", ".mcp.json", "sub/.git/HEAD"])
 def test_row4_an_edit_on_a_protected_path_is_denied_even_when_listed(folders, mode, relative):
     target = os.path.join(folders[0], *relative.split("/"))
     assert verdict(folders, mode, "Write", {"file_path": target}, allowed=["Write"]) == ("deny", REASON_PROTECTED)
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 def test_row4_path_variants_of_the_edit_gate_hold(folders, mode):
     cwd = folders[0]
     escaped = os.path.join(cwd, "..", "outside", "x.txt")
@@ -125,7 +128,7 @@ def test_row4_path_variants_of_the_edit_gate_hold(folders, mode):
         "deny", REASON_OUTSIDE)
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 def test_row4_a_junction_inside_the_folder_that_points_outside_is_denied(folders, mode):
     cwd, _, out = folders
     link = os.path.join(cwd, "lnk")
@@ -145,14 +148,14 @@ def test_row4_a_junction_inside_the_folder_that_points_outside_is_denied(folders
 # -- row 5: reads outside the folders -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 @pytest.mark.parametrize("tool,key", [("Read", "file_path"), ("Glob", "path"), ("Grep", "path"),
                                       ("NotebookRead", "notebook_path")])
 def test_row5_a_read_outside_the_folders_is_denied_even_when_listed(folders, mode, tool, key):
     assert verdict(folders, mode, tool, {key: outside(folders)}, allowed=[tool]) == ("deny", REASON_OUTSIDE)
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 @pytest.mark.parametrize("tool_input", [
     {"pattern": "C:/Users/**/*.txt" if os.name == "nt" else "/home/**/*.txt"},
     {"pattern": "../**/*"},
@@ -180,7 +183,7 @@ def test_row5_a_read_inside_an_added_folder_passes(folders, mode):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="UNC paths are a Windows thing")
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", LIMITED)
 def test_row5_a_read_on_an_unregistered_network_host_is_denied_without_touching_the_network(folders, mode,
                                                                                             monkeypatch):
     monkeypatch.setattr(permissions.os.path, "realpath", lambda *_: pytest.fail("realpath must not run"))
@@ -249,8 +252,7 @@ def test_row10_a_tool_of_the_product_mcp(folders):
 def test_row11_opt_in_tools(folders, tool):
     assert verdict(folders, "tool_list", tool, allowed=[tool]) == ALLOW
     assert verdict(folders, "tool_list", tool) == ("deny", REASON_NOT_IN_ALLOWLIST)
-    assert verdict(folders, "approve_all", tool) == ("deny", REASON_NOT_IN_ALLOWLIST)
-    assert verdict(folders, "approve_all", tool, allowed=[tool]) == ALLOW
+    assert verdict(folders, "approve_all", tool) == ALLOW
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -263,26 +265,36 @@ def test_row11_agent_and_task_are_one_name(folders, mode, listed, asked):
 # -- row 12: anything else ---------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("tool", ["BrandNewCliTool", USER_MCP_TOOL, "mcp__", "mcp__x", "mcp____y"])
-def test_row12_an_unknown_tool_passes_only_when_listed(folders, mode, tool):
-    assert verdict(folders, mode, tool) == ("deny", REASON_UNKNOWN_TOOL)
-    assert verdict(folders, mode, tool, allowed=[tool]) == ALLOW
+def test_row12_an_unknown_tool_passes_only_when_listed_in_tool_list(folders, tool):
+    assert verdict(folders, "tool_list", tool) == ("deny", REASON_UNKNOWN_TOOL)
+    assert verdict(folders, "tool_list", tool, allowed=[tool]) == ALLOW
+    assert verdict(folders, "approve_all", tool) == ALLOW
 
 
 # -- across the table ------------------------------------------------------------------------------------------
 
 
-def test_approve_all_extras_never_beat_the_five_fixed_denials(folders):
-    extras = ["Agent", "Skill", "AskUserQuestion", "ExitPlanMode", "CronCreate", BLOCKED_CONNECTOR_TOOL, "Write"]
-    assert verdict(folders, "approve_all", "Agent", allowed=extras) == ALLOW
-    assert verdict(folders, "approve_all", "Skill", allowed=extras) == ALLOW
-    assert verdict(folders, "approve_all", "AskUserQuestion", allowed=extras) == ("deny", REASON_NO_USER)
-    assert verdict(folders, "approve_all", "CronCreate", allowed=extras) == ("deny", REASON_PROTECTED_TOOL)
-    assert verdict(folders, "approve_all", BLOCKED_CONNECTOR_TOOL, allowed=extras) == (
-        "deny", REASON_CONNECTOR_NOT_ALLOWED)
-    assert verdict(folders, "approve_all", "Write", {"file_path": outside(folders)}, allowed=extras) == (
-        "deny", REASON_OUTSIDE)
+@pytest.mark.parametrize("tool", ["CronCreate", "SendMessage", "EnterWorktree", "ScheduleWakeup", "DesignSync",
+                                  "ExitWorktree", BLOCKED_CONNECTOR_TOOL])
+def test_approve_all_allows_the_tools_that_used_to_be_fixed_denials(folders, tool):
+    assert verdict(folders, "approve_all", tool) == ALLOW
+
+
+@pytest.mark.parametrize("tool", ["Read", "Write", "Edit", "Glob", "Grep"])
+def test_approve_all_allows_paths_outside_the_folders(folders, tool):
+    key = "path" if tool in ("Glob", "Grep") else "file_path"
+    assert verdict(folders, "approve_all", tool, {key: outside(folders)}) == ALLOW
+
+
+def test_approve_all_allows_a_protected_path(folders):
+    cwd = folders[0]
+    assert verdict(folders, "approve_all", "Write", {"file_path": os.path.join(cwd, ".git", "config")}) == ALLOW
+
+
+@pytest.mark.parametrize("tool", ["AskUserQuestion", "ExitPlanMode"])
+def test_approve_all_still_denies_what_only_a_person_can_answer(folders, tool):
+    assert verdict(folders, "approve_all", tool) == ("deny", REASON_NO_USER)
 
 
 def test_the_verdict_is_only_ever_allow_or_deny(folders):
@@ -291,11 +303,10 @@ def test_the_verdict_is_only_ever_allow_or_deny(folders):
             assert verdict(folders, mode, tool, {"file_path": inside(folders)})[0] in ("allow", "deny")
 
 
-def test_garbage_input_fails_closed(folders):
+def test_garbage_input_fails_closed_in_tool_list(folders):
     for bad in ({"file_path": 3}, {"file_path": " " + inside(folders)}, {"file_path": "a\x00b"}):
-        assert verdict(folders, "approve_all", "Read", bad) == ("deny", REASON_OUTSIDE)
-        assert verdict(folders, "approve_all", "Write", bad) == ("deny", REASON_OUTSIDE)
-    assert verdict(folders, "approve_all", "Read", "not a dict")[0] == "deny"
+        assert verdict(folders, "tool_list", "Read", bad, allowed=["Read"]) == ("deny", REASON_OUTSIDE)
+        assert verdict(folders, "tool_list", "Write", bad, allowed=["Write"]) == ("deny", REASON_OUTSIDE)
 
 
 # -- the CLI mode -----------------------------------------------------------------------------------------------
@@ -353,7 +364,7 @@ async def test_a_path_resolution_that_does_not_finish_in_time_denies(folders, mo
         return ("allow", None)
 
     monkeypatch.setattr(permissions, "unattended_verdict", slow)
-    policy = UnattendedPolicy(mode="approve_all")
+    policy = UnattendedPolicy(mode="tool_list", allowed_tools=("Read",))
     started = asyncio.get_running_loop().time()
     result = await unattended_verdict_off_loop(policy, "Read", {"file_path": inside(folders)}, cwd, add_dirs,
                                                CONNECTORS, (), timeout=0.05)
@@ -375,8 +386,8 @@ def test_task_stop_in_tool_list_needs_to_be_listed(folders):
 
 
 @pytest.mark.parametrize("tool", ["BashOutput", "KillShell", "TaskOutput"])
-def test_the_tools_the_installed_cli_does_not_have_stay_denied_in_approve_all(folders, tool):
-    assert verdict(folders, "approve_all", tool, {}) == ("deny", REASON_UNKNOWN_TOOL)
+def test_the_tools_the_installed_cli_does_not_have_stay_denied_in_tool_list(folders, tool):
+    assert verdict(folders, "tool_list", tool, {}) == ("deny", REASON_UNKNOWN_TOOL)
 
 
 def test_the_mode_gate_of_the_ordinary_chat_does_not_cover_task_stop():

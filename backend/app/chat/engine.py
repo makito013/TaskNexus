@@ -152,7 +152,7 @@ class UnattendedPolicy:
     `ChatService.create_unattended` (no route), for as long as the run is active."""
 
     mode: str  # one of UNATTENDED_MODES
-    # Exact tool names. In `approve_all` they are extras on top of its default set (e.g. `Agent`, `Skill`).
+    # Exact tool names, read only in `tool_list`: `approve_all` allows every tool and ignores them.
     allowed_tools: tuple[str, ...] = ()
     run_id: str = ""
 
