@@ -119,7 +119,7 @@ describe('BoardTab: creating a card', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Criar card' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(api.createCard).toHaveBeenCalledWith({
-      titulo: 'Criado agora', projeto_id: 'Pessoal', status: 'em_andamento', descricao: '', tipo: null, prazo: null, prioridade: null,
+      titulo: 'Criado agora', projeto_id: 'Pessoal', status: 'em_andamento', descricao: '', tipo: 'historia', prazo: null, prioridade: 'media',
     })
     expect(within(column('Em andamento')).getByText('Criado agora')).toBeTruthy()
     expect(await screen.findByText('Card criado em Sem pasta (Pessoal).')).toBeTruthy()
