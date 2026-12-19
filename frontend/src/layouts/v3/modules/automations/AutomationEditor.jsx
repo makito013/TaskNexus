@@ -111,7 +111,7 @@ function EditorBody({ existing, capabilities }) {
   // A draft kept on this device (card 412) comes back over the saved form; the saved automation itself is not touched.
   const draftKey = existing?.id ?? null
   const [restored] = useState(() => readDraft(draftKey, startForm))
-  const [form, setFormState] = useState(restored ? { ...startForm, ...restored } : startForm)
+  const [form, setFormState] = useState(restored ? { ...startForm, ...restored, approveAllConfirmed: startForm.approveAllConfirmed } : startForm)
   const [draftNotice, setDraftNotice] = useState(Boolean(restored))
   const [saved, setSaved] = useState(existing)
   const [serverProblems, setServerProblems] = useState([])

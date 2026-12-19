@@ -197,6 +197,13 @@ describe('AutomationEditor', () => {
     expect(screen.getByLabelText('Nome da automação').value).toBe('Revisar card')
   })
 
+  it('drops a stale draft whose base is not the saved automation anymore', async () => {
+    window.localStorage.setItem('tasknexus.v3.automations.draft.7', JSON.stringify({ baseline: '{}', form: { name: 'Old draft' } }))
+    renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    expect(screen.getByLabelText('Nome da automação').value).toBe('Revisar card')
+  })
+
   it('discarding on leave drops the draft', async () => {
     renderEditor(7)
     await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
