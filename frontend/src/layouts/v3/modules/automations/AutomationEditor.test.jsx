@@ -108,7 +108,7 @@ describe('AutomationEditor', () => {
       name: 'Nova', command: 'do it', agent_id: 'claude-main', folder_ref: 'tasknexus', use_card_folder: false, permission_mode: 'tool_list',
       allowed_tools: ['Read'], max_duration_seconds: null, trigger_type: 'manual', product: 'board',
     })
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/automations/8'))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/automations'))
   })
 
   it('puts the error of the server on the field it names', async () => {
@@ -178,6 +178,45 @@ describe('AutomationEditor', () => {
     expect(navigate).not.toHaveBeenCalled()
     fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Descartar' }))
     expect(navigate).toHaveBeenCalledWith('/automations')
+  })
+
+  it('keeps a draft when leaving and restores it on reopen without touching the saved automation', async () => {
+    const first = renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Draft name' } })
+    fireEvent.click(screen.getByRole('button', { name: '← Automações' }))
+    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Sair e guardar rascunho' }))
+    expect(first.navigate).toHaveBeenCalledWith('/automations')
+    expect(automationsApi.updateAutomation).not.toHaveBeenCalled()
+    cleanup()
+    renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    expect(screen.getByLabelText('Nome da automação').value).toBe('Draft name')
+    expect(screen.getByText(/Rascunho recuperado/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar rascunho' }))
+    expect(screen.getByLabelText('Nome da automação').value).toBe('Revisar card')
+  })
+
+  it('discarding on leave drops the draft', async () => {
+    renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Gone' } })
+    fireEvent.click(screen.getByRole('button', { name: '← Automações' }))
+    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Descartar' }))
+    cleanup()
+    renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    expect(screen.getByLabelText('Nome da automação').value).toBe('Revisar card')
+  })
+
+  it('saving an existing automation clears the draft and returns to the list', async () => {
+    automationsApi.updateAutomation.mockResolvedValue(automation({ name: 'Saved name' }))
+    const { navigate } = renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Saved name' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/automations'))
+    expect(Object.keys(window.localStorage).filter((key) => key.includes('draft'))).toEqual([])
   })
 
   it('keeps "Rodar agora" inert until the automation is saved', async () => {
