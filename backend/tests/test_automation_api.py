@@ -627,7 +627,8 @@ def test_activity_of_a_project_lists_its_chats_and_marks_the_automation_ones(env
     rows = env.client.get(f"/api/monitor/activity?source=project&workspace_key={scope}").json()["rows"]
 
     origins = {row["id"]: row["origin"] for row in rows}
-    assert origins[manual] == "manual" and "automation" in origins.values()
+    # the automation chat is hidden once its run ends (card 415): only the manual one is listed
+    assert origins[manual] == "manual" and "automation" not in origins.values()
     assert env.client.get("/api/monitor/activity?source=project&workspace_key=ghost").json()["rows"] == []
 
 

@@ -129,6 +129,38 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(sockets).toHaveLength(1))
   })
 
+  it('a chat that was erased (404 on the read) says it was removed, with nothing to retry or open', async () => {
+    vi.spyOn(chatApi, 'fetchEvents').mockRejectedValue(Object.assign(new Error('gone'), { status: 404 }))
+    renderPanel({ row: row({ kind: 'chat', origin: 'automation', status: 'stopped' }) })
+    expect(await screen.findByText('Este chat foi removido. Execuções de automação antigas são apagadas depois de 30 dias.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Tentar de novo' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Abrir completo/ })).toBeNull()
+    expect(screen.queryByText('Não consegui acompanhar este chat.')).toBeNull()
+    expect(sockets).toHaveLength(0)
+  })
+
+  it('a chat erased while the socket was open (4404) says it was removed too', async () => {
+    vi.spyOn(chatApi, 'fetchEvents').mockResolvedValue({ events: [], last_seq: 3 })
+    renderPanel({ row: row({ kind: 'chat', origin: 'manual', status: 'idle' }) })
+    await waitFor(() => expect(sockets).toHaveLength(1))
+    expect(screen.getByRole('button', { name: /Abrir completo/ })).toBeTruthy()
+
+    act(() => sockets[0].options.onStatus({ state: 'not_found' }))
+
+    expect(await screen.findByText(/Este chat foi removido/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Tentar de novo' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Abrir completo/ })).toBeNull()
+  })
+
+  it('any other failure still offers "Tentar de novo"', async () => {
+    vi.spyOn(chatApi, 'fetchEvents').mockResolvedValue({ events: [], last_seq: 3 })
+    renderPanel()
+    await waitFor(() => expect(sockets).toHaveLength(1))
+    act(() => sockets[0].options.onStatus({ state: 'failed' }))
+    expect(await screen.findByRole('button', { name: 'Tentar de novo' })).toBeTruthy()
+    expect(screen.queryByText(/Este chat foi removido/)).toBeNull()
+  })
+
   it('a queued run has no chat yet, and nothing is read', () => {
     const spy = vi.spyOn(chatApi, 'fetchEvents')
     renderPanel({ row: row({ status: 'queued', refs: { run_id: 'r1' } }), sessionKey: null })

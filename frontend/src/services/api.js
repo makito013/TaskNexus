@@ -323,6 +323,13 @@ export const api = {
     return r.json()
   },
 
+  // The automation runs of a card, newest first (card 415): { runs: [...], total }.
+  async fetchCardRuns(cardId) {
+    const r = await fetch(`${BASE}/cards/${cardId}/automation-runs`)
+    if (!r.ok) throw new Error('Falha ao buscar execuções')
+    return r.json()
+  },
+
   async previewClearFinished(projetoId) {
     const r = await fetch(`${BASE}/cards/limpar-concluidos/preview?projeto_id=${encodeURIComponent(projetoId)}`)
     if (!r.ok) throw new Error('Falha ao buscar preview de limpeza')

@@ -29,6 +29,7 @@ from app.automation_pty_host import (
     is_reserved_key as is_reserved_automation_key,
 )
 from app.automation.api import create_automation_router
+from app.automation.chat_retention import AutomationChatRetention
 from app.automation.clock import AutomationClock
 from app.automation.events import EventBus
 from app.automation.executors.base import ExecutorRegistry
@@ -652,6 +653,10 @@ async def lifespan(app: FastAPI):
         print(await _automation_zone_line(), flush=True)
     except Exception as exc:  # noqa: BLE001 - a line of the log never keeps the server from starting
         print(f"==> AVISO: a linha do fuso das automações falhou: {exc!r}", flush=True)
+    # Card 415: after the runner's reconciliation (the chats of the interrupted runs already went through
+    # `end_unattended`): hide what ended, then erase what ended long ago. It prints its own line and never raises.
+    await chat_retention.run_boot_pass()
+    chat_retention.start()
     trigger_dispatcher.start()
     # print(), não logging: --log-level warning (uso em produção, deploy.sh)
     # suprime até o banner "Uvicorn running on..." do próprio uvicorn, deixando
@@ -662,6 +667,11 @@ async def lifespan(app: FastAPI):
     # Primeiro o canal de hooks: ele serve o MESMO app, então uma requisição em
     # voo depois do close() dos stores bateria em conexão de banco fechada.
     await _stop_hook_loopback_listener()
+    # The retention first: no pass may run against stores that are closing.
+    try:
+        await chat_retention.shutdown()
+    except Exception as exc:  # noqa: BLE001
+        print(f"==> AVISO: o encerramento da retenção de chats falhou: {exc!r}", flush=True)
     # The dispatcher before the runner: no event may queue a run into a runner that is stopping.
     try:
         await trigger_dispatcher.shutdown()
@@ -2681,6 +2691,20 @@ async def delete_card(card_id: int):
     return {"subcards_afetados": result["subcards_afetados"]}
 
 
+CARD_RUNS_SECTION_LIMIT = 20
+CARD_RUNS_AGENT_LIMIT = 10
+
+
+@app.get("/api/cards/{card_id}/automation-runs")
+async def card_automation_runs(card_id: int):
+    """The "Runs" section of the card (card 415): its automation runs, newest first, and the total. They stay after
+    the retention erased the chats of the runs."""
+    card = await card_store.get(card_id)
+    if card is None or card["deleted_at"] is not None:
+        raise HTTPException(status_code=404, detail=f"Card not found: {card_id}")
+    return await automation_service.card_runs(card_id, limit=CARD_RUNS_SECTION_LIMIT)
+
+
 @app.post("/api/cards/{card_id}/images", response_model=CardImage, status_code=201)
 async def upload_card_image(card_id: int, file: UploadFile = File(...)):
     card = await card_store.get(card_id)
@@ -3279,8 +3303,20 @@ async def hook_cards_get(body: HookCardGetRequest):
         **card,
         "attachments": await card_store.list_attachments(body.card_id),
         "questions": await card_store.list_questions(body.card_id),
+        # Card 415: the automation runs of the card, so an agent continues the work of an earlier run.
+        "automation_runs": await _card_runs_for_agent(body.card_id),
     }
     return {"success": True, "card": card}
+
+
+async def _card_runs_for_agent(card_id: int) -> dict | None:
+    """The last runs of the card for `ver_card`; a failure here never keeps the card from being read."""
+    try:
+        return await automation_service.card_runs(card_id, limit=CARD_RUNS_AGENT_LIMIT)
+    except Exception as exc:  # noqa: BLE001
+        # The type only: the message of a database error could carry data of a row.
+        print(f"==> AVISO: ver_card não leu as execuções de automação do card ({type(exc).__name__})", flush=True)
+        return None
 
 
 MAX_QUESTION_CHARS = 2000
@@ -3865,6 +3901,25 @@ automation_service = AutomationService(
 app.include_router(create_automation_router(
     automation_service, host=automation_pty_host, notify_registry=automation_notify_registry,
 ))
+
+
+async def _purge_automation_chat(session_key: str) -> None:
+    """Retention (card 415): erase one automation chat that ended long ago, as `terminate_session` erases a chat. The
+    runs and attempts are never touched: `automation_run_attempts.chat_session_key` is a logical reference with no
+    foreign key. Called under the session lock: nothing here takes it again."""
+    await chat_service.purge_session(session_key)
+    await store.clear(session_key)
+    await task_store.clear_for_session(session_key)
+    await viewer_store.clear_for_session(session_key)
+
+
+# `CHAT_RETENTION_DRY_RUN_ONLY=1` keeps the retention at hiding and logging: any boot of this code against a copy of
+# the production database (or the database itself) outside of the deploy must set it.
+chat_retention = AutomationChatRetention(
+    chat_store=chat_store, automation_store=automation_store, session_lock=_session_lock,
+    is_session_busy=chat_service.is_session_busy, delete_session=_purge_automation_chat,
+    armed=os.getenv("CHAT_RETENTION_DRY_RUN_ONLY") != "1", clock=automation_clock.now,
+)
 
 
 @app.websocket("/ws/pty/{session_key:path}")

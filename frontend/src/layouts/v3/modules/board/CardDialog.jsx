@@ -7,6 +7,7 @@ import { placeOf } from './boardScope.js'
 import CardAttachments from './CardAttachments.jsx'
 import CardImages from './CardImages.jsx'
 import CardQuestions from './CardQuestions.jsx'
+import CardRuns from './CardRuns.jsx'
 import { CardMainFields, CardRailFields } from './CardFields.jsx'
 import DeleteCardDialog from './DeleteCardDialog.jsx'
 import ImageLightbox from './ImageLightbox.jsx'
@@ -28,6 +29,8 @@ const isNowhere = () => !document.activeElement || document.activeElement === do
 //   onSave(payloadOrPatch) => Promise     onDelete(card) => Promise
 //   onUploadImage(file) onDeleteImage(id) onAnswerQuestion(id, text) onDeleteQuestion(id)
 //   onUploadAttachment(file) onDeleteAttachment(id)
+//   onLoadRuns() => Promise<{ runs, total }>  the automation runs of the card (edit; the "Runs" section is left out
+//                  without it)
 //   onViewAttachment(attachment, triggerElement)  opens the file in the full-screen viewer over this dialog; null
 //                  when there is no viewer (the section then only offers "Baixar")
 //   onClose()  returnFocusTo
@@ -53,6 +56,7 @@ export default function CardDialog({
   onViewAttachment = null,
   onAnswerQuestion,
   onDeleteQuestion,
+  onLoadRuns = null,
   onClose,
   returnFocusTo = null,
 }) {
@@ -283,6 +287,7 @@ export default function CardDialog({
               onView={onViewAttachment}
             />
             <CardQuestions questions={card.questions ?? []} onAnswer={onAnswerQuestion} onDelete={onDeleteQuestion} />
+            {onLoadRuns && <CardRuns onLoad={onLoadRuns} />}
           </>
         )}
       </div>

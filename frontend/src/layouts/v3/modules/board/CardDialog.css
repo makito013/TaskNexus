@@ -195,6 +195,43 @@ textarea.v3-input {
   align-items: center;
   gap: var(--v3-space-3);
 }
+/* ---- automation runs (card 415, read only) ---- */
+.v3-card-runs__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.v3-card-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-1);
+  padding: var(--v3-space-2) var(--v3-space-3);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface-2);
+}
+.v3-card-run__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--v3-space-2);
+}
+.v3-card-run__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.v3-card-run__meta,
+.v3-card-runs__note {
+  margin: 0;
+  color: var(--v3-ink-muted);
+}
+.v3-card-run__reason {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .v3-card-lightbox__image {
   display: block;
   max-width: 100%;

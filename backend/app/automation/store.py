@@ -86,6 +86,8 @@ _SCHEMA = (
        WHERE dedupe_key IS NOT NULL""",
     "CREATE INDEX IF NOT EXISTS ix_automation_runs_status ON automation_runs(status, queued_at)",
     "CREATE INDEX IF NOT EXISTS ix_automation_runs_automation ON automation_runs(automation_id, created_at)",
+    # Card 415: the "Runs" section of a card and `ver_card` read the runs of one card. `card_id` exists since phase 1.
+    "CREATE INDEX IF NOT EXISTS ix_automation_runs_card ON automation_runs(card_id, created_at)",
     # The one scheduler (ADR-AUT-15): the next run due, among the queued and the waiting ones.
     "CREATE INDEX IF NOT EXISTS ix_automation_runs_wake ON automation_runs(status, next_attempt_at)",
     """CREATE TABLE IF NOT EXISTS automation_run_attempts (
@@ -218,6 +220,8 @@ _RUN_INSERT_OPTIONAL = {
     "next_attempt_at": None, "failure_kind": None, "failure_detail": None,
 }
 _INSERTABLE_RUN_STATUSES = ("queued", "failed", "skipped")
+# How many run ids one `runs_by_ids` query binds (SQLite's default limit of host parameters is far above it).
+_RUN_IDS_CHUNK = 500
 
 
 @dataclass
@@ -1036,6 +1040,36 @@ class AutomationStore:
             "automation_runs",
             f"SELECT * FROM automation_runs {where} ORDER BY created_at DESC, id DESC LIMIT ?", (*params, limit),
         )
+
+    async def runs_by_ids(self, run_ids: list[str]) -> dict[str, dict]:
+        """`{id: {id, automation_id, status, created_at, ended_at}}` of the runs that exist (card 415: the retention of
+        the automation chats). Read in chunks, so a database with thousands of legacy chats never builds one huge IN."""
+        found: dict[str, dict] = {}
+        unique = list(dict.fromkeys(run_id for run_id in run_ids if run_id))
+        for start in range(0, len(unique), _RUN_IDS_CHUNK):
+            chunk = unique[start:start + _RUN_IDS_CHUNK]
+            marks = ",".join("?" for _ in chunk)
+            rows = await self._query(
+                f"SELECT id, automation_id, status, created_at, ended_at FROM automation_runs WHERE id IN ({marks})",
+                tuple(chunk),
+            )
+            found.update({row["id"]: dict(row) for row in rows})
+        return found
+
+    async def list_card_runs(self, card_id: int, limit: int) -> list[dict]:
+        """The runs of one card, newest first; a `skipped` run never ran anything and is left out (card 415)."""
+        return await self._fetch(
+            "automation_runs",
+            "SELECT * FROM automation_runs WHERE card_id = ? AND status != 'skipped' "
+            "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (card_id, limit),
+        )
+
+    async def count_card_runs(self, card_id: int) -> int:
+        rows = await self._query(
+            "SELECT COUNT(*) FROM automation_runs WHERE card_id = ? AND status != 'skipped'", (card_id,),
+        )
+        return rows[0][0]
 
     async def runs_with_status(self, *statuses: str) -> list[dict]:
         marks = ",".join("?" for _ in statuses)

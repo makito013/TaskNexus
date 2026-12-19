@@ -233,3 +233,56 @@ def test_the_registry_has_one_executor_per_kind_and_the_agy_uses_the_shared_pty_
     assert isinstance(agy, PtyExecutor) and isinstance(agy.profile, AgyProfile)
     assert agy._host is main_mod.automation_pty_host and agy._host is registry.get("terminal")._host
     assert all(registry.get(ia) is agy for ia in ("antigravity", "agy", "Antigravity"))
+
+
+def test_the_chat_retention_runs_after_the_reconciliation_and_stops_first(tmp_path, capsys):
+    """Card 415: the boot pass of the retention is awaited after the runner's reconciliation (the chats of the
+    interrupted runs already ended) and before "Backend pronto"; its periodic task lives while the app serves and stops
+    before the dispatcher and the runner. An empty database prints only the summary line, in dry-run."""
+    order = []
+
+    def before_boot(main_mod):
+        runner, retention, dispatcher = main_mod.automation_runner, main_mod.chat_retention, main_mod.trigger_dispatcher
+        reconcile, boot_pass = runner.reconcile_on_boot, retention.run_boot_pass
+        retention_shutdown, dispatcher_shutdown = retention.shutdown, dispatcher.shutdown
+
+        async def spy_reconcile():
+            order.append("reconcile")
+            return await reconcile()
+
+        async def spy_boot_pass():
+            order.append("retention.boot_pass")
+            return await boot_pass()
+
+        async def spy_retention_shutdown():
+            order.append("retention.shutdown")
+            await retention_shutdown()
+
+        async def spy_dispatcher_shutdown():
+            order.append("dispatcher.shutdown")
+            await dispatcher_shutdown()
+
+        runner.reconcile_on_boot = spy_reconcile
+        retention.run_boot_pass = spy_boot_pass
+        retention.shutdown = spy_retention_shutdown
+        dispatcher.shutdown = spy_dispatcher_shutdown
+
+    no_switch = {"CHAT_RETENTION_DRY_RUN_ONLY": ""}  # whatever the developer's shell carries
+    with make_client(tmp_path, root=_tree(tmp_path), before_boot=before_boot, env_extra=no_switch) as (_client, main_mod):
+        task = main_mod.chat_retention._task
+        assert task is not None and not task.done()
+        assert main_mod.chat_retention.armed is True
+
+    assert order == ["reconcile", "retention.boot_pass", "retention.shutdown", "dispatcher.shutdown"]
+    assert main_mod.chat_retention._task is None
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("==> ")]
+    retention_lines = [i for i, line in enumerate(lines) if "Retenção de chats de automação" in line]
+    ready = next(i for i, line in enumerate(lines) if line.startswith("==> Backend pronto"))
+    assert len(retention_lines) == 1 and retention_lines[0] < ready
+    assert "modo=dry-run ocultados=0 candidatos=0 apagados=0" in lines[retention_lines[0]]
+    assert not any("seria apagado" in line for line in lines)
+
+
+def test_the_switch_keeps_the_chat_retention_in_dry_run(tmp_path):
+    with make_client(tmp_path, root=_tree(tmp_path), env_extra={"CHAT_RETENTION_DRY_RUN_ONLY": "1"}) as (_c, main_mod):
+        assert main_mod.chat_retention.armed is False

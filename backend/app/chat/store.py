@@ -38,7 +38,10 @@ _SESSION_UPDATABLE = frozenset({
 })
 # Columns added after the first release of `chat_sessions` (added by `ALTER TABLE` on an older database):
 # the automation run that opened the chat, and its unattended policy while the run is active (ADR-AUT-01).
-_SESSION_ADDED_COLUMNS = (("automation_run_id", "TEXT"), ("unattended_policy", "TEXT"))
+# `hidden_at` (card 415): when an automation chat left the lists (NULL = visible). Written only by `mark_hidden` and
+# `clear_hidden`, never by `update_chat_session` (it must not move `updated_at`, the retention clock). No index on it
+# in `_SCHEMA`: the schema runs before this migration on an older database.
+_SESSION_ADDED_COLUMNS = (("automation_run_id", "TEXT"), ("unattended_policy", "TEXT"), ("hidden_at", "REAL"))
 _PERMISSION_FINAL_STATUSES = frozenset({"allowed", "denied", "expired", "cancelled"})
 _AGENT_SETTINGS_FIELDS = frozenset({"mcp_allowlist", "known_connectors", "connectors_probed_at"})
 
@@ -61,6 +64,7 @@ _SCHEMA = (
         runtime_owner_pid  INTEGER,
         automation_run_id  TEXT,
         unattended_policy  TEXT,
+        hidden_at          REAL,
         created_at         REAL NOT NULL,
         updated_at         REAL NOT NULL
     )
@@ -364,6 +368,50 @@ class ChatStore:
                 f"UPDATE chat_sessions SET {assignments} WHERE session_key = ?",
                 (*values.values(), session_key),
             )
+
+    async def mark_hidden(self, items: list[tuple[str, float]]) -> int:
+        """Hide chats from the lists (card 415): `hidden_at` is set once per chat (COALESCE keeps the first value) and
+        `updated_at` is NOT touched, so the retention clock keeps reading the chat's real last activity. `items` is
+        `[(session_key, hidden_at)]`; returns how many rows changed."""
+        if not items:
+            return 0
+        changed = 0
+        async with self._write():
+            for session_key, hidden_at in items:
+                cursor = await self._conn.execute(
+                    "UPDATE chat_sessions SET hidden_at = ? WHERE session_key = ? AND hidden_at IS NULL",
+                    (hidden_at, session_key),
+                )
+                changed += cursor.rowcount
+        return changed
+
+    async def clear_hidden(self, session_key: str) -> None:
+        """A person continued the chat: it is a visible conversation again (`updated_at` is not touched)."""
+        async with self._write():
+            await self._conn.execute(
+                "UPDATE chat_sessions SET hidden_at = NULL WHERE session_key = ? AND hidden_at IS NOT NULL",
+                (session_key,),
+            )
+
+    async def list_retention_rows(self, origin: str) -> list[dict]:
+        """Every chat of this origin with only what the retention needs (no payload, no path, no name)."""
+        async with self._tx_lock:
+            async with self._conn.execute(
+                "SELECT session_key, automation_run_id, hidden_at, unattended_policy, status, created_at, updated_at "
+                "FROM chat_sessions WHERE origin = ? ORDER BY created_at, session_key",
+                (origin,),
+            ) as cursor:
+                return [dict(row) async for row in cursor]
+
+    async def has_user_message_after(self, session_key: str, ts: float) -> bool:
+        """Did a person write in this chat after `ts`? A `message.user` of a history import is not a person."""
+        async with self._tx_lock:
+            async with self._conn.execute(
+                "SELECT 1 FROM chat_events WHERE session_key = ? AND kind = 'message.user' AND ts > ? "
+                "AND COALESCE(json_extract(payload, '$.origin'), 'ui') != 'import' LIMIT 1",
+                (session_key, ts),
+            ) as cursor:
+                return await cursor.fetchone() is not None
 
     async def clear_unattended_policies(self) -> list[str]:
         """Boot: no process survives a restart, so no automation run is active in a chat; every policy left by the
