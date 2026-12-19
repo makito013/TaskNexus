@@ -3,6 +3,8 @@ import { api } from '../../../services/api.js'
 import { chatApi } from '../../../services/chatApi.js'
 import { createBrowserNotifier, installUnlockOnFirstGesture } from '../../../services/notifier.js'
 import { PUSH_SUBSCRIPTION_CHANGED_EVENT, reconcilePushSubscription } from '../../../services/pushSubscription.js'
+import { areNotificationsEnabled } from '../../../utils/sessionNotifications.js'
+import { commitNotifiedEvents, readNotifiedEvents } from '../../../utils/notifiedLedger.js'
 import { mergeAttentionRows, planChatNotifications } from '../../../utils/chatNotifications.js'
 import { NOTIFICATION_SETTINGS_CHANGED_EVENT } from '../../../hooks/useNotificationSettings.js'
 import { EMPTY_PROJECTS_LIVE, ProjectsSessionsContext } from './useProjectsSessions.js'
@@ -31,6 +33,9 @@ export function buildProjectsLive(chats, liveByKey) {
       display_name: chat.display_name ?? null,
       needs_attention: needsAttention,
       push_notified: Boolean(chat.push_notified),
+      // Only the server's kind notifies (card 95): a sub-agent's permission also shows as `awaiting_permission`,
+      // but never blocks the main agent, so the kind is never synthesized here.
+      attention_kind: chat.attention_kind ?? null,
     }
     if (chat.live_status) {
       active[key] = {
@@ -82,7 +87,7 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
   if (notifierRef.current === null) notifierRef.current = notifier || createBrowserNotifier()
   const notificationSettingsRef = useRef(null) // null = not loaded: no quiet-hours window (fail-open)
   const hasPushSubscriptionRef = useRef(false) // fail-open: false keeps the sound playing
-  const notifiedKeysRef = useRef(null) // null = no baseline yet: the first tick only records
+  const baselinedRef = useRef(false) // false = no baseline yet: the first tick only records (the shared ledger holds the "already notified" events)
   const focusedKeyRef = useRef(null)
   focusedKeyRef.current = focusedKey
 
@@ -92,10 +97,17 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
   useEffect(() => {
     let cancelled = false
     api.fetchNotificationSettings()
-      .then((data) => { if (!cancelled) notificationSettingsRef.current = data })
+      .then((data) => {
+        if (cancelled) return
+        notificationSettingsRef.current = data
+        notifierRef.current.setEnabled?.(areNotificationsEnabled(data))
+      })
       .catch(() => { /* no window: a network failure never mutes the sound */ })
     const onSettings = (event) => {
-      if (event.detail) notificationSettingsRef.current = event.detail
+      if (event.detail) {
+        notificationSettingsRef.current = event.detail
+        notifierRef.current.setEnabled?.(areNotificationsEnabled(event.detail))
+      }
     }
     window.addEventListener(NOTIFICATION_SETTINGS_CHANGED_EVENT, onSettings)
     return () => {
@@ -217,13 +229,14 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
     const lookingAt = document.visibilityState === 'hidden' ? null : focusedKeyRef.current
     const { playSound, notifications, nextNotifiedKeys } = planChatNotifications({
       persisted: attentionRows,
-      notifiedKeys: notifiedKeysRef.current,
+      notifiedKeys: baselinedRef.current ? readNotifiedEvents() : null,
       focusedKey: lookingAt,
       heldKey: focusedKeyRef.current,
       settings: notificationSettingsRef.current,
       hasPushSubscription: hasPushSubscriptionRef.current,
     })
-    notifiedKeysRef.current = nextNotifiedKeys
+    baselinedRef.current = true
+    commitNotifiedEvents(nextNotifiedKeys, Object.keys(attentionRows))
     if (playSound) notifierRef.current.playSound()
     for (const content of notifications) notifierRef.current.notify(content)
   }, [liveAvailable, attentionRows])

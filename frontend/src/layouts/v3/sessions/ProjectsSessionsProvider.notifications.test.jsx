@@ -6,6 +6,7 @@ import { NOTIFICATION_SETTINGS_CHANGED_EVENT } from '../../../hooks/useNotificat
 import { PUSH_SUBSCRIPTION_CHANGED_EVENT } from '../../../services/pushSubscription.js'
 import ProjectsSessionsProvider from './ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from './useProjectsSessions.js'
+import { commitNotifiedEvents, resetNotifiedLedger } from '../../../utils/notifiedLedger.js'
 
 const KEY = 'Pessoal/p::claude::k3x9q2'
 const OTHER = 'Pessoal/p::claude::zz9988'
@@ -19,7 +20,7 @@ function Probe() {
 let notifier
 let rows
 const row = (key, extra = {}) => ({ session_key: key, needs_attention: false, push_notified: false, display_name: null, ...extra })
-const pendingRows = (extra = {}) => [row(KEY, { needs_attention: true, ...extra }), row(OTHER)]
+const pendingRows = (extra = {}) => [row(KEY, { needs_attention: true, attention_kind: 'finished', ...extra }), row(OTHER)]
 
 const SETTINGS = { quiet_hours_enabled: false, quiet_hours_start: '22:00', quiet_hours_end: '07:00', server_utc_offset_minutes: 0 }
 const WINDOW_NOON = { ...SETTINGS, quiet_hours_enabled: true, quiet_hours_start: '11:00', quiet_hours_end: '13:00' }
@@ -38,6 +39,7 @@ const pollOnce = () => act(async () => {
 })
 
 beforeEach(() => {
+  resetNotifiedLedger()
   vi.useFakeTimers()
   // 12:00 UTC: outside the 22:00-07:00 window
   vi.setSystemTime(new Date(Date.UTC(2026, 0, 1, 12, 0, 0)))
@@ -83,12 +85,21 @@ describe('ProjectsSessionsProvider notifications (CA49)', () => {
     expect(notifier.notify).not.toHaveBeenCalled()
   })
 
-  it('a pending approval counts as needing the user', async () => {
+  it('a pending approval the server marked as a question notifies once', async () => {
     mount()
     await flush()
-    rows = [row(KEY, { pending_permissions: 1 }), row(OTHER)]
+    rows = [row(KEY, { pending_permissions: 1, needs_attention: true, attention_kind: 'question' }), row(OTHER)]
     await pollOnce()
     expect(notifier.notify).toHaveBeenCalledTimes(1)
+  })
+
+  it('a pending approval the server did not mark (a sub-agent request) never notifies', async () => {
+    mount()
+    await flush()
+    rows = [row(KEY, { pending_permissions: 1, live_status: 'awaiting_permission' }), row(OTHER)]
+    await pollOnce()
+    expect(notifier.notify).not.toHaveBeenCalled()
+    expect(notifier.playSound).not.toHaveBeenCalled()
   })
 
   it('notifies again after the mark was cleared and came back', async () => {
@@ -204,3 +215,38 @@ describe('ProjectsSessionsProvider notifications (CA49)', () => {
     expect(latest.projectsLive.persisted[OTHER].needs_attention).toBe(false)
   })
 })
+
+describe('ProjectsSessionsProvider notifications (card 95: kinds, switch, shared ledger)', () => {
+  it('notifies a question, then the end of the same chat, with the kind text', async () => {
+    mount()
+    await flush()
+    rows = pendingRows({ attention_kind: 'question' })
+    await pollOnce()
+    expect(notifier.notify.mock.calls[0][0].title).toMatch(/aguarda sua resposta/)
+    rows = pendingRows({ attention_kind: 'finished' })
+    await pollOnce()
+    expect(notifier.notify).toHaveBeenCalledTimes(2)
+    expect(notifier.notify.mock.calls[1][0].title).toMatch(/terminou/)
+  })
+
+  it('does nothing when notifications_enabled is false', async () => {
+    api.fetchNotificationSettings.mockResolvedValue({ ...SETTINGS, notifications_enabled: false })
+    mount()
+    await flush()
+    rows = pendingRows()
+    await pollOnce()
+    expect(notifier.playSound).not.toHaveBeenCalled()
+    expect(notifier.notify).not.toHaveBeenCalled()
+  })
+
+  it('skips an event another poller (V2 / another tab) already recorded', async () => {
+    mount()
+    await flush()
+    commitNotifiedEvents([`${KEY}|finished`], [KEY])
+    rows = pendingRows()
+    await pollOnce()
+    expect(notifier.playSound).not.toHaveBeenCalled()
+    expect(notifier.notify).not.toHaveBeenCalled()
+  })
+})
+

@@ -247,6 +247,12 @@ _disconnect_times: dict[str, float] = {}
 # the user's conversation and never marks attention. In memory on purpose: it is
 # cleared on every PTY spawn/terminate/reset, so it never outlives the process.
 _codex_pinned_threads: dict[str, str] = {}
+# Card 95: the attention kinds ('finished' | 'question') already notified for the
+# CURRENT turn of a terminal session (claude PTY, codex) — the equivalent of the
+# chat's `stop_pushed_for_turn`. Cleared when the user sends something
+# (`_reset_attention_dedupe`). In memory on purpose: the worst a restart does is
+# allow one more notice for a turn that was already told.
+_attention_notified: dict[str, set[str]] = {}
 _active_tasks: dict[str, asyncio.Task] = {}
 # 30 min, up from 5 (was too tight for a phone lock: mobile browsers can
 # discard a backgrounded tab in a normal (non-PWA) window before the user
@@ -937,6 +943,7 @@ def _build_stop_hook_settings() -> str:
     URL é http: curl ignora -k nesse caso.
     """
     stop_url = f"{_hook_callback_base_url()}/api/hooks/stop"
+    question_url = f"{_hook_callback_base_url()}/api/hooks/question"
     return json.dumps({
         "hooks": {
             "Stop": [
@@ -951,7 +958,27 @@ def _build_stop_hook_settings() -> str:
                         }
                     ]
                 }
-            ]
+            ],
+            # Card 95: the main agent asks the user a question and blocks until
+            # the answer (AskUserQuestion). PreToolUse runs BEFORE the question
+            # shows, so the hook must never decide anything: no output, and
+            # `|| true` because an exit code 2 of a PreToolUse hook BLOCKS the
+            # tool (and curl exits 2 on a failed init). -m 2 caps how long a
+            # backend that is down can delay the question on the screen.
+            "PreToolUse": [
+                {
+                    "matcher": "AskUserQuestion",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": (
+                                f"curl -sk -m 2 -X POST {question_url} "
+                                "-H 'Content-Type: application/json' -d @- >/dev/null 2>&1 || true"
+                            ),
+                        }
+                    ]
+                }
+            ],
         }
     })
 
@@ -1552,6 +1579,7 @@ def _terminate_pty(session_key: str) -> None:
     """The single place the main module ends a PTY: it also forgets the codex
     thread pinned for the key, so the next process starts a fresh conversation."""
     _codex_pinned_threads.pop(session_key, None)
+    _reset_attention_dedupe(session_key)
     pty_manager.terminate(session_key)
 
 
@@ -1734,6 +1762,7 @@ async def get_notification_settings():
 @app.put("/api/settings/notifications", response_model=NotificationSettings)
 async def update_notification_settings(body: NotificationSettingsUpdateRequest):
     await settings_store.update_notifications(
+        notifications_enabled=body.notifications_enabled,
         quiet_hours_enabled=body.quiet_hours_enabled,
         quiet_hours_start=body.quiet_hours_start,
         quiet_hours_end=body.quiet_hours_end,
@@ -1956,7 +1985,7 @@ async def sessions_active(engine: SessionsEngineFilter | None = None):
     if engine is not None:
         return await _sessions_active_for_engine(engine)
     now = asyncio.get_running_loop().time()
-    meta = await store.get_all_meta()
+    meta = await store.get_all_meta(include_attention_kind=True)
     result = {}
     for session_key, proc in pty_manager.active_sessions().items():
         elapsed = now - proc.last_activity
@@ -1975,12 +2004,14 @@ async def sessions_active(engine: SessionsEngineFilter | None = None):
             "status": status,
             "connected": connected,
             "needs_attention": session_meta.get("needs_attention", False),
+            # Card 95: why it asks for attention ('finished' | 'question' | None).
+            "attention_kind": session_meta.get("attention_kind"),
             "display_name": session_meta.get("display_name"),
         }
     return result
 
 
-async def _dispatch_push_for_session(session_key: str) -> bool:
+async def _dispatch_push_for_session(session_key: str, kind: str = "finished") -> bool:
     """Decides whether this pause gets a Web Push and, if so, fires it.
 
     Returns whether a broadcast was scheduled (used by the tests; the caller
@@ -2011,7 +2042,7 @@ async def _dispatch_push_for_session(session_key: str) -> bool:
             return False
 
         meta = await store.get_all_meta()
-        payload = build_push_payload(session_key, meta.get(session_key, {}))
+        payload = build_push_payload(session_key, meta.get(session_key, {}), kind=kind)
         await store.mark_push_notified(session_key)
         _send_push_in_background(payload)
         return True
@@ -2021,16 +2052,19 @@ async def _dispatch_push_for_session(session_key: str) -> bool:
 
 
 async def _push_gate() -> Literal["open", "quiet", "unavailable"]:
-    """Whether a push may leave now: "unavailable" with no keys or no
-    subscribed device, "quiet" inside the user's quiet hours."""
+    """Whether a push may leave now: "unavailable" with no keys, no
+    subscribed device or the notifications turned off by the user (card 95),
+    "quiet" inside the user's quiet hours."""
     if _vapid_keys is None:
+        return "unavailable"
+    settings = await settings_store.get_notifications()
+    if not settings["notifications_enabled"]:
         return "unavailable"
     # The genuine no-op path under decision G-1: with the keypair generated at
     # boot, "no keys" no longer happens — "nobody has enabled push on any
     # device" does.
     if not await push_store.list_all():
         return "unavailable"
-    settings = await settings_store.get_notifications()
     if is_within_quiet_hours(
         enabled=settings["quiet_hours_enabled"],
         start=settings["quiet_hours_start"],
@@ -2053,22 +2087,6 @@ def _send_push_in_background(payload: dict) -> None:
     task.add_done_callback(_push_tasks.discard)
 
 
-async def _dispatch_push(payload: dict) -> Literal["sent", "quiet", "unavailable"]:
-    """A push to every subscribed device, with the same quiet hours as the
-    end of a chat turn (decision T9, contingency C47): "sent" (scheduled),
-    "quiet" (discarded by the quiet hours) or "unavailable" (no keys, no
-    device, or a failure, which is logged and never raised)."""
-    try:
-        gate = await _push_gate()
-        if gate != "open":
-            return gate
-        _send_push_in_background(payload)
-        return "sent"
-    except Exception as exc:
-        print(f"==> AVISO: falha ao disparar push de automação: {exc!r}", flush=True)
-        return "unavailable"
-
-
 def _codex_notify_is_ignored(session_key: str, codex) -> bool:
     """True when a codex `notify` is not the end of the user's turn: the internal
     title-generation turn, or a turn of a thread other than the one pinned for
@@ -2085,6 +2103,50 @@ def _codex_notify_is_ignored(session_key: str, codex) -> bool:
     return pinned != thread_id
 
 
+def _reset_attention_dedupe(session_key: str) -> None:
+    """A new turn of the user in a terminal session: its next stop or question
+    is a new event and may notify again (card 95)."""
+    _attention_notified.pop(session_key, None)
+
+
+def _input_ends_a_prompt(data: bytes | str) -> bool:
+    """Whether a chunk typed into a terminal sends something (an Enter). The
+    TUI's own cursor-position replies (ESC[...R, every ~200ms) never carry one,
+    so they never reset the dedupe."""
+    if isinstance(data, str):
+        return "\r" in data or "\n" in data
+    return b"\r" in data or b"\n" in data
+
+
+async def _is_automation_session(session_key: str) -> bool:
+    """A session whose automation run is active never notifies (card 95). The
+    same rule as the chat's `on_stop`: the key is the policy on the row, not the
+    origin, so a person continuing the chat after the run is a person."""
+    try:
+        return await chat_service.active_run_of(session_key) is not None
+    except Exception as exc:  # noqa: BLE001 - a lookup problem never breaks the hook
+        print(f"==> AVISO: falha ao verificar automação de {session_key}: {exc!r}", flush=True)
+        return False
+
+
+async def _notify_terminal_attention(session_key: str, kind: str) -> bool:
+    """Marks attention of `kind` and dispatches its push, at most once per kind
+    per turn and never for an automation. Returns whether it notified."""
+    if await _is_automation_session(session_key):
+        return False
+    notified = _attention_notified.setdefault(session_key, set())
+    if kind in notified:
+        return False
+    notified.add(kind)
+    # Unconditional, and always first: the badge/title notification
+    # is never silenced, not by quiet hours and not by push being
+    # unavailable. This also resets push_notified, so the push
+    # decision below starts from a clean slate for THIS pause.
+    await store.mark_needs_attention(session_key, kind)
+    await _dispatch_push_for_session(session_key, kind)
+    return True
+
+
 @app.post("/api/hooks/stop")
 async def hook_stop(request: Request):
     """Fase 4 (ADR-02 revisado): callback do hook Stop do Claude Code,
@@ -2097,21 +2159,44 @@ async def hook_stop(request: Request):
     `codex_notify_adapter.py` também POSTa aqui ao fim de cada turno do `codex`
     (registrado via `-c notify=[...]` no spawn, ver _build_codex_notify_argv),
     com o mesmo corpo `{"session_id": <uuid da CLI>}`.
+
+    Card 95: kind "finished", once per turn (`_attention_notified`), never for
+    a session whose automation run is active.
     """
     try:
         payload = await request.json()
     except Exception:
         payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
     claude_session_id = payload.get("session_id")
     if claude_session_id:
         session_key = await store.get_session_key_by_claude_id(claude_session_id)
         if session_key and not _codex_notify_is_ignored(session_key, payload.get("codex")):
-            # Unconditional, and always first: the badge/title notification
-            # is never silenced, not by quiet hours and not by push being
-            # unavailable. This also resets push_notified, so the push
-            # decision below starts from a clean slate for THIS pause.
-            await store.mark_needs_attention(session_key)
-            await _dispatch_push_for_session(session_key)
+            await _notify_terminal_attention(session_key, "finished")
+    return {"status": "ok"}
+
+
+@app.post("/api/hooks/question")
+async def hook_question(request: Request):
+    """Card 95: callback of the claude PTY's PreToolUse hook for
+    `AskUserQuestion` (see _build_stop_hook_settings) — the main agent asks
+    the user something and blocks until the answer. Marks attention of kind
+    "question", once per turn. A question asked by a sub-agent (its hook input
+    carries `agent_id`) is ignored: only the main agent's questions notify.
+    Always 200 with an empty decision: the hook must never block the tool.
+    """
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    claude_session_id = payload.get("session_id")
+    if claude_session_id and not payload.get("agent_id"):
+        session_key = await store.get_session_key_by_claude_id(claude_session_id)
+        if session_key:
+            await _notify_terminal_attention(session_key, "question")
     return {"status": "ok"}
 
 
@@ -2132,10 +2217,13 @@ async def sessions_persisted(engine: SessionsEngineFilter | None = None):
     the V2 has always seen, byte for byte). `?engine=pty|chat|all` filters and
     tags every entry with its `engine`.
     """
+    # Card 95: every shape carries `attention_kind` (the poll of the frontend
+    # is the no-parameter one, and it decides sound/notification by kind).
     if engine is None:
-        return await store.get_all_meta(engine="pty")
+        return await store.get_all_meta(engine="pty", include_attention_kind=True)
     return await store.get_all_meta(
-        engine=None if engine == "all" else engine, include_engine=True
+        engine=None if engine == "all" else engine, include_engine=True,
+        include_attention_kind=True,
     )
 
 
@@ -2145,6 +2233,9 @@ async def ack_session(session_key: str):
     notificação pendente. Sem checagem de 404 — no-op tolerável se a chave
     não existir, mesma tolerância a falha que o resto do fluxo de ack."""
     await store.ack(session_key)
+    # Card 95: the attention was seen, so the next stop/question of this
+    # terminal session is a new event, even without a new prompt.
+    _reset_attention_dedupe(session_key)
     return {"status": "acked", "session_key": session_key}
 
 
@@ -3444,6 +3535,7 @@ async def continue_session(session_key: str):
         }
     message = "Pode continuar — validei as tarefas pendentes.\r"
     try:
+        _reset_attention_dedupe(session_key)  # card 95: a new turn of the user
         await proc.write(message.encode())
     except RuntimeError:
         pass
@@ -3475,6 +3567,8 @@ async def paste_to_session(session_key: str, body: PasteRequest):
             "detail": str(exc),
         }
     try:
+        if _input_ends_a_prompt(body.text):
+            _reset_attention_dedupe(session_key)  # card 95: the paste sends a prompt
         await proc.write(body.text.encode())
     except RuntimeError:
         pass
@@ -3729,26 +3823,16 @@ def _automation_project_exists(project_ref: str) -> bool:
     return project is not None
 
 
-_AUTOMATION_PUSH_STATES = {
-    "succeeded": "concluída",
-    "succeeded_with_warnings": "concluída com avisos",
-    "failed": "falhou",
-}
-
-
 async def _automation_notify_run(run: dict, status: str) -> str:
-    """The notice of "Ao finalizar" (decision T9, CA28): the name of the
-    automation and the state, never a title or description of a card (RNF04).
-    The tag is the run, so a second notice of the same run replaces the first."""
-    run_id = run["id"]
-    name = str(run.get("automation_name") or "Automação")
-    payload = {
-        "tag": f"automation-run:{run_id}",
-        "title": f"Automação: {name}"[:120],
-        "body": f"Execução {_AUTOMATION_PUSH_STATES.get(status, status)}.",
-        "data": {"run_id": run_id, "url": f"/automations/runs?run={run_id}"},
-    }
-    return await _dispatch_push(payload)
+    """The notice of "Ao finalizar" (decision T9, CA28).
+
+    Card 95: automations NEVER notify the user — no push leaves from here any
+    more. The rest of the step is kept: "suppressed" tells `OnFinishStep` the
+    notice was withheld on purpose, so the run still gets its own "asks for
+    attention" mark (`attention_at`, shown in the automations screen) and no
+    `notify_unavailable` warning. `run` and `status` stay in the signature
+    (`RunnerDeps.notify_run`)."""
+    return "suppressed"
 
 
 automation_deps = RunnerDeps(
@@ -4077,6 +4161,8 @@ async def pty_endpoint(websocket: WebSocket, session_key: str):
                     # raises RuntimeError("PTY closed") in that state — treat it as
                     # a no-op (stray input into a dead PTY is simply discarded)
                     # instead of letting it escape as an unhandled task exception.
+                    if _input_ends_a_prompt(message["bytes"]):
+                        _reset_attention_dedupe(session_key)
                     try:
                         await proc.write(message["bytes"])
                     except RuntimeError:

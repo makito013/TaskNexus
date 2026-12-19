@@ -5,6 +5,8 @@ frontend/src/utils/sessionNotifications.test.js, case for case — the two
 implementations are twins and this pair of tables is the only thing stopping
 them from silently drifting apart (Risk R-9).
 """
+import pytest
+
 from app.push_payload import MAX_BODY_LENGTH, build_push_payload
 
 
@@ -51,6 +53,37 @@ def test_a_blank_custom_name_is_treated_as_no_custom_name():
 
 def test_missing_meta_is_tolerated():
     assert build_push_payload("meu-projeto::claude")["title"] == "claude terminou"
+
+
+# ─── Kind texts (card 95) ───────────────────────────────────────────────────
+# Same rows, in the same order, as the "kind texts" block of
+# frontend/src/utils/sessionNotifications.test.js.
+
+KIND_TABLE = [
+    ("finished", "meu-projeto::claude", None, "claude terminou", "Projeto meu-projeto"),
+    ("question", "meu-projeto::claude", None, "claude aguarda sua resposta", "Projeto meu-projeto"),
+    ("finished", "meu-projeto::claude-work", "Bugfix urgente", "Bugfix urgente terminou",
+     "Projeto meu-projeto · claude-work"),
+    ("question", "meu-projeto::claude-work", "Bugfix urgente", "Bugfix urgente aguarda sua resposta",
+     "Projeto meu-projeto · claude-work"),
+    ("question", "meu-projeto::claude::x7f2ab", None, "claude aguarda sua resposta", "Projeto meu-projeto"),
+]
+
+
+@pytest.mark.parametrize("kind,key,display_name,title,body", KIND_TABLE)
+def test_kind_texts(kind, key, display_name, title, body):
+    payload = build_push_payload(key, {"display_name": display_name}, kind=kind)
+    assert payload["title"] == title
+    assert payload["body"] == body
+    assert payload["tag"] == key
+
+
+def test_the_default_kind_is_finished():
+    assert build_push_payload("meu-projeto::claude")["title"] == "claude terminou"
+
+
+def test_an_unknown_kind_falls_back_to_finished():
+    assert build_push_payload("meu-projeto::claude", kind="bogus")["title"] == "claude terminou"
 
 
 # ─── Push-specific fields (no JS counterpart) ──────────────────────────────

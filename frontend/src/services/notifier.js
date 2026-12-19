@@ -62,6 +62,9 @@ export function createBrowserNotifier({
 } = {}) {
   let audioContext = null;
   let unlocked = false;
+  // Master switch ("Ativar notificações"): off = no sound, no notification.
+  // Pollers already skip the calls; this is the last line of defense.
+  let enabled = true;
 
   function ensureAudioContext() {
     if (audioContext) return audioContext;
@@ -101,7 +104,13 @@ export function createBrowserNotifier({
       }
     },
 
+    /** Master switch. Unlock (audio + permission request) keeps working. */
+    setEnabled(value) {
+      enabled = value !== false;
+    },
+
     playSound() {
+      if (!enabled) return;
       const context = ensureAudioContext();
       if (!context) return;
       if (context.state === 'suspended') {
@@ -121,6 +130,7 @@ export function createBrowserNotifier({
 
     /** @param {{title: string, body: string, tag: string}} content */
     notify({ title, body, tag }) {
+      if (!enabled) return null;
       if (!notificationApi || notificationApi.permission !== 'granted') return null;
       try {
         // Without `renotify`: a new notification with the same `tag`

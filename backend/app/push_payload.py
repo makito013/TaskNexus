@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-"""Content of the Web Push notification for a finished session (Phase 3).
+"""Content of the Web Push notification for a session that asks for attention
+(Phase 3; card 95 added the "question" kind).
 
 TWIN of `buildSessionNotification` in
 frontend/src/utils/sessionNotifications.js — same deliberate pairing as
@@ -26,6 +27,13 @@ which is the documented exception to the English-only code convention.
 # losing the notification entirely.
 MAX_BODY_LENGTH = 300
 
+# Card 95: the two kinds of attention that notify, and the title of each.
+# The suffix after the label is the whole difference between them.
+_TITLE_SUFFIX_BY_KIND = {
+    "finished": "terminou",
+    "question": "aguarda sua resposta",
+}
+
 
 def _truncate(text: str, limit: int = MAX_BODY_LENGTH) -> str:
     if len(text) <= limit:
@@ -33,8 +41,12 @@ def _truncate(text: str, limit: int = MAX_BODY_LENGTH) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
-def build_push_payload(session_key: str, meta: dict | None = None) -> dict:
+def build_push_payload(session_key: str, meta: dict | None = None, kind: str = "finished") -> dict:
     """Payload delivered to the service worker's `push` listener.
+
+    `kind` is the attention kind: "finished" (the main agent ended) or
+    "question" (it waits for the user's answer). An unknown kind falls back
+    to "finished", the text every push had before the kinds existed.
 
     `tag` is the `session_key`: the Web Notification API itself implements
     the PO's "one notification per session" this way — a new notification
@@ -61,7 +73,7 @@ def build_push_payload(session_key: str, meta: dict | None = None) -> dict:
 
     return {
         "tag": session_key,
-        "title": _truncate(f"{label} terminou"),
+        "title": _truncate(f"{label} {_TITLE_SUFFIX_BY_KIND.get(kind, _TITLE_SUFFIX_BY_KIND['finished'])}"),
         "body": _truncate(f"Projeto {location}" if location else session_key),
         "data": {"session_key": session_key},
     }

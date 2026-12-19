@@ -70,9 +70,9 @@ describe('buildProjectsLive', () => {
     expect(buildProjectsLive([], {})).toBe(INERT_SESSIONS.projectsLive)
   })
 
-  it('a pending approval is "needs attention" in persisted even when the server flag is off', () => {
+  it('a pending approval is "needs attention" in persisted even when the server flag is off, but never gets a synthesized kind (a sub-agent\'s request must not notify)', () => {
     const live = buildProjectsLive([chat({ live_status: 'awaiting_permission', pending_permissions: 1 })], { [CHAT_KEY]: { connected: true } })
-    expect(live.persisted[CHAT_KEY]).toEqual({ display_name: 'Revisar o deploy', needs_attention: true, push_notified: false })
+    expect(live.persisted[CHAT_KEY]).toEqual({ display_name: 'Revisar o deploy', needs_attention: true, push_notified: false, attention_kind: null })
     expect(live.active[CHAT_KEY]).toEqual({ status: 'idle', connected: true, needs_attention: true, display_name: 'Revisar o deploy' })
   })
 

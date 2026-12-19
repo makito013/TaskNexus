@@ -1,8 +1,9 @@
 // frontend/src/utils/sessionNotifications.test.js
 import { describe, it, expect } from 'vitest';
-import { decideSessionsToNotify, buildSessionNotification } from './sessionNotifications.js';
+import { decideSessionsToNotify, buildSessionNotification, eventId } from './sessionNotifications.js';
 
-const pendingSession = { needs_attention: true, display_name: null };
+const pendingSession = { needs_attention: true, attention_kind: 'finished', display_name: null };
+const questionSession = { needs_attention: true, attention_kind: 'question', display_name: null };
 const quietSession = { needs_attention: false, display_name: null };
 
 describe('decideSessionsToNotify — baseline', () => {
@@ -14,7 +15,7 @@ describe('decideSessionsToNotify — baseline', () => {
       notifiedKeys: null,
     });
     expect(toNotify).toEqual([]);
-    expect(nextNotifiedKeys.sort()).toEqual(['a', 'b']);
+    expect(nextNotifiedKeys.sort()).toEqual(['a|finished', 'b|finished']);
   });
 });
 
@@ -36,7 +37,7 @@ describe('decideSessionsToNotify — transition detection', () => {
       notifiedKeys: first.nextNotifiedKeys,
     });
     expect(second.toNotify).toEqual([]);
-    expect(second.nextNotifiedKeys).toEqual(['a']);
+    expect(second.nextNotifiedKeys).toEqual(['a|finished']);
   });
 
   it('re-notifies after the session was acked and becomes pending again', () => {
@@ -64,7 +65,7 @@ describe('decideSessionsToNotify — transition detection', () => {
   it('notifies only the newly pending session when another was already notified', () => {
     const { toNotify } = decideSessionsToNotify({
       sessions: { a: pendingSession, b: pendingSession },
-      notifiedKeys: ['a'],
+      notifiedKeys: ['a|finished'],
     });
     expect(toNotify).toEqual(['b']);
   });
@@ -78,7 +79,7 @@ describe('decideSessionsToNotify — focus and quiet hours', () => {
       focusedKey: 'a',
     });
     expect(toNotify).toEqual(['b']);
-    expect(nextNotifiedKeys).toEqual(['b']);
+    expect(nextNotifiedKeys).toEqual(['b|finished']);
   });
 
   it('delivers nothing while quiet hours are active', () => {
@@ -130,7 +131,7 @@ describe('decideSessionsToNotify — focus and quiet hours', () => {
 });
 
 describe('decideSessionsToNotify — anti-double-sound ledger (Phase 3, push)', () => {
-  const pushedSession = { needs_attention: true, push_notified: true };
+  const pushedSession = { needs_attention: true, attention_kind: 'finished', push_notified: true };
 
   it('plays the sound when this device has no push subscription', () => {
     // THE critical case. `push_notified` says the server pushed to SOME
@@ -200,7 +201,7 @@ describe('decideSessionsToNotify — anti-double-sound ledger (Phase 3, push)', 
   it('treats a missing push_notified field as not pushed', () => {
     // Sessions persisted before this column existed, and any older backend.
     const { toSound } = decideSessionsToNotify({
-      sessions: { a: { needs_attention: true } },
+      sessions: { a: { needs_attention: true, attention_kind: 'finished' } },
       notifiedKeys: [],
       hasPushSubscription: true,
     });
@@ -246,5 +247,69 @@ describe('buildSessionNotification', () => {
 
   it('keeps sub-project paths intact in the body', () => {
     expect(buildSessionNotification('cliente/site::claude').body).toBe('Projeto cliente/site');
+  });
+});
+
+describe('decideSessionsToNotify — attention kinds', () => {
+  it('notifies a question and then the end of the same chat as two distinct events', () => {
+    const asked = decideSessionsToNotify({ sessions: { a: questionSession }, notifiedKeys: [] });
+    expect(asked.toNotify).toEqual(['a']);
+    expect(asked.nextNotifiedKeys).toEqual([eventId('a', 'question')]);
+
+    // Still the same question on the next tick: silent.
+    const again = decideSessionsToNotify({ sessions: { a: questionSession }, notifiedKeys: asked.nextNotifiedKeys });
+    expect(again.toNotify).toEqual([]);
+
+    // Same session, new kind, no ack in between: a new event.
+    const finished = decideSessionsToNotify({ sessions: { a: pendingSession }, notifiedKeys: asked.nextNotifiedKeys });
+    expect(finished.toNotify).toEqual(['a']);
+    expect(finished.toSound).toEqual(['a']);
+    expect(finished.nextNotifiedKeys).toEqual([eventId('a', 'finished')]);
+  });
+
+  it('ignores needs_attention rows without a notifiable kind (null, missing, unknown)', () => {
+    const { toNotify, toSound, nextNotifiedKeys } = decideSessionsToNotify({
+      sessions: {
+        a: { needs_attention: true, attention_kind: null },
+        b: { needs_attention: true },
+        c: { needs_attention: true, attention_kind: 'approval' },
+      },
+      notifiedKeys: [],
+    });
+    expect(toNotify).toEqual([]);
+    expect(toSound).toEqual([]);
+    expect(nextNotifiedKeys).toEqual([]);
+  });
+
+  it('delivers nothing when notifications are disabled, and does not replay them once re-enabled', () => {
+    const off = decideSessionsToNotify({ sessions: { a: pendingSession }, notifiedKeys: [], notificationsEnabled: false });
+    expect(off.toNotify).toEqual([]);
+    expect(off.toSound).toEqual([]);
+    const on = decideSessionsToNotify({ sessions: { a: pendingSession }, notifiedKeys: off.nextNotifiedKeys });
+    expect(on.toNotify).toEqual([]);
+  });
+
+  it('still honors quiet hours on top of an enabled switch', () => {
+    const { toNotify } = decideSessionsToNotify({
+      sessions: { a: questionSession },
+      notifiedKeys: [],
+      notificationsEnabled: true,
+      quietHoursActive: true,
+    });
+    expect(toNotify).toEqual([]);
+  });
+});
+
+describe('buildSessionNotification — kind texts (twin of backend push_payload.py)', () => {
+  // Canonical table: same rows as backend/tests for push_payload.
+  const table = [
+    ['finished', 'meu-projeto::claude', null, 'claude terminou', 'Projeto meu-projeto'],
+    ['question', 'meu-projeto::claude', null, 'claude aguarda sua resposta', 'Projeto meu-projeto'],
+    ['finished', 'meu-projeto::claude-work', 'Bugfix urgente', 'Bugfix urgente terminou', 'Projeto meu-projeto · claude-work'],
+    ['question', 'meu-projeto::claude-work', 'Bugfix urgente', 'Bugfix urgente aguarda sua resposta', 'Projeto meu-projeto · claude-work'],
+    ['question', 'meu-projeto::claude::x7f2ab', null, 'claude aguarda sua resposta', 'Projeto meu-projeto'],
+  ];
+  it.each(table)('%s %s (%s)', (kind, key, displayName, title, body) => {
+    expect(buildSessionNotification(key, { display_name: displayName, attention_kind: kind })).toEqual({ tag: key, title, body });
   });
 });

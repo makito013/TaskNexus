@@ -367,3 +367,25 @@ describe('NotificationSettings — disabling push', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/boom/));
   });
 });
+
+describe('NotificationSettings — master switch "Ativar notificações"', () => {
+  const master = () => screen.getByLabelText('Ativar notificações');
+
+  it('is on by default, even when the server omits the field', async () => {
+    render(<NotificationSettings notificationApi={{ permission: 'granted' }} />);
+    await waitFor(() => expect(master()).toBeTruthy());
+    expect(master().checked).toBe(true);
+  });
+
+  it('saves notifications_enabled when toggled off', async () => {
+    const saveSpy = vi.spyOn(api, 'updateNotificationSettings').mockResolvedValue({
+      ...DEFAULT_SETTINGS,
+      notifications_enabled: false,
+    });
+    render(<NotificationSettings notificationApi={{ permission: 'granted' }} />);
+    await waitFor(() => expect(master()).toBeTruthy());
+    fireEvent.click(master());
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledWith({ notifications_enabled: false }));
+    await waitFor(() => expect(master().checked).toBe(false));
+  });
+});

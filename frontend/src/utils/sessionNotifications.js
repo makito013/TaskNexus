@@ -18,11 +18,43 @@
 // already notified, and a key only becomes eligible to notify again after it
 // stops being pending (acked by opening the chat, or session end).
 
+// Only two kinds of attention notify (manual chats): "question" (the agent
+// waits for the user's answer) and "finished" (the chat ended). Any other
+// `needs_attention` row (attention_kind null/unknown) keeps the badge in the
+// list but never makes sound or a Web Notification.
+export const NOTIFIABLE_KINDS = ['finished', 'question'];
+
+/** Whether a session row is pending for one of the notifiable kinds. */
+export function isNotifiablePending(meta) {
+  return meta?.needs_attention === true && NOTIFIABLE_KINDS.includes(meta?.attention_kind);
+}
+
+/** Master switch (GET /api/settings/notifications). Fail-open: a settings
+ * object that hasn't loaded yet (null) or lacks the field counts as ON, the
+ * server default. */
+export function areNotificationsEnabled(settings) {
+  return settings?.notifications_enabled !== false;
+}
+
+const EVENT_SEPARATOR = '|';
+
+/** Id of one notification event: the same session asking a question and then
+ * finishing are two distinct events. */
+export function eventId(sessionKey, kind) {
+  return `${sessionKey}${EVENT_SEPARATOR}${kind}`;
+}
+
+/** Session key of an event id (inverse of eventId). */
+export function sessionKeyOfEvent(id) {
+  const index = String(id).lastIndexOf(EVENT_SEPARATOR);
+  return index === -1 ? String(id) : String(id).slice(0, index);
+}
+
 /**
  * @param {object} params
- * @param {Record<string, {needs_attention?: boolean, display_name?: string|null}>} params.sessions
+ * @param {Record<string, {needs_attention?: boolean, attention_kind?: 'finished'|'question'|null, display_name?: string|null}>} params.sessions
  *   Session map from the last tick (persistedSessions).
- * @param {string[]|null} params.notifiedKeys Keys that already notified.
+ * @param {string[]|null} params.notifiedKeys Event ids (`eventId(key, kind)`) that already notified.
  *   `null` = there's no baseline yet (first tick after opening the page):
  *   nothing notifies, it just records the current state. Without this,
  *   opening the app in the morning would fire a volley of sounds for
@@ -33,13 +65,16 @@
  *   itself", UI-SPEC section 3).
  * @param {boolean} params.quietHoursActive Whether the quiet-hours window is
  *   active right now.
+ * @param {boolean} [params.notificationsEnabled] Master switch. Off behaves
+ *   like quiet hours: discards (records, never defers).
  * @param {boolean} params.hasPushSubscription Whether THIS device has an
  *   active Web Push subscription. This is the guard on the anti-double-sound
  *   ledger below, and it has to be a per-device fact: `push_notified` says
  *   the server pushed to SOME device, which tells this tab nothing unless it
  *   is one of them.
  * @returns {{toNotify: string[], toSound: string[], nextNotifiedKeys: string[]}}
- *   `toNotify` = show the in-tab Web Notification; `toSound` = play the
+ *   `toNotify`/`toSound` hold SESSION keys; `nextNotifiedKeys` holds event
+ *   ids. `toNotify` = show the in-tab Web Notification; `toSound` = play the
  *   sound. They differ only for chats already delivered by push.
  */
 export function decideSessionsToNotify({
@@ -47,11 +82,13 @@ export function decideSessionsToNotify({
   notifiedKeys,
   focusedKey = null,
   quietHoursActive = false,
+  notificationsEnabled = true,
   hasPushSubscription = false,
 }) {
   const pending = Object.keys(sessions || {}).filter(
-    (key) => sessions[key]?.needs_attention === true && key !== focusedKey,
+    (key) => isNotifiablePending(sessions[key]) && key !== focusedKey,
   );
+  const pendingEvents = pending.map((key) => eventId(key, sessions[key].attention_kind));
 
   // Every pending key goes into `nextNotifiedKeys`, whether it was delivered
   // or suppressed by the window. The quiet-hours window DISCARDS the
@@ -62,13 +99,15 @@ export function decideSessionsToNotify({
   // Keys that dropped out of `pending` disappear from here, so a new
   // `needs_attention` for the same session becomes a transition again and
   // notifies once more.
-  const nextNotifiedKeys = pending;
+  const nextNotifiedKeys = pendingEvents;
 
-  if (notifiedKeys === null || quietHoursActive) {
+  if (notifiedKeys === null || quietHoursActive || !notificationsEnabled) {
     return { toNotify: [], toSound: [], nextNotifiedKeys };
   }
   const already = new Set(notifiedKeys);
-  const toNotify = pending.filter((key) => !already.has(key));
+  const toNotify = pending.filter(
+    (key) => !already.has(eventId(key, sessions[key].attention_kind)),
+  );
 
   // Anti-double-sound ledger (Phase 3). The backend sets `push_notified`
   // the moment it DECIDES to send a Web Push for a pause; a device that
@@ -100,7 +139,7 @@ export function decideSessionsToNotify({
  * replacement is silent (doesn't repeat the system's sound/vibration).
  *
  * @param {string} sessionKey `projectId::agentId[::suffix]`
- * @param {{display_name?: string|null}} meta Row from persistedSessions.
+ * @param {{display_name?: string|null, attention_kind?: 'finished'|'question'|null}} meta Row from persistedSessions.
  */
 export function buildSessionNotification(sessionKey, meta = {}) {
   // projectId can contain '/' (sub-projects), but never '::' — the
@@ -115,7 +154,8 @@ export function buildSessionNotification(sessionKey, meta = {}) {
     .join(' · ');
   return {
     tag: sessionKey,
-    title: `${label} terminou`,
+    // Twin of backend/app/push_payload.py.
+    title: meta?.attention_kind === 'question' ? `${label} aguarda sua resposta` : `${label} terminou`,
     body: location ? `Projeto ${location}` : sessionKey,
   };
 }

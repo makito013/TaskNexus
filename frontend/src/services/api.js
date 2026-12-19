@@ -459,7 +459,7 @@ export const api = {
   // -- End-of-chat notification (sound + Web Notification on the open tab) --
 
   async fetchNotificationSettings() {
-    // Returns the 3 persisted columns (quiet_hours_enabled/start/end) plus
+    // Returns the persisted columns (notifications_enabled, quiet_hours_enabled/start/end) plus
     // 2 fields DERIVED from the server's clock: server_utc_offset_minutes
     // (required — the window is defined in the server's timezone, and the
     // phone accessing via Tailscale might be in a different one) and
@@ -470,7 +470,7 @@ export const api = {
   },
 
   async updateNotificationSettings(partial) {
-    // partial: { quiet_hours_enabled?, quiet_hours_start?, quiet_hours_end? }
+    // partial: { notifications_enabled?, quiet_hours_enabled?, quiet_hours_start?, quiet_hours_end? }
     const r = await fetch(`${BASE}/settings/notifications`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },

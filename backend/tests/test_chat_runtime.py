@@ -1534,3 +1534,46 @@ async def test_full_access_counts_only_once_the_screen_was_told(db, start, chose
         rig.hub.publish = publish
 
     assert gate_mode == callbacks_mode == gates_after_failure
+
+
+# -- card 95: which permission requests notify ------------------------------------------------------------------
+
+
+async def test_a_main_agent_request_tells_the_service_with_its_kind(db):
+    async with Rig(db) as rig:
+        await rig.start()
+        rig.engine.last.ask_permission("AskUserQuestion", {"questions": []})
+        await rig.wait_for(lambda: rig.pending_calls)
+
+    assert rig.pending_calls == [KEY] and rig.pending_kinds == ["question"]
+
+
+async def test_a_sub_agent_request_is_published_but_never_notifies(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        rig.engine.last.ask_permission("Write", {"file_path": "a.txt"}, tool_use_id="tw", agent_id="sub-1")
+        await rig.wait_for(lambda: runtime.pending)
+        await asyncio.sleep(0.05)
+        published = await rig.events("permission.request")
+
+    assert rig.pending_calls == []
+    assert published[0]["payload"]["agent_id"] == "sub-1"
+
+
+async def test_parallel_requests_of_the_main_agent_notify_once_and_a_later_wait_notifies_again(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        first = process.ask_permission("Write", {"file_path": "a.txt"}, tool_use_id="t1")
+        second = process.ask_permission("Write", {"file_path": "b.txt"}, tool_use_id="t2")
+        await rig.wait_for(lambda: len(runtime.pending) == 2)
+        await asyncio.sleep(0.05)
+        during_the_wait = list(rig.pending_calls)
+        for pid in list(runtime.pending):
+            await runtime.decide(pid, behavior="allow")
+        await asyncio.wait_for(asyncio.gather(first, second), 2)
+        process.ask_permission("Write", {"file_path": "c.txt"}, tool_use_id="t3")
+        await rig.wait_for(lambda: len(rig.pending_calls) == 2)
+
+    assert during_the_wait == [KEY]
+    assert rig.pending_calls == [KEY, KEY] and rig.pending_kinds == ["tool", "tool"]

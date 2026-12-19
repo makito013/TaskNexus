@@ -4,6 +4,7 @@ import { StrictMode } from 'react'
 import { chatApi } from '../../../services/chatApi.js'
 import ProjectsSessionsProvider from './ProjectsSessionsProvider.jsx'
 import { INERT_SESSIONS, useProjectsSessions } from './useProjectsSessions.js'
+import { resetNotifiedLedger } from '../../../utils/notifiedLedger.js'
 
 let latest
 function Probe() {
@@ -27,6 +28,7 @@ const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0) })
 const advance = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 
 beforeEach(() => {
+  resetNotifiedLedger()
   vi.useFakeTimers()
   hidden = false
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden)

@@ -56,6 +56,10 @@ class SettingsStore:
             "quiet_hours_enabled INTEGER NOT NULL DEFAULT 0",
             "quiet_hours_start TEXT NOT NULL DEFAULT '22:00'",
             "quiet_hours_end TEXT NOT NULL DEFAULT '07:00'",
+            # notifications_enabled (card 95): the master switch of the push
+            # notifications. Default 1, so an existing installation keeps
+            # notifying exactly as before the column existed.
+            "notifications_enabled INTEGER NOT NULL DEFAULT 1",
         ):
             try:
                 await self._conn.execute(f"ALTER TABLE app_settings ADD COLUMN {column_def}")
@@ -115,7 +119,7 @@ class SettingsStore:
         the two would force every appearance consumer to load fields it
         doesn't use."""
         async with self._conn.execute(
-            "SELECT quiet_hours_enabled, quiet_hours_start, quiet_hours_end "
+            "SELECT quiet_hours_enabled, quiet_hours_start, quiet_hours_end, notifications_enabled "
             "FROM app_settings WHERE id = 1"
         ) as cursor:
             row = await cursor.fetchone()
@@ -123,6 +127,7 @@ class SettingsStore:
             "quiet_hours_enabled": bool(row[0]),
             "quiet_hours_start": row[1],
             "quiet_hours_end": row[2],
+            "notifications_enabled": bool(row[3]),
         }
 
     async def update_notifications(
@@ -130,23 +135,26 @@ class SettingsStore:
         quiet_hours_enabled: bool | None = None,
         quiet_hours_start: str | None = None,
         quiet_hours_end: str | None = None,
+        notifications_enabled: bool | None = None,
     ) -> dict:
         """Partial update, same COALESCE(?, column) pattern as `update()`
-        above. `quiet_hours_enabled` is explicitly turned into 0/1: SQLite
-        would store the Python bool as an integer anyway, but None (= "leave
-        it alone") needs to stay None, so the conversion can't be
+        above. The booleans are explicitly turned into 0/1: SQLite would
+        store the Python bool as an integer anyway, but None (= "leave it
+        alone") needs to stay None, so the conversion can't be
         unconditional."""
         enabled_value = None if quiet_hours_enabled is None else int(quiet_hours_enabled)
+        notifications_value = None if notifications_enabled is None else int(notifications_enabled)
         await self._conn.execute(
             """
             UPDATE app_settings
             SET quiet_hours_enabled = COALESCE(?, quiet_hours_enabled),
                 quiet_hours_start = COALESCE(?, quiet_hours_start),
                 quiet_hours_end = COALESCE(?, quiet_hours_end),
+                notifications_enabled = COALESCE(?, notifications_enabled),
                 updated_at = ?
             WHERE id = 1
             """,
-            (enabled_value, quiet_hours_start, quiet_hours_end, time.time()),
+            (enabled_value, quiet_hours_start, quiet_hours_end, notifications_value, time.time()),
         )
         await self._conn.commit()
         return await self.get_notifications()

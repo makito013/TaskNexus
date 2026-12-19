@@ -80,8 +80,9 @@ class ChatService:
         session_lock: Callable[[str], Any],
         pty_is_alive: Callable[[str], bool],
         pty_evict: Callable[[str], Awaitable[None]],
-        mark_needs_attention: Callable[[str], Awaitable[None]],
-        dispatch_push: Callable[[str], Awaitable[Any]],
+        # (key, kind): kind is the attention kind, "finished" | "question" (card 95).
+        mark_needs_attention: Callable[[str, str], Awaitable[None]],
+        dispatch_push: Callable[[str, str], Awaitable[Any]],
         ack: Callable[[str], Awaitable[None]],
         sdk_status: Callable[[], availability.SdkStatus] = availability.sdk_status,
         config: ChatConfig | None = None,
@@ -657,7 +658,7 @@ class ChatService:
 
     async def list_sessions(self, project_ref: str | None = None) -> list[dict]:
         rows = await self.chat_store.list_chat_sessions(project_ref)
-        meta = await self.store.get_all_meta(include_engine=True)
+        meta = await self.store.get_all_meta(include_engine=True, include_attention_kind=True)
         result = []
         for row in rows:
             key = row["session_key"]
@@ -670,6 +671,7 @@ class ChatService:
                 "origin": row["origin"], "status": row["status"],
                 "live_status": self._live_status(runtime), "pending_permissions": pending,
                 "needs_attention": entry.get("needs_attention", False),
+                "attention_kind": entry.get("attention_kind"),
                 "push_notified": entry.get("push_notified", False), "model": row["model"],
                 "permission_mode": row["permission_mode"], "last_error": public_last_error(row["last_error"]),
                 "last_seq": row["last_seq"], "created_at": row["created_at"], "updated_at": row["updated_at"],
@@ -690,13 +692,14 @@ class ChatService:
         return "running" if busy else "idle"
 
     async def active_snapshot(self) -> dict:
-        meta = await self.store.get_all_meta()
+        meta = await self.store.get_all_meta(include_attention_kind=True)
         snapshot = {}
         for key, runtime in self.manager.active().items():
             entry = meta.get(key, {})
             snapshot[key] = {
                 "status": self._live_status(runtime), "connected": bool(self.hub(key).readers),
                 "needs_attention": entry.get("needs_attention", False),
+                "attention_kind": entry.get("attention_kind"),
                 "display_name": entry.get("display_name"), "engine": "chat",
                 "pending_permissions": len(runtime.pending),
             }
@@ -722,31 +725,47 @@ class ChatService:
 
     # -- hooks from the runtime ---------------------------------------------------------------------
 
-    async def on_stop(self, key: str, payload: dict) -> None:
-        """The Stop hook, in process: once per turn. Never for a chat whose automation run is active (CA19): the
-        key is the policy, not the origin, so a human follow-up after the run is told like any chat. A live runtime
-        carries the policy of the row in its spec (the row loses it only after `end_unattended` closed the process);
-        with none alive, the row says."""
-        runtime = self.manager.get(key)
+    async def _is_automation_chat(self, key: str, runtime) -> bool:
+        """Whether the automation run of this chat is active (CA19): the key is the policy, not the origin, so a
+        human follow-up after the run is told like any chat. A live runtime carries the policy of the row in its spec
+        (the row loses it only after `end_unattended` closed the process); with none alive, the row says."""
         if runtime is not None:
-            if getattr(runtime, "spec", None) is not None and runtime.spec.unattended is not None:
-                return
-        else:
-            row = await self.chat_store.get_chat_session(key)
-            if row is not None and row.get("unattended_policy"):
-                return
+            return getattr(runtime, "spec", None) is not None and runtime.spec.unattended is not None
+        row = await self.chat_store.get_chat_session(key)
+        return row is not None and bool(row.get("unattended_policy"))
+
+    async def on_stop(self, key: str, payload: dict) -> None:
+        """The Stop hook, in process: once per turn, and only when the main agent REALLY finished (card 95): no
+        message queued, no permission waiting, no sub-agent still running in the background. Any of those defers the
+        notice without spending it (`stop_pushed_for_turn` stays False), so the Stop that ends the work notifies.
+        Never for a chat whose automation run is active (CA19)."""
+        runtime = self.manager.get(key)
+        if await self._is_automation_chat(key, runtime):
+            return
         if runtime is not None:
             if runtime.stop_pushed_for_turn:
                 return
             if runtime.turn.queue:
                 return  # the next message of the queue starts at once: the push waits for the last turn
+            if getattr(runtime, "pending", None):
+                return  # still waiting for an answer: that wait notified on its own (`on_permission_pending`)
+            if getattr(runtime.turn, "background_tasks", None):
+                return  # a sub-agent still works: its end wakes the main agent, whose Stop notifies
+            if getattr(runtime.turn, "background_shells", None):
+                return  # a background shell still runs: its end wakes the main agent, whose Stop notifies
             runtime.stop_pushed_for_turn = True
-        await self.mark_needs_attention(key)
-        await self.dispatch_push(key)
+        await self.mark_needs_attention(key, "finished")
+        await self.dispatch_push(key, "finished")
 
-    async def on_permission_pending(self, key: str) -> None:
-        await self.mark_needs_attention(key)
-        await self.dispatch_push(key)
+    async def on_permission_pending(self, key: str, kind: str = "tool") -> None:
+        """The main agent waits for the user (the runtime only tells the first request of the main agent's wait,
+        never a sub-agent's). Every such wait blocks the agent, so it is a "question" for the notice, whichever kind
+        of card it is (`permissions.classify`: an AskUserQuestion, a plan, or a tool to approve). Never for an
+        automation chat (its requests are decided at once and never reach here; checked again on purpose)."""
+        if await self._is_automation_chat(key, self.manager.get(key)):
+            return
+        await self.mark_needs_attention(key, "question")
+        await self.dispatch_push(key, "question")
 
     async def on_session_id_changed(self, key: str, previous: str, current: str) -> None:
         """`/clear` gave the conversation a new id: keep the old one as an alias. A value that

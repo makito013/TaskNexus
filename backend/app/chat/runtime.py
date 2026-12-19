@@ -106,7 +106,9 @@ class RuntimeHooks:
     """What the service wants to hear about (each may be a no-op)."""
 
     on_stop: Callable[[str, dict], Awaitable[None]]
-    on_permission_pending: Callable[[str], Awaitable[None]]
+    # (key, kind): kind is `permissions.classify` of the tool ("tool" | "question" | "plan"). Told only for a
+    # request of the MAIN agent, and only for the first of the main agent's requests open at a time (card 95).
+    on_permission_pending: Callable[[str, str], Awaitable[None]]
     on_all_decided: Callable[[str], Awaitable[None]]
     on_session_id_changed: Callable[[str, str, str], Awaitable[None]]
     on_closed: Callable[[str, "ChatRuntime"], None]
@@ -214,6 +216,9 @@ class ChatRuntime:
         self._last_turn_end: float | None = None
         self.closing_reason: str | None = None
         self.stop_pushed_for_turn = False
+        # Card 95: the main agent's permission requests still open that were told to `on_permission_pending` as a
+        # batch: while any is open, a new one of the main agent is not told again (one notice per wait).
+        self._attention_permission_ids: set[str] = set()
         self.init_info: InitInfo | None = None
         self._owner: asyncio.Task | None = None
         self._ready: asyncio.Future | None = None
@@ -1087,10 +1092,18 @@ class ChatRuntime:
             "parent_tool_use_id": self._subagent_of(context),
         })
         await self._emit_state()
-        await self.hooks.on_permission_pending(self.session_key)
+        # Card 95: only the main agent's wait notifies (a sub-agent's request does not block the main agent's
+        # turn), and once per wait: parallel requests of the same wait are one notice.
+        subagent_parent = self._subagent_of(context)
+        if context.agent_id is None and subagent_parent is None:
+            first_of_wait = not self._attention_permission_ids
+            self._attention_permission_ids.add(permission_id)
+            if first_of_wait:
+                await self.hooks.on_permission_pending(self.session_key, kind)
         try:
             return await future
         finally:
+            self._attention_permission_ids.discard(permission_id)
             self.pending.pop(permission_id, None)
             self._restart_silence_clocks()
             if not future.done() or future.cancelled():
