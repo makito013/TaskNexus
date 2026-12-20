@@ -1,7 +1,7 @@
 // Guard of the writes of the module Automações. The api client of the module is imported ONLY by the hooks that own a
 // call (the two that write and the four that read), and the four that read never call a write of it (create, update,
 // enable, delete, run, cancel, retry, switch, ack). Every other file renders what it is handed and calls what it is handed. No component fetches,
-// opens a socket, asks the browser, or touches web storage (only runsSeen.js may, for the "seen" mark of a device).
+// opens a socket, asks the browser, or touches web storage (only runsSeen.js and editorDraft.js may, for the "seen" mark and the draft of a device).
 //
 // The scanner is exported and a fixture battery proves it goes red (a source-reading test that never fails proves
 // nothing). Comments are read out first, so a word in a comment never counts.
@@ -20,6 +20,7 @@ const TIMEZONE_WRITER = 'useScheduleInfo.js'
 const BOARD_API_OWNER = 'useBoardColumns.js'
 const API_OWNERS = [...WRITERS, ...READERS]
 const STORAGE_OWNER = 'runsSeen.js'
+const STORAGE_OWNERS = [STORAGE_OWNER, 'editorDraft.js']
 
 const FORBIDDEN_IMPORTS = [
   'services/chatApi',
@@ -68,7 +69,7 @@ export function scanAutomationsSource(file, source) {
   if (/\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b/.test(code)) problems.push('opens its own connection')
   if (/(?<![\w$.])alert\s*\(|\bwindow\.alert\b/.test(code)) problems.push('uses alert(')
   if (/(?<![\w$.])confirm\s*\(|\bwindow\.confirm\b|(?<![\w$.])prompt\s*\(/.test(code)) problems.push('uses confirm( or prompt(')
-  if (name !== STORAGE_OWNER && /\b(?:localStorage|sessionStorage|indexedDB)\b/.test(code)) problems.push('uses web storage')
+  if (!STORAGE_OWNERS.includes(name) && /\b(?:localStorage|sessionStorage|indexedDB)\b/.test(code)) problems.push('uses web storage')
   if (/\bnew\s+Notification\b|\bAudioContext\b/.test(code)) problems.push('notifies or plays sound')
   if (/method\s*:\s*['"](?:POST|PUT|PATCH|DELETE)['"]/i.test(code)) problems.push('writes with its own HTTP method')
   if (/\{[^}]*\}\s*=\s*automationsApi\b/.test(code) || /\b(?:const|let|var)\s+\w+\s*=\s*automationsApi\s*(?:[;,\n)]|$)/.test(code)) {
@@ -96,7 +97,7 @@ const SOURCE_FILES = listSources(HERE)
 describe('write guard of modules/automations', () => {
   it('scans the real source files, the owners included (positive control)', () => {
     const names = SOURCE_FILES.map((file) => path.basename(file))
-    expect(names).toEqual(expect.arrayContaining([...API_OWNERS, STORAGE_OWNER, 'AutomationsScreen.jsx', 'AutomationEditor.jsx', 'RunNowDialog.jsx', 'RunsTab.jsx']))
+    expect(names).toEqual(expect.arrayContaining([...API_OWNERS, ...STORAGE_OWNERS, 'AutomationsScreen.jsx', 'AutomationEditor.jsx', 'RunNowDialog.jsx', 'RunsTab.jsx']))
   })
 
   it.each(SOURCE_FILES.map((file) => [path.relative(HERE, file), file]))('%s respects the owner rule', (_name, file) => {
@@ -108,7 +109,7 @@ describe('write guard of modules/automations', () => {
     expect(readFileSync(path.join(HERE, 'useAutomations.js'), 'utf8')).toMatch(/createAutomation/)
     expect(readFileSync(path.join(HERE, 'useRuns.js'), 'utf8')).toMatch(/cancelRun/)
     expect(readFileSync(path.join(HERE, 'useRuns.js'), 'utf8')).toMatch(/retryNow[\s\S]*switchAgent[\s\S]*ackRun/)
-    expect(readFileSync(path.join(HERE, STORAGE_OWNER), 'utf8')).toMatch(/localStorage/)
+    for (const owner of STORAGE_OWNERS) expect(readFileSync(path.join(HERE, owner), 'utf8')).toMatch(/localStorage/)
   })
 })
 

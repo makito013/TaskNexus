@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Dialog, { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
@@ -21,6 +21,7 @@ import {
   isEventTrigger, kindOfAgent, lossesOnAgentChange, modelLabel, modelsOf, modelUnavailable, MODEL_UNAVAILABLE_MESSAGE, toInput, requiredParamNames, slashCommandFolder, slashCommandMode, triggerHasCard,
   triggerMeta, validateForm,
 } from './editorModel.js'
+import { clearDraft, readDraft, writeDraft } from './editorDraft.js'
 import { describeSaveRefusal } from './runErrors.js'
 import { isScheduleKind, kindNeedsZone } from './scheduleModel.js'
 import { formatServerWhen } from './serverClock.js'
@@ -107,7 +108,11 @@ function EditorBody({ existing, capabilities }) {
   const { automations, go, openRunNow, toast, scheduleInfo } = useAutomationsData()
   const startForm = useMemo(() => (existing ? formFromAutomation(existing, capabilities.data) : emptyForm(capabilities.data)), [existing, capabilities.data])
   const [initial, setInitial] = useState(startForm)
-  const [form, setFormState] = useState(startForm)
+  // A draft kept on this device (card 412) comes back over the saved form; the saved automation itself is not touched.
+  const draftKey = existing?.id ?? null
+  const [restored] = useState(() => readDraft(draftKey, startForm))
+  const [form, setFormState] = useState(restored ? { ...startForm, ...restored, approveAllConfirmed: startForm.approveAllConfirmed } : startForm)
+  const [draftNotice, setDraftNotice] = useState(Boolean(restored))
   const [saved, setSaved] = useState(existing)
   const [serverProblems, setServerProblems] = useState([])
   const [showProblems, setShowProblems] = useState(false)
@@ -171,6 +176,28 @@ function EditorBody({ existing, capabilities }) {
   const problemOf = (...fields) => shown.find((problem) => fields.includes(problem.field))?.message
   const dirty = isDirty(form, initial)
 
+  // Autosave of the draft: while the form differs from the saved one it is kept on this device; back to equal, it goes.
+  useEffect(() => {
+    if (!dirty) {
+      clearDraft(draftKey)
+      return undefined
+    }
+    const timer = window.setTimeout(() => writeDraft(draftKey, initial, form), 400)
+    return () => window.clearTimeout(timer)
+  }, [dirty, form, initial, draftKey])
+
+  // Closing or reloading the tab with unsaved changes asks first (the draft is kept either way).
+  useEffect(() => {
+    if (!dirty) return undefined
+    const warn = (event) => {
+      writeDraft(draftKey, initial, form)
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty, form, initial, draftKey])
+
   const insertAtCursor = useCallback((text, { atStart = false } = {}) => {
     const field = commandRef.current
     setServerProblems([])
@@ -222,11 +249,12 @@ function EditorBody({ existing, capabilities }) {
       const input = toInput(form, caps)
       const answer = saved ? await automations.update(saved.id, input) : await automations.create(input)
       const next = formFromAutomation(answer, caps)
-      const wasNew = !saved
       setInitial(next)
       setFormState(next)
       setSaved(answer)
       setShowProblems(false)
+      setDraftNotice(false)
+      clearDraft(draftKey)
       if (answer.trigger_type === 'schedule' && answer.enabled && answer.problems?.some((item) => item.code === 'timezone_unavailable')) {
         toast.push({ text: 'Automação salva, mas não dispara: o fuso do servidor não está disponível.', kind: 'info' })
       } else if (answer.trigger_type === 'schedule' && answer.enabled) {
@@ -254,7 +282,8 @@ function EditorBody({ existing, capabilities }) {
       } else {
         toast.push({ text: answer.trigger_type === 'card_event' ? 'Automação salva. Dispara a partir de agora.' : 'Automação salva.', kind: 'info' })
       }
-      if (wasNew) go(`/automations/${answer.id}`)
+      // Saving closes the editor: back to the list (card 412).
+      go('/automations')
     } catch (error) {
       const refusal = describeSaveRefusal(error)
       const problem = { field: refusal.field ?? 'name', message: refusal.message }
@@ -270,6 +299,20 @@ function EditorBody({ existing, capabilities }) {
   const back = () => {
     if (dirty) setLeaving(true)
     else go('/automations')
+  }
+  const discardDraft = () => {
+    clearDraft(draftKey)
+    setFormState(initial)
+    setServerProblems([])
+    setDraftNotice(false)
+  }
+  const leaveKeepingDraft = () => {
+    writeDraft(draftKey, initial, form)
+    go('/automations')
+  }
+  const leaveDiscarding = () => {
+    clearDraft(draftKey)
+    go('/automations')
   }
 
   // The switch of an automation that fires by itself only controls the automatic firing: "Rodar agora" stays open.
@@ -300,6 +343,16 @@ function EditorBody({ existing, capabilities }) {
         <Button variant="text" className="v3-auto-touch" onClick={back}>← Automações</Button>
         <h1 tabIndex={-1} className="v3-type-title-lg v3-screen__title v3-auto-topbar__title">{saved?.name ?? 'Nova automação'}</h1>
       </header>
+
+      {draftNotice && dirty ? (
+        <div className="v3-callout v3-callout--info" role="status">
+          <DialogIcon name="alert" />
+          <p className="v3-type-body-sm">
+            Rascunho recuperado deste aparelho. A automação salva não mudou.{' '}
+            <button type="button" className="v3-auto-linkbtn" onClick={discardDraft}>Descartar rascunho</button>
+          </p>
+        </div>
+      ) : null}
 
       <div className="v3-auto-bar">
         <div className="v3-field v3-auto-bar__name">
@@ -568,18 +621,19 @@ function EditorBody({ existing, capabilities }) {
         <Dialog
           open
           size="narrow"
-          title="Descartar alterações?"
+          title="Sair sem salvar?"
           titleId={LEAVE_TITLE_ID}
           onClose={() => setLeaving(false)}
           footer={(
             <>
               <span className="v3-dialog__footer-spacer" />
               <Button data-autofocus variant="secondary" onClick={() => setLeaving(false)}>Continuar editando</Button>
-              <Button variant="primary" className="v3-auto-danger" onClick={() => go('/automations')}>Descartar</Button>
+              <Button variant="secondary" onClick={leaveKeepingDraft}>Sair e guardar rascunho</Button>
+              <Button variant="primary" className="v3-auto-danger" onClick={leaveDiscarding}>Descartar</Button>
             </>
           )}
         >
-          <p className="v3-type-body-sm">O que você mudou nesta automação ainda não foi salvo.</p>
+          <p className="v3-type-body-sm">O que você mudou nesta automação ainda não foi salvo. A automação salva continua como está; se guardar o rascunho, ele volta quando você reabrir.</p>
         </Dialog>
       ) : null}
     </div>
