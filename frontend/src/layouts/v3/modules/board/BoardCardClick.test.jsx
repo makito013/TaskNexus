@@ -61,6 +61,7 @@ describe('BoardCardFace: opening the card', () => {
 function setup(props = {}, { cards = CARDS, columns = COLUMNS } = {}) {
   vi.spyOn(api, 'fetchBoardColumns').mockResolvedValue(columns)
   vi.spyOn(api, 'fetchCards').mockResolvedValue(cards)
+  vi.spyOn(api, 'fetchCardRuns').mockResolvedValue({ runs: [], total: 0 })
   const element = (extra = {}) => (
     <ToastHost><BoardTab registry={index} workspaceKey="" showArchived={false} {...props} {...extra} /></ToastHost>
   )

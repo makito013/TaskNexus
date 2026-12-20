@@ -353,3 +353,24 @@ describe('CardDialog: images and questions', () => {
     expect(onAnswerQuestion).toHaveBeenCalledWith(5, 'sobrou')
   })
 })
+
+describe('CardDialog: the runs of the automations (card 415)', () => {
+  it('shows the Runs section when editing, loaded from onLoadRuns', async () => {
+    const onLoadRuns = vi.fn().mockResolvedValue({ runs: [], total: 0 })
+    setup({ onLoadRuns })
+    await waitFor(() => expect(within(dialog()).getByRole('region', { name: 'Runs' }).textContent).toContain('Nenhuma automação rodou neste card.'))
+    expect(onLoadRuns).toHaveBeenCalledTimes(1)
+  })
+
+  it('never shows it when creating a card', () => {
+    const onLoadRuns = vi.fn().mockResolvedValue({ runs: [], total: 0 })
+    setup({ mode: 'create', card: null, onLoadRuns })
+    expect(within(dialog()).queryByRole('region', { name: 'Runs' })).toBeNull()
+    expect(onLoadRuns).not.toHaveBeenCalled()
+  })
+
+  it('leaves it out without a loader', () => {
+    setup()
+    expect(within(dialog()).queryByRole('region', { name: 'Runs' })).toBeNull()
+  })
+})

@@ -223,6 +223,8 @@ def test_tools_list_returns_all_card_tools_with_correct_schemas():
             assert perguntar["inputSchema"]["required"] == ["card_id", "perguntas"]
             assert perguntar["inputSchema"]["properties"]["perguntas"]["type"] == "array"
             assert "questions" in by_name["ver_card"]["description"]
+            # Card 415: the agent is told where the history of the automation runs of the card is.
+            assert "automation_runs" in by_name["ver_card"]["description"]
 
             anexar = by_name["anexar_arquivo_card"]
             assert anexar["inputSchema"]["required"] == ["card_id", "caminho"]

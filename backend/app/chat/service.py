@@ -8,6 +8,7 @@ import asyncio
 import logging
 import os
 import secrets
+import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -346,8 +347,13 @@ class ChatService:
         ordinary chat, with cards (ADR-44 unchanged). Idempotent; works with no live process."""
         self._observers.pop(key, None)
         await self.manager.close(key, reason)
-        if await self.chat_store.get_chat_session(key) is not None:
+        row = await self.chat_store.get_chat_session(key)
+        if row is not None:
             await self.chat_store.update_chat_session(key, unattended_policy=None, permission_mode="default")
+            if row.get("origin") == AUTOMATION_ORIGIN:
+                # Card 415: the chat leaves the lists at the end of the run; it stays readable by its key (the
+                # monitor panel, "Abrir chat" of the run) until the retention erases it. The first instant is kept.
+                await self.chat_store.mark_hidden([(key, time.time())])
 
     async def send_unattended_followup(self, key: str, text: str) -> None:
         """The custom text of "Ao finalizar" as a second turn of an automation chat (ADR-AUT-16, contract C11).
@@ -545,8 +551,18 @@ class ChatService:
     async def send(self, key: str, text: str, client_msg_id: str | None = None) -> None:
         await self._refuse_during_run(key)
         await self._reject_ui_command(text)
+        await self._unhide_for_person(key)
         runtime = await self.ensure_runtime(key)
         await runtime.submit("send", text=text, client_msg_id=client_msg_id)
+
+    async def _unhide_for_person(self, key: str) -> None:
+        """A person writes in a hidden automation chat (card 415): it is their conversation now, back in the lists and
+        out of the retention. Under the session lock, so a retention pass that holds it sees either the hidden row
+        before this or the visible row after; released before `ensure_runtime`, which takes the same lock."""
+        async with self.session_lock(key):
+            row = await self.chat_store.get_chat_session(key)
+            if row is not None and row.get("hidden_at") is not None:
+                await self.chat_store.clear_hidden(key)
 
     async def interrupt(self, key: str) -> None:
         # Interrupting would end the turn and the run would count as finished: only the runner cancels it.
@@ -660,6 +676,8 @@ class ChatService:
         meta = await self.store.get_all_meta(include_engine=True)
         result = []
         for row in rows:
+            if row.get("hidden_at") is not None:
+                continue  # card 415: an automation chat whose run ended is not listed (it opens by its key)
             key = row["session_key"]
             entry = meta.get(key, {})
             runtime = self.manager.get(key)
@@ -769,6 +787,25 @@ class ChatService:
         if hub is not None:
             hub.emit("status", {"code": "closed", "reason": "terminated"})
         return True
+
+    async def purge_session(self, key: str) -> None:
+        """Retention (card 415): erase the chat data of an automation chat that ended long ago (events, permissions,
+        row) and tell a reader still attached that it is gone. The caller holds the session lock and has checked that
+        nothing is alive for the key."""
+        await self.chat_store.delete_session_data(key)
+        hub = self._hubs.pop(key, None)
+        if hub is not None:
+            hub.emit("status", {"code": "closed", "reason": "purged"})
+
+    async def is_session_busy(self, key: str) -> bool:
+        """Is anything alive or terminal-owned for this key? A runtime or a start in flight, a live terminal, or a key
+        that went to the terminal (its engine is not the chat any more, it was opened there, or the row says so)."""
+        if self.manager.is_busy(key) or self.pty_is_alive(key):
+            return True
+        if await self.store.get_engine(key) != "chat" or await self.store.was_chat(key):
+            return True
+        row = await self.chat_store.get_chat_session(key)
+        return row is not None and row.get("status") == "switched_to_pty"
 
     async def reset(self, key: str) -> bool:
         await self._refuse_during_run(key)

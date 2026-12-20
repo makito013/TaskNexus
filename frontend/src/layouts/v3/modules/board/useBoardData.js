@@ -49,6 +49,7 @@ export { columnDeleteRefusal }
 //   createCard(payload)  updateCard(id, patch)  deleteCard(id)  uploadImage(cardId, file)  deleteImage(cardId, imageId)
 //   uploadAttachment(cardId, file)  deleteAttachment(cardId, attachmentId)
 //   answerQuestion(cardId, questionId, text)  deleteQuestion(cardId, questionId)  previewClear(key)  executeClear(key)
+//   loadCardRuns(cardId)  the automation runs of a card ({ runs, total }); a read, it rethrows
 //                  the dialogs' writes: they rethrow (the dialog tells the failure) and leave no generic notice;
 //                  a failed update or delete whose card is no longer on the server rethrows { cardGone: true }
 //   mutationError  the generic failure notice of the shared hook (the card dialogs clear it and show their own)
@@ -239,6 +240,8 @@ export function useBoardData({ scope }) {
   const deleteAttachment = useCallback((cardId, attachmentId) => quiet(() => deleteCardAttachment(cardId, attachmentId)), [quiet, deleteCardAttachment])
   const answerQuestion = useCallback((cardId, questionId, text) => answerCardQuestion(cardId, questionId, text), [answerCardQuestion])
   const deleteQuestion = useCallback((cardId, questionId) => quiet(() => deleteCardQuestion(cardId, questionId)), [quiet, deleteCardQuestion])
+  // A read of its own (card 415): the "Runs" section of the dialog tells its own failure.
+  const loadCardRuns = useCallback((cardId) => api.fetchCardRuns(cardId), [])
 
   return {
     columns,
@@ -272,6 +275,7 @@ export function useBoardData({ scope }) {
     deleteAttachment,
     answerQuestion,
     deleteQuestion,
+    loadCardRuns,
     setCardDragActive,
     moveNotice,
     dismissMoveNotice,

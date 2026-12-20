@@ -279,7 +279,11 @@ TOOL_VER_CARD = {
         "perguntas feitas com perguntar_card: `answer` é a resposta do usuário "
         "(null = ainda sem resposta). Quando o usuário mandar seguir com um "
         "card em que você deixou perguntas, chame ver_card e leia as respostas "
-        "em vez de perguntar de novo no chat. Só é possível consultar cards do "
+        "em vez de perguntar de novo no chat. O campo `automation_runs` traz "
+        "as últimas execuções de automação deste card (`runs`: status, gatilho, "
+        "erro/aviso, resultado e datas; `total`: quantas existem); leia antes "
+        "de continuar um trabalho iniciado por uma automação, pois o chat da "
+        "execução pode já ter sido apagado. Só é possível consultar cards do "
         "mesmo cliente da conversa atual."
     ),
     "inputSchema": {

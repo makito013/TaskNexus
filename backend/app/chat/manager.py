@@ -60,6 +60,10 @@ class ChatManager:
         runtime = self._runtimes.get(session_key)
         return runtime if runtime is not None and runtime.alive else None
 
+    def is_busy(self, session_key: str) -> bool:
+        """A live runtime or a start in flight holds this key (card 415: the retention never erases it)."""
+        return session_key in self._runtimes or session_key in self._starting
+
     def active(self) -> dict[str, ChatRuntime]:
         return {key: rt for key, rt in self._runtimes.items() if rt.alive}
 

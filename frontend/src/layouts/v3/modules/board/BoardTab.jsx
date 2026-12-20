@@ -622,6 +622,7 @@ export default function BoardTab({
             onViewAttachment={attachments.view}
             onAnswerQuestion={(questionId, text) => data.answerQuestion(cardDialog.id, questionId, text)}
             onDeleteQuestion={(questionId) => data.deleteQuestion(cardDialog.id, questionId)}
+            onLoadRuns={cardDialog.mode === 'edit' ? () => data.loadCardRuns(cardDialog.id) : null}
             onClose={closeCardDialog}
             returnFocusTo={cardDialog.mode === 'edit'
               ? returnToCard(cardDialog.id)

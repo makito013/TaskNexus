@@ -864,6 +864,25 @@ class AutomationService:
             "attempts": [self._attempt_out(attempt) for attempt in attempts],
         }
 
+    async def card_runs(self, card_id: int, limit: int) -> dict:
+        """The automation runs of one card, newest first (card 415): the "Runs" section of the card and `ver_card`. The
+        history outlives the chats of the runs, which the retention erases."""
+        rows = await self.store.list_card_runs(card_id, limit)
+        return {"runs": [self._card_run_out(row) for row in rows], "total": await self.store.count_card_runs(card_id)}
+
+    @staticmethod
+    def _card_run_out(run: dict) -> dict:
+        """Compact and without the text of a conversation: the warnings go as their codes only."""
+        return {
+            "id": run["id"], "automation_id": run["automation_id"], "automation_name": run["automation_name"],
+            "trigger_source": run["trigger_source"], "status": run["status"], "main_outcome": run["main_outcome"],
+            "on_finish_state": run["on_finish_state"], "failure_kind": run["failure_kind"],
+            "failure_detail": run["failure_detail"],
+            "warnings": [w["code"] for w in run["warnings"] or [] if isinstance(w, dict) and w.get("code")],
+            "attempt_count": run["attempt_count"], "queued_at": run["queued_at"], "started_at": run["started_at"],
+            "ended_at": run["ended_at"],
+        }
+
     @staticmethod
     def _attempt_out(attempt: dict) -> dict:
         return {

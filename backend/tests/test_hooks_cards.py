@@ -756,6 +756,52 @@ def test_hook_cards_get_same_cliente_returns_raw_card_fields(client):
     assert "imagens" not in card
 
 
+def test_hook_cards_get_brings_the_last_10_automation_runs_and_the_total(client, tmp_path):
+    """Card 415: `ver_card` tells the agent what the automations already did on the card."""
+    from tests.test_cards_automation_runs_endpoint import insert_run
+
+    claude_sid = _register_session(
+        client, "meu-projeto::agente-teste", fixed_uuid=uuid_mod.UUID("c3c3c3c3-0000-0000-0000-000000000005"),
+    )
+    card_id = client.post("/api/hooks/cards/create", json={
+        "claude_session_id": claude_sid, "titulo": "Com execuções",
+    }).json()["card_id"]
+    now = time.time()
+    newest = [insert_run(str(tmp_path / "sessions.db"), card_id, created_at=now - index) for index in range(12)]
+
+    card = client.post("/api/hooks/cards/get", json={
+        "claude_session_id": claude_sid, "card_id": card_id,
+    }).json()["card"]
+
+    runs = card["automation_runs"]
+    assert runs["total"] == 12
+    assert [run["id"] for run in runs["runs"]] == newest[:10]
+    assert set(runs["runs"][0]) >= {"status", "trigger_source", "failure_kind", "warnings", "ended_at"}
+
+
+def test_hook_cards_get_still_returns_the_card_when_the_runs_cannot_be_read(client):
+    import app.main as main_mod
+
+    claude_sid = _register_session(
+        client, "meu-projeto::agente-teste", fixed_uuid=uuid_mod.UUID("c3c3c3c3-0000-0000-0000-000000000006"),
+    )
+    card_id = client.post("/api/hooks/cards/create", json={
+        "claude_session_id": claude_sid, "titulo": "Sem execuções legíveis",
+    }).json()["card_id"]
+
+    async def broken(card_id, limit):
+        raise RuntimeError("database is locked")
+
+    with patch.object(main_mod.automation_service, "card_runs", broken):
+        body = client.post("/api/hooks/cards/get", json={
+            "claude_session_id": claude_sid, "card_id": card_id,
+        }).json()
+
+    assert body["success"] is True
+    assert body["card"]["titulo"] == "Sem execuções legíveis"
+    assert body["card"]["automation_runs"] is None
+
+
 def test_hook_cards_get_unknown_session_is_noop(client):
     r = client.post("/api/hooks/cards/get", json={
         "claude_session_id": "unknown-uuid", "card_id": 999999,
