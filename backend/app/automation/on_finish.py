@@ -219,9 +219,10 @@ class OnFinishStep:
     # -- notify ------------------------------------------------------------------------------------------------------
 
     async def _notify(self, run: dict, status: str, result: FinalStepResult) -> None:
-        """A push through the existing channel and the "asks for attention" mark (CA28). In the quiet hours there is
-        no push but the mark is set (the quiet hours are the user's choice); with no keys or no subscribed device the
-        run gets `notify_unavailable` and no mark."""
+        """The "asks for attention" mark of the run (CA28). Card 95: automations never notify the user, so the
+        production `notify_run` answers "suppressed" (no push) and the mark is still set, like the quiet hours (the
+        user's choice). "sent" is kept for a `notify_run` that does push; with no keys or no subscribed device the run
+        gets `notify_unavailable` and no mark."""
         run_id = run["id"]
         if self.deps.notify_run is None:
             result.warnings.append({"code": "notify_unavailable"})
@@ -232,7 +233,7 @@ class OnFinishStep:
             logger.exception("automation run %s: the notice failed", run_id)
             result.warnings.append(failed_step("notify", "step_failed"))
             return
-        if verdict in ("sent", "quiet"):
+        if verdict in ("sent", "quiet", "suppressed"):
             result.attention_at = self._clock()
         else:
             result.warnings.append({"code": "notify_unavailable"})

@@ -5,6 +5,7 @@ import { chatApi } from '../../../services/chatApi.js'
 import { PUSH_SUBSCRIPTION_CHANGED_EVENT } from '../../../services/pushSubscription.js'
 import ProjectsSessionsProvider from './ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from './useProjectsSessions.js'
+import { resetNotifiedLedger } from '../../../utils/notifiedLedger.js'
 
 // The device may already hold a push subscription when the page opens (the production path): the
 // reconciliation of the mount answers `true` without any event.
@@ -55,6 +56,7 @@ const sounds = () => notifier.playSound.mock.calls.length
 const notifies = () => notifier.notify.mock.calls.length
 
 beforeEach(() => {
+  resetNotifiedLedger()
   vi.useFakeTimers()
   vi.setSystemTime(new Date(Date.UTC(2026, 0, 1, 12, 0, 0)))
   hidden = false
@@ -80,7 +82,7 @@ afterEach(() => {
 // A mark the focused conversation cannot clear: an approval pending, or a terminal view.
 const UNCLEARABLE = [
   ['an approval pending', { pending_permissions: 1 }],
-  ['a mark on the terminal view', { needs_attention: true }],
+  ['a mark on the terminal view', { needs_attention: true, attention_kind: 'finished' }],
 ]
 
 describe('a mark the user already had in front of them never notifies again', () => {
@@ -119,13 +121,13 @@ describe('a mark the user already had in front of them never notifies again', ()
     mount()
     await flush()
     act(() => latest.setFocusedKey(KEY))
-    rows = [row(KEY, { needs_attention: true }), row(OTHER)]
+    rows = [row(KEY, { needs_attention: true, attention_kind: 'finished' }), row(OTHER)]
     await pollOnce()
     act(() => latest.setFocusedKey(null))
     await pollOnce()
     rows = [row(KEY), row(OTHER)]
     await pollOnce()
-    rows = [row(KEY, { needs_attention: true }), row(OTHER)]
+    rows = [row(KEY, { needs_attention: true, attention_kind: 'finished' }), row(OTHER)]
     await pollOnce()
     expect(sounds()).toBe(1)
     expect(notifies()).toBe(1)
@@ -136,7 +138,7 @@ describe('a mark the user already had in front of them never notifies again', ()
     await flush()
     act(() => latest.setFocusedKey(KEY))
     await setHidden(true)
-    rows = [row(KEY, { needs_attention: true }), row(OTHER)]
+    rows = [row(KEY, { needs_attention: true, attention_kind: 'finished' }), row(OTHER)]
     await pollOnce()
     await pollOnce()
     expect(sounds()).toBe(1)
@@ -148,7 +150,7 @@ describe('sessions with no chat row (codex, agy, the plain terminal) notify as i
   it('plays one sound and one notification per transition, never per poll', async () => {
     mount()
     await flush()
-    terminalRows = { [CODEX]: { display_name: null, needs_attention: true, push_notified: false } }
+    terminalRows = { [CODEX]: { display_name: null, needs_attention: true, attention_kind: 'finished', push_notified: false } }
     await pollOnce()
     await pollOnce()
     await pollOnce()
@@ -158,7 +160,7 @@ describe('sessions with no chat row (codex, agy, the plain terminal) notify as i
   })
 
   it('a session already pending when the page opens does not notify (baseline)', async () => {
-    terminalRows = { [CODEX]: { needs_attention: true } }
+    terminalRows = { [CODEX]: { needs_attention: true, attention_kind: 'finished' } }
     mount()
     await flush()
     await pollOnce()
@@ -170,10 +172,10 @@ describe('sessions with no chat row (codex, agy, the plain terminal) notify as i
     api.fetchPersistedSessions.mockRejectedValue(new Error('down'))
     mount()
     await flush()
-    rows = [row(KEY, { needs_attention: true }), row(OTHER)]
+    rows = [row(KEY, { needs_attention: true, attention_kind: 'finished' }), row(OTHER)]
     await pollOnce()
     expect(sounds()).toBe(0) // nothing is recorded yet
-    api.fetchPersistedSessions.mockImplementation(() => Promise.resolve({ [CODEX]: { needs_attention: true } }))
+    api.fetchPersistedSessions.mockImplementation(() => Promise.resolve({ [CODEX]: { needs_attention: true, attention_kind: 'finished' } }))
     await pollOnce() // first answer: baseline, no volley for what was pending all along
     await pollOnce()
     expect(sounds()).toBe(0)
@@ -183,7 +185,7 @@ describe('sessions with no chat row (codex, agy, the plain terminal) notify as i
   it('a failed tick of the terminal list keeps the last rows and notifies nothing again', async () => {
     mount()
     await flush()
-    terminalRows = { [CODEX]: { needs_attention: true } }
+    terminalRows = { [CODEX]: { needs_attention: true, attention_kind: 'finished' } }
     await pollOnce()
     expect(sounds()).toBe(1)
     api.fetchPersistedSessions.mockRejectedValueOnce(new Error('blip'))
@@ -196,7 +198,7 @@ describe('sessions with no chat row (codex, agy, the plain terminal) notify as i
     mount()
     await flush()
     act(() => latest.setFocusedKey(CODEX))
-    terminalRows = { [CODEX]: { needs_attention: true } }
+    terminalRows = { [CODEX]: { needs_attention: true, attention_kind: 'finished' } }
     await pollOnce()
     for (let cycle = 0; cycle < 3; cycle += 1) {
       await setHidden(true)
@@ -213,7 +215,7 @@ describe('sessions with no chat row (codex, agy, the plain terminal) notify as i
   it('a key on both lists is pending when either says so, and notifies once', async () => {
     mount()
     await flush()
-    terminalRows = { [KEY]: { needs_attention: true } }
+    terminalRows = { [KEY]: { needs_attention: true, attention_kind: 'finished' } }
     await pollOnce()
     await pollOnce()
     expect(notifies()).toBe(1)
@@ -223,7 +225,7 @@ describe('sessions with no chat row (codex, agy, the plain terminal) notify as i
   it('clearAttention drops the local mark of a terminal session', async () => {
     mount()
     await flush()
-    terminalRows = { [CODEX]: { needs_attention: true } }
+    terminalRows = { [CODEX]: { needs_attention: true, attention_kind: 'finished' } }
     await pollOnce()
     expect(latest.ptyPersisted[CODEX].needs_attention).toBe(true)
     act(() => latest.clearAttention(CODEX))
@@ -243,7 +245,7 @@ describe('what the older tests left alive', () => {
   it('two chats that turn pending in the same tick: one sound, one notification each', async () => {
     mount()
     await flush()
-    rows = [row(KEY, { needs_attention: true }), row(OTHER, { needs_attention: true })]
+    rows = [row(KEY, { needs_attention: true, attention_kind: 'finished' }), row(OTHER, { needs_attention: true, attention_kind: 'finished' })]
     await pollOnce()
     expect(sounds()).toBe(1)
     expect(notifies()).toBe(2)
@@ -253,7 +255,7 @@ describe('what the older tests left alive', () => {
   it('clearAttention clears only that chat: another one that needs the user keeps its mark', async () => {
     mount()
     await flush()
-    rows = [row(KEY, { needs_attention: true }), row(OTHER, { needs_attention: true })]
+    rows = [row(KEY, { needs_attention: true, attention_kind: 'finished' }), row(OTHER, { needs_attention: true, attention_kind: 'finished' })]
     await pollOnce()
     act(() => latest.clearAttention(KEY))
     expect(latest.projectsLive.persisted[KEY].needs_attention).toBe(false)
@@ -264,7 +266,7 @@ describe('what the older tests left alive', () => {
     pushState.active = true
     mount()
     await flush() // no PUSH_SUBSCRIPTION_CHANGED_EVENT: only the reconciliation of the mount says so
-    rows = [row(KEY, { needs_attention: true, push_notified: true }), row(OTHER)]
+    rows = [row(KEY, { needs_attention: true, attention_kind: 'finished', push_notified: true }), row(OTHER)]
     await pollOnce()
     expect(sounds()).toBe(0)
     expect(notifies()).toBe(1)
@@ -277,7 +279,7 @@ describe('what the older tests left alive', () => {
     act(() => {
       window.dispatchEvent(new CustomEvent(PUSH_SUBSCRIPTION_CHANGED_EVENT, { detail: { active: false } }))
     })
-    rows = [row(KEY, { needs_attention: true, push_notified: true }), row(OTHER)]
+    rows = [row(KEY, { needs_attention: true, attention_kind: 'finished', push_notified: true }), row(OTHER)]
     await pollOnce()
     expect(sounds()).toBe(1)
   })

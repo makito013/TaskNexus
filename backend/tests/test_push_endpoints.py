@@ -382,3 +382,122 @@ def test_stop_hook_does_not_send_when_push_is_unavailable(client, fake_webpush, 
     _fire_stop_hook(client, "sid-1")
     assert fake_webpush.call_count == 0
     assert _meta(client)["push_notified"] is False
+
+
+# ─── Card 95: kinds, dedupe per turn, automations, master switch ───────────
+
+
+def _push_titles(mock):
+    import json
+
+    return [json.loads(call.kwargs["data"])["title"] for call in mock.call_args_list]
+
+
+def test_stop_hook_marks_the_finished_kind(client):
+    _fire_stop_hook(client, "sid-1")
+    meta = _meta(client)
+    assert (meta["needs_attention"], meta["attention_kind"]) == (True, "finished")
+
+
+def test_a_repeated_stop_of_the_same_turn_notifies_once(client, fake_webpush):
+    client.post("/api/push/subscriptions", json=_subscription_body())
+    _fire_stop_hook(client, "sid-1")
+    _wait_for_push_calls(fake_webpush, 1)
+
+    client.post("/api/hooks/stop", json={"session_id": "sid-1"})
+
+    import time as _time
+    _time.sleep(0.2)
+    assert fake_webpush.call_count == 1
+
+
+def test_a_new_prompt_of_the_user_lets_the_next_stop_notify(client, fake_webpush):
+    import app.main as main_mod
+
+    client.post("/api/push/subscriptions", json=_subscription_body())
+    _fire_stop_hook(client, "sid-1")
+    _wait_for_push_calls(fake_webpush, 1)
+
+    # What the terminal websocket does when the typed chunk carries an Enter.
+    assert main_mod._input_ends_a_prompt(b"next task\r")
+    assert not main_mod._input_ends_a_prompt(b"\x1b[12;40R")  # the TUI's cursor reply never resets
+    main_mod._reset_attention_dedupe("meu-projeto::claude")
+    client.post("/api/hooks/stop", json={"session_id": "sid-1"})
+    _wait_for_push_calls(fake_webpush, 2)
+
+
+def test_question_hook_marks_the_question_kind_and_pushes_its_title(client, fake_webpush):
+    client.post("/api/push/subscriptions", json=_subscription_body())
+    _seed_session("sid-1")
+
+    r = client.post("/api/hooks/question", json={
+        "session_id": "sid-1", "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+        "tool_use_id": "toolu_1",
+    })
+
+    assert r.status_code == 200
+    meta = _meta(client)
+    assert (meta["needs_attention"], meta["attention_kind"]) == (True, "question")
+    _wait_for_push_calls(fake_webpush, 1)
+    assert _push_titles(fake_webpush) == ["claude aguarda sua resposta"]
+
+    # The same question told twice (or a second one before the user answers) is one notice.
+    client.post("/api/hooks/question", json={"session_id": "sid-1", "tool_use_id": "toolu_2"})
+    import time as _time
+    _time.sleep(0.2)
+    assert fake_webpush.call_count == 1
+
+
+def test_question_hook_of_a_sub_agent_is_ignored(client, fake_webpush):
+    client.post("/api/push/subscriptions", json=_subscription_body())
+    _seed_session("sid-1")
+
+    client.post("/api/hooks/question", json={"session_id": "sid-1", "agent_id": "sub-1", "tool_use_id": "t"})
+
+    assert _meta(client)["needs_attention"] is False
+    assert fake_webpush.call_count == 0
+
+
+def test_question_hook_tolerates_an_unknown_session_and_a_bad_body(client):
+    assert client.post("/api/hooks/question", json={"session_id": "nobody"}).status_code == 200
+    assert client.post("/api/hooks/question", content=b"not json").status_code == 200
+    assert client.post("/api/hooks/question", json=["a list"]).status_code == 200
+
+
+def test_stop_hook_of_an_automation_session_marks_nothing(client, fake_webpush, monkeypatch):
+    import app.main as main_mod
+
+    async def active_run_of(session_key):
+        return "run-1"
+
+    monkeypatch.setattr(main_mod.chat_service, "active_run_of", active_run_of)
+    client.post("/api/push/subscriptions", json=_subscription_body())
+
+    _fire_stop_hook(client, "sid-1")
+
+    assert _meta(client)["needs_attention"] is False
+    assert fake_webpush.call_count == 0
+
+
+def test_notifications_turned_off_send_no_push_but_keep_the_badge(client, fake_webpush):
+    client.post("/api/push/subscriptions", json=_subscription_body())
+    client.put("/api/settings/notifications", json={"notifications_enabled": False})
+
+    _fire_stop_hook(client, "sid-1")
+
+    assert fake_webpush.call_count == 0
+    assert _meta(client)["push_notified"] is False
+    assert _meta(client)["needs_attention"] is True
+
+
+def test_the_claude_pty_settings_carry_the_question_hook_that_never_blocks(client):
+    import json
+
+    import app.main as main_mod
+
+    hooks = json.loads(main_mod._build_stop_hook_settings())["hooks"]
+    (entry,) = hooks["PreToolUse"]
+    assert entry["matcher"] == "AskUserQuestion"
+    command = entry["hooks"][0]["command"]
+    assert "/api/hooks/question" in command and command.endswith("|| true")
+    assert "/api/hooks/stop" in hooks["Stop"][0]["hooks"][0]["command"]

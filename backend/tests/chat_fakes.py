@@ -291,6 +291,7 @@ class Rig:
         self.runtime = None
         self.stops: list[tuple] = []
         self.pending_calls: list[str] = []
+        self.pending_kinds: list[str | None] = []
         self.all_decided: list[str] = []
         self.id_changes: list[tuple] = []
         self.inits: list = []
@@ -322,8 +323,9 @@ class Rig:
         async def on_stop(key, payload):
             self.stops.append((key, payload))
 
-        async def on_pending(key):
+        async def on_pending(key, kind=None):
             self.pending_calls.append(key)
+            self.pending_kinds.append(kind)
 
         async def on_all_decided(key):
             self.all_decided.append(key)

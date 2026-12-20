@@ -833,11 +833,7 @@ def test_a_claude_run_sends_its_custom_step_to_the_same_chat_then_moves_the_card
     assert cards == [("feito", f"automation:{started['id']}")]
 
 
-def test_ack_route(env, monkeypatch):
-    async def sent(payload):
-        return "sent"
-
-    monkeypatch.setattr(env.main, "_dispatch_push", sent)
+def test_ack_route(env):
     started = run(env, create(env, command="go", on_finish={"notify": True})["id"]).json()
     assert wait_status(env, started["id"], "succeeded")["attention_at"] is not None
 
@@ -851,11 +847,7 @@ def test_ack_route(env, monkeypatch):
         assert env.client.post(f"/api/automations/runs/{run_id}/ack").status_code in (404, 405)
 
 
-def test_ack_route_foreign_origin_refused(env, monkeypatch):
-    async def sent(payload):
-        return "sent"
-
-    monkeypatch.setattr(env.main, "_dispatch_push", sent)
+def test_ack_route_foreign_origin_refused(env):
     started = run(env, create(env, command="go", on_finish={"notify": True})["id"]).json()
     marked = wait_status(env, started["id"], "succeeded")["attention_at"]
 

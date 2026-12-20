@@ -506,7 +506,12 @@ class NotificationSettings(BaseModel):
     another timezone (via Tailscale) would compute the window at the wrong
     time. `quiet_hours_active` is the same decision already resolved on the
     backend (app/quiet_hours.py), useful for the frontend to confirm that
-    the JS mirror agrees."""
+    the JS mirror agrees.
+
+    `notifications_enabled` (card 95) is the master switch of the push
+    notifications: off, no push leaves at all (automations included); the
+    quiet hours keep their own meaning underneath it."""
+    notifications_enabled: bool
     quiet_hours_enabled: bool
     quiet_hours_start: str
     quiet_hours_end: str
@@ -518,6 +523,7 @@ class NotificationSettingsUpdateRequest(BaseModel):
     """Body of PUT /api/settings/notifications — partial update, same
     contract as AppearanceUpdateRequest: an omitted/None field doesn't
     change the persisted value."""
+    notifications_enabled: bool | None = None
     quiet_hours_enabled: bool | None = None
     quiet_hours_start: str | None = None
     quiet_hours_end: str | None = None

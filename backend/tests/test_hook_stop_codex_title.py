@@ -69,7 +69,7 @@ def test_real_turn_marks_attention_and_dispatches_push(client):
     sid = _register(client, "ct-real")
     with patch.object(client.main_mod, "_dispatch_push_for_session") as push:
         _stop(client, sid, _codex("th-real"))
-        push.assert_awaited_once_with("ct-real")
+        push.assert_awaited_once_with("ct-real", "finished")
     assert _attention(client, "ct-real") is True
 
 

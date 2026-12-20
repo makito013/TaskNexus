@@ -3,7 +3,8 @@ import { planChatNotifications, shouldAckChat } from './chatNotifications.js'
 
 const KEY = 'Pessoal/p::claude::k3x9q2'
 const OTHER = 'Pessoal/p::claude::zz9988'
-const pending = (extra = {}) => ({ needs_attention: true, push_notified: false, display_name: null, ...extra })
+const EVENT = `${KEY}|finished`
+const pending = (extra = {}) => ({ needs_attention: true, attention_kind: 'finished', push_notified: false, display_name: null, ...extra })
 const idle = () => ({ needs_attention: false, push_notified: false, display_name: null })
 
 const at = (hour, minute = 0) => Date.UTC(2026, 0, 1, hour, minute) / 1000
@@ -20,7 +21,7 @@ describe('planChatNotifications', () => {
     const plan = planChatNotifications({ persisted: { [KEY]: pending() }, notifiedKeys: null, nowEpochSeconds: NOON })
     expect(plan.playSound).toBe(false)
     expect(plan.notifications).toEqual([])
-    expect(plan.nextNotifiedKeys).toEqual([KEY])
+    expect(plan.nextNotifiedKeys).toEqual([EVENT])
   })
 
   it('notifies once on the transition to needs_attention and never again while it stays pending', () => {
@@ -34,7 +35,7 @@ describe('planChatNotifications', () => {
   })
 
   it('notifies again after the chat stopped being pending', () => {
-    const cleared = planChatNotifications({ persisted: { [KEY]: idle() }, notifiedKeys: [KEY], nowEpochSeconds: NOON })
+    const cleared = planChatNotifications({ persisted: { [KEY]: idle() }, notifiedKeys: [EVENT], nowEpochSeconds: NOON })
     expect(cleared.nextNotifiedKeys).toEqual([])
     const again = planChatNotifications({ persisted: { [KEY]: pending() }, notifiedKeys: cleared.nextNotifiedKeys, nowEpochSeconds: NOON })
     expect(again.playSound).toBe(true)
@@ -68,7 +69,7 @@ describe('planChatNotifications', () => {
 
   it('a quiet window discards the notification: it does not fire when the window ends', () => {
     const silenced = planChatNotifications({ persisted: { [KEY]: pending() }, notifiedKeys: [], settings: quiet('11:00', '13:00'), nowEpochSeconds: NOON })
-    expect(silenced.nextNotifiedKeys).toEqual([KEY])
+    expect(silenced.nextNotifiedKeys).toEqual([EVENT])
     const later = planChatNotifications({ persisted: { [KEY]: pending() }, notifiedKeys: silenced.nextNotifiedKeys, nowEpochSeconds: at(15) })
     expect(later.playSound).toBe(false)
     expect(later.notifications).toEqual([])
@@ -106,5 +107,23 @@ describe('shouldAckChat', () => {
     ['approval pending (count)', { chat: { needs_attention: true, pending_permissions: 1 } }],
   ])('does not ack: %s', (_label, patch) => {
     expect(shouldAckChat({ ...base, ...patch })).toBe(false)
+  })
+})
+
+describe('planChatNotifications - master switch and kinds', () => {
+  it('plays and shows nothing when notifications_enabled is false, and does not replay on re-enable', () => {
+    const off = planChatNotifications({ persisted: { [KEY]: pending() }, notifiedKeys: [], settings: { notifications_enabled: false }, nowEpochSeconds: NOON })
+    expect(off.playSound).toBe(false)
+    expect(off.notifications).toEqual([])
+    const on = planChatNotifications({ persisted: { [KEY]: pending() }, notifiedKeys: off.nextNotifiedKeys, settings: { notifications_enabled: true }, nowEpochSeconds: NOON })
+    expect(on.notifications).toEqual([])
+  })
+
+  it('builds the question text and notifies the question then the end as separate events', () => {
+    const asked = planChatNotifications({ persisted: { [KEY]: pending({ attention_kind: 'question' }) }, notifiedKeys: [], nowEpochSeconds: NOON })
+    expect(asked.notifications.map((n) => n.title)).toEqual([expect.stringContaining('aguarda sua resposta')])
+    const finished = planChatNotifications({ persisted: { [KEY]: pending() }, notifiedKeys: asked.nextNotifiedKeys, nowEpochSeconds: NOON })
+    expect(finished.playSound).toBe(true)
+    expect(finished.notifications.map((n) => n.title)).toEqual([expect.stringContaining('terminou')])
   })
 })

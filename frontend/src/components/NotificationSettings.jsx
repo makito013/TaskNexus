@@ -3,11 +3,11 @@
 // in the same shape as ProjectsRootSetting.jsx: a self-contained component
 // that fetches and saves its own settings, without depending on any context.
 //
-// Phase 1 of the end-of-chat notification feature: what exists here is only
-// the QUIET-HOURS WINDOW. There's no master sound/notification toggle
-// because there isn't one in the contract (/api/settings/notifications) —
-// whoever controls whether the OS notification appears is the browser's own
-// permission, and it's not changeable from JavaScript once denied.
+// Holds the master "Ativar notificações" switch (`notifications_enabled`, on
+// by default: off silences sound, browser notification, push and the tab
+// badge) and the QUIET-HOURS WINDOW. Whether the OS notification itself
+// appears still depends on the browser's own permission, which is not
+// changeable from JavaScript once denied.
 //
 // `quiet_hours_enabled` is its OWN boolean: with it off the time fields show
 // up disabled (they don't disappear) and the configured value stays saved —
@@ -287,6 +287,12 @@ export function NotificationSettings({
   }
 
   const enabled = Boolean(settings?.quiet_hours_enabled);
+  // On by default: only an explicit false from the server turns it off.
+  const notificationsOn = settings?.notifications_enabled !== false;
+
+  const handleMasterToggle = (event) => {
+    save({ notifications_enabled: event.target.checked }).catch(() => {});
+  };
 
   const handleToggle = (event) => {
     save({ quiet_hours_enabled: event.target.checked }).catch(() => {});
@@ -303,9 +309,19 @@ export function NotificationSettings({
     <div style={styles.wrap}>
       <div style={styles.heading}>Notificações</div>
       <div style={styles.hint}>
-        Quando um chat termina, o TaskNexus toca um som e mostra uma notificação do
-        navegador. {permissionHint(notificationApi?.permission ?? 'unsupported')}
+        Quando um agente aguarda sua resposta ou um chat termina, o TaskNexus toca um
+        som e mostra uma notificação do navegador. {permissionHint(notificationApi?.permission ?? 'unsupported')}
       </div>
+
+      <label style={styles.toggleRow}>
+        <input
+          type="checkbox"
+          checked={notificationsOn}
+          onChange={handleMasterToggle}
+          disabled={saving}
+        />
+        Ativar notificações
+      </label>
 
       <label style={styles.toggleRow}>
         <input

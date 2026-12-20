@@ -124,7 +124,8 @@ class RunnerDeps:
     project_exists: Callable[[str], bool]
     # "Ao finalizar" (phase D). Without them the steps are skipped with a warning, never an error (contingency C48).
     # `move_card_if_in(card_id, *, expected_status, status, ultima_atualizacao_por, cause)` is
-    # `CardStore.move_if_status`; `notify_run(run, status)` answers "sent", "quiet" or "unavailable".
+    # `CardStore.move_if_status`; `notify_run(run, status)` answers "sent", "quiet", "suppressed" (card 95: the
+    # production one, automations never push) or "unavailable".
     move_card_if_in: Callable[..., Awaitable[str]] | None = None
     notify_run: Callable[[dict, str], Awaitable[str]] | None = None
     # Phase 3: the top-level cards with a due date (`CardStore.list_due_cards`) for "N days before the due date".

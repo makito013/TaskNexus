@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { TerminalProvider, useTerminal, readSessionKeyFromLocation } from './TerminalContext.jsx';
 import { PUSH_SUBSCRIPTION_CHANGED_EVENT } from '../services/pushSubscription.js';
+import { commitNotifiedEvents, resetNotifiedLedger } from '../utils/notifiedLedger.js';
 
 const POLL_INTERVAL_MS = 7000;
 
@@ -53,6 +54,7 @@ async function runPollTick() {
 }
 
 beforeEach(() => {
+  resetNotifiedLedger()
   localStorage.clear();
   vi.useFakeTimers();
   // Outside the 22:00-07:00 window by default (12:00 UTC with offset 0).
@@ -86,7 +88,7 @@ describe('TerminalContext — channel A (sound + Web Notification)', () => {
     const { unmount } = await mountAndSettle();
     expect(notifier.playSound).not.toHaveBeenCalled();
 
-    persistedPayload = { 'projA::claude': { needs_attention: true, display_name: null } };
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null } };
     await runPollTick();
 
     expect(notifier.playSound).toHaveBeenCalledTimes(1);
@@ -112,8 +114,8 @@ describe('TerminalContext — channel A (sound + Web Notification)', () => {
     // Opening the app in the morning with pendencies from overnight isn't a
     // transition at all — none of it was observed by this tab.
     persistedPayload = {
-      'projA::claude': { needs_attention: true, display_name: null },
-      'projB::claude': { needs_attention: true, display_name: null },
+      'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null },
+      'projB::claude': { needs_attention: true, attention_kind: 'finished', display_name: null },
     };
     const { unmount } = await mountAndSettle();
     await runPollTick();
@@ -128,8 +130,8 @@ describe('TerminalContext — channel A (sound + Web Notification)', () => {
     const { unmount } = await mountAndSettle();
 
     persistedPayload = {
-      'projA::claude': { needs_attention: true, display_name: null },
-      'projB::gemini': { needs_attention: true, display_name: 'Refactor' },
+      'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null },
+      'projB::gemini': { needs_attention: true, attention_kind: 'finished', display_name: 'Refactor' },
     };
     await runPollTick();
 
@@ -153,7 +155,7 @@ describe('TerminalContext — channel A (sound + Web Notification)', () => {
     vi.setSystemTime(new Date(Date.UTC(2026, 0, 1, 23, 30, 0))); // 23:30, inside 22:00-07:00
     const { result, unmount } = await mountAndSettle();
 
-    persistedPayload = { 'projA::claude': { needs_attention: true, display_name: null } };
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null } };
     await runPollTick();
 
     expect(notifier.playSound).not.toHaveBeenCalled();
@@ -171,15 +173,15 @@ describe('TerminalContext — channel A (sound + Web Notification)', () => {
     vi.setSystemTime(new Date(Date.UTC(2026, 0, 1, 23, 30, 0)));
     const { unmount } = await mountAndSettle();
 
-    persistedPayload = { 'projA::claude': { needs_attention: true, display_name: null } };
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null } };
     await runPollTick();
     expect(notifier.notify).not.toHaveBeenCalled();
 
     // 09:00 the next day: outside the window, and a NEW chat finishes.
     vi.setSystemTime(new Date(Date.UTC(2026, 0, 2, 9, 0, 0)));
     persistedPayload = {
-      'projA::claude': { needs_attention: true, display_name: null },
-      'projB::claude': { needs_attention: true, display_name: null },
+      'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null },
+      'projB::claude': { needs_attention: true, attention_kind: 'finished', display_name: null },
     };
     await runPollTick();
 
@@ -196,7 +198,7 @@ describe('TerminalContext — channel A (sound + Web Notification)', () => {
     localStorage.setItem('escritorio::active_session_key', 'projA::claude');
     const { unmount } = await mountAndSettle();
 
-    persistedPayload = { 'projA::claude': { needs_attention: true, display_name: null } };
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null } };
     await runPollTick();
 
     expect(notifier.playSound).not.toHaveBeenCalled();
@@ -208,14 +210,14 @@ describe('TerminalContext — channel A (sound + Web Notification)', () => {
   it('re-notifies a chat that finishes again after being acked', async () => {
     const { unmount } = await mountAndSettle();
 
-    persistedPayload = { 'projA::claude': { needs_attention: true, display_name: null } };
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null } };
     await runPollTick();
     expect(notifier.notify).toHaveBeenCalledTimes(1);
 
     persistedPayload = { 'projA::claude': { needs_attention: false, display_name: null } };
     await runPollTick();
 
-    persistedPayload = { 'projA::claude': { needs_attention: true, display_name: null } };
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null } };
     await runPollTick();
     expect(notifier.notify).toHaveBeenCalledTimes(2);
 
@@ -225,7 +227,7 @@ describe('TerminalContext — channel A (sound + Web Notification)', () => {
   it('does not reset its baseline when the persisted fetch fails (no notification storm)', async () => {
     const { unmount } = await mountAndSettle();
 
-    persistedPayload = { 'projA::claude': { needs_attention: true, display_name: null } };
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null } };
     await runPollTick();
     expect(notifier.notify).toHaveBeenCalledTimes(1);
 
@@ -357,7 +359,7 @@ describe('TerminalContext — anti-double-sound ledger', () => {
     const { unmount } = await mountAndSettle();
 
     persistedPayload = {
-      'projA::claude': { needs_attention: true, display_name: null, push_notified: true },
+      'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null, push_notified: true },
     };
     await runPollTick();
 
@@ -371,7 +373,7 @@ describe('TerminalContext — anti-double-sound ledger', () => {
     setDeviceSubscribed(true);
 
     persistedPayload = {
-      'projA::claude': { needs_attention: true, display_name: null, push_notified: true },
+      'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null, push_notified: true },
     };
     await runPollTick();
 
@@ -387,7 +389,7 @@ describe('TerminalContext — anti-double-sound ledger', () => {
     setDeviceSubscribed(true);
 
     persistedPayload = {
-      'projA::claude': { needs_attention: true, display_name: null, push_notified: false },
+      'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null, push_notified: false },
     };
     await runPollTick();
 
@@ -401,7 +403,7 @@ describe('TerminalContext — anti-double-sound ledger', () => {
     setDeviceSubscribed(false);
 
     persistedPayload = {
-      'projA::claude': { needs_attention: true, display_name: null, push_notified: true },
+      'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null, push_notified: true },
     };
     await runPollTick();
 
@@ -414,13 +416,60 @@ describe('TerminalContext — anti-double-sound ledger', () => {
     setDeviceSubscribed(true);
 
     persistedPayload = {
-      'projA::claude': { needs_attention: true, display_name: null, push_notified: true },
-      'projB::gemini': { needs_attention: true, display_name: null, push_notified: false },
+      'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null, push_notified: true },
+      'projB::gemini': { needs_attention: true, attention_kind: 'finished', display_name: null, push_notified: false },
     };
     await runPollTick();
 
     expect(notifier.playSound).toHaveBeenCalledTimes(1);
     expect(notifier.notify).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+});
+
+describe('TerminalContext — kinds, master switch and tab badge', () => {
+  it('notifies a question and then the end of the same chat as two events', async () => {
+    const { unmount } = await mountAndSettle();
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'question', display_name: null } };
+    await runPollTick();
+    expect(notifier.notify).toHaveBeenCalledTimes(1);
+    expect(notifier.notify.mock.calls[0][0].title).toBe('claude aguarda sua resposta');
+    expect(document.title).toBe('(1) TaskNexus');
+
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null } };
+    await runPollTick();
+    expect(notifier.notify).toHaveBeenCalledTimes(2);
+    expect(notifier.notify.mock.calls[1][0].title).toBe('claude terminou');
+    unmount();
+  });
+
+  it('ignores needs_attention without a notifiable kind (no sound, no badge)', async () => {
+    const { unmount } = await mountAndSettle();
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: null, display_name: null } };
+    await runPollTick();
+    expect(notifier.playSound).not.toHaveBeenCalled();
+    expect(document.title).toBe('TaskNexus');
+    unmount();
+  });
+
+  it('with notifications disabled: no sound, no notification, no badge', async () => {
+    notificationSettings = { ...DEFAULT_NOTIFICATION_SETTINGS, notifications_enabled: false };
+    const { unmount } = await mountAndSettle();
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null } };
+    await runPollTick();
+    expect(notifier.playSound).not.toHaveBeenCalled();
+    expect(notifier.notify).not.toHaveBeenCalled();
+    expect(document.title).toBe('TaskNexus');
+    unmount();
+  });
+
+  it('does not notify an event another poller already recorded in the shared ledger', async () => {
+    const { unmount } = await mountAndSettle();
+    commitNotifiedEvents(['projA::claude|finished'], ['projA::claude']);
+    persistedPayload = { 'projA::claude': { needs_attention: true, attention_kind: 'finished', display_name: null } };
+    await runPollTick();
+    expect(notifier.playSound).not.toHaveBeenCalled();
+    expect(notifier.notify).not.toHaveBeenCalled();
     unmount();
   });
 });

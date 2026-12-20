@@ -1646,14 +1646,23 @@ def test_two_clients_switching_during_the_start_end_with_one_mode_everywhere(env
 # -- the push waits for the last turn of a queue -----------------------------------------------------------
 
 
-def _stand_in(queue):
+def _stand_in(queue, *, pending=None, background_tasks=None, background_shells=None, unattended=None):
     from types import SimpleNamespace
 
-    runtime = SimpleNamespace(stop_pushed_for_turn=False, turn=SimpleNamespace(queue=queue))
-    return SimpleNamespace(
+    from app.chat.service import ChatService
+
+    runtime = SimpleNamespace(
+        stop_pushed_for_turn=False, pending=dict(pending or {}),
+        turn=SimpleNamespace(queue=queue, background_tasks=set(background_tasks or ()),
+                             background_shells=set(background_shells or ())),
+        spec=SimpleNamespace(unattended=unattended),
+    )
+    service = SimpleNamespace(
         manager=SimpleNamespace(get=lambda _key: runtime),
         mark_needs_attention=AsyncMock(), dispatch_push=AsyncMock(),
-    ), runtime
+    )
+    service._is_automation_chat = lambda key, rt: ChatService._is_automation_chat(service, key, rt)
+    return service, runtime
 
 
 def test_the_stop_of_a_turn_with_a_message_waiting_marks_nothing_and_pushes_nothing():
@@ -1676,9 +1685,74 @@ def test_the_stop_of_the_last_turn_marks_attention_and_pushes_once():
     asyncio.run(ChatService.on_stop(service, "k", {}))
     asyncio.run(ChatService.on_stop(service, "k", {}))
 
-    service.mark_needs_attention.assert_awaited_once_with("k")
-    service.dispatch_push.assert_awaited_once_with("k")
+    service.mark_needs_attention.assert_awaited_once_with("k", "finished")
+    service.dispatch_push.assert_awaited_once_with("k", "finished")
     assert runtime.stop_pushed_for_turn is True
+
+
+# -- card 95: "finished" only when the main agent really finished; "question" for its waits ----------------------
+
+
+@pytest.mark.parametrize("blocker", [
+    {"pending": {"perm-1": object()}},
+    {"background_tasks": {"task-1"}},
+    {"background_shells": {"shell-1"}},
+])
+def test_the_stop_with_a_wait_or_a_sub_agent_running_is_deferred_not_spent(blocker):
+    from app.chat.service import ChatService
+
+    service, runtime = _stand_in([], **blocker)
+
+    asyncio.run(ChatService.on_stop(service, "k", {}))
+
+    service.mark_needs_attention.assert_not_awaited()
+    service.dispatch_push.assert_not_awaited()
+    assert runtime.stop_pushed_for_turn is False  # the Stop that ends the work still notifies
+
+    runtime.pending.clear()
+    runtime.turn.background_tasks.clear()
+    runtime.turn.background_shells.clear()
+    asyncio.run(ChatService.on_stop(service, "k", {}))
+
+    service.mark_needs_attention.assert_awaited_once_with("k", "finished")
+
+
+def test_the_stop_of_an_automation_chat_notifies_nothing():
+    from types import SimpleNamespace
+
+    from app.chat.service import ChatService
+
+    service, runtime = _stand_in([], unattended=SimpleNamespace(mode="approve_all"))
+
+    asyncio.run(ChatService.on_stop(service, "k", {}))
+
+    service.mark_needs_attention.assert_not_awaited()
+    service.dispatch_push.assert_not_awaited()
+
+
+@pytest.mark.parametrize("permission_kind", ["question", "tool", "plan"])
+def test_a_wait_of_the_main_agent_is_a_question(permission_kind):
+    from app.chat.service import ChatService
+
+    service, _runtime = _stand_in([])
+
+    asyncio.run(ChatService.on_permission_pending(service, "k", permission_kind))
+
+    service.mark_needs_attention.assert_awaited_once_with("k", "question")
+    service.dispatch_push.assert_awaited_once_with("k", "question")
+
+
+def test_a_wait_of_an_automation_chat_notifies_nothing():
+    from types import SimpleNamespace
+
+    from app.chat.service import ChatService
+
+    service, _runtime = _stand_in([], unattended=SimpleNamespace(mode="approve_all"))
+
+    asyncio.run(ChatService.on_permission_pending(service, "k", "tool"))
+
+    service.mark_needs_attention.assert_not_awaited()
+    service.dispatch_push.assert_not_awaited()
 
 
 # -- "allow everything" (card 316) -----------------------------------------------------------------------------

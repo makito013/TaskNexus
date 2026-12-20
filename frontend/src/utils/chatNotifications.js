@@ -7,7 +7,13 @@
 // caller passes them in. The clock is read only through `isQuietNow` (it falls back to Date.now()
 // when `nowEpochSeconds` is not given).
 
-import { buildSessionNotification, decideSessionsToNotify } from './sessionNotifications.js'
+import {
+  areNotificationsEnabled,
+  buildSessionNotification,
+  decideSessionsToNotify,
+  eventId,
+  isNotifiablePending,
+} from './sessionNotifications.js'
 import { isQuietNow } from './quietHours.js'
 
 /**
@@ -19,7 +25,7 @@ import { isQuietNow } from './quietHours.js'
  *
  * @param {object} params
  * @param {Record<string, {needs_attention?: boolean, push_notified?: boolean, display_name?: string|null}>} params.persisted
- * @param {string[]|null} params.notifiedKeys
+ * @param {string[]|null} params.notifiedKeys event ids already notified (`eventId(key, kind)`)
  * @param {string|null} params.focusedKey the conversation the user is looking at right now (or null)
  * @param {string|null} params.heldKey the conversation OPEN on the screen, looked at or not (a hidden tab
  *   clears `focusedKey` but not this one). A mark it carries stays in `nextNotifiedKeys`: the user saw
@@ -45,14 +51,16 @@ export function planChatNotifications({
     notifiedKeys,
     focusedKey,
     quietHoursActive: isQuietNow(settings, nowEpochSeconds),
+    notificationsEnabled: areNotificationsEnabled(settings),
     hasPushSubscription,
   })
-  const held = heldKey && persisted?.[heldKey]?.needs_attention === true && !nextNotifiedKeys.includes(heldKey)
+  const heldEvent = heldKey && isNotifiablePending(persisted?.[heldKey]) ? eventId(heldKey, persisted[heldKey].attention_kind) : null
+  const held = heldEvent && !nextNotifiedKeys.includes(heldEvent)
   return {
     // One sound for the whole tick, even when several chats finished together.
     playSound: toSound.length > 0,
     notifications: toNotify.map((key) => buildSessionNotification(key, persisted[key])),
-    nextNotifiedKeys: held ? [...nextNotifiedKeys, heldKey] : nextNotifiedKeys,
+    nextNotifiedKeys: held ? [...nextNotifiedKeys, heldEvent] : nextNotifiedKeys,
   }
 }
 
@@ -74,11 +82,13 @@ export function mergeAttentionRows(chatPersisted, ptyPersisted) {
           ...known,
           needs_attention: known.needs_attention === true || row?.needs_attention === true,
           push_notified: known.push_notified === true || row?.push_notified === true,
+          attention_kind: known.attention_kind ?? row?.attention_kind ?? null,
         }
       : {
           display_name: row?.display_name ?? null,
           needs_attention: row?.needs_attention === true,
           push_notified: row?.push_notified === true,
+          attention_kind: row?.attention_kind ?? null,
         }
   }
   return merged

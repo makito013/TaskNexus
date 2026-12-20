@@ -160,6 +160,7 @@ def test_get_notifications_returns_defaults_with_derived_fields(client):
     r = client.get("/api/settings/notifications")
     assert r.status_code == 200
     body = r.json()
+    assert body["notifications_enabled"] is True  # card 95: on by default
     assert body["quiet_hours_enabled"] is False
     assert body["quiet_hours_start"] == "22:00"
     assert body["quiet_hours_end"] == "07:00"
@@ -283,7 +284,7 @@ def test_hook_stop_still_marks_needs_attention_during_quiet_hours(client):
         r = client.post("/api/hooks/stop", json={"session_id": "uuid-conhecido"})
 
     assert r.status_code == 200
-    mark.assert_awaited_once_with("proj::claude")
+    mark.assert_awaited_once_with("proj::claude", "finished")
 
 
 def test_put_projects_root_re_pretrusts_projects_in_new_root(client, tmp_path):
@@ -360,3 +361,28 @@ def test_legacy_db_with_v1_is_served_as_v2_and_still_updatable(tmp_path):
             r = c.put("/api/settings/appearance", json={"theme_mode": "dark"})
             assert r.status_code == 200
             assert r.json() == {"layout_version": "v2", "theme_mode": "dark"}
+
+
+def test_put_notifications_enabled_persists_and_leaves_the_quiet_hours_alone(client):
+    """Card 95: the master switch is a partial update of its own."""
+    client.put(
+        "/api/settings/notifications",
+        json={"quiet_hours_enabled": True, "quiet_hours_start": "23:00", "quiet_hours_end": "06:30"},
+    )
+    r = client.put("/api/settings/notifications", json={"notifications_enabled": False})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["notifications_enabled"] is False
+    assert (body["quiet_hours_enabled"], body["quiet_hours_start"], body["quiet_hours_end"]) == (True, "23:00", "06:30")
+    assert client.get("/api/settings/notifications").json()["notifications_enabled"] is False
+
+    r = client.put("/api/settings/notifications", json={"quiet_hours_enabled": False})
+    assert r.json()["notifications_enabled"] is False  # an omitted field never changes
+
+    assert client.put("/api/settings/notifications", json={"notifications_enabled": True}).json()[
+        "notifications_enabled"] is True
+
+
+def test_put_notifications_enabled_rejects_a_non_boolean(client):
+    r = client.put("/api/settings/notifications", json={"notifications_enabled": "maybe"})
+    assert r.status_code == 422

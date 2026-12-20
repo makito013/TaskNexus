@@ -33,8 +33,9 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../services/api.js';
 import { createBrowserNotifier, installUnlockOnFirstGesture } from '../services/notifier.js';
-import { decideSessionsToNotify, buildSessionNotification } from '../utils/sessionNotifications.js';
+import { areNotificationsEnabled, decideSessionsToNotify, buildSessionNotification, isNotifiablePending } from '../utils/sessionNotifications.js';
 import { isQuietNow } from '../utils/quietHours.js';
+import { commitNotifiedEvents, readNotifiedEvents } from '../utils/notifiedLedger.js';
 import { NOTIFICATION_SETTINGS_CHANGED_EVENT } from '../hooks/useNotificationSettings.js';
 import {
   PUSH_SUBSCRIPTION_CHANGED_EVENT,
@@ -149,7 +150,13 @@ export function TerminalProvider({ children, notifier = null }) {
   // first tick only records the state, without firing anything (otherwise
   // opening the page in the morning would play a sound for every chat that
   // finished overnight).
-  const notifiedKeysRef = useRef(null);
+  // The "already notified" events live in the shared ledger
+  // (utils/notifiedLedger.js), common to the V3 poller and to other tabs; this
+  // flag is only THIS poller's baseline (first tick records without firing).
+  const baselinedRef = useRef(false);
+  // Master switch of the notifications (state, not only a ref: the tab-title
+  // badge must react when it flips).
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   // Whether THIS device has an active Web Push subscription (Phase 3).
   // Gates the anti-double-sound ledger: only a device that actually receives
   // the push may suppress its own sound. Read once at mount and refreshed
@@ -168,10 +175,18 @@ export function TerminalProvider({ children, notifier = null }) {
   useEffect(() => {
     let cancelled = false;
     api.fetchNotificationSettings()
-      .then((data) => { if (!cancelled) notificationSettingsRef.current = data; })
+      .then((data) => {
+        if (cancelled) return;
+        notificationSettingsRef.current = data;
+        notifierRef.current.setEnabled?.(areNotificationsEnabled(data));
+        setNotificationsEnabled(areNotificationsEnabled(data));
+      })
       .catch(() => { /* proceeds without a quiet-hours window — never blocks the sound over a network failure */ });
     const handler = (event) => {
-      if (event.detail) notificationSettingsRef.current = event.detail;
+      if (!event.detail) return;
+      notificationSettingsRef.current = event.detail;
+      notifierRef.current.setEnabled?.(areNotificationsEnabled(event.detail));
+      setNotificationsEnabled(areNotificationsEnabled(event.detail));
     };
     window.addEventListener(NOTIFICATION_SETTINGS_CHANGED_EVENT, handler);
     return () => {
@@ -225,9 +240,13 @@ export function TerminalProvider({ children, notifier = null }) {
   // deve contar mesmo para chats sem PTY vivo agora, mesma fonte de verdade
   // do badge do toggle na Sidebar, então os dois números nunca divergem.
   useEffect(() => {
-    const count = Object.values(persistedSessions).filter((s) => s.needs_attention).length;
+    // Only the notifiable kinds (question/finished) count, and nothing at all
+    // while the master switch is off.
+    const count = notificationsEnabled
+      ? Object.values(persistedSessions).filter(isNotifiablePending).length
+      : 0;
     document.title = count > 0 ? `(${count}) TaskNexus` : 'TaskNexus';
-  }, [persistedSessions]);
+  }, [persistedSessions, notificationsEnabled]);
 
   // ─── Core actions ────────────────────────────────────────────────────────────
 
@@ -409,12 +428,14 @@ export function TerminalProvider({ children, notifier = null }) {
       if (persisted && !cancelled) {
         const { toNotify, toSound, nextNotifiedKeys } = decideSessionsToNotify({
           sessions: persisted,
-          notifiedKeys: notifiedKeysRef.current,
+          notifiedKeys: baselinedRef.current ? readNotifiedEvents() : null,
           focusedKey,
           quietHoursActive: isQuietNow(notificationSettingsRef.current),
+          notificationsEnabled: areNotificationsEnabled(notificationSettingsRef.current),
           hasPushSubscription: hasPushSubscriptionRef.current,
         });
-        notifiedKeysRef.current = nextNotifiedKeys;
+        baselinedRef.current = true;
+        commitNotifiedEvents(nextNotifiedKeys, Object.keys(persisted));
         // Phase 3: `toSound` is `toNotify` minus the chats the backend
         // already delivered by Web Push to THIS device — that push carried
         // its own OS sound, and playing this one on top would alert twice

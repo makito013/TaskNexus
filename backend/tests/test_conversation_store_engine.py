@@ -74,9 +74,10 @@ async def test_initialize_migrates_an_old_schema_to_engine_pty(tmp_path):
         await s.close()
 
     after_master, after_columns = _schema(db_path)
-    # Only the `engine` column, the alias table (plus its index) and the "was a chat" mark table are new.
+    # Only the `engine` and `attention_kind` (card 95) columns, the alias table (plus its index) and the "was a
+    # chat" mark table are new.
     assert [c[1] for c in after_columns][: len(before_columns)] == [c[1] for c in before_columns]
-    assert [c[1] for c in after_columns][len(before_columns):] == ["engine"]
+    assert [c[1] for c in after_columns][len(before_columns):] == ["engine", "attention_kind"]
     assert set(after_master) - set(before_master) == {
         "session_claude_ids",
         "idx_session_claude_ids_key",

@@ -4,6 +4,11 @@ The V2 contract: without the parameter both endpoints answer exactly the bytes
 c4c5dee produced for the same rows. The expected bodies live in
 `fixtures/v2_sessions_c4c5dee.json`, generated from the OLD code by
 `fixtures/gen_v2_sessions_fixture.py` (never written by hand).
+
+Card 95 added ONE field to every entry, `attention_kind` (the frontend's
+poll decides sound/notification by it). The fixture stays untouched; the
+expected bodies are the fixture's with that field inserted at its place
+(`_with_attention_kind`), so every other byte is still the c4c5dee one.
 """
 from __future__ import annotations
 
@@ -29,6 +34,28 @@ COLUMNS = (
     "last_activity_seen_at",
     "push_notified",
 )
+
+
+def _render(content) -> bytes:
+    """The bytes Starlette's JSONResponse writes for `content`."""
+    return json.dumps(content, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode("utf-8")
+
+
+def _with_attention_kind(body: str, after: str) -> bytes:
+    """A fixture body with `attention_kind` (None: the seed rows predate it) inserted right after `after`."""
+    entries = json.loads(body)
+    result = {}
+    for key, entry in entries.items():
+        result[key] = {}
+        for name, value in entry.items():
+            result[key][name] = value
+            if name == after:
+                result[key]["attention_kind"] = None
+    return _render(result)
+
+
+PERSISTED_BODY = _with_attention_kind(FIXTURE["persisted_body"], after="push_notified")
+ACTIVE_BODY = _with_attention_kind(FIXTURE["active_body"], after="needs_attention")
 
 
 def _chat_key(pty_key: str) -> str:
@@ -89,24 +116,24 @@ def _fake_pty_manager(main_mod):
     )
 
 
-def test_persisted_without_parameter_is_byte_identical_to_c4c5dee(env):
+def test_persisted_without_parameter_is_c4c5dee_plus_attention_kind(env):
     client, _main_mod, db_path = env
     _seed(db_path, with_chat_rows=True)
 
     response = client.get("/api/sessions/persisted")
 
     assert response.status_code == 200
-    assert response.content == FIXTURE["persisted_body"].encode("utf-8")
+    assert response.content == PERSISTED_BODY
 
 
 def test_persisted_is_byte_identical_when_there_are_no_chat_rows(env):
     client, _main_mod, db_path = env
     _seed(db_path, with_chat_rows=False)
 
-    assert client.get("/api/sessions/persisted").content == FIXTURE["persisted_body"].encode("utf-8")
+    assert client.get("/api/sessions/persisted").content == PERSISTED_BODY
 
 
-def test_active_without_parameter_is_byte_identical_to_c4c5dee(env):
+def test_active_without_parameter_is_c4c5dee_plus_attention_kind(env):
     client, main_mod, db_path = env
     _seed(db_path, with_chat_rows=True)
     assert FIXTURE["active_body"] != "{}"
@@ -116,7 +143,7 @@ def test_active_without_parameter_is_byte_identical_to_c4c5dee(env):
         response = client.get("/api/sessions/active")
 
     assert response.status_code == 200
-    assert response.content == FIXTURE["active_body"].encode("utf-8")
+    assert response.content == ACTIVE_BODY
 
 
 def test_persisted_engine_all_lists_chat_rows_with_their_engine(env):
@@ -158,7 +185,7 @@ def test_persisted_engine_pty_keeps_the_v2_order_and_tags_entries(env):
 def test_active_with_engine_tags_the_pty_entries(env):
     client, main_mod, db_path = env
     _seed(db_path, with_chat_rows=True)
-    expected = json.loads(FIXTURE["active_body"])
+    expected = json.loads(ACTIVE_BODY)
 
     patch_sessions, patch_connections = _fake_pty_manager(main_mod)
     with patch_sessions, patch_connections:
@@ -208,6 +235,21 @@ def test_v2_bodies_do_not_move_with_chat_sessions_rows_and_a_live_chat_runtime(e
     finally:
         main_mod.chat_manager._runtimes.clear()
 
-    assert persisted.content == FIXTURE["persisted_body"].encode("utf-8")
-    assert active.content == FIXTURE["active_body"].encode("utf-8")
+    assert persisted.content == PERSISTED_BODY
+    assert active.content == ACTIVE_BODY
     assert live_key in with_chat.json() and with_chat.json()[live_key]["engine"] == "chat"
+
+
+def test_attention_kind_follows_the_mark_and_the_ack(env):
+    """Card 95: the no-parameter poll carries the kind of the mark; the ack clears it."""
+    client, main_mod, db_path = env
+    _seed(db_path, with_chat_rows=False)
+    key = FIXTURE["seed_rows"][0]["session_key"]
+
+    client.portal.call(main_mod.store.mark_needs_attention, key, "question")
+    marked = client.get("/api/sessions/persisted").json()[key]
+    client.post(f"/api/sessions/{key}/ack")
+    acked = client.get("/api/sessions/persisted").json()[key]
+
+    assert (marked["needs_attention"], marked["attention_kind"]) == (True, "question")
+    assert (acked["needs_attention"], acked["attention_kind"]) == (False, None)

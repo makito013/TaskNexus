@@ -98,6 +98,7 @@ async def test_get_notifications_returns_defaults_on_fresh_db(store):
         "quiet_hours_enabled": False,
         "quiet_hours_start": "22:00",
         "quiet_hours_end": "07:00",
+        "notifications_enabled": True,
     }
 
 
@@ -110,6 +111,7 @@ async def test_update_notifications_persists_all_three_fields(store):
         "quiet_hours_enabled": True,
         "quiet_hours_start": "23:30",
         "quiet_hours_end": "06:00",
+        "notifications_enabled": True,
     }
     assert await store.get_notifications() == updated
 
@@ -127,6 +129,7 @@ async def test_disabling_quiet_hours_keeps_the_configured_range(store):
         "quiet_hours_enabled": False,
         "quiet_hours_start": "23:30",
         "quiet_hours_end": "06:00",
+        "notifications_enabled": True,
     }
 
 
@@ -157,6 +160,7 @@ async def test_notification_settings_persist_across_instances(tmp_path):
         "quiet_hours_enabled": True,
         "quiet_hours_start": "01:00",
         "quiet_hours_end": "07:00",
+        "notifications_enabled": True,
     }
 
 
@@ -178,3 +182,20 @@ async def test_legacy_v1_layout_version_row_is_migrated_to_v2_on_initialize(tmp_
         assert (await second.get())["layout_version"] == "v2"
     finally:
         await second.close()
+
+
+@pytest.mark.asyncio
+async def test_notifications_enabled_is_its_own_switch(store):
+    """Card 95: the master switch defaults to on and turns off without touching the quiet hours."""
+    await store.update_notifications(
+        quiet_hours_enabled=True, quiet_hours_start="23:30", quiet_hours_end="06:00"
+    )
+    off = await store.update_notifications(notifications_enabled=False)
+    assert off == {
+        "quiet_hours_enabled": True,
+        "quiet_hours_start": "23:30",
+        "quiet_hours_end": "06:00",
+        "notifications_enabled": False,
+    }
+    on = await store.update_notifications(notifications_enabled=True)
+    assert on["notifications_enabled"] is True and on["quiet_hours_start"] == "23:30"

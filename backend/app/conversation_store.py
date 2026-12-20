@@ -6,11 +6,18 @@ import contextlib
 import aiosqlite
 
 VALID_ENGINES = ("pty", "chat")
+# Card 95: why a session asks for attention (`sessions.attention_kind`).
+ATTENTION_KINDS = ("finished", "question")
 
 
 def _check_engine(engine: str) -> None:
     if engine not in VALID_ENGINES:
         raise ValueError(f"invalid engine {engine!r}: expected one of {VALID_ENGINES}")
+
+
+def _check_attention_kind(kind: str) -> None:
+    if kind not in ATTENTION_KINDS:
+        raise ValueError(f"invalid attention kind {kind!r}: expected one of {ATTENTION_KINDS}")
 
 
 class ConversationStore:
@@ -56,6 +63,9 @@ class ConversationStore:
             # Deliberately NOT indexed: an index could change the plan of the
             # ORDER BY-less SELECT in get_all_meta() and reorder the keys the V2 sees.
             "engine TEXT NOT NULL DEFAULT 'pty'",
+            # Card 95: why the session asks for attention ('finished' | 'question', validated in
+            # code). NULL while needs_attention is 0, and for rows marked before the column existed.
+            "attention_kind TEXT",
         ):
             try:
                 await self._conn.execute(f"ALTER TABLE sessions ADD COLUMN {column_def}")
@@ -231,7 +241,7 @@ class ConversationStore:
         )
         await self._conn.commit()
 
-    async def mark_needs_attention(self, session_key: str) -> None:
+    async def mark_needs_attention(self, session_key: str, kind: str = "finished") -> None:
         """Fase 4 (ADR-02 revisado): marca que o agente terminou a resposta e
         voltou a aguardar o usuário. Disparado pelo hook Stop do Claude Code
         (ver POST /api/hooks/stop em main.py) — a heurística original de
@@ -239,12 +249,18 @@ class ConversationStore:
         Claude Code manda ESC[?6n a cada ~200ms, resetando o timer de
         atividade indefinidamente.
 
+        Card 95: `kind` says why ('finished' = the main agent really ended,
+        'question' = it waits for the user's answer); it travels to the
+        frontend as `attention_kind` and an unknown value raises.
+
         Zera push_notified no mesmo UPDATE: cada pausa nova começa sem push
         entregue, senão a segunda pausa da mesma sessão herdaria a marca da
         primeira e o som local ficaria suprimido para sempre."""
+        _check_attention_kind(kind)
         await self._conn.execute(
-            "UPDATE sessions SET needs_attention = 1, push_notified = 0 WHERE session_key = ?",
-            (session_key,),
+            "UPDATE sessions SET needs_attention = 1, push_notified = 0, attention_kind = ? "
+            "WHERE session_key = ?",
+            (kind, session_key),
         )
         await self._conn.commit()
 
@@ -301,13 +317,14 @@ class ConversationStore:
         pausa desta sessão precisa poder tocar o som local de novo caso o
         push não seja disparado (ex: dispositivo desregistrado no meio)."""
         await self._conn.execute(
-            "UPDATE sessions SET needs_attention = 0, push_notified = 0, last_activity_seen_at = ((julianday('now') - 2440587.5) * 86400.0) WHERE session_key = ?",
+            "UPDATE sessions SET needs_attention = 0, push_notified = 0, attention_kind = NULL, last_activity_seen_at = ((julianday('now') - 2440587.5) * 86400.0) WHERE session_key = ?",
             (session_key,),
         )
         await self._conn.commit()
 
     async def get_all_meta(
-        self, engine: str | None = None, include_engine: bool = False
+        self, engine: str | None = None, include_engine: bool = False,
+        include_attention_kind: bool = False,
     ) -> dict[str, dict]:
         """Fase 4: display_name + needs_attention de todas as sessões
         persistidas, para o merge em GET /api/sessions/active.
@@ -322,8 +339,12 @@ class ConversationStore:
         has always seen. `engine` ('pty' | 'chat') filters rows with a plain
         WHERE (no index, no ORDER BY, so the relative order of the kept rows is
         the table scan's, as before); `include_engine` adds an 'engine' key to
-        every entry."""
-        columns = "session_key, display_name, needs_attention, push_notified"
+        every entry.
+
+        Card 95: `include_attention_kind` adds 'attention_kind' ('finished' |
+        'question' | None, always None while needs_attention is False) to
+        every entry, right after push_notified."""
+        columns = "session_key, display_name, needs_attention, push_notified, attention_kind"
         if include_engine:
             columns += ", engine"
         query = f"SELECT {columns} FROM sessions"
@@ -339,8 +360,10 @@ class ConversationStore:
                     "needs_attention": bool(row[2]),
                     "push_notified": bool(row[3]),
                 }
+                if include_attention_kind:
+                    entry["attention_kind"] = row[4] if row[2] else None
                 if include_engine:
-                    entry["engine"] = row[4]
+                    entry["engine"] = row[5]
                 result[row[0]] = entry
         return result
 
