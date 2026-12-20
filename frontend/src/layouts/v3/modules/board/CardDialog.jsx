@@ -15,6 +15,10 @@ import { listDestinations } from './destinations.js'
 import { formatCardId } from '../../../../utils/cardMeta.js'
 import './CardDialog.css'
 
+// A new card starts as a medium-priority story; editing keeps whatever the card has.
+const DEFAULT_NEW_CARD_TIPO = 'historia'
+const DEFAULT_NEW_CARD_PRIORIDADE = 'media'
+
 const DELETE_FALLBACK = 'Não consegui excluir o card. Tente de novo.'
 const SAVE_CLOSED_FALLBACK = 'Não consegui salvar o card. Tente de novo.'
 
@@ -68,9 +72,9 @@ export default function CardDialog({
     titulo: card?.titulo ?? '',
     descricao: card?.descricao ?? '',
     status: card?.status ?? createDefaults?.status ?? columns[0]?.slug ?? '',
-    tipo: card?.tipo ?? '',
+    tipo: card ? (card.tipo ?? '') : DEFAULT_NEW_CARD_TIPO,
     prazo: card?.prazo ?? '',
-    prioridade: card?.prioridade ?? '',
+    prioridade: card ? (card.prioridade ?? '') : DEFAULT_NEW_CARD_PRIORIDADE,
     projectKey: card?.projeto_id ?? createDefaults?.projectKey ?? '',
   }))
   const [saving, setSaving] = useState(false)
