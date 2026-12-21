@@ -969,15 +969,15 @@ def _build_stop_hook_settings() -> str:
                     ]
                 }
             ],
-            # Card 95: the main agent asks the user a question and blocks until
-            # the answer (AskUserQuestion). PreToolUse runs BEFORE the question
+            # Card 95: the main agent asks the user a question, or shows a plan
+            # to approve, and blocks until the answer. PreToolUse runs BEFORE the question
             # shows, so the hook must never decide anything: no output, and
             # `|| true` because an exit code 2 of a PreToolUse hook BLOCKS the
             # tool (and curl exits 2 on a failed init). -m 2 caps how long a
             # backend that is down can delay the question on the screen.
             "PreToolUse": [
                 {
-                    "matcher": "AskUserQuestion",
+                    "matcher": "AskUserQuestion|ExitPlanMode",
                     "hooks": [
                         {
                             "type": "command",
@@ -2157,6 +2157,28 @@ async def _notify_terminal_attention(session_key: str, kind: str) -> bool:
     return True
 
 
+# Background work whose end wakes the main agent again, so its next Stop is the
+# real end of the turn. Other kinds (a monitor, a teammate) may live for the
+# whole session and would mute the notice for good.
+_WAKING_BACKGROUND_TYPES = frozenset({"subagent", "shell", "workflow"})
+
+
+def _has_waking_background_task(payload: dict) -> bool:
+    """Whether the Stop hook input of the claude CLI lists work still running in
+    the background. An old CLI or codex sends no `background_tasks`: False."""
+    tasks = payload.get("background_tasks")
+    if not isinstance(tasks, list):
+        return False
+    # Only a running task holds the notice: when in doubt, one notice too many
+    # beats none at all.
+    return any(
+        isinstance(task, dict)
+        and task.get("type") in _WAKING_BACKGROUND_TYPES
+        and task.get("status", "running") == "running"
+        for task in tasks
+    )
+
+
 @app.post("/api/hooks/stop")
 async def hook_stop(request: Request):
     """Fase 4 (ADR-02 revisado): callback do hook Stop do Claude Code,
@@ -2171,7 +2193,8 @@ async def hook_stop(request: Request):
     com o mesmo corpo `{"session_id": <uuid da CLI>}`.
 
     Card 95: kind "finished", once per turn (`_attention_notified`), never for
-    a session whose automation run is active.
+    a session whose automation run is active. While a sub-agent or a background
+    shell still runs, nothing is sent and the once-per-turn notice is not spent.
     """
     try:
         payload = await request.json()
@@ -2182,7 +2205,11 @@ async def hook_stop(request: Request):
     claude_session_id = payload.get("session_id")
     if claude_session_id:
         session_key = await store.get_session_key_by_claude_id(claude_session_id)
-        if session_key and not _codex_notify_is_ignored(session_key, payload.get("codex")):
+        if (
+            session_key
+            and not _codex_notify_is_ignored(session_key, payload.get("codex"))
+            and not _has_waking_background_task(payload)
+        ):
             await _notify_terminal_attention(session_key, "finished")
     return {"status": "ok"}
 
@@ -2190,7 +2217,7 @@ async def hook_stop(request: Request):
 @app.post("/api/hooks/question")
 async def hook_question(request: Request):
     """Card 95: callback of the claude PTY's PreToolUse hook for
-    `AskUserQuestion` (see _build_stop_hook_settings) — the main agent asks
+    `AskUserQuestion|ExitPlanMode` (see _build_stop_hook_settings) — the main agent asks
     the user something and blocks until the answer. Marks attention of kind
     "question", once per turn. A question asked by a sub-agent (its hook input
     carries `agent_id`) is ignored: only the main agent's questions notify.
