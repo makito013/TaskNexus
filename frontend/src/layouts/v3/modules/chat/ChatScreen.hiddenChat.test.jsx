@@ -1,0 +1,84 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, cleanup, act } from '@testing-library/react'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
+import { api } from '../../../../services/api.js'
+import { chatApi } from '../../../../services/chatApi.js'
+import { workspacesApi } from '../../../../services/workspacesApi.js'
+import { IslandProvider } from '../../IslandContext.jsx'
+import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
+import ChatScreen from './ChatScreen.jsx'
+import ChatSessionHost from './ChatSessionHost.jsx'
+import { FakeWebSocket, frames, lastSocket, resetSockets } from './chatTestKit.js'
+
+// Card 415: an automation chat leaves the chat list when its run ends, but "Abrir chat" of the run still opens it
+// by its key, so the screen gets a key that is NOT in `chats` (no chat row).
+vi.mock('shiki', () => ({ codeToTokens: vi.fn(async () => ({ tokens: [] })) }))
+
+installDialogElementStub()
+
+const PROJECT = 'Pessoal/tn-sandbox'
+const HIDDEN_KEY = `${PROJECT}::claude::h1dd3n`
+const LISTED_KEY = `${PROJECT}::claude::k3x9q2`
+const f = frames(HIDDEN_KEY)
+const LISTED_CHAT = {
+  session_key: LISTED_KEY, project_ref: PROJECT, agent_id: 'claude', display_name: 'Revisar o deploy', engine: 'chat',
+  origin: 'v3', status: 'idle', live_status: 'idle', pending_permissions: 0, needs_attention: false, model: 'haiku',
+  permission_mode: 'default', last_error: null, updated_at: Date.now() / 1000,
+}
+const NOT_FOUND = 'Não encontramos esta conversa.'
+
+beforeEach(() => {
+  resetSockets()
+  vi.stubGlobal('WebSocket', FakeWebSocket)
+  vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
+  vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
+  vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue({ seeded: null, workspaces: [] })
+  vi.spyOn(chatApi, 'fetchSessionCommands').mockResolvedValue([])
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+async function renderHiddenChat() {
+  const value = {
+    ...INERT_SESSIONS, chats: [LISTED_CHAT], liveByKey: {}, graceKeys: [], loaded: true, liveAvailable: true,
+    goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn(),
+  }
+  render(
+    <IslandProvider value={() => {}}>
+      <ProjectsSessionsContext.Provider value={value}>
+        <ChatSessionHost activeKey={HIDDEN_KEY}>
+          <ChatScreen sessionKey={HIDDEN_KEY} />
+        </ChatSessionHost>
+      </ProjectsSessionsContext.Provider>
+    </IslandProvider>,
+  )
+  await act(async () => {})
+}
+
+describe('ChatScreen with an automation chat hidden from the list', () => {
+  it('opens the chat by its key and shows the conversation', async () => {
+    await renderHiddenChat()
+    expect(decodeURIComponent(lastSocket().url)).toContain(HIDDEN_KEY)
+    await act(async () => {
+      lastSocket().open()
+      lastSocket().receive(f('message.user', 1, { client_msg_id: 'c1', text: 'Rodar a checagem', origin: 'ui' }))
+      lastSocket().receive(f('message.assistant', 2, { message_id: 'm1', blocks: [{ type: 'text', text: 'Checagem concluída.' }] }))
+      lastSocket().receive(f('replay.complete', null, { last_seq: 2 }))
+    })
+    expect(screen.getByRole('heading', { level: 1, name: 'Rodar a checagem' })).toBeTruthy()
+    expect(screen.getByText('Checagem concluída.')).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: 'Mensagem para o agente' }).getAttribute('aria-disabled')).toBeNull()
+    expect(screen.queryByText('Abrindo a conversa…')).toBeNull()
+    expect(screen.queryByText(NOT_FOUND)).toBeNull()
+  })
+
+  it('says the conversation was not found when the socket refuses the same key', async () => {
+    await renderHiddenChat()
+    await act(async () => { lastSocket().drop(4404) })
+    expect(screen.getByRole('heading', { level: 1, name: NOT_FOUND })).toBeTruthy()
+  })
+})
