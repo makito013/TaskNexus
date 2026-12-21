@@ -728,22 +728,25 @@ function EditorBody({ existing, capabilities }) {
         <Dialog
           open
           size="narrow"
-          title="Sair sem salvar?"
+          title={saving ? 'Sair enquanto salva?' : 'Sair sem salvar?'}
           titleId={LEAVE_TITLE_ID}
           onClose={() => setLeaving(null)}
           footer={(
             <>
               <span className="v3-dialog__footer-spacer" />
               <Button data-autofocus variant="secondary" onClick={() => setLeaving(null)}>Continuar editando</Button>
-              <Button variant="secondary" onClick={leaveKeepingDraft}>Sair e guardar rascunho</Button>
-              <Button variant="primary" className="v3-auto-danger" onClick={leaveDiscarding}>Descartar</Button>
+              <Button variant="secondary" onClick={leaveKeepingDraft}>{saving ? 'Sair e guardar o que digitei depois' : 'Sair e guardar rascunho'}</Button>
+              <Button variant="primary" className="v3-auto-danger" onClick={leaveDiscarding}>{saving ? 'Sair sem o que digitei depois' : 'Descartar'}</Button>
             </>
           )}
         >
+          {/* A save in flight is never aborted: what was sent is saved, and the choice only covers what was typed after. */}
           <p className="v3-type-body-sm">
-            {isNew
-              ? 'Esta automação ainda não foi criada. Se guardar o rascunho, ele volta quando você abrir Nova automação.'
-              : 'O que você mudou nesta automação ainda não foi salvo. A automação salva continua como está; se guardar o rascunho, ele volta quando você reabrir.'}
+            {saving
+              ? 'O que você já enviou está sendo salvo e vai ficar salvo. A escolha vale só para o que você digitou depois de clicar em Salvar: guardar como rascunho neste aparelho ou deixar de lado. Se o salvamento falhar, você recebe um aviso.'
+              : isNew
+                ? 'Esta automação ainda não foi criada. Se guardar o rascunho, ele volta quando você abrir Nova automação.'
+                : 'O que você mudou nesta automação ainda não foi salvo. A automação salva continua como está; se guardar o rascunho, ele volta quando você reabrir.'}
           </p>
         </Dialog>
       ) : null}
