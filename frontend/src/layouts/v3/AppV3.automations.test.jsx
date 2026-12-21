@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
+import { installDialogElementStub } from '../../test/dialogElementStub.js'
 import { api } from '../../services/api.js'
 import { automationsApi } from '../../services/automationsApi.js'
 import { workspacesApi } from '../../services/workspacesApi.js'
 import AppV3 from './AppV3.jsx'
 import { CAPABILITIES, automation } from './modules/automations/automationsFixtures.js'
+
+installDialogElementStub()
 
 function startAt(pathname) {
   window.history.replaceState({}, '', pathname)
@@ -71,5 +74,139 @@ describe('AppV3 with Automações', () => {
     startAt('/automations/whatever')
     render(<AppV3 initialTheme="light" />)
     expect(window.location.pathname).toBe('/tasks')
+  })
+})
+
+describe('AppV3: leaving the automation editor (card 412)', () => {
+  const draftOf = (id) => JSON.parse(window.localStorage.getItem(`tasknexus.v3.automations.draft.${id}`) ?? 'null')
+  const dialog = () => document.querySelector('dialog')
+  const editName = (value) => fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value } })
+
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.spyOn(api, 'fetchGlobalTasks').mockResolvedValue([])
+    vi.spyOn(api, 'fetchCards').mockResolvedValue([])
+    vi.spyOn(api, 'fetchBoardColumns').mockResolvedValue([])
+    vi.spyOn(api, 'fetchProjects').mockResolvedValue([])
+    vi.spyOn(api, 'fetchAgents').mockResolvedValue([])
+    vi.spyOn(api, 'fetchActiveSessions').mockResolvedValue({})
+    vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
+    vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue({ seeded: null, workspaces: [] })
+    vi.spyOn(automationsApi, 'fetchCapabilities').mockResolvedValue(CAPABILITIES)
+    vi.spyOn(automationsApi, 'fetchAutomations').mockResolvedValue([automation()])
+    vi.spyOn(automationsApi, 'fetchRuns').mockResolvedValue({ runs: [], next_before: null })
+    vi.spyOn(automationsApi, 'fetchCommands').mockResolvedValue([])
+    vi.spyOn(automationsApi, 'previewCommand').mockResolvedValue({ mode: 'inline_data', text: 'x', env: null, problems: [] })
+  })
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+    startAt('/')
+  })
+
+  async function openEditorFromList(props = {}) {
+    startAt('/automations')
+    render(<AppV3 initialTheme="light" {...props} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar Revisar card' }))
+    await screen.findByLabelText('Nome da automação')
+    expect(window.location.pathname).toBe('/automations/7')
+  }
+
+  it('without changes the rail just goes, with no question', async () => {
+    await openEditorFromList()
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+    expect(window.location.pathname).toBe('/board')
+    expect(dialog()).toBeNull()
+  })
+
+  it('with changes the rail asks once, "Continuar editando" stays, and leaving goes to the rail destination with the draft', async () => {
+    await openEditorFromList()
+    editName('Changed')
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+    expect(window.location.pathname).toBe('/automations/7')
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+    expect(document.querySelectorAll('dialog')).toHaveLength(1)
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Continuar editando' }))
+    expect(window.location.pathname).toBe('/automations/7')
+    expect(screen.getByLabelText('Nome da automação').value).toBe('Changed')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Sair e guardar rascunho' }))
+    expect(window.location.pathname).toBe('/board')
+    expect(draftOf(7).form.name).toBe('Changed')
+  })
+
+  it('a colleague of the island asks too, and leaving opens that module', async () => {
+    await openEditorFromList()
+    editName('Changed')
+    fireEvent.click(screen.getByRole('button', { name: /^Abrir Board/ }))
+    expect(window.location.pathname).toBe('/automations/7')
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Sair e guardar rascunho' }))
+    expect(window.location.pathname).toBe('/board')
+    expect(draftOf(7).form.name).toBe('Changed')
+  })
+
+  it('the rail button of Automações itself does not ask (it stays on the editor)', async () => {
+    await openEditorFromList()
+    editName('Changed')
+    fireEvent.click(screen.getByRole('button', { name: 'Automações' }))
+    expect(dialog()).toBeNull()
+    expect(window.location.pathname).toBe('/automations/7')
+  })
+
+  it('the browser back asks, keeps the editor address, and "Descartar" really goes back', async () => {
+    await openEditorFromList()
+    editName('Changed')
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeTruthy())
+    expect(window.location.pathname).toBe('/automations/7')
+    expect(screen.getByLabelText('Nome da automação').value).toBe('Changed')
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Descartar' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/automations'))
+    await screen.findByRole('button', { name: 'Editar Revisar card' })
+    expect(draftOf(7)).toBeNull()
+  })
+
+  it('the switch to the V2 asks first and only switches after the person leaves', async () => {
+    const onSwitchToV2 = vi.fn()
+    await openEditorFromList({ onSwitchToV2 })
+    editName('Changed')
+    // Before any choice, closing or reloading the tab asks (CA05).
+    const before = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(before)
+    expect(before.defaultPrevented).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /Voltar para a V2/ }))
+    expect(onSwitchToV2).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Continuar editando' }))
+    expect(onSwitchToV2).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /Voltar para a V2/ }))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Sair e guardar rascunho' }))
+    expect(onSwitchToV2).toHaveBeenCalledTimes(1)
+    expect(draftOf(7).form.name).toBe('Changed')
+    // The page reloads next: the browser's own "leave the page?" must not ask again.
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+  })
+
+  it('without changes the switch to the V2 goes at once', async () => {
+    const onSwitchToV2 = vi.fn()
+    await openEditorFromList({ onSwitchToV2 })
+    fireEvent.click(screen.getByRole('button', { name: /Voltar para a V2/ }))
+    expect(onSwitchToV2).toHaveBeenCalledTimes(1)
+  })
+
+  it('saving goes back to the list with the saved row focused, and asks nothing on the way', async () => {
+    vi.spyOn(automationsApi, 'updateAutomation').mockResolvedValue(automation({ name: 'Renamed' }))
+    await openEditorFromList()
+    editName('Renamed')
+    automationsApi.fetchAutomations.mockResolvedValue([automation({ name: 'Renamed' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/automations'))
+    expect(dialog()).toBeNull()
+    const open = await screen.findByRole('button', { name: 'Editar Renamed' })
+    await waitFor(() => expect(document.activeElement).toBe(open))
+    expect(draftOf(7)).toBeNull()
   })
 })

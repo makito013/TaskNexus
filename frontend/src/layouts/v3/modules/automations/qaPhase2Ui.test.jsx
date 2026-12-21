@@ -47,29 +47,59 @@ beforeEach(() => {
 afterEach(() => cleanup())
 
 describe('QA phase 2: the "Ligar" action of the save toast', () => {
-  it('keeps the form in step with the server, so the next save does not switch the automation off again', async () => {
-    automationsApi.createAutomation.mockResolvedValue(eventAutomation({ id: 11, enabled: false }))
-    automationsApi.updateAutomation.mockImplementation(async (id, body) => eventAutomation({ id, ...body }))
-    automationsApi.setEnabled.mockResolvedValue(eventAutomation({ id: 11, enabled: true }))
-    automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ id: 11, enabled: false })])
-    render(
+  // Saving closes the editor (card 412), so "Ligar" is always pressed from the list (contingency C17).
+  function renderAt(route) {
+    return (
       <ToastContext.Provider value={toast}>
-        <AutomationsScreen route={{ tab: 'editor', automationId: 11 }} navigate={vi.fn()} search="" />
-      </ToastContext.Provider>,
+        <AutomationsScreen route={route} navigate={vi.fn()} search="" />
+      </ToastContext.Provider>
     )
+  }
+  const LIST = { tab: 'list', automationId: null }
+  const EDITOR = { tab: 'editor', automationId: 11 }
+
+  async function saveAndGetLigar(view) {
     await screen.findByRole('heading', { level: 1, name: 'Revisar ao entrar em Review' })
     fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Revisar 2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(toast.push).toHaveBeenCalled())
     const action = toast.push.mock.calls.at(-1)[0].action
     expect(action.label).toBe('Ligar')
+    view.rerender(renderAt(LIST))
+    await screen.findByRole('switch', { name: 'Automação Revisar 2' })
+    return action
+  }
+
+  it('turns the automation on from the list, and the next save does not switch it off again', async () => {
+    automationsApi.updateAutomation.mockImplementation(async (id, body) => eventAutomation({ id, ...body }))
+    automationsApi.setEnabled.mockResolvedValue(eventAutomation({ id: 11, name: 'Revisar 2', enabled: true }))
+    automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ id: 11, enabled: false })])
+    const view = render(renderAt(EDITOR))
+    automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ id: 11, name: 'Revisar 2', enabled: false })])
+    const action = await saveAndGetLigar(view)
+    automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ id: 11, name: 'Revisar 2', enabled: true })])
     await act(async () => { action.onSelect() })
     await waitFor(() => expect(automationsApi.setEnabled).toHaveBeenCalledWith(11, true))
-    // The person edits something else and saves: the automation must stay on.
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Automação Revisar 2' }).getAttribute('aria-checked')).toBe('true'))
+    // The person reopens it, edits something else and saves: the automation must stay on.
+    view.rerender(renderAt(EDITOR))
+    await screen.findByRole('heading', { level: 1, name: 'Revisar 2' })
     fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Revisar 3' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(automationsApi.updateAutomation).toHaveBeenCalledTimes(2))
     expect(automationsApi.updateAutomation.mock.calls[1][1].enabled).toBe(true)
+  })
+
+  it('tells the failure of "Ligar" pressed from the list, and the row stays off', async () => {
+    automationsApi.updateAutomation.mockImplementation(async (id, body) => eventAutomation({ id, ...body }))
+    automationsApi.setEnabled.mockRejectedValue(new Error('down'))
+    automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ id: 11, enabled: false })])
+    const view = render(renderAt(EDITOR))
+    automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ id: 11, name: 'Revisar 2', enabled: false })])
+    const action = await saveAndGetLigar(view)
+    await act(async () => { action.onSelect() })
+    await waitFor(() => expect(toast.push).toHaveBeenCalledWith(expect.objectContaining({ text: 'Não consegui ligar a automação.', kind: 'error' })))
+    expect(screen.getByRole('switch', { name: 'Automação Revisar 2' }).getAttribute('aria-checked')).toBe('false')
   })
 })
 

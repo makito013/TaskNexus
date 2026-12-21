@@ -8,7 +8,7 @@
 // O hook não tem tabela de rotas: devolve o pathname cru, e é App.jsx quem
 // decide o que fazer com um caminho desconhecido (cai no AppV2).
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 const currentLocation = () => ({
   pathname: window.location.pathname,
@@ -22,26 +22,49 @@ function splitTarget(to) {
   return { pathname: url.pathname, search: url.search };
 }
 
-export function useRoute() {
+// Options of one instance (App.jsx passes none, and nothing changes for it):
+//   blockPop(next): called on the browser's back/forward with the location it went to. Returning true keeps the
+//   screen where it is: the address that was left is pushed back on top (pushState fires no popstate) and the
+//   location does not change. Whoever blocked decides later whether to really go (e.g. history.back()).
+export function useRoute({ blockPop = null } = {}) {
   const [location, setLocation] = useState(currentLocation);
+  // What the screen shows right now: on a popstate the address already moved, so it cannot be read from window.
+  const shownRef = useRef(location);
+  const blockPopRef = useRef(blockPop);
+  useEffect(() => {
+    blockPopRef.current = blockPop;
+  }, [blockPop]);
+
+  const show = useCallback((next) => {
+    shownRef.current = next;
+    setLocation(next);
+  }, []);
 
   useEffect(() => {
-    const onPop = () => setLocation(currentLocation());
+    const onPop = () => {
+      const next = currentLocation();
+      if (blockPopRef.current?.(next)) {
+        const shown = shownRef.current;
+        window.history.pushState({}, '', shown.pathname + shown.search);
+        return;
+      }
+      show(next);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [show]);
 
   const navigate = useCallback((to) => {
     window.history.pushState({}, '', to);
-    setLocation(splitTarget(to));
-  }, []);
+    show(splitTarget(to));
+  }, [show]);
 
   // Like navigate, but swaps the current history entry instead of adding one
   // (redirects). Additive third element: App.jsx destructures only two.
   const replace = useCallback((to) => {
     window.history.replaceState({}, '', to);
-    setLocation(splitTarget(to));
-  }, []);
+    show(splitTarget(to));
+  }, [show]);
 
   // The fourth element (the query string) is additive too.
   return [location.pathname, navigate, replace, location.search];

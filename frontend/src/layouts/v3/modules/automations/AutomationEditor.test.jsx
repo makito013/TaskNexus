@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 
 vi.mock('../../../../services/automationsApi.js', () => ({
@@ -399,5 +399,184 @@ describe('AutomationEditor', () => {
       await waitFor(() => expect(screen.getByLabelText('Tentativas extras').getAttribute('aria-invalid')).toBe('true'))
       expect(screen.getAllByText('De 0 a 20.').length).toBeGreaterThan(0)
     })
+  })
+})
+
+describe('AutomationEditor: save and leave (card 412)', () => {
+  const nameField = () => screen.getByLabelText('Nome da automação')
+  const rename = (value) => fireEvent.change(nameField(), { target: { value } })
+  const draftOf = (id) => JSON.parse(window.localStorage.getItem(`tasknexus.v3.automations.draft.${id}`) ?? 'null')
+  const deferred = () => {
+    let resolve
+    const promise = new Promise((done) => { resolve = done })
+    return { promise, resolve }
+  }
+
+  function renderGuarded(automationId) {
+    const navigate = vi.fn()
+    let guard = null
+    const unregister = vi.fn()
+    const registerLeaveGuard = vi.fn((next) => {
+      guard = next
+      return unregister
+    })
+    const view = render(
+      <ToastContext.Provider value={toast}>
+        <AutomationsScreen route={{ tab: 'editor', automationId }} navigate={navigate} search="" registerLeaveGuard={registerLeaveGuard} />
+      </ToastContext.Provider>,
+    )
+    return { navigate, unregister, guard: () => guard, ...view }
+  }
+
+  it('saving with no change writes nothing and goes back with "Nada a salvar."', async () => {
+    const { navigate } = renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/automations'))
+    expect(automationsApi.updateAutomation).not.toHaveBeenCalled()
+    expect(toast.push).toHaveBeenCalledWith(expect.objectContaining({ text: 'Nada a salvar.' }))
+  })
+
+  it('saving with no change still writes when the saved automation has an open problem', async () => {
+    const stored = eventAutomation({ problems: [{ code: 'schedule_overdue', field: 'trigger_config' }] })
+    automationsApi.fetchAutomations.mockResolvedValue([stored])
+    automationsApi.updateAutomation.mockResolvedValue(eventAutomation())
+    renderEditor(9)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar ao entrar em Review' })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(automationsApi.updateAutomation).toHaveBeenCalledTimes(1))
+  })
+
+  it('offers "Rodar agora" in the saved toast when there is no "Ligar" and the automation can run', async () => {
+    automationsApi.updateAutomation.mockResolvedValue(automation({ name: 'Renamed' }))
+    renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    rename('Renamed')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(toast.push).toHaveBeenCalled())
+    expect(toast.push.mock.calls.at(-1)[0]).toMatchObject({ text: 'Automação salva.', action: { label: 'Rodar agora' } })
+  })
+
+  it('offers no action for a saved manual automation that is switched off', async () => {
+    automationsApi.updateAutomation.mockResolvedValue(automation({ name: 'Renamed', enabled: false }))
+    renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    rename('Renamed')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(toast.push).toHaveBeenCalled())
+    expect(toast.push.mock.calls.at(-1)[0].action).toBeNull()
+  })
+
+  it('writes the pending draft at once when the editor unmounts, before the autosave delay', async () => {
+    renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    rename('Unmounted')
+    expect(draftOf(7)).toBeNull()
+    cleanup()
+    expect(draftOf(7).form.name).toBe('Unmounted')
+  })
+
+  it('writes the pending draft at once when the tab is hidden or the page goes away', async () => {
+    renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    rename('Hidden')
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+    } finally {
+      delete document.visibilityState
+    }
+    expect(draftOf(7).form.name).toBe('Hidden')
+    rename('Page hidden')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(draftOf(7).form.name).toBe('Page hidden')
+  })
+
+  it('continues a new automation from its draft, and "Começar do zero" drops it', async () => {
+    renderEditor()
+    await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+    rename('Started')
+    cleanup()
+    renderEditor()
+    await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+    expect(nameField().value).toBe('Started')
+    expect(screen.getByText(/Continuando a automação que você começou\./)).toBeTruthy()
+    expect(screen.queryByText(/Rascunho recuperado/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Começar do zero' }))
+    expect(nameField().value).toBe('')
+    expect(draftOf('new')).toBeNull()
+  })
+
+  it('tells that a new automation was not created yet when leaving it', async () => {
+    renderEditor()
+    await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+    rename('Started')
+    fireEvent.click(screen.getByRole('button', { name: '← Automações' }))
+    expect(within(document.querySelector('dialog')).getByText(/Esta automação ainda não foi criada\./)).toBeTruthy()
+  })
+
+  it('a save that ends after the person left does not navigate, and the saved draft does not come back', async () => {
+    const answer = deferred()
+    automationsApi.updateAutomation.mockReturnValue(answer.promise)
+    const { navigate } = renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    rename('Saving')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    fireEvent.click(screen.getByRole('button', { name: '← Automações' }))
+    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Sair e guardar rascunho' }))
+    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(draftOf(7).form.name).toBe('Saving')
+    answer.resolve(automation({ name: 'Saving' }))
+    await waitFor(() => expect(toast.push).toHaveBeenCalledWith(expect.objectContaining({ text: 'Automação salva.' })))
+    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(draftOf(7)).toBeNull()
+  })
+
+  it('text typed while saving is kept as a draft over the new saved version, and the editor stays', async () => {
+    const answer = deferred()
+    automationsApi.updateAutomation.mockReturnValue(answer.promise)
+    const { navigate } = renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    rename('Sent')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    rename('Sent and more')
+    answer.resolve(automation({ name: 'Sent' }))
+    await waitFor(() => expect(toast.push).toHaveBeenCalled())
+    expect(navigate).not.toHaveBeenCalled()
+    expect(nameField().value).toBe('Sent and more')
+    expect(draftOf(7).form.name).toBe('Sent and more')
+    expect(JSON.parse(draftOf(7).baseline).name).toBe('Sent')
+  })
+
+  it('registers a leave guard with the shell that asks only with changes and goes where the person asked', async () => {
+    const { navigate, unregister, guard } = renderGuarded(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    expect(guard().shouldAsk()).toBe(false)
+    rename('Changed')
+    expect(guard().shouldAsk()).toBe(true)
+    const proceed = vi.fn()
+    act(() => guard().ask(proceed))
+    act(() => guard().ask(proceed))
+    expect(document.querySelectorAll('dialog')).toHaveLength(1)
+    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Continuar editando' }))
+    expect(proceed).not.toHaveBeenCalled()
+    act(() => guard().ask(proceed))
+    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Sair e guardar rascunho' }))
+    expect(proceed).toHaveBeenCalledTimes(1)
+    expect(navigate).not.toHaveBeenCalled()
+    expect(guard().shouldAsk()).toBe(false)
+    expect(draftOf(7).form.name).toBe('Changed')
+    cleanup()
+    expect(unregister).toHaveBeenCalled()
+  })
+
+  it('discarding on leave never writes the draft back, not even on unmount', async () => {
+    const { guard } = renderGuarded(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    rename('Thrown away')
+    act(() => guard().ask(vi.fn()))
+    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Descartar' }))
+    cleanup()
+    expect(draftOf(7)).toBeNull()
   })
 })

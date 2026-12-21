@@ -175,3 +175,47 @@ describe('AutomationsScreen', () => {
     await waitFor(() => expect(document.querySelector('dialog')).toBeNull())
   })
 })
+
+describe('AutomationsScreen: drafts and the saved row (card 412)', () => {
+  const draftKey = (id) => `tasknexus.v3.automations.draft.${id}`
+
+  it('deleting an automation drops its draft', async () => {
+    window.localStorage.setItem(draftKey(7), JSON.stringify({ baseline: '{}', form: { name: 'x' } }))
+    automationsApi.deleteAutomation.mockResolvedValue(null)
+    renderScreen()
+    await screen.findByText('Revisar card')
+    fireEvent.click(screen.getByRole('button', { name: 'Mais ações' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }))
+    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Excluir' }))
+    await waitFor(() => expect(automationsApi.deleteAutomation).toHaveBeenCalledWith(7))
+    await waitFor(() => expect(window.localStorage.getItem(draftKey(7))).toBeNull())
+  })
+
+  it('drops the drafts of automations that no longer exist once the list is known, and keeps the others', async () => {
+    for (const id of [7, 99, 'new']) window.localStorage.setItem(draftKey(id), JSON.stringify({ baseline: '{}', form: {} }))
+    window.localStorage.setItem('tasknexus.other', '1')
+    renderScreen()
+    await screen.findByText('Revisar card')
+    await waitFor(() => expect(window.localStorage.getItem(draftKey(99))).toBeNull())
+    expect(window.localStorage.getItem(draftKey(7))).not.toBeNull()
+    expect(window.localStorage.getItem(draftKey('new'))).not.toBeNull()
+    expect(window.localStorage.getItem('tasknexus.other')).toBe('1')
+  })
+
+  it('back on the list after a save, the saved row is marked and focused', async () => {
+    automationsApi.updateAutomation.mockResolvedValue(automation({ name: 'Renamed' }))
+    const { navigate, rerender } = renderScreen({ tab: 'editor', automationId: 7 })
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+    fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Renamed' } })
+    automationsApi.fetchAutomations.mockResolvedValue([automation({ name: 'Renamed' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/automations'))
+    rerender(<AutomationsScreen route={{ tab: 'list', automationId: null }} navigate={navigate} search="" />)
+    const open = await screen.findByRole('button', { name: 'Editar Renamed' })
+    expect(open.closest('li').className).toMatch(/v3-auto-row--saved/)
+    await waitFor(() => expect(document.activeElement).toBe(open))
+    rerender(<AutomationsScreen route={{ tab: 'runs', automationId: null }} navigate={navigate} search="" />)
+    rerender(<AutomationsScreen route={{ tab: 'list', automationId: null }} navigate={navigate} search="" />)
+    expect((await screen.findByRole('button', { name: 'Editar Renamed' })).closest('li').className).not.toMatch(/v3-auto-row--saved/)
+  })
+})

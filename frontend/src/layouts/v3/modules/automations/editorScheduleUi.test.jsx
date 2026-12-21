@@ -99,6 +99,8 @@ describe('the editor with a saved time automation', () => {
     automationsApi.updateAutomation.mockRejectedValue(Object.assign(new Error('past'), { status: 422, code: 'schedule_in_past', field: 'trigger_config.date', detail: 'past' }))
     const { navigate } = renderEditor(stored.id)
     await screen.findByRole('heading', { level: 1, name: stored.name })
+    // Saving with no change writes nothing (card 412, CA12): a change makes this save reach the server.
+    fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Renamed' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     expect((await screen.findAllByText(/Esse instante já passou/)).length).toBeGreaterThan(0)
     expect(navigate).not.toHaveBeenCalled()

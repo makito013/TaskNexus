@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMediaQuery } from '../../hooks/useMediaQuery.js'
 import { useRoute } from '../../hooks/useRoute.js'
 import ComingSoon from './components/ComingSoon/ComingSoon.jsx'
@@ -65,7 +65,34 @@ function PushLinkRedirect({ sessionKey, replace }) {
 // drive it through IslandContext; the others show their static phrase.
 export default function AppV3({ initialTheme, onSwitchToV2 }) {
   const { theme, toggleTheme } = useV3Theme({ initialTheme })
-  const [path, navigate, replace, search] = useRoute()
+
+  // The leave guard of a screen with unsaved work (the automation editor, card 412): { shouldAsk(), ask(proceed) }.
+  // Only that screen registers one, and removes it when it unmounts; with none, every path below behaves as before.
+  const leaveGuardRef = useRef(null)
+  const registerLeaveGuard = useCallback((guard) => {
+    leaveGuardRef.current = guard
+    return () => {
+      if (leaveGuardRef.current === guard) leaveGuardRef.current = null
+    }
+  }, [])
+  // Runs `action` now, or hands it to the guard, which asks once and runs it only if the person chooses to leave.
+  const runGuarded = useCallback((action) => {
+    const guard = leaveGuardRef.current
+    if (guard?.shouldAsk()) guard.ask(action)
+    else action()
+  }, [])
+  // The browser's back/forward: blocked while the guard asks (useRoute puts the address back); leaving then goes back.
+  const blockPop = useCallback(() => {
+    const guard = leaveGuardRef.current
+    if (!guard?.shouldAsk()) return false
+    guard.ask(() => window.history.back())
+    return true
+  }, [])
+  const [path, navigateNow, replace, search] = useRoute({ blockPop })
+  // Every navigation the shell hands out (rail, island, screens, chats, links) passes the guard. `replace` does not:
+  // it only serves redirects.
+  const navigate = useCallback((to) => runGuarded(() => navigateNow(to)), [runGuarded, navigateNow])
+  const switchToV2 = useMemo(() => (onSwitchToV2 ? () => runGuarded(onSwitchToV2) : undefined), [onSwitchToV2, runGuarded])
   const [islandReport, setIslandReport] = useState(null)
 
   // Read once: after the redirect the query string is gone from the address.
@@ -131,11 +158,14 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
       // Already on the screen the module would open (the remembered one, or its entry): no new history entry.
       if (entry.to === path + search) return
       // Projetos is the only module whose screen reads the intention of arriving: 'entry' applies the scope saved on
-      // this device, 'restore' puts back the screen it was left on and applies nothing.
-      if (moduleId === 'projects') setArrival({ moduleId: 'projects', kind: entry.arrival, to: entry.to })
-      navigate(entry.to)
+      // this device, 'restore' puts back the screen it was left on and applies nothing. Nothing of it happens if the
+      // person stays on a screen with unsaved work.
+      runGuarded(() => {
+        if (moduleId === 'projects') setArrival({ moduleId: 'projects', kind: entry.arrival, to: entry.to })
+        navigateNow(entry.to)
+      })
     },
-    [navigate, moduleLocations, path, search],
+    [runGuarded, navigateNow, moduleLocations, path, search],
   )
 
   // The selector of Projetos chose a scope: the screen is about to remount (its key is the scope), so the shell keeps
@@ -143,11 +173,13 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   const selectProjectsScope = useCallback(
     (value) => {
       const to = workspacePath(value)
-      skipLevelFocusRef.current = true
-      setArrival({ moduleId: 'projects', kind: 'scope', to })
-      navigate(to)
+      runGuarded(() => {
+        skipLevelFocusRef.current = true
+        setArrival({ moduleId: 'projects', kind: 'scope', to })
+        navigateNow(to)
+      })
     },
-    [navigate],
+    [runGuarded, navigateNow],
   )
 
   // The screen used the intention. `redirectTo` is the saved scope to show instead of "Todos": the shell replaces the
@@ -248,7 +280,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   } else if (route?.view === 'automations') {
     // No screenKey: the tabs and the editor are routes of one screen, which keeps its data between them.
     Screen = AutomationsScreen
-    screenProps = { route, navigate, search }
+    screenProps = { route, navigate, search, registerLeaveGuard }
   }
 
   return (
@@ -273,7 +305,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
                   onSelect={openModule}
                   theme={theme}
                   onToggleTheme={toggleTheme}
-                  onSwitchToV2={onSwitchToV2}
+                  onSwitchToV2={switchToV2}
                 />
                 <div className="v3-main-column v3-shell__column">
                   <Island

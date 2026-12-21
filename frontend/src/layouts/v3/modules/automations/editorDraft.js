@@ -36,3 +36,20 @@ export function clearDraft(automationId) {
     /* nothing to clear */
   }
 }
+
+// Drops the drafts of automations that no longer exist (deleted elsewhere, on another tab or device). The draft of a
+// new automation is kept: it has no id to check.
+export function clearOrphanDrafts(existingIds) {
+  try {
+    const storage = window.localStorage
+    const kept = new Set([keyOf(null), ...existingIds.map((id) => keyOf(id))])
+    const orphans = []
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index)
+      if (key?.startsWith(PREFIX) && !kept.has(key)) orphans.push(key)
+    }
+    for (const key of orphans) storage.removeItem(key)
+  } catch {
+    /* storage is off: there is nothing kept to clear */
+  }
+}

@@ -195,6 +195,8 @@ describe('an automation of the Antigravity in the editor', () => {
     renderEditor(7)
     await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
     expect(screen.getByText('Permissão total confirmada.')).toBeTruthy()
+    // Saving with no change writes nothing (card 412, CA12): a change makes this save reach the server.
+    fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Renamed' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(automationsApi.updateAutomation).toHaveBeenCalledTimes(1))
     expect(automationsApi.updateAutomation.mock.calls[0][1]).toMatchObject({ permission_mode: 'approve_all', approve_all_confirmed: true })
