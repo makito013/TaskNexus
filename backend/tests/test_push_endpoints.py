@@ -411,6 +411,41 @@ def test_a_repeated_stop_of_the_same_turn_notifies_once(client, fake_webpush):
     assert fake_webpush.call_count == 1
 
 
+@pytest.mark.parametrize("task_type", ["subagent", "shell", "workflow"])
+def test_stop_with_background_work_waits_for_the_final_stop(client, fake_webpush, task_type):
+    client.post("/api/push/subscriptions", json=_subscription_body())
+    _seed_session("sid-1")
+
+    client.post("/api/hooks/stop", json={
+        "session_id": "sid-1", "background_tasks": [{"id": "t1", "type": task_type, "status": "running"}],
+    })
+    assert _meta(client)["needs_attention"] is False
+    assert fake_webpush.call_count == 0
+
+    client.post("/api/hooks/stop", json={"session_id": "sid-1", "background_tasks": []})
+    _wait_for_push_calls(fake_webpush, 1)
+
+
+def test_stop_with_a_completed_sub_agent_still_notifies(client, fake_webpush):
+    client.post("/api/push/subscriptions", json=_subscription_body())
+    _seed_session("sid-1")
+
+    client.post("/api/hooks/stop", json={
+        "session_id": "sid-1", "background_tasks": [{"id": "t1", "type": "subagent", "status": "completed"}],
+    })
+    _wait_for_push_calls(fake_webpush, 1)
+
+
+def test_stop_with_a_long_lived_monitor_still_notifies(client, fake_webpush):
+    client.post("/api/push/subscriptions", json=_subscription_body())
+    _seed_session("sid-1")
+
+    client.post("/api/hooks/stop", json={
+        "session_id": "sid-1", "background_tasks": [{"id": "m1", "type": "monitor", "status": "running"}],
+    })
+    _wait_for_push_calls(fake_webpush, 1)
+
+
 def test_a_new_prompt_of_the_user_lets_the_next_stop_notify(client, fake_webpush):
     import app.main as main_mod
 
@@ -497,7 +532,7 @@ def test_the_claude_pty_settings_carry_the_question_hook_that_never_blocks(clien
 
     hooks = json.loads(main_mod._build_stop_hook_settings())["hooks"]
     (entry,) = hooks["PreToolUse"]
-    assert entry["matcher"] == "AskUserQuestion"
+    assert entry["matcher"] == "AskUserQuestion|ExitPlanMode"
     command = entry["hooks"][0]["command"]
     assert "/api/hooks/question" in command and command.endswith("|| true")
     assert "/api/hooks/stop" in hooks["Stop"][0]["hooks"][0]["command"]
