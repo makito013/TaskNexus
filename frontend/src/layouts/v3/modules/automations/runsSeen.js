@@ -1,8 +1,8 @@
 import { ATTENTION_STATUSES, hasPendingAttention } from './runStates.js'
 
 // "Pedem atenção, não vistas": the mark of what this device has already seen, kept per device (the server has no such
-// field). The count is the runs that ended with a warning, failed or were interrupted AFTER the mark. The only file of
-// the module that touches web storage (see automationWriteGuard.test.js).
+// field). The count is the runs that ended with a warning, failed or were interrupted AFTER the mark. With
+// editorDraft.js, the only file of the module that touches web storage (see automationWriteGuard.test.js).
 export const RUNS_SEEN_KEY = 'tasknexus.v3.automations.runsSeenAt'
 
 export function readSeenAt() {

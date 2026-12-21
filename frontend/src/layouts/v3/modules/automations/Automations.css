@@ -140,6 +140,17 @@
   background-color: var(--v3-surface);
 }
 .v3-auto-row--off .v3-auto-row__open { color: var(--v3-ink-muted); }
+/* The automation just saved (card 412): marked until the person moves on, with a short fade-in where motion is welcome. */
+.v3-auto-row--saved {
+  border-color: var(--v3-kan);
+  background-color: var(--v3-kan-tint);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .v3-auto-row--saved { animation: v3-auto-row-saved var(--v3-dur-fast) var(--v3-ease-out); }
+}
+@keyframes v3-auto-row-saved {
+  from { background-color: var(--v3-surface); }
+}
 .v3-auto-row__open {
   display: flex;
   flex-direction: column;

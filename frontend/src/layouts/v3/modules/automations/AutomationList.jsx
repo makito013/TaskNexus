@@ -3,6 +3,7 @@ import Button from '../../components/Button/Button.jsx'
 import Dialog from '../../components/Dialog/Dialog.jsx'
 import AutomationRow from './AutomationRow.jsx'
 import { useAutomationsData } from './AutomationsContext.jsx'
+import { clearDraft } from './editorDraft.js'
 import { TimezoneBanner } from './TimezoneBlock.jsx'
 import { kindNeedsZone } from './scheduleModel.js'
 import { useBoardColumns } from './useBoardColumns.js'
@@ -17,6 +18,8 @@ function DeleteDialog({ automation, onClose }) {
     setError(null)
     try {
       await automations.remove(automation.id)
+      // The draft kept on this device goes with the automation (CA08).
+      clearDraft(automation.id)
       toast.push({ text: `Automação “${automation.name}” excluída.`, kind: 'info' })
       onClose()
     } catch (failure) {
@@ -53,7 +56,7 @@ function DeleteDialog({ automation, onClose }) {
 
 // The tab "Automações": one row per automation, newest last (the order the server keeps), or the empty state.
 export default function AutomationList() {
-  const { automations, go, scheduleInfo, toast } = useAutomationsData()
+  const { automations, go, scheduleInfo, toast, savedId } = useAutomationsData()
   const [toDelete, setToDelete] = useState(null)
   const hasEvents = automations.automations.some((item) => item.trigger_type === 'card_event' || item.on_finish?.move_to_column || item.trigger_config?.columns?.length > 0)
   const wallClock = automations.automations.some((item) => item.trigger_type === 'schedule' && kindNeedsZone(item.trigger_config?.kind))
@@ -75,7 +78,13 @@ export default function AutomationList() {
       <TimezoneBanner scheduleInfo={scheduleInfo} toast={toast} relevant={wallClock} />
       <ul className="v3-auto-list" aria-label="Automações">
         {automations.automations.map((automation) => (
-          <AutomationRow key={automation.id} automation={automation} columnLabel={columnLabel} onDelete={() => setToDelete(automation)} />
+          <AutomationRow
+            key={automation.id}
+            automation={automation}
+            columnLabel={columnLabel}
+            justSaved={automation.id === savedId}
+            onDelete={() => setToDelete(automation)}
+          />
         ))}
       </ul>
       {toDelete ? <DeleteDialog automation={toDelete} onClose={() => setToDelete(null)} /> : null}

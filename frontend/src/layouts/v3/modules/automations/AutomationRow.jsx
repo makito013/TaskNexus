@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
@@ -40,8 +40,13 @@ function whenText(epoch, iso = null) {
 // One automation of the list. The whole text is a button that opens the editor; the switch, "Rodar agora" and the
 // "Mais ações" disclosure are siblings of it (a button inside a button reads badly and breaks the keyboard).
 //   columnLabel(slug): the name of a Board column (the trigger and the final move are stored by slug)
-export default function AutomationRow({ automation, onDelete, columnLabel = (slug) => slug }) {
+//   justSaved: the editor just saved this automation: the row is marked and takes the focus, which scrolls it into view
+export default function AutomationRow({ automation, onDelete, columnLabel = (slug) => slug, justSaved = false }) {
   const { automations, go, openRunNow, toast } = useAutomationsData()
+  const openRef = useRef(null)
+  useEffect(() => {
+    if (justSaved) openRef.current?.focus()
+  }, [justSaved])
   const [menuOpen, setMenuOpen] = useState(false)
   const [blocked, setBlocked] = useState(false)
   const [switching, setSwitching] = useState(false)
@@ -83,8 +88,9 @@ export default function AutomationRow({ automation, onDelete, columnLabel = (slu
   }
 
   return (
-    <li className={`v3-auto-row${off ? ' v3-auto-row--off' : ''}`}>
+    <li className={`v3-auto-row${off ? ' v3-auto-row--off' : ''}${justSaved ? ' v3-auto-row--saved' : ''}`}>
       <button
+        ref={openRef}
         type="button"
         className="v3-auto-row__open"
         aria-label={`Editar ${automation.name}`}

@@ -13,6 +13,7 @@ import { AutomationsProvider } from './AutomationsContext.jsx'
 import RunNowDialog from './RunNowDialog.jsx'
 import RunsTab from './RunsTab.jsx'
 import { isActive, isWaiting } from './runStates.js'
+import { clearOrphanDrafts } from './editorDraft.js'
 import { countUnseenAttention, newestAttentionEnd, readSeenAt, writeSeenAt } from './runsSeen.js'
 import { useAutomations } from './useAutomations.js'
 import { useCapabilities } from './useCapabilities.js'
@@ -102,7 +103,9 @@ function LoadFailure({ onRetry }) {
 // renders in every state (the shell moves the focus to it). The data is read once here and handed down by context.
 //   route: the route of modules.js ({ tab: 'list' | 'runs' | 'activity' | 'editor', automationId })
 //   navigate: the shell's navigate; search: its query string ("?run=<id>" marks a run of the list)
-export default function AutomationsScreen({ route, navigate, search = '' }) {
+//   registerLeaveGuard(guard): the shell's hook for the editor's "Sair sem salvar?" (card 412); absent, only the
+//     editor's own back button asks
+export default function AutomationsScreen({ route, navigate, search = '', registerLeaveGuard = null }) {
   const toast = useToast()
   const capabilities = useCapabilities()
   const runs = useRuns()
@@ -112,7 +115,19 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
   const skewNote = useClockSkewNote()
   const [runNowTarget, setRunNowTarget] = useState(null)
   const [seenAt, setSeenAt] = useState(readSeenAt)
+  // The automation the editor just saved: its row is shown, marked and focused when the list comes back (CA10).
+  const [savedId, setSavedId] = useState(null)
   const tab = route?.tab ?? 'list'
+
+  // The mark is for the return from that save only: opening any other tab or editor drops it.
+  useEffect(() => {
+    if (tab !== 'list') setSavedId(null)
+  }, [tab])
+
+  // The drafts of automations that no longer exist are dropped once the list is known (C13).
+  useEffect(() => {
+    if (automations.status === 'ready') clearOrphanDrafts(automations.automations.map((item) => item.id))
+  }, [automations.status, automations.automations])
 
   useEffect(() => {
     document.title = 'Automações · TaskNexus'
@@ -170,8 +185,8 @@ export default function AutomationsScreen({ route, navigate, search = '' }) {
     [registry.index],
   )
   const data = useMemo(
-    () => ({ capabilities, automations, runs, scheduleInfo, go, openRunNow, toast, projectName }),
-    [capabilities, automations, runs, scheduleInfo, go, openRunNow, toast, projectName],
+    () => ({ capabilities, automations, runs, scheduleInfo, go, openRunNow, toast, projectName, registerLeaveGuard, savedId, markSaved: setSavedId }),
+    [capabilities, automations, runs, scheduleInfo, go, openRunNow, toast, projectName, registerLeaveGuard, savedId],
   )
 
   const handleCreated = useCallback((run) => {

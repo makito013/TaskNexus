@@ -72,10 +72,13 @@ describe('the model picker of a Claude automation (lot 3.5, F3)', () => {
   })
 
   it('sends model null for "Padrão do agente" and the chosen value otherwise', async () => {
-    automationsApi.updateAutomation.mockResolvedValue(automation({ model: 'haiku' }))
+    // The first answer is the renamed automation, still on the default model, so choosing Haiku next is a change.
+    automationsApi.updateAutomation.mockResolvedValueOnce(automation({ name: 'Renamed' })).mockResolvedValue(automation({ model: 'haiku' }))
     renderEditor(7)
     await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
 
+    // Saving with no change writes nothing (card 412, CA12): a change makes this save reach the server.
+    fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Renamed' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(automationsApi.updateAutomation).toHaveBeenCalledTimes(1))
     expect(automationsApi.updateAutomation.mock.calls[0][1].model).toBeNull()
@@ -127,6 +130,8 @@ describe('the model picker of a Claude automation (lot 3.5, F3)', () => {
     expect(screen.getByText('Não consegui carregar a lista de modelos. O valor salvo foi mantido.')).toBeTruthy()
 
     automationsApi.updateAutomation.mockResolvedValue(automation({ model: 'haiku' }))
+    // Saving with no change writes nothing (card 412, CA12): a change makes this save reach the server.
+    fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Renamed' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(automationsApi.updateAutomation).toHaveBeenCalledTimes(1))
     expect(automationsApi.updateAutomation.mock.calls[0][1].model).toBe('haiku')

@@ -130,3 +130,43 @@ describe('useRoute — search (query string)', () => {
   });
 });
 
+describe('useRoute — blockPop option (card 412)', () => {
+  beforeEach(() => { window.history.replaceState({}, '', '/'); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('keeps the screen and puts the address back when blockPop answers true', () => {
+    const blockPop = vi.fn(() => true);
+    const { result } = renderHook(() => useRoute({ blockPop }));
+    act(() => { result.current[1]('/automations/7?x=1'); });
+    const pushStateSpy = vi.spyOn(window.history, 'pushState');
+
+    window.history.replaceState({}, '', '/automations');
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+
+    expect(blockPop).toHaveBeenCalledWith({ pathname: '/automations', search: '' });
+    expect(result.current[0]).toBe('/automations/7');
+    expect(result.current[3]).toBe('?x=1');
+    expect(pushStateSpy).toHaveBeenCalledWith({}, '', '/automations/7?x=1');
+    expect(window.location.pathname).toBe('/automations/7');
+  });
+
+  it('follows the popstate when blockPop answers false, and reads the latest callback', () => {
+    let blocking = true;
+    const { result, rerender } = renderHook(({ block }) => useRoute({ blockPop: block }), { initialProps: { block: () => blocking } });
+    act(() => { result.current[1]('/b'); });
+    blocking = false;
+    rerender({ block: () => false });
+    window.history.replaceState({}, '', '/a');
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+    expect(result.current[0]).toBe('/a');
+  });
+
+  it('without the option a popstate is followed as before', () => {
+    const pushStateSpy = vi.spyOn(window.history, 'pushState');
+    const { result } = renderHook(() => useRoute());
+    window.history.replaceState({}, '', '/elsewhere');
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+    expect(result.current[0]).toBe('/elsewhere');
+    expect(pushStateSpy).not.toHaveBeenCalled();
+  });
+});
