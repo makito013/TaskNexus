@@ -20,9 +20,9 @@ def db(tmp_path):
     return tmp_path / "chat.db"
 
 
-def _shell(task_id="b1"):
+def _shell(task_id="b1", description="Sleep 20 seconds in background"):
     return task_message("started", task_id, tool_use_id=P, task_type="local_bash", is_backgrounded=True,
-                        description="Sleep 20 seconds in background", subagent_type=None)
+                        description=description, subagent_type=None)
 
 
 async def _until_logged(rig, kind):
@@ -59,6 +59,36 @@ async def test_a_shell_keeps_the_runtime_from_idling_until_its_end(db):
     assert state["background_shells"] == 1 and state["background_tasks"] == 0
     assert while_running == "running"
     assert after == "idle"
+
+
+async def test_a_shell_marked_to_keep_running_reads_as_idle_but_still_holds_the_process(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        process.push(_shell(description="[keep-running] dev server"))
+        process.push(result_message())
+        await _until_logged(rig, "turn.ended")
+
+        assert runtime.turn.holding_shells == set()
+        assert ChatService._live_status(runtime) == "idle"
+        assert runtime.idle is False
+        assert runtime.snapshot()["background_shells"] == 1
+
+        process.push(task_message("updated", "b1", status="completed"))
+        await rig.wait_for(lambda: not runtime.turn.background_shells)
+
+        assert runtime.turn.released_shells == set()
+
+
+async def test_closing_forgets_the_shells_marked_to_keep_running(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        rig.engine.last.push(_shell(description="[keep-running] dev server"))
+        await rig.wait_for(lambda: runtime.turn.released_shells)
+        await runtime.close("terminated")
+
+    assert runtime.turn.background_shells == set()
+    assert runtime.turn.released_shells == set()
 
 
 async def test_a_silent_shell_is_never_given_up(db):

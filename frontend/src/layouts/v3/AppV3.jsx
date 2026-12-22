@@ -32,6 +32,7 @@ import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
 import { NARROW_SHELL_QUERY } from './modules/chat/viewport.js'
 import ProjectsScreen from './modules/projects/ProjectsScreen.jsx'
 import ProjectsMonitorScreen from './modules/projects/ProjectsMonitorScreen.jsx'
+import SettingsScreen from './modules/settings/SettingsScreen.jsx'
 import ProjectsSessionsProvider, { chatPath } from './sessions/ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from './sessions/useProjectsSessions.js'
 import TasksScreen from './modules/tasks/TasksScreen.jsx'
@@ -41,7 +42,7 @@ import { useV3Theme } from './theme/useV3Theme.js'
 import './AppV3.css'
 
 // Projetos is one screen scoped by the route (view 'workspace': "Todos" at /projects, or one project).
-const SCREENS = { tasks: TasksScreen }
+const SCREENS = { tasks: TasksScreen, settings: SettingsScreen }
 
 // A push notification opens `/?session=<key>`. Once the first poll answered, a key that is a chat goes
 // to its conversation and any other key goes to Projects (the V2 terminal keys have no screen here).

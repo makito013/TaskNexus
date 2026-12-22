@@ -1,0 +1,42 @@
+.v3-settings__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-2);
+}
+
+.v3-settings__title,
+.v3-settings__help,
+.v3-settings__error {
+  margin: 0;
+}
+
+/* The whole row is the touch target. */
+.v3-settings__switch {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-3);
+  min-height: var(--v3-control);
+  cursor: pointer;
+}
+
+.v3-settings__switch input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--v3-action);
+  cursor: inherit;
+}
+
+.v3-settings__switch:has(input:disabled) {
+  color: var(--v3-ink-muted);
+  cursor: default;
+}
+
+.v3-settings__help {
+  color: var(--v3-ink-muted);
+}
+
+.v3-settings__error {
+  color: var(--v3-danger-ink);
+}
