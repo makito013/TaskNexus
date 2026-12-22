@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import Button from '../../components/Button/Button.jsx'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import ApproveAllConfirm from './ApproveAllConfirm.jsx'
 
@@ -22,7 +23,9 @@ const MCP_TOOL = /^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$/
 //   tools: the catalog of GET /capabilities     form: { permissionMode, allowedTools, approveAllConfirmed }
 //   onChange(patch): { permissionMode?, allowedTools?, approveAllConfirmed? }
 export default function ToolPermissionList({ tools, form, onChange, problem }) {
-  const [confirming, setConfirming] = useState(false)
+  // What opened the confirmation: 'radio', 'button' (the mode came chosen but unconfirmed) or null when closed.
+  const [confirming, setConfirming] = useState(null)
+  const cardRef = useRef(null)
   const approveAll = form.permissionMode === 'approve_all'
   const known = new Set(tools.map((tool) => tool.name))
   // A connector the server accepts but the catalog does not list, and anything else it would refuse.
@@ -38,7 +41,7 @@ export default function ToolPermissionList({ tools, form, onChange, problem }) {
   }
 
   return (
-    <fieldset id="v3-auto-f-permissions" className="v3-auto-card v3-auto-perms" tabIndex={-1} aria-describedby={problem ? 'v3-auto-perms-problem' : undefined}>
+    <fieldset ref={cardRef} id="v3-auto-f-permissions" className="v3-auto-card v3-auto-perms" tabIndex={-1} aria-describedby={problem ? 'v3-auto-perms-problem' : undefined}>
       <legend className="v3-type-label">Permissões do agente</legend>
 
       <label className="v3-auto-radio">
@@ -109,7 +112,7 @@ export default function ToolPermissionList({ tools, form, onChange, problem }) {
           name="v3-auto-permission-mode"
           checked={approveAll}
           onChange={() => {
-            if (!approveAll) setConfirming(true)
+            if (!approveAll) setConfirming('radio')
           }}
         />
         <span>
@@ -121,20 +124,33 @@ export default function ToolPermissionList({ tools, form, onChange, problem }) {
         </span>
       </label>
 
-      {approveAll ? (
+      {approveAll && form.approveAllConfirmed ? (
         <p className="v3-callout v3-callout--warn" role="note">
           <DialogIcon name="alert" />
           <span>Aprovar tudo ligado. O agente não fica preso à pasta da execução.</span>
         </p>
       ) : null}
+      {approveAll && !form.approveAllConfirmed ? (
+        <div className="v3-callout v3-callout--warn" role="note">
+          <DialogIcon name="alert" />
+          <div>
+            <p>Aprovar tudo escolhido, mas ainda não confirmado.</p>
+            <div className="v3-auto-inline-actions">
+              <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => setConfirming('button')}>Confirmar Aprovar tudo</Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {problem ? <p id="v3-auto-perms-problem" className="v3-msg v3-msg--err">{problem}</p> : null}
 
       {confirming ? (
         <ApproveAllConfirm
-          onCancel={() => setConfirming(false)}
+          onCancel={() => setConfirming(null)}
           onConfirm={() => {
-            setConfirming(false)
+            setConfirming(null)
             onChange({ permissionMode: 'approve_all', approveAllConfirmed: true })
+            // The button that opened the dialog is gone once confirmed: the focus stays on the card.
+            if (confirming === 'button') window.setTimeout(() => cardRef.current?.focus(), 0)
           }}
         />
       ) : null}

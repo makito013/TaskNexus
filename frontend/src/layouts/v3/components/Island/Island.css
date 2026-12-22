@@ -86,6 +86,8 @@
 
 .v3-island__colleagues {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: var(--v3-space-1);
 }
 

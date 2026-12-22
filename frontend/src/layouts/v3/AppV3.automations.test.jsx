@@ -5,7 +5,7 @@ import { api } from '../../services/api.js'
 import { automationsApi } from '../../services/automationsApi.js'
 import { workspacesApi } from '../../services/workspacesApi.js'
 import AppV3 from './AppV3.jsx'
-import { CAPABILITIES, automation, run } from './modules/automations/automationsFixtures.js'
+import { BOARD_COLUMNS, CAPABILITIES, automation, eventAutomation, run } from './modules/automations/automationsFixtures.js'
 
 installDialogElementStub()
 
@@ -222,5 +222,83 @@ describe('AppV3: leaving the automation editor (card 412)', () => {
     const open = await screen.findByRole('button', { name: 'Editar Renamed' })
     await waitFor(() => expect(document.activeElement).toBe(open))
     expect(draftOf(7)).toBeNull()
+  })
+})
+
+describe('AppV3: the copy of an automation (card 410)', () => {
+  const nameField = () => screen.getByLabelText('Nome da automação')
+
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.spyOn(api, 'fetchGlobalTasks').mockResolvedValue([])
+    vi.spyOn(api, 'fetchCards').mockResolvedValue([])
+    vi.spyOn(api, 'fetchBoardColumns').mockResolvedValue([])
+    vi.spyOn(api, 'fetchProjects').mockResolvedValue([])
+    vi.spyOn(api, 'fetchAgents').mockResolvedValue([])
+    vi.spyOn(api, 'fetchActiveSessions').mockResolvedValue({})
+    vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
+    vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue({ seeded: null, workspaces: [] })
+    vi.spyOn(automationsApi, 'fetchCapabilities').mockResolvedValue(CAPABILITIES)
+    vi.spyOn(automationsApi, 'fetchAutomations').mockResolvedValue([automation()])
+    vi.spyOn(automationsApi, 'fetchRuns').mockResolvedValue({ runs: [], next_before: null })
+    vi.spyOn(automationsApi, 'fetchCommands').mockResolvedValue([])
+    vi.spyOn(automationsApi, 'previewCommand').mockResolvedValue({ mode: 'inline_data', text: 'x', env: null, problems: [] })
+  })
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+    startAt('/')
+  })
+
+  it('opens filled in from its address', async () => {
+    startAt('/automations/7/clone')
+    render(<AppV3 initialTheme="light" />)
+    await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+    await waitFor(() => expect(nameField().value).toBe('Cópia de Revisar card'))
+  })
+
+  it('lands on the list when the id of the source is malformed', async () => {
+    startAt('/automations/0/clone')
+    render(<AppV3 initialTheme="light" />)
+    await waitFor(() => expect(window.location.pathname).toBe('/automations'))
+    await screen.findByRole('button', { name: 'Editar Revisar card' })
+  })
+
+  it('saves the copy and lists it beside the source as never run nor fired', async () => {
+    const source = eventAutomation({ fire_count: 3, last_run: { id: 'r', status: 'succeeded', ended_at: 1765300100 } })
+    const copy = eventAutomation({ id: 12, name: 'Cópia de Revisar ao entrar em Review' })
+    api.fetchBoardColumns.mockResolvedValue(BOARD_COLUMNS)
+    automationsApi.fetchAutomations.mockResolvedValue([source])
+    const create = vi.spyOn(automationsApi, 'createAutomation').mockImplementation(() => {
+      automationsApi.fetchAutomations.mockResolvedValue([source, copy])
+      return Promise.resolve(copy)
+    })
+    startAt('/automations/9/clone')
+    render(<AppV3 initialTheme="light" />)
+    await waitFor(() => expect(nameField().value).toBe(copy.name))
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/automations'))
+    expect(create).toHaveBeenCalledTimes(1)
+    const rowOf = async (name) => (await screen.findByRole('button', { name: `Editar ${name}` })).closest('li')
+    const row = await rowOf(copy.name)
+    expect(row.textContent).toContain('Nunca rodou')
+    expect(row.textContent).toContain('Nunca disparou.')
+    expect((await rowOf(source.name)).textContent).toContain('Disparou 3 vezes')
+  })
+
+  it('asks before the browser leaves a changed copy for "Nova automação", which opens blank', async () => {
+    startAt('/automations/new')
+    window.history.pushState({}, '', '/automations/7/clone')
+    render(<AppV3 initialTheme="light" />)
+    await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+    fireEvent.change(await screen.findByLabelText('Nome da automação'), { target: { value: 'My copy' } })
+    window.history.back()
+    await waitFor(() => expect(document.querySelector('dialog')).toBeTruthy())
+    expect(window.location.pathname).toBe('/automations/7/clone')
+    fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Sair e guardar rascunho' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/automations/new'))
+    await waitFor(() => expect(nameField().value).toBe(''))
+    expect(window.localStorage.getItem('tasknexus.v3.automations.draft.new')).toBeNull()
   })
 })

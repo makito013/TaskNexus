@@ -101,7 +101,7 @@ function LoadFailure({ onRetry }) {
 
 // The module Automações: the heading, the tabs (Automações, Execuções, Fila de atividade) and the editor. The h1
 // renders in every state (the shell moves the focus to it). The data is read once here and handed down by context.
-//   route: the route of modules.js ({ tab: 'list' | 'runs' | 'activity' | 'editor', automationId })
+//   route: the route of modules.js ({ tab: 'list' | 'runs' | 'activity' | 'editor', automationId, cloneFromId? })
 //   navigate, replace: the shell's (`replace` changes the address without a new entry in the history); search: its query string ("?run=<id>" marks a run of the list)
 //   registerLeaveGuard(guard): the shell's hook for the editor's "Sair sem salvar?" (card 412); absent, only the
 //     editor's own back button asks
@@ -227,7 +227,11 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
   if (tab === 'editor') {
     return (
       <AutomationsProvider value={data}>
-        <AutomationEditor key={route.automationId ?? 'new'} automationId={route.automationId} />
+        <AutomationEditor
+          key={route.cloneFromId != null ? `clone:${route.cloneFromId}` : route.automationId ?? 'new'}
+          automationId={route.automationId}
+          cloneFromId={route.cloneFromId}
+        />
         {skewNote ? <p className="v3-type-caption v3-auto-muted v3-auto-skew">{skewNote}</p> : null}
         {dialog}
       </AutomationsProvider>

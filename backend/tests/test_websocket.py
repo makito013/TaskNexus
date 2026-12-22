@@ -302,17 +302,29 @@ def test_sessions_active_omits_keys_with_no_pty(client):
     assert "no-such-session" not in data
 
 
+def _appended_prompts(cmd):
+    return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--append-system-prompt"]
+
+
 def test_build_pty_cmd_appends_system_prompt_for_fresh_session_only(client):
-    """Fresh sessions get --append-system-prompt; --resume sessions never do."""
+    """The agent's prompt goes only to fresh sessions, with the keep-running instruction in the same flag."""
+    from app.background_notice import KEEP_RUNNING_INSTRUCTION
     from app.main import _build_pty_cmd
 
     fresh_cmd = _build_pty_cmd("sid-1", resume=False, system_prompt="You are agent X")
-    assert "--append-system-prompt" in fresh_cmd
-    assert "You are agent X" in fresh_cmd
+    assert _appended_prompts(fresh_cmd) == [f"You are agent X {KEEP_RUNNING_INSTRUCTION}"]
 
     resume_cmd = _build_pty_cmd("sid-1", resume=True, system_prompt="You are agent X")
-    assert "--append-system-prompt" not in resume_cmd
-    assert "You are agent X" not in resume_cmd
+    assert _appended_prompts(resume_cmd) == [KEEP_RUNNING_INSTRUCTION]
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_build_pty_cmd_without_agent_prompt_appends_only_the_instruction(client, resume):
+    from app.background_notice import KEEP_RUNNING_INSTRUCTION
+    from app.main import _build_pty_cmd
+
+    cmd = _build_pty_cmd("sid-1", resume=resume, system_prompt=None)
+    assert _appended_prompts(cmd) == [KEEP_RUNNING_INSTRUCTION]
 
 
 def test_build_agent_cmd_delegates_to_claude_contract_for_none_or_claude_agent(client):

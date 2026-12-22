@@ -105,6 +105,8 @@ const V3_CHAIN_SOURCES = [
   './modules/monitor/TakeoverConfirm.jsx',
   './modules/monitor/TerminalPanel.jsx',
   './modules/projects/ProjectsMonitorScreen.jsx',
+  './modules/settings/Settings.css',
+  './modules/settings/SettingsScreen.jsx',
 ]
 
 const offendersIn = (source) =>
