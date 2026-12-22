@@ -208,3 +208,98 @@ async def test_wake_index_exists(tmp_path):
     finally:
         conn.close()
     assert columns == ["status", "next_attempt_at"]
+
+
+# -- card 414: the triage columns and the backfill of the history ----------------------------------------------------
+
+# (status, attention_at, the triage the backfill gives)
+HISTORY = (
+    ("failed", None, None), ("interrupted", None, None), ("failed", 5.0, "error"), ("interrupted", 5.0, "error"),
+    ("succeeded_with_warnings", None, "done"), ("succeeded_with_warnings", 5.0, "done"), ("succeeded", 5.0, "done"),
+    ("cancelled", 5.0, "done"), ("succeeded", None, None), ("cancelled", None, None), ("skipped", None, None),
+    ("skipped", 5.0, None), ("queued", None, None), ("running", 5.0, None), ("waiting_retry", None, None),
+)
+
+
+async def _db_before_triage(path: str) -> None:
+    """A database as it was before card 414: one run per line of `HISTORY`, without the columns of the triage."""
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    automation = await store.create_automation(_automation_values("old"))
+    for index, (status, attention_at, _) in enumerate(HISTORY):
+        await store.insert_run({
+            "id": f"r{index}", "automation_id": automation["id"], "automation_name": "old", "automation_snapshot": {},
+            "trigger_source": "manual", "project_ref": "proj",
+        })
+        await store.update_run(f"r{index}", status=status, attention_at=attention_at)
+    await store.close()
+    conn = sqlite3.connect(path)
+    with conn:
+        for column in ("triage", "triaged_at"):
+            conn.execute(f"ALTER TABLE automation_runs DROP COLUMN {column}")
+    conn.close()
+
+
+def _rows(path: str, columns: str) -> list[tuple]:
+    conn = sqlite3.connect(path)
+    try:
+        return conn.execute(f"SELECT {columns} FROM automation_runs ORDER BY rowid").fetchall()
+    finally:
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_the_triage_backfill_files_only_what_would_wait_and_leaves_the_rest_of_the_row(tmp_path):
+    path = str(tmp_path / "sessions.db")
+    await _db_before_triage(path)
+    untouched = _rows(path, "id, status, attention_at, ended_at, updated_at")
+
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    waiting = await store.list_runs(view="attention", limit=200)
+    errors = await store.list_runs(view="errors", limit=200)
+    await store.close()
+
+    assert _rows(path, "triage, triaged_at") == [(triage, None) for _, _, triage in HISTORY]
+    assert _rows(path, "id, status, attention_at, ended_at, updated_at") == untouched
+    assert waiting == []  # nothing of the history waits for a decision
+    assert {run["id"] for run in errors} == {"r0", "r1", "r2", "r3"}
+
+
+@pytest.mark.asyncio
+async def test_the_triage_backfill_runs_once(tmp_path):
+    path = str(tmp_path / "sessions.db")
+    await _db_before_triage(path)
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    await store.clear_triage("r4")
+    await store.close()
+
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    waiting = await store.list_runs(view="attention")
+    await store.close()
+
+    assert [run["id"] for run in waiting] == ["r4"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_backfill_rolls_the_triage_columns_back_and_the_next_boot_does_both(tmp_path, monkeypatch):
+    path = str(tmp_path / "sessions.db")
+    await _db_before_triage(path)
+
+    async def broken(self):
+        raise RuntimeError("crash between the columns and the backfill")
+
+    monkeypatch.setattr(AutomationStore, "_backfill_triage", broken)
+    store = AutomationStore(db_path=path)
+    with pytest.raises(RuntimeError):
+        await store.initialize()
+    await store.close()
+    assert not {"triage", "triaged_at"} & {column[1] for column in _schema(path)[2]}
+
+    monkeypatch.undo()
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    await store.close()
+    assert _rows(path, "triage") == [(triage,) for _, _, triage in HISTORY]

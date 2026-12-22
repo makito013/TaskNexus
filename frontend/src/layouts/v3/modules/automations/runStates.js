@@ -15,8 +15,19 @@ export const RUN_STATES = {
 }
 
 export const ACTIVE_STATUSES = ['queued', 'running', 'waiting_retry']
-// What asks for the person's eyes: ended with a warning, failed or was cut short.
+// What the monitor groups as "asks for attention" by the status alone: ended with a warning, failed or was cut short.
 export const ATTENTION_STATUSES = ['succeeded_with_warnings', 'failed', 'interrupted']
+
+// The tabs of "Execuções", in their order. `limit` is what one read brings; only the `paged` ones have older pages.
+export const RUN_VIEWS = [
+  { id: 'active', label: 'Em andamento', limit: 200, paged: false },
+  { id: 'attention', label: 'Pedem atenção', limit: 200, paged: false },
+  { id: 'errors', label: 'Erros', limit: 50, paged: true },
+  { id: 'done', label: 'Concluídas', limit: 50, paged: true },
+]
+// The ended statuses that wait for a decision of the person (mirror of TRIAGE_STATUSES of the server).
+export const TRIAGE_STATUSES = ['succeeded_with_warnings']
+const FAILURE_STATUSES = ['failed', 'interrupted']
 
 export function stateOf(status) {
   return RUN_STATES[status] ?? { label: 'Estado desconhecido', accent: null, glyph: null }
@@ -24,11 +35,34 @@ export function stateOf(status) {
 
 export const isActive = (run) => ACTIVE_STATUSES.includes(run.status)
 export const isWaiting = (run) => run.status === 'waiting_retry'
-// The mark "Pede sua atenção" of the final step "Me avisar": the server sets `attention_at` and clears it on `ack`.
-export const hasPendingAttention = (run) => run.status !== 'skipped' && Boolean(run.attention_at)
-// What asks for the person's eyes: ended with a warning, failed or was cut short, or a notice not yet seen. A skipped
-// run never does (a loop between automations must not flood the attention).
-export const needsAttention = (run) => ATTENTION_STATUSES.includes(run.status) || hasPendingAttention(run)
+// The mark "Pede sua atenção" of the final step "Me avisar": the server sets `attention_at` and clears it on `ack`. A
+// triaged run was already decided; a skipped one never asks (a loop between automations must not flood the attention).
+export const hasPendingAttention = (run) => run.status !== 'skipped' && !run.triage && Boolean(run.attention_at)
+
+// The one tab a run belongs to. The server owns this rule (`view=` of GET /runs); this mirror labels a run and drops a
+// row that no longer belongs to the tab on screen. Both sides are tested with runViewCases.json.
+export function viewOf(run) {
+  if (isActive(run)) return 'active'
+  if (run.triage === 'error') return 'errors'
+  if (run.triage === 'done') return 'done'
+  if (TRIAGE_STATUSES.includes(run.status) || hasPendingAttention(run)) return 'attention'
+  return FAILURE_STATUSES.includes(run.status) ? 'errors' : 'done'
+}
+// Where a triaged run goes back to when the decision is undone.
+export const naturalViewOf = (run) => viewOf({ ...run, triage: null })
+export const viewLabel = (view) => RUN_VIEWS.find((item) => item.id === view)?.label ?? ''
+// A failure nobody decided on: what the badge of "Erros" counts while it is new.
+export const isPlainFailure = (run) => !run.triage && viewOf(run) === 'errors'
+
+// The tab an address asks for: "?view=" (an unknown one opens the first tab) and "?status=" (the old links). Null when
+// the address says nothing.
+export function viewOfParam(view) {
+  if (!view) return null
+  return RUN_VIEWS.some((item) => item.id === view) ? view : 'active'
+}
+export const viewOfStatus = (status) => (status in RUN_STATES ? viewOf({ status }) : null)
+
+export const needsAttention = (run) => viewOf(run) === 'attention'
 export const canCancel = (run) => isActive(run)
 
 // Group of the fixed order of the list: running, queued, waiting, what asks for attention, then the rest (skipped
@@ -52,16 +86,3 @@ export function sortRuns(runs) {
     return (b.queued_at ?? 0) - (a.queued_at ?? 0)
   })
 }
-
-export const RUN_FILTERS = [
-  { id: 'all', label: 'Todas', test: () => true },
-  { id: 'active', label: 'Em andamento', test: isActive },
-  // `server`: the status the server filters by (phase 3: these two ask the server, not the 50 runs in memory).
-  { id: 'waiting', label: 'Em espera', test: isWaiting, empty: 'Nenhuma execução em espera.', server: 'waiting_retry' },
-  { id: 'attention', label: 'Pedem atenção', test: needsAttention },
-  { id: 'skipped', label: 'Puladas', test: (run) => run.status === 'skipped', empty: 'Nenhuma execução pulada.', server: 'skipped' },
-  { id: 'ended', label: 'Encerradas', test: (run) => !isActive(run) },
-]
-
-// The filter an address asked for ("?status=waiting_retry"), or null.
-export const filterOfStatus = (status) => ({ waiting_retry: 'waiting', skipped: 'skipped' })[status] ?? null

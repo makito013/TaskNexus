@@ -36,13 +36,14 @@ export function rowState(row) {
 const ENDED_RUN = new Set(['succeeded', 'succeeded_with_warnings', 'failed', 'interrupted', 'cancelled', 'skipped'])
 export const isEndedRun = (row) => row?.kind === 'run' && ENDED_RUN.has(row.status)
 
-// Group of the fixed order: needs you, running, queued, waiting, asks for attention, the rest.
+// Group of the fixed order: needs you, running, queued, waiting, asks for attention (until
+// the person decides on it in "Pedem atenção"), the rest.
 function groupOf(row) {
   if (row.status === 'awaiting_permission') return 0
   if (row.status === 'running') return 1
   if (row.status === 'queued') return 2
   if (row.status === 'waiting_retry') return 3
-  if (row.kind === 'run' && (ATTENTION_STATUSES.includes(row.status) || hasPendingAttention(row))) return 4
+  if (row.kind === 'run' && !row.triage && (ATTENTION_STATUSES.includes(row.status) || hasPendingAttention(row))) return 4
   return 5
 }
 
@@ -69,7 +70,7 @@ export const isQueueRow = (row) => !(row.kind === 'run' && row.status === 'skipp
 // the list of runs, joined by the run id. `details` is a Map (run id -> run).
 const RUN_DETAIL_FIELDS = [
   'automation_name', 'card_id', 'agent_kind', 'attempt_count', 'retry_max', 'next_attempt_at', 'chain_depth', 'parent_run_id',
-  'warnings', 'attention_at', 'attempts', 'main_outcome', 'on_finish_state', 'queued_at',
+  'warnings', 'attention_at', 'triage', 'attempts', 'main_outcome', 'on_finish_state', 'queued_at',
 ]
 export function withRunDetails(rows, details) {
   if (!details || details.size === 0) return rows

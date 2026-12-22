@@ -21,6 +21,11 @@ RUN_STATUSES = (
     "interrupted", "cancelled",
 )
 ACTIVE_RUN_STATUSES = ("queued", "running", "waiting_retry")
+# Card 414: the tabs of the list of runs. A run is in exactly one of them; `store._view_clause` is the one predicate and
+# `runStates.js` mirrors it (both are tested with `runViewCases.json`).
+RUN_VIEWS = ("active", "attention", "errors", "done")
+TRIAGE_STATUSES = ("succeeded_with_warnings",)  # these wait for the user's decision even without a pending notice
+ERROR_STATUSES = ("failed", "interrupted")  # these go straight to `errors`, unless a notice is pending
 ATTEMPT_STATUSES = (
     "starting", "running", "succeeded", "succeeded_with_warnings", "failed", "cancelled", "interrupted", "abandoned",
 )
@@ -183,6 +188,14 @@ class SwitchAgentInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agent_id: str = Field(min_length=1, max_length=200)
+
+
+class TriageInput(BaseModel):
+    """The body of `POST /api/automations/runs/{id}/triage` (card 414): the tab the user files the run under."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    outcome: Literal["done", "error"]
 
 
 class PreviewRequest(BaseModel):

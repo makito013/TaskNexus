@@ -20,13 +20,14 @@ from . import catalog, context as run_context, schedule_rules, templating
 from .clock import AutomationClock, ZoneState
 from .errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
-    CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, EVENT_DELAY_SECONDS, EVENT_QUEUE_MAX, MAX_LAYOUT_NAME_CHARS,
-    MAX_LAYOUT_PANELS, MAX_LAYOUTS_PER_SCOPE, MAX_ON_FINISH_CUSTOM_CHARS, MAX_PARAM_VALUE_CHARS, MAX_TERMINAL_PANELS,
-    RETRY_MAX_LIMITS, SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT, SCHEDULE_INTERVAL_MINUTES, SCHEDULE_KINDS,
-    SCHEDULE_MISSED_WINDOW_SECONDS, SCHEDULE_PASS_GAP_SECONDS, SCHEDULE_PENDING_MAX, SCHEDULE_PREVIEW_COUNT,
-    SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, WALL_KINDS, AutomationInput, EnabledInput, GridCreateInput,
+    ACTIVE_RUN_STATUSES, CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, EVENT_DELAY_SECONDS, EVENT_QUEUE_MAX,
+    MAX_LAYOUT_NAME_CHARS, MAX_LAYOUT_PANELS, MAX_LAYOUTS_PER_SCOPE, MAX_ON_FINISH_CUSTOM_CHARS, MAX_PARAM_VALUE_CHARS,
+    MAX_TERMINAL_PANELS, RETRY_MAX_LIMITS, RUN_VIEWS, SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT,
+    SCHEDULE_INTERVAL_MINUTES, SCHEDULE_KINDS, SCHEDULE_MISSED_WINDOW_SECONDS, SCHEDULE_PASS_GAP_SECONDS,
+    SCHEDULE_PENDING_MAX, SCHEDULE_PREVIEW_COUNT, SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, WALL_KINDS, AutomationInput, EnabledInput, GridCreateInput,
     GridMoveInput, GridPinInput, GridRenameInput, GridUnpinInput, LayoutInput, PanelInput, PreviewRequest, RunRequest,
-    ScheduleConfig, SchedulePreviewRequest, SwitchAgentInput, TimezoneInput, TriggerConfig, TriggerContext, parse,
+    ScheduleConfig, SchedulePreviewRequest, SwitchAgentInput, TimezoneInput, TriageInput, TriggerConfig, TriggerContext,
+    parse,
 )
 from .runner import AutomationRunner, RunnerDeps
 from .store import (
@@ -39,6 +40,7 @@ logger = logging.getLogger(__name__)
 MAX_CARD_OPTIONS = 50
 DEFAULT_CARD_OPTIONS = 20
 MAX_RUNS_PAGE = 200
+ATTENTION_COUNT_CAP = 200  # the counter of "Pedem atenção" says "200+" above it (card 414)
 MONITOR_WINDOW_SECONDS = 48 * 3600
 MAX_TERMINAL_COMMAND_CHARS = 8_000
 # A layout of a project is `project:<workspace key>`, with every key the app can make (the rule of `isSafeWorkspaceKey`
@@ -759,14 +761,50 @@ class AutomationService:
         )
         return self._run_out(run, [])
 
-    async def list_runs(self, status: str | None, automation_id: str | None, limit: str | None, before: str | None) -> dict:
+    async def list_runs(
+        self, status: str | None, automation_id: str | None, limit: str | None, before: str | None,
+        *, view: str | None = None, before_id: str | None = None, summary: str | None = None,
+    ) -> dict:
+        """One page of the runs, newest first. `next_before` and `next_before_id` go back together as `before` and
+        `before_id`; both are None on the last page. The views of finished runs carry `sort_at`, the key of that cursor
+        (card 414)."""
+        if view and view not in RUN_VIEWS:
+            raise AutomationError("validation_error", f"view must be one of {', '.join(RUN_VIEWS)}", field="view")
+        if view and status:
+            raise AutomationError("validation_error", "status cannot be used together with view", field="status")
         number = self._number(limit, "limit", default=50, low=1, high=MAX_RUNS_PAGE)
         cutoff = self._number(before, "before", default=None, floor=True) if before else None
+        if before_id and cutoff is None:
+            raise AutomationError("validation_error", "before_id needs before", field="before_id")
         owner = int(await self._owner_id(automation_id)) if automation_id else None
-        rows = await self.store.list_runs(status or None, owner, number, cutoff)
+        # One row more than the page tells whether there is a next one.
+        found = await self.store.list_runs(
+            status or None, owner, number + 1, cutoff, view=view or None, before_id=before_id or None,
+        )
+        rows = found[:number]
         attempts = await self.store.attempts_of_runs([row["id"] for row in rows])
-        next_before = rows[-1]["created_at"] if len(rows) == number else None
-        return {"runs": [self._run_out(row, attempts[row["id"]]) for row in rows], "next_before": next_before}
+        runs = []
+        for row in rows:
+            run = self._run_out(row, attempts[row["id"]])
+            if "sort_at" in row:
+                run["sort_at"] = row["sort_at"]
+            runs.append(run)
+        last = rows[-1] if len(found) > number else None
+        page = {
+            "runs": runs, "next_before": last.get("sort_at", last["created_at"]) if last else None,
+            "next_before_id": last["id"] if last else None,
+        }
+        if summary in ("1", "true"):
+            page["summary"] = await self._runs_summary()
+        return page
+
+    async def _runs_summary(self) -> dict:
+        """The counters of the tabs, of every automation whatever the filter of the page."""
+        waiting = await self.store.count_attention(ATTENTION_COUNT_CAP)
+        return {
+            "attention": min(waiting, ATTENTION_COUNT_CAP), "attention_capped": waiting > ATTENTION_COUNT_CAP,
+            "active": await self.store.count_with_status(*ACTIVE_RUN_STATUSES),
+        }
 
     async def _owner_id(self, automation_id: str) -> int:
         try:
@@ -785,6 +823,8 @@ class AutomationService:
             value = float(raw) if floor else int(raw)
         except ValueError:
             raise AutomationError("validation_error", f"{field} must be a number", field=field) from None
+        if floor and not math.isfinite(value):  # float() reads "nan" and "inf"
+            raise AutomationError("validation_error", f"{field} must be a finite number", field=field)
         if not floor and (value < low or (high is not None and value > high)):
             raise AutomationError("validation_error", f"{field} must be between {low} and {high}", field=field)
         return value
@@ -814,6 +854,25 @@ class AutomationService:
             raise AutomationError("run_not_found", "run not found")
         await self.store.update_run(run_id, attention_at=None)
 
+    async def triage_run(self, run_id: str, raw: object) -> dict:
+        """The user files a finished run as done or as an error (card 414). The same outcome again changes nothing."""
+        outcome = parse(TriageInput, raw).outcome
+        run = await self.store.set_triage(run_id, outcome)
+        if run is None:
+            raise AutomationError("run_not_found", "run not found")
+        if run["triage"] != outcome:  # refused by the store: the run is active or skipped
+            if run["status"] == "skipped":
+                raise AutomationError("run_not_triageable", "a skipped run has nothing to triage")
+            raise AutomationError("run_not_finished", "the run has not finished yet")
+        return self._run_out(run, await self.store.attempts_of(run_id))
+
+    async def untriage_run(self, run_id: str) -> dict:
+        """Undo the triage: the run goes back to the tab its status and its notice give. Idempotent."""
+        run = await self.store.clear_triage(run_id)
+        if run is None:
+            raise AutomationError("run_not_found", "run not found")
+        return self._run_out(run, await self.store.attempts_of(run_id))
+
     async def agent_options(self, run_id: str) -> dict:
         """Every registered agent and whether the waiting run could move to it (decision T8): the same check as the
         switch, without the preflight, so the screen disables an option with the server's reason."""
@@ -841,6 +900,8 @@ class AutomationService:
             "next_attempt_at": run["next_attempt_at"], "chain_depth": run["chain_depth"],
             "parent_run_id": run["parent_run_id"], "warnings": run["warnings"], "attention_at": run["attention_at"],
             "main_outcome": run["main_outcome"], "on_finish_state": run["on_finish_state"],
+            # Card 414: the user's decision; `triaged_at` is None when the migration filed the run.
+            "triage": run["triage"], "triaged_at": run["triaged_at"],
         }
 
     def _run_out(self, run: dict, attempts: list[dict]) -> dict:
