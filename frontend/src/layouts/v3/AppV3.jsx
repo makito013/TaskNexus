@@ -47,12 +47,13 @@ const SCREENS = { tasks: TasksScreen }
 // to its conversation and any other key goes to Projects (the V2 terminal keys have no screen here).
 // Renders nothing; replace (not push) keeps the back button out of the redirect.
 function PushLinkRedirect({ sessionKey, replace }) {
-  const { chats, loaded } = useProjectsSessions()
+  const { chats, hiddenChats, loaded } = useProjectsSessions()
   useEffect(() => {
     if (!loaded) return
-    const isChat = chats.some((chat) => chat?.session_key === sessionKey)
+    // A hidden automation chat moved to the terminal is still a conversation (card 413).
+    const isChat = [...chats, ...hiddenChats].some((chat) => chat?.session_key === sessionKey)
     replace(isChat ? chatPath(sessionKey) : moduleById('projects').path)
-  }, [loaded, chats, sessionKey, replace])
+  }, [loaded, chats, hiddenChats, sessionKey, replace])
   return null
 }
 

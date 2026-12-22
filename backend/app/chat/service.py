@@ -687,13 +687,17 @@ class ChatService:
         went to the terminal, which the V2 sources list without its origin."""
         rows = await self.chat_store.list_hidden_chat_sessions()
         meta = await self.store.get_all_meta(include_engine=True, include_attention_kind=True)
-        return [await self._session_entry(row, meta) for row in rows]
+        # Polled by every tab and the list only grows: no per-row query for a chat with no live process.
+        return [await self._session_entry(row, meta, count_stored_pending=False) for row in rows]
 
-    async def _session_entry(self, row: dict, meta: dict) -> dict:
+    async def _session_entry(self, row: dict, meta: dict, *, count_stored_pending: bool = True) -> dict:
         key = row["session_key"]
         entry = meta.get(key, {})
         runtime = self.manager.get(key)
-        pending = len(runtime.pending) if runtime else await self.chat_store.pending_count(key)
+        if runtime:
+            pending = len(runtime.pending)
+        else:
+            pending = await self.chat_store.pending_count(key) if count_stored_pending else 0
         return {
             "session_key": key, "project_ref": row["project_ref"], "agent_id": row["agent_id"],
             "display_name": entry.get("display_name"), "engine": entry.get("engine", "chat"),

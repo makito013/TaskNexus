@@ -80,6 +80,14 @@ describe('AppV3 push link (CA49)', () => {
     await waitFor(() => expect(window.location.pathname).toBe(`/projects/chat/${encodeURIComponent(CHAT_KEY)}`))
   })
 
+  it('/?session=<hidden automation chat key> goes to the conversation', async () => {
+    chatApi.listSessions.mockResolvedValue([])
+    vi.spyOn(chatApi, 'listHiddenSessions').mockResolvedValue([{ session_key: CHAT_KEY, origin: 'automation' }])
+    startAt(`/?session=${encodeURIComponent(CHAT_KEY)}`)
+    render(<AppV3 initialTheme="light" />)
+    await waitFor(() => expect(window.location.pathname).toBe(`/projects/chat/${encodeURIComponent(CHAT_KEY)}`))
+  })
+
   it('/?session=<unknown key> goes to Projects', async () => {
     startAt(`/?session=${encodeURIComponent(PTY_KEY)}`)
     render(<AppV3 initialTheme="light" />)
