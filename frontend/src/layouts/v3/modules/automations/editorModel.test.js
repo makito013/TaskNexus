@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
   applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, lossyChars, toInput, triggerHasCard, triggerMeta, validateForm,
-  slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice, modelUnavailable, modelsOf,
+  slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice, modelUnavailable, modelsOf, cloneForm, cloneName, isCloneOpenField,
 } from './editorModel.js'
-import { CAPABILITIES, automation, eventAutomation } from './automationsFixtures.js'
+import { CAPABILITIES, automation, eventAutomation, scheduleAutomation } from './automationsFixtures.js'
 
 const caps = {
   ...CAPABILITIES,
@@ -445,5 +445,57 @@ describe('the model of the form (lot 3.5, F3)', () => {
 
   it('lists no model loss when no model was chosen', () => {
     expect(lossesOnAgentChange(filled({ model: null }), caps, 'codex').some((item) => item.startsWith('o modelo'))).toBe(false)
+  })
+})
+
+describe('cloning an automation (card 410)', () => {
+  it('names the copy and never goes past 80 characters', () => {
+    expect(cloneName('Revisar card')).toBe('Cópia de Revisar card')
+    expect(cloneName('x'.repeat(80))).toBe(`Cópia de ${'x'.repeat(71)}`)
+    // The limit is counted in code points (as the server does), so an emoji at the cut is never split in half.
+    const name = cloneName(`${'x'.repeat(70)}😀😀`)
+    expect(Array.from(name)).toHaveLength(80)
+    expect(name.endsWith('x😀')).toBe(true)
+    expect(cloneName(`${'x'.repeat(70)} tail`)).toBe(`Cópia de ${'x'.repeat(70)}`)
+  })
+
+  it.each([
+    ['a manual automation that is switched off', automation({ enabled: false }), true],
+    ['a card event', eventAutomation({ enabled: true }), false],
+    ['a card event with no event', eventAutomation({ enabled: true, trigger_config: {} }), false],
+    ['a schedule', scheduleAutomation('daily', { enabled: true }), false],
+    ['a schedule of a kind this screen does not know', scheduleAutomation('daily', { enabled: true, trigger_config: { kind: 'lunar' } }), false],
+  ])('switches the copy of %s to the starting state of a new one', (_, source, enabled) => {
+    expect(cloneForm(source, caps).enabled).toBe(enabled)
+  })
+
+  it('never inherits the confirmation of "Aprovar tudo"', () => {
+    const source = automation({ permission_mode: 'approve_all', approve_all_confirmed: true, allowed_tools: [] })
+    const form = cloneForm(source, caps)
+    expect(form).toMatchObject({ permissionMode: 'approve_all', approveAllConfirmed: false })
+    expect(toInput(form, caps).approve_all_confirmed).toBe(false)
+    expect(validateForm(form, caps).map((problem) => problem.field)).toContain('approve_all_confirmed')
+  })
+
+  it.each([
+    ['manual', automation({ params: [{ name: 'target', type: 'text', label: 'Alvo', value: 'x' }], model: 'haiku', retry_max: 3 })],
+    ['event', eventAutomation({ card_filter: { kind: 'folders', keys: ['a'] }, folder_ref: null, on_finish: { notify: true, move_to_column: 'teste' } })],
+    ['schedule', scheduleAutomation('weekly', { enabled: true })],
+  ])('sends the same body as editing a %s one, except the name, the switch and the confirmation', (_, source) => {
+    const { name, enabled, approve_all_confirmed: confirmed, ...copy } = toInput(cloneForm(source, caps), caps)
+    const { name: _name, enabled: _enabled, approve_all_confirmed: _confirmed, ...original } = toInput(formFromAutomation(source, caps), caps)
+    expect(copy).toEqual(original)
+  })
+
+  it('turns a legacy folder filter into the workspace filter and sends no folder', () => {
+    const form = cloneForm(eventAutomation({ folder_filter_workspace: 'ws' }), caps)
+    expect(toInput(form, caps)).toMatchObject({ card_filter: { kind: 'workspaces', keys: ['ws'] }, folder_ref: null })
+  })
+
+  it('tells which problems are inherited from the source and shown when the copy opens', () => {
+    for (const field of ['agent_id', 'trigger_config.column', 'trigger_config.columns', 'on_finish.move_to_column', 'max_duration_seconds', 'idle_end_seconds', 'params.target']) {
+      expect(isCloneOpenField(field)).toBe(true)
+    }
+    for (const field of ['name', 'command', 'allowed_tools', 'approve_all_confirmed', 'model']) expect(isCloneOpenField(field)).toBe(false)
   })
 })

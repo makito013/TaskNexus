@@ -123,3 +123,14 @@ describe('AutomationRow (phase 2)', () => {
     expect(data.go).toHaveBeenCalledWith('/automations/runs?automation=9')
   })
 })
+
+describe('AutomationRow: "Clonar" (card 410)', () => {
+  it('sits between "Editar" and "Excluir" and opens the copy, even switched off or running', () => {
+    const { data } = setup(automation({ enabled: false, active_runs: 1 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mais ações' }))
+    const menu = screen.getByRole('group', { name: 'Mais ações de Revisar card' })
+    expect([...menu.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Editar', 'Clonar', 'Excluir'])
+    fireEvent.click(screen.getByRole('button', { name: 'Clonar' }))
+    expect(data.go).toHaveBeenCalledWith('/automations/7/clone')
+  })
+})

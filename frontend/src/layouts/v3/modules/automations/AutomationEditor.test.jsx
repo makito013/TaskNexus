@@ -22,7 +22,7 @@ const { default: AutomationsScreen } = await import('./AutomationsScreen.jsx')
 const { ToastContext } = await import('../../components/Toast/toastContext.js')
 const toast = { push: vi.fn(), dismiss: vi.fn() }
 const { api } = await import('../../../../services/api.js')
-const { BOARD_COLUMNS, CAPABILITIES, automation, eventAutomation , SCHEDULE_INFO, SCHEDULE_PREVIEW } = await import('./automationsFixtures.js')
+const { BOARD_COLUMNS, CAPABILITIES, automation, eventAutomation, scheduleAutomation, SCHEDULE_INFO, SCHEDULE_PREVIEW } = await import('./automationsFixtures.js')
 
 installDialogElementStub()
 
@@ -624,5 +624,225 @@ describe('AutomationEditor: save and leave (card 412)', () => {
     fireEvent.click(within(document.querySelector('dialog')).getByRole('button', { name: 'Descartar' }))
     cleanup()
     expect(draftOf(7)).toBeNull()
+  })
+})
+
+describe('AutomationEditor: the copy of an automation (card 410)', () => {
+  const source = (extra = {}) => automation({ model: 'haiku', ...extra })
+  const nameField = () => screen.getByLabelText('Nome da automação')
+  const rename = (value) => fireEvent.change(nameField(), { target: { value } })
+  const draftOf = (id) => JSON.parse(window.localStorage.getItem(`tasknexus.v3.automations.draft.${id}`) ?? 'null')
+  const draftKeys = () => Object.keys(window.localStorage).filter((key) => key.includes('draft'))
+  const dialog = () => document.querySelector('dialog')
+  const back = () => fireEvent.click(screen.getByRole('button', { name: '← Automações' }))
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+  const notice = () => screen.getByRole('note', { name: 'Cópia de automação' })
+  const tree = (cloneFromId, navigate) => (
+    <ToastContext.Provider value={toast}>
+      <AutomationsScreen route={{ tab: 'editor', automationId: null, cloneFromId }} navigate={navigate} search="" />
+    </ToastContext.Provider>
+  )
+  function renderClone(cloneFromId = 7) {
+    const navigate = vi.fn()
+    const view = render(tree(cloneFromId, navigate))
+    return { navigate, open: (id) => view.rerender(tree(id, navigate)) }
+  }
+  const opened = async (name = 'Cópia de Revisar card') => {
+    await screen.findByRole('heading', { level: 1, name: 'Nova automação' })
+    await waitFor(() => expect(nameField().value).toBe(name))
+  }
+  const rereadList = async (list) => {
+    automationsApi.fetchAutomations.mockResolvedValue(list)
+    const reads = automationsApi.fetchAutomations.mock.calls.length
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(automationsApi.fetchAutomations.mock.calls.length).toBeGreaterThan(reads)
+  }
+
+  beforeEach(() => {
+    automationsApi.fetchAutomations.mockResolvedValue([source()])
+    automationsApi.createAutomation.mockResolvedValue(automation({ id: 8, name: 'Cópia de Revisar card' }))
+  })
+
+  it('opens "Nova automação" filled with the source, focused on the title, with nothing written', async () => {
+    renderClone()
+    await opened()
+    expect(screen.getByLabelText(/O que o agente executa/).value).toBe('/review {{card.id}}')
+    expect(screen.getByLabelText('Modelo').value).toBe('haiku')
+    expect(screen.getByLabelText('Tempo máximo (minutos)').value).toBe('120')
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
+    expect(notice().textContent).toBe('Cópia de “Revisar card”. Nada é criado até você clicar em Salvar, e a original não muda.')
+    expect(screen.getByRole('button', { name: 'Rodar agora' }).getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByText('Salve para rodar')).toBeTruthy()
+    expect(automationsApi.createAutomation).not.toHaveBeenCalled()
+  })
+
+  it('saves as a new automation and never updates the source', async () => {
+    const { navigate } = renderClone()
+    await opened()
+    save()
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/automations'))
+    expect(automationsApi.createAutomation).toHaveBeenCalledTimes(1)
+    expect(automationsApi.createAutomation.mock.calls[0][0]).toMatchObject({
+      name: 'Cópia de Revisar card', command: '/review {{card.id}}', model: 'haiku', allowed_tools: ['Read'], enabled: true,
+    })
+    expect(automationsApi.updateAutomation).not.toHaveBeenCalled()
+    expect(draftKeys()).toEqual([])
+    expect(screen.queryByRole('note', { name: 'Cópia de automação' })).toBeNull()
+  })
+
+  it('leaves without asking when nothing was changed, keeping the draft of "Nova automação"', async () => {
+    const kept = JSON.stringify({ baseline: 'x', form: { name: 'Half written' } })
+    window.localStorage.setItem('tasknexus.v3.automations.draft.new', kept)
+    const { navigate } = renderClone()
+    await opened()
+    back()
+    expect(dialog()).toBeNull()
+    expect(navigate).toHaveBeenCalledWith('/automations')
+    cleanup()
+    expect(window.localStorage.getItem('tasknexus.v3.automations.draft.new')).toBe(kept)
+    expect(draftKeys()).toEqual(['tasknexus.v3.automations.draft.new'])
+  })
+
+  it('keeps its own draft, survives a list reread and can go back to the untouched copy', async () => {
+    renderClone()
+    await opened()
+    rename('My copy')
+    back()
+    expect(dialog().textContent).toContain('Esta cópia ainda não foi criada. Se guardar o rascunho, ele volta quando você clonar a mesma automação de novo.')
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Sair e guardar rascunho' }))
+    expect(draftOf('clone:7').form.name).toBe('My copy')
+    expect(draftOf('new')).toBeNull()
+    expect(draftOf(7)).toBeNull()
+    cleanup()
+    renderClone()
+    await opened('My copy')
+    await rereadList([source()])
+    expect(draftOf('clone:7').form.name).toBe('My copy')
+    expect(screen.getByText(/Continuando a cópia que você começou\./)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar à cópia sem mudanças' }))
+    expect(nameField().value).toBe('Cópia de Revisar card')
+    expect(draftOf('clone:7')).toBeNull()
+  })
+
+  it('keeps the form when the source disappears, and still creates a new automation', async () => {
+    renderClone()
+    await opened()
+    rename('My copy')
+    await rereadList([])
+    expect(nameField().value).toBe('My copy')
+    expect(screen.queryByText('A automação que você quis clonar não existe mais.')).toBeNull()
+    save()
+    await waitFor(() => expect(automationsApi.createAutomation).toHaveBeenCalledTimes(1))
+    expect(automationsApi.updateAutomation).not.toHaveBeenCalled()
+  })
+
+  it('drops the draft of a copy once its source no longer exists', async () => {
+    window.localStorage.setItem('tasknexus.v3.automations.draft.clone:99', '{}')
+    window.localStorage.setItem('tasknexus.v3.automations.draft.clone:7', '{"baseline":"x","form":{}}')
+    renderClone(99)
+    await screen.findByText('A automação que você quis clonar não existe mais.')
+    await waitFor(() => expect(draftKeys()).toEqual(['tasknexus.v3.automations.draft.clone:7']))
+  })
+
+  it('starts over when the route goes to another copy or to a new automation, with no residue', async () => {
+    automationsApi.fetchAutomations.mockResolvedValue([source(), automation({ id: 11, name: 'Outra', command: 'other' })])
+    const { open } = renderClone()
+    await opened()
+    rename('My copy')
+    open(11)
+    await opened('Cópia de Outra')
+    expect(screen.getByLabelText(/O que o agente executa/).value).toBe('other')
+    open(null)
+    await opened('')
+    expect(screen.getByLabelText(/O que o agente executa/).value).toBe('')
+    expect(screen.queryByRole('note', { name: 'Cópia de automação' })).toBeNull()
+    open(7)
+    await opened('My copy')
+  })
+
+  it('says the source is gone, with the way back, instead of a blank form', async () => {
+    const { navigate } = renderClone(99)
+    await screen.findByText('A automação que você quis clonar não existe mais.')
+    expect(screen.queryByLabelText('Nome da automação')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar para as automações' }))
+    expect(navigate).toHaveBeenCalledWith('/automations')
+  })
+
+  it('tells the failure to read the source and retries', async () => {
+    automationsApi.fetchAutomations.mockRejectedValueOnce(new Error('down'))
+    renderClone()
+    await screen.findByText('Não consegui carregar a automação que você quer clonar.')
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    await opened()
+  })
+
+  it.each([
+    ['an event', eventAutomation({ enabled: true }), 'A cópia abre desligada para não disparar junto com a original.'],
+    ['a schedule', scheduleAutomation('daily', { enabled: true }), 'A cópia abre desligada para não disparar junto com a original.'],
+    ['an unknown schedule', scheduleAutomation('daily', { enabled: true, trigger_config: { kind: 'lunar' } }), 'A cópia vai ser criada desligada. Ligue pela lista quando quiser.'],
+  ])('creates the copy of %s switched off and says so', async (_, original, sentence) => {
+    automationsApi.fetchAutomations.mockResolvedValue([original])
+    renderClone(original.id)
+    await opened(`Cópia de ${original.name}`)
+    expect(notice().textContent).toContain(sentence)
+    save()
+    await waitFor(() => expect(automationsApi.createAutomation).toHaveBeenCalledTimes(1))
+    expect(automationsApi.createAutomation.mock.calls[0][0]).toMatchObject({ enabled: false, trigger_type: original.trigger_type })
+  })
+
+  it('asks to confirm "Aprovar tudo" again, and only then saves', async () => {
+    automationsApi.fetchAutomations.mockResolvedValue([source({ permission_mode: 'approve_all', approve_all_confirmed: true, allowed_tools: [] })])
+    renderClone()
+    await opened()
+    expect(notice().textContent).toContain('A confirmação de permissão total não é copiada. Confirme de novo antes de salvar.')
+    fireEvent.click(screen.getByRole('button', { name: 'Ir para as permissões' }))
+    const card = screen.getByRole('group', { name: 'Permissões do agente' })
+    expect(document.activeElement).toBe(card)
+    save()
+    expect((await screen.findByRole('status', { name: 'Problemas' })).textContent).toMatch(/Confirme o Aprovar tudo/)
+    expect(automationsApi.createAutomation).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Aprovar tudo' }))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancelar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Aprovar tudo' }))
+    fireEvent.click(within(dialog()).getByRole('checkbox'))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Ligar Aprovar tudo' }))
+    expect(screen.queryByRole('button', { name: 'Confirmar Aprovar tudo' })).toBeNull()
+    expect(notice().textContent).not.toContain('permissão total')
+    await waitFor(() => expect(document.activeElement).toBe(card))
+    save()
+    await waitFor(() => expect(automationsApi.createAutomation).toHaveBeenCalledTimes(1))
+    expect(automationsApi.createAutomation.mock.calls[0][0]).toMatchObject({ permission_mode: 'approve_all', approve_all_confirmed: true })
+  })
+
+  it('never brings the confirmation back through a draft', async () => {
+    automationsApi.fetchAutomations.mockResolvedValue([source({ permission_mode: 'approve_all', approve_all_confirmed: true, allowed_tools: [] })])
+    renderClone()
+    await opened()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Aprovar tudo' }))
+    fireEvent.click(within(dialog()).getByRole('checkbox'))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Ligar Aprovar tudo' }))
+    rename('Confirmed before')
+    back()
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Sair e guardar rascunho' }))
+    cleanup()
+    renderClone()
+    await opened('Confirmed before')
+    expect(screen.getByRole('button', { name: 'Confirmar Aprovar tudo' })).toBeTruthy()
+    save()
+    expect((await screen.findByRole('status', { name: 'Problemas' })).textContent).toMatch(/Confirme o Aprovar tudo/)
+    expect(automationsApi.createAutomation).not.toHaveBeenCalled()
+  })
+
+  it('shows what the copy inherits broken as soon as it opens, and saves nothing while it is there', async () => {
+    automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ trigger_config: { event: 'entered_column', column: 'apagada' } })])
+    renderClone(9)
+    await opened('Cópia de Revisar ao entrar em Review')
+    const list = await screen.findByRole('status', { name: 'Precisa de ajuste' })
+    expect(list.textContent).toMatch(/A coluna do gatilho foi apagada/)
+    save()
+    expect((await screen.findByRole('status', { name: 'Problemas' })).textContent).toMatch(/A coluna do gatilho foi apagada/)
+    expect(screen.queryByRole('status', { name: 'Precisa de ajuste' })).toBeNull()
+    expect(automationsApi.createAutomation).not.toHaveBeenCalled()
   })
 })

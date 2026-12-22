@@ -219,8 +219,9 @@ export default function AutomationRow({ automation, onDelete, columnLabel = (slu
 
       {menuOpen ? (
         <div id={`v3-auto-more-${automation.id}`} className="v3-auto-row__more" role="group" aria-label={`Mais ações de ${automation.name}`}>
-          <Button variant="secondary" size="sm" onClick={() => go(`/automations/${automation.id}`)}>Editar</Button>
-          <Button variant="secondary" size="sm" onClick={askDelete}>Excluir</Button>
+          <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => go(`/automations/${automation.id}`)}>Editar</Button>
+          <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => go(`/automations/${automation.id}/clone`)}>Clonar</Button>
+          <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={askDelete}>Excluir</Button>
         </div>
       ) : null}
 
