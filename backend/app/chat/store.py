@@ -497,6 +497,15 @@ class ChatStore:
         ]
         return events, (session["last_seq"] if session else 0), has_more
 
+    async def first_user_texts(self, session_key: str, limit: int = 50) -> list[str]:
+        """The texts of the first user messages of the log, oldest first."""
+        async with self._conn.execute(
+            "SELECT json_extract(payload, '$.text') AS text FROM chat_events "
+            "WHERE session_key = ? AND kind = 'message.user' ORDER BY seq LIMIT ?",
+            (session_key, limit),
+        ) as cursor:
+            return [row["text"] for row in await cursor.fetchall() if isinstance(row["text"], str)]
+
     async def find_user_message(self, session_key: str, client_msg_id: str, *, window: int = 500) -> bool:
         """Did the log of this conversation already take a `message.user` with this client id?
         Only the last `window` rows are looked at (there is no index on the payload): the retry

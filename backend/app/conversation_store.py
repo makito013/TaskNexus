@@ -290,6 +290,34 @@ class ConversationStore:
         )
         await self._conn.commit()
 
+    async def rename_if(self, session_key: str, display_name: str, expected: str | None = None) -> bool:
+        """The write of an automatic name (card 413): only while the name is still `expected` (none by default), so a
+        rename by the user always wins. Returns whether it wrote.
+
+        A cancelled caller still waits for the write: cut between execute and commit, it would leave this shared
+        connection holding SQLite's write lock."""
+        write = asyncio.ensure_future(self._rename_if(session_key, display_name, expected))
+        try:
+            return await asyncio.shield(write)
+        except asyncio.CancelledError:
+            await write
+            raise
+
+    async def _rename_if(self, session_key: str, display_name: str, expected: str | None) -> bool:
+        cursor = await self._conn.execute(
+            "UPDATE sessions SET display_name = ? WHERE session_key = ? AND COALESCE(TRIM(display_name), '') = ?",
+            (display_name, session_key, expected or ""),
+        )
+        await self._conn.commit()
+        return cursor.rowcount == 1
+
+    async def get_display_name(self, session_key: str) -> str | None:
+        async with self._conn.execute(
+            "SELECT display_name FROM sessions WHERE session_key = ?", (session_key,)
+        ) as cursor:
+            row = await cursor.fetchone()
+            return row[0] if row else None
+
     async def get_session_key_by_claude_id(self, claude_session_id: str) -> str | None:
         """Fase 4 (ADR-02 revisado): o hook Stop só recebe o session_id da
         CLI (UUID) via stdin, não a session_key do Escritório — resolve de

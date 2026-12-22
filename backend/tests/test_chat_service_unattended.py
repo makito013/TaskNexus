@@ -358,3 +358,24 @@ def test_approve_all_never_blocks_nor_audits_a_connector(env, known_names):
     assert connectors.spawn_options(policy) == connectors.SpawnOptions()
     new_one = {"mcpServers": [{"name": "claude.ai Gmail", "scope": "claudeai", "status": "connected"}]}
     assert connectors.audit(new_one, ["mcp__claude_ai_Gmail__send"], policy) == []
+
+
+def test_the_automation_chat_is_named_before_its_process_starts(env):
+    service = env.main.chat_service
+    seen = []
+    factory = service.engine_factory
+
+    def recording_factory():
+        seen.append(env.sql("SELECT display_name FROM sessions ORDER BY rowid DESC LIMIT 1")[0][0])
+        return factory()
+
+    service.engine_factory = recording_factory
+    policy = UnattendedPolicy(mode="tool_list", allowed_tools=("Read",), run_id="run-1")
+
+    key = env.client.portal.call(partial(
+        service.create_unattended, project_ref=PROJECT, agent_id="claude", model=None, policy=policy,
+        run_id="run-1", first_message="run the automation", observer=Observer(), title="Nightly check 3",
+    ))
+
+    assert seen == ["Nightly check 3"]
+    assert env.session(key)["display_name"] == "Nightly check 3"

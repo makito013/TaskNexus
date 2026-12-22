@@ -6,7 +6,12 @@ from __future__ import annotations
 import sqlite3
 from functools import partial
 
+import pytest
+
+from app.chat.availability import CliInfo
 from app.chat.engine import UnattendedPolicy
+from app.chat.errors import ChatCommandError, ChatError
+from app.chat.runtime import MAX_SEND_CHARS
 from tests.test_chat_endpoints import PROJECT, env, wait_until  # noqa: F401  (fixture)
 from tests.test_chat_service_unattended import Observer
 from tests.test_chat_ws import open_ws, read_until
@@ -166,3 +171,45 @@ def test_a_key_that_went_to_the_terminal_is_busy(env):
     with sqlite3.connect(env.db) as conn:
         conn.execute("UPDATE sessions SET engine = 'chat' WHERE session_key = ?", (key,))
     assert _call(env, service.is_session_busy, key) is True
+
+
+# -- card 413: a message that is refused leaves the chat hidden ------------------------------------------------
+
+
+def _hidden_automation_chat(env):
+    key = _create_automation_chat(env)
+    _call(env, env.main.chat_service.end_unattended, key, "run_finished")
+    return key
+
+
+@pytest.mark.parametrize("text", ["", "x" * (MAX_SEND_CHARS + 1)], ids=["empty", "too-long"])
+def test_a_message_of_a_refused_size_leaves_the_chat_hidden(env, text):
+    key = _hidden_automation_chat(env)
+    before = _hidden_at(env, key)
+
+    with pytest.raises(ChatCommandError) as raised:
+        _call(env, env.main.chat_service.send, key, text)
+
+    assert raised.value.code == "invalid_frame" and _hidden_at(env, key) == before is not None
+
+
+def test_a_chat_that_is_in_the_terminal_stays_hidden_when_the_message_is_refused(env):
+    key = _hidden_automation_chat(env)
+    before = _hidden_at(env, key)
+    _call(env, env.main.store.set_engine, key, "pty")
+
+    with pytest.raises(ChatError) as raised:
+        _call(env, env.main.chat_service.send, key, "a human follow-up")
+
+    assert raised.value.code == "engine_conflict" and _hidden_at(env, key) == before is not None
+
+
+def test_a_chat_that_cannot_start_stays_hidden(env):
+    key = _hidden_automation_chat(env)
+    before = _hidden_at(env, key)
+    env.resolver.resolve = lambda agent=None: CliInfo(None, None, False, "cli_invalid", "no binary")
+
+    with pytest.raises(ChatError) as raised:
+        _call(env, env.main.chat_service.send, key, "a human follow-up")
+
+    assert raised.value.code == "spawn_failed" and _hidden_at(env, key) == before is not None

@@ -611,3 +611,72 @@ def test_the_limit_is_kept_in_its_range_and_never_raises(raw, chat_max, expected
     value, warning = resolve_max_concurrent(raw, chat_max)
 
     assert value == expected and (warning is not None) == warns
+
+
+# -- card 413: the name of the conversation of a run -----------------------------------------------------------
+
+
+async def run_to_its_end(rig, **trigger):
+    await rig.store.update_automation(rig.automation["id"], {"command": "check the build"})  # runs with or without a card
+    count = len(rig.executor.specs)
+    run = await rig.runner.enqueue(rig.automation["id"], TriggerContext(source="manual", **trigger))
+    await until(lambda: len(rig.executor.specs) == count + 1)
+    rig.executor.sinks[-1](TurnEnded(outcome="ok"))
+
+    async def ended():
+        return (await rig.store.get_run(run["id"]))["status"] == "succeeded"
+
+    await until(ended)
+    return rig.executor.specs[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_run_of_a_card_is_named_after_it_and_takes_no_number(rig):
+    assert (await run_to_its_end(rig)).title == "Review 1"
+    assert (await run_to_its_end(rig, card_id=3)).title == f"{SECRET_TITLE} 3"
+    assert (await run_to_its_end(rig)).title == "Review 2"
+
+
+@pytest.mark.asyncio
+async def test_a_first_attempt_sent_back_for_capacity_keeps_its_number(rig, monkeypatch):
+    monkeypatch.setattr(runner_module, "CAPACITY_RETRY_SECONDS", 0.05)
+    titles = []
+    start = rig.executor.start
+
+    async def record(spec, sink):
+        titles.append(spec.title)
+        return await start(spec, sink)
+
+    monkeypatch.setattr(rig.executor, "start", record)
+    rig.executor.start_errors = [StartError("capacity", "no slot", retry_later=True)]
+
+    await run_to_its_end(rig)
+
+    assert titles == ["Review 1", "Review 1"]
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_cannot_be_computed_does_not_stop_the_run(rig, monkeypatch):
+    async def fail(run_id):
+        raise RuntimeError("locked")
+
+    monkeypatch.setattr(rig.store, "cardless_run_number", fail)
+
+    assert (await run_to_its_end(rig)).title is None
+
+
+@pytest.mark.asyncio
+async def test_a_card_without_a_title_gives_the_name_of_the_automation(rig, monkeypatch):
+    monkeypatch.setitem(CARDS, 3, {**CARDS[3], "titulo": "  "})
+
+    assert (await run_to_its_end(rig, card_id=3)).title == "Review"
+
+
+@pytest.mark.asyncio
+async def test_a_long_automation_name_is_cut_and_keeps_the_number(rig):
+    await rig.store.update_automation(rig.automation["id"], {"name": "word " * 60})
+    rig.automation = await rig.store.get_automation(rig.automation["id"])
+
+    title = (await run_to_its_end(rig)).title
+
+    assert title.endswith("… 1") and len(title) <= 120
