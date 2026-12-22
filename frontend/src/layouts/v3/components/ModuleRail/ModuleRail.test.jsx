@@ -58,6 +58,7 @@ describe('ModuleRail', () => {
       'Board',
       'Automações',
       'Artefatos',
+      'Ajustes, configurações',
       'Mudar para tema escuro',
     ])
   })
@@ -78,7 +79,7 @@ describe('ModuleRail', () => {
   it('every item is at least 44px tall by class contract', () => {
     renderRail()
     const items = document.querySelectorAll('.v3-rail__item')
-    expect(items).toHaveLength(7)
+    expect(items).toHaveLength(8)
     // jsdom does not measure: the 72x56 box lives on the class (see ModuleRail.css).
     for (const item of items) expect(item.tagName).toBe('BUTTON')
   })

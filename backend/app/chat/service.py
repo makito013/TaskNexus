@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
+from ..background_notice import with_keep_running_instruction
 from . import availability, commands, naming, permissions, sdk_engine
 from .agents import NOT_CHAT_CAPABLE_MESSAGE, expanded_env, require_chat_capable
 from .config import ChatConfig
@@ -588,7 +589,8 @@ class ChatService:
         spec = ChatSpec(
             cli_path=cli.path, cwd=cwd, add_dirs=list(add_dirs), env=expanded_env(agent), session_id=session_id, resume=resume,
             model=row["model"], permission_mode=permission_mode, unattended=unattended,
-            system_prompt_append=agent.system_prompt,
+            # An automation chat notifies nothing, so it is not taught the keep-running marker (card 95).
+            system_prompt_append=agent.system_prompt if unattended else with_keep_running_instruction(agent.system_prompt),
             mcp_servers=self.escritorio_mcp_servers(resume or session_id),
             connector_policy=policy, connect_timeout=self.config.connect_timeout,
         )
@@ -832,8 +834,8 @@ class ChatService:
             return "awaiting_permission"
         # Card 334: sub-agents still running in the background keep the conversation active in the lists, even
         # after the main agent's turn ended (`session.state` keeps `turn` and `background_tasks` apart). Card 339: so
-        # do the shells still running in the background.
-        busy = runtime.turn_running or runtime.turn.background_tasks or runtime.turn.background_shells
+        # do the shells still running in the background, except the ones marked to keep running (card 95).
+        busy = runtime.turn_running or runtime.turn.background_tasks or runtime.turn.holding_shells
         return "running" if busy else "idle"
 
     async def active_snapshot(self) -> dict:
@@ -881,9 +883,9 @@ class ChatService:
 
     async def on_stop(self, key: str, payload: dict) -> None:
         """The Stop hook, in process: once per turn, and only when the main agent REALLY finished (card 95): no
-        message queued, no permission waiting, no sub-agent still running in the background. Any of those defers the
-        notice without spending it (`stop_pushed_for_turn` stays False), so the Stop that ends the work notifies.
-        Never for a chat whose automation run is active (CA19)."""
+        message queued, no permission waiting, no sub-agent still running in the background, no background shell except
+        the ones marked to keep running. Any of those defers the notice without spending it (`stop_pushed_for_turn`
+        stays False), so the Stop that ends the work notifies. Never for a chat whose automation run is active (CA19)."""
         runtime = self.manager.get(key)
         if await self._is_automation_chat(key, runtime):
             return
@@ -896,7 +898,7 @@ class ChatService:
                 return  # still waiting for an answer: that wait notified on its own (`on_permission_pending`)
             if getattr(runtime.turn, "background_tasks", None):
                 return  # a sub-agent still works: its end wakes the main agent, whose Stop notifies
-            if getattr(runtime.turn, "background_shells", None):
+            if getattr(runtime.turn, "holding_shells", None):
                 return  # a background shell still runs: its end wakes the main agent, whose Stop notifies
             runtime.stop_pushed_for_turn = True
         await self.mark_needs_attention(key, "finished")

@@ -146,6 +146,13 @@ class TurnState:
     # Shells the CLI still runs (card 339). Apart from the sub-agents: a shell sends nothing while it runs, so it
     # is never given up for silence.
     background_shells: set = field(default_factory=set)
+    # Of those, the ones marked to keep running (card 95). They still protect the process from eviction.
+    released_shells: set = field(default_factory=set)
+
+    @property
+    def holding_shells(self) -> set:
+        """The shells whose end the user still waits for: they hold the notice and show the chat as running."""
+        return self.background_shells - self.released_shells
 
     @property
     def busy(self) -> bool:
@@ -642,6 +649,7 @@ class ChatRuntime:
         self.turn.active = self.turn.injected = self.turn.interrupting = False  # a dead process runs no turn
         self.turn.background_tasks.clear()  # nor any task in the background
         self.turn.background_shells.clear()
+        self.turn.released_shells.clear()
         self._task_signal_at.clear()
         self.agent_tool_parent.clear()
         self._progress_sent_at.clear()
@@ -768,6 +776,7 @@ class ChatRuntime:
     def _sync_background_shells(self) -> bool:
         """The shells still running (card 339) are the ones the normalizer has open: one rule for the log and for
         the live state, so neither can keep a shell the other ended. True when the set changed."""
+        self.turn.released_shells = set(self.normalizer.state.released_shells)
         open_shells = set(self.normalizer.state.shells)
         if open_shells == self.turn.background_shells:
             return False

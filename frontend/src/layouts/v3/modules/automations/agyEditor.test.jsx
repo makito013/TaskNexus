@@ -237,3 +237,30 @@ describe('the Antigravity in the list, the runs and the switch', () => {
     expect(screen.getByText('não deu para testar o cursor-agent nesta máquina (CLI sem login)')).toBeTruthy()
   })
 })
+
+describe('the copy of an Antigravity automation (card 410)', () => {
+  it('asks for the full permission again and focuses the permissions card once confirmed', async () => {
+    automationsApi.fetchAutomations.mockResolvedValue([automation(AGY_AUTOMATION)])
+    automationsApi.createAutomation.mockResolvedValue(automation({ ...AGY_AUTOMATION, id: 8 }))
+    render(
+      <ToastContext.Provider value={toast}>
+        <AutomationsScreen route={{ tab: 'editor', automationId: null, cloneFromId: 7 }} navigate={vi.fn()} search="" />
+      </ToastContext.Provider>,
+    )
+    // The loading skeleton of a copy has the same title: wait for the form itself.
+    await screen.findByLabelText('Nome da automação')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    expect((await screen.findByRole('status', { name: 'Problemas' })).textContent).toMatch(/Confirme a permissão total deste agente/)
+    expect(automationsApi.createAutomation).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar permissão total' }))
+    const dialog = document.querySelector('dialog')
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar permissão total' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Permissões do agente' })))
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(automationsApi.createAutomation).toHaveBeenCalledTimes(1))
+    expect(automationsApi.createAutomation.mock.calls[0][0]).toMatchObject({ agent_id: 'agy', approve_all_confirmed: true })
+    expect(automationsApi.updateAutomation).not.toHaveBeenCalled()
+  })
+})

@@ -7,8 +7,8 @@ export { PET_NAMES }
 //   ready:           the module has a real screen (the others render ComingSoon)
 //   islandMessage:   static phrase of the island while the module has no live data
 //   comingSoonCopy:  text of the ComingSoon panel (pet voice), only for !ready modules
-//   pet:             the module's own pet, or null (Automações). `icon` is then the rail glyph and `islandPet` the pet
-//                    that speaks on the island; use petOf(module) for "the pet to draw".
+//   pet:             the module's own pet, or null (Automações, Ajustes). `icon` is then the rail glyph and `islandPet`
+//                    the pet that speaks on the island; use petOf(module) for "the pet to draw".
 export const AUTOMATIONS_PATH = '/automations'
 
 export const MODULES = [
@@ -88,6 +88,19 @@ export const MODULES = [
     islandMessage: 'Pronto pra cuidar dos seus artefatos.',
     comingSoonCopy: null,
   },
+  {
+    // No pet of its own either. The rail label is the short "Ajustes": "Configurações" does not fit the 72px item.
+    id: 'settings',
+    pet: null,
+    icon: 'gear',
+    islandPet: 'bit',
+    path: '/settings',
+    label: 'Ajustes',
+    ariaLabel: 'Ajustes, configurações',
+    ready: true,
+    islandMessage: 'Aqui você ajusta o TaskNexus do seu jeito.',
+    comingSoonCopy: null,
+  },
 ]
 
 export const DEFAULT_MODULE_ID = 'tasks'
@@ -103,8 +116,13 @@ export const LEGACY_REDIRECTS = { '/browser': BOARD_PATH, '/projects/chats': '/p
 
 const withoutTrailingSlash = (pathname) => (pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname)
 
+// The address of a copy of an automation (card 410). One that is no route (a malformed id) goes to the list.
+const COPY_ADDRESS = /^\/automations\/[^/]+\/clone(\/|$)/
+
 export function legacyRedirectFor(pathname) {
-  return LEGACY_REDIRECTS[withoutTrailingSlash(pathname)] ?? null
+  const normalized = withoutTrailingSlash(pathname)
+  if (COPY_ADDRESS.test(normalized) && !routeForPath(normalized)) return AUTOMATIONS_PATH
+  return LEGACY_REDIRECTS[normalized] ?? null
 }
 
 // The pet that speaks for a module on the island: its own, or the borrowed one of a module with no pet.
@@ -173,12 +191,16 @@ function projectsMonitorRoute(normalized) {
 const AUTOMATION_TABS = { '': 'list', runs: 'runs', activity: 'activity' }
 const AUTOMATION_ID = /^[1-9]\d{0,15}$/
 
-// The rest of a path after "/automations/". Anything that is not a tab, "new" or a plain integer id is no route.
+// The rest of a path after "/automations/". Anything that is not a tab, "new", a plain integer id or "<id>/clone" is no route.
 function automationsRoute(rest) {
   const base = { moduleId: 'automations', view: 'automations', sessionKey: null }
   if (Object.hasOwn(AUTOMATION_TABS, rest)) return { ...base, tab: AUTOMATION_TABS[rest], automationId: null }
   if (rest === 'new') return { ...base, tab: 'editor', automationId: null }
   if (AUTOMATION_ID.test(rest)) return { ...base, tab: 'editor', automationId: Number(rest) }
+  const [sourceId, action, ...extra] = rest.split('/')
+  if (action === 'clone' && extra.length === 0 && AUTOMATION_ID.test(sourceId)) {
+    return { ...base, tab: 'editor', automationId: null, cloneFromId: Number(sourceId) }
+  }
   return null
 }
 
@@ -196,6 +218,7 @@ function automationsRoute(rest) {
 //   /automations/runs | /automations/activity         -> the tab "Execuções" / "Fila de atividade"
 //   /automations/new                                  -> the editor of a new automation
 //   /automations/<id>                                 -> the editor of automation <id> (a positive integer)
+//   /automations/<id>/clone                           -> the editor of a new automation copied from <id> (`cloneFromId`)
 //   /projects/monitor[/<encodeURIComponent(key)>]     -> the monitor of the chats of that project (view 'monitor';
 //                                                        workspaceKey '' when none was chosen)
 //   anything else                                     -> moduleForPath (a module's own screen)

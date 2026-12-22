@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from app.background_notice import KEEP_RUNNING_INSTRUCTION
 from app.chat import permissions
 from app.chat.availability import CliInfo, SdkStatus
 from app.chat.engine import ResumeFailed, SpawnFailed
@@ -555,7 +556,7 @@ def test_the_agent_system_prompt_and_escritorio_mcp_servers_are_passed_to_the_en
     wait_until(lambda: env.engine.specs)
 
     spec = env.engine.specs[0]
-    assert spec.system_prompt_append == "Answer in Portuguese."
+    assert spec.system_prompt_append == f"Answer in Portuguese. {KEEP_RUNNING_INSTRUCTION}"
     assert "escritorio-cards" in spec.mcp_servers
     assert spec.setting_sources == ("user", "project", "local") and spec.cli_path == "C:/bin/claude.exe"
 
@@ -1646,15 +1647,17 @@ def test_two_clients_switching_during_the_start_end_with_one_mode_everywhere(env
 # -- the push waits for the last turn of a queue -----------------------------------------------------------
 
 
-def _stand_in(queue, *, pending=None, background_tasks=None, background_shells=None, unattended=None):
+def _stand_in(queue, *, pending=None, background_tasks=None, background_shells=None, released_shells=None,
+              unattended=None):
     from types import SimpleNamespace
 
+    from app.chat.runtime import TurnState
     from app.chat.service import ChatService
 
     runtime = SimpleNamespace(
         stop_pushed_for_turn=False, pending=dict(pending or {}),
-        turn=SimpleNamespace(queue=queue, background_tasks=set(background_tasks or ()),
-                             background_shells=set(background_shells or ())),
+        turn=TurnState(queue=queue, background_tasks=set(background_tasks or ()),
+                       background_shells=set(background_shells or ()), released_shells=set(released_shells or ())),
         spec=SimpleNamespace(unattended=unattended),
     )
     service = SimpleNamespace(
@@ -1715,6 +1718,29 @@ def test_the_stop_with_a_wait_or_a_sub_agent_running_is_deferred_not_spent(block
     asyncio.run(ChatService.on_stop(service, "k", {}))
 
     service.mark_needs_attention.assert_awaited_once_with("k", "finished")
+
+
+def test_the_stop_with_only_a_shell_marked_to_keep_running_notifies():
+    from app.chat.service import ChatService
+
+    service, runtime = _stand_in([], background_shells={"server"}, released_shells={"server"})
+
+    asyncio.run(ChatService.on_stop(service, "k", {}))
+
+    service.mark_needs_attention.assert_awaited_once_with("k", "finished")
+    service.dispatch_push.assert_awaited_once_with("k", "finished")
+    assert runtime.turn.background_shells == {"server"}
+
+
+def test_a_plain_shell_beside_a_marked_one_still_defers_the_stop():
+    from app.chat.service import ChatService
+
+    service, runtime = _stand_in([], background_shells={"server", "build"}, released_shells={"server"})
+
+    asyncio.run(ChatService.on_stop(service, "k", {}))
+
+    service.mark_needs_attention.assert_not_awaited()
+    assert runtime.stop_pushed_for_turn is False
 
 
 def test_the_stop_of_an_automation_chat_notifies_nothing():

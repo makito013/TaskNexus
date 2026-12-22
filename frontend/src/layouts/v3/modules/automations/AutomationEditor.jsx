@@ -17,11 +17,11 @@ import TriggerCard from './TriggerCard.jsx'
 import VariablePalette from './VariablePalette.jsx'
 import { AGENT_KIND_LABELS, formatIn, hasBrokenVariable, secondsToMinutes } from './automationModel.js'
 import {
-  agentById, applyAgentChange, applyTrigger, capsOfAgent, fullPermissionText, projectScope, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isDirty,
+  agentById, applyAgentChange, applyTrigger, capsOfAgent, cloneForm, fullPermissionText, projectScope, emptyForm, fieldIdFor, fieldLabelFor, firesByItself, formFromAutomation, isCloneOpenField, isDirty,
   isEventTrigger, kindOfAgent, lossesOnAgentChange, modelLabel, modelsOf, modelUnavailable, MODEL_UNAVAILABLE_MESSAGE, toInput, requiredParamNames, slashCommandFolder, slashCommandMode, triggerHasCard,
   triggerMeta, validateForm,
 } from './editorModel.js'
-import { clearDraft, readDraft, writeDraft } from './editorDraft.js'
+import { clearDraft, cloneDraftId, readDraft, writeDraft } from './editorDraft.js'
 import { describeSaveRefusal } from './runErrors.js'
 import { isScheduleKind, kindNeedsZone } from './scheduleModel.js'
 import { formatServerWhen } from './serverClock.js'
@@ -35,8 +35,9 @@ const LEAVE_TITLE_ID = 'v3-auto-leave-title'
 // no list to pick, and the confirmation of "Aprovar tudo" is still asked before saving.
 function FullPermissionCard({ agentName, confirmed, problem, onConfirm }) {
   const [confirming, setConfirming] = useState(false)
+  const cardRef = useRef(null)
   return (
-    <section className="v3-auto-card" id="v3-auto-f-permissions" tabIndex={-1} aria-label="Permissões do agente">
+    <section ref={cardRef} className="v3-auto-card" id="v3-auto-f-permissions" tabIndex={-1} aria-label="Permissões do agente">
       <h2 className="v3-type-label">Permissões do agente</h2>
       <div className="v3-callout v3-callout--warn">
         <DialogIcon name="alert" />
@@ -54,18 +55,23 @@ function FullPermissionCard({ agentName, confirmed, problem, onConfirm }) {
         <ApproveAllConfirm
           unrestrictedAgent={agentName}
           onCancel={() => setConfirming(false)}
-          onConfirm={() => { setConfirming(false); onConfirm() }}
+          onConfirm={() => {
+            setConfirming(false)
+            onConfirm()
+            // The button that opened the dialog is gone once confirmed: the focus stays on the card.
+            window.setTimeout(() => cardRef.current?.focus(), 0)
+          }}
         />
       ) : null}
     </section>
   )
 }
 
-function Skeleton() {
+function Skeleton({ title, status }) {
   return (
     <div className="v3-screen v3-auto-screen" role="status" aria-busy="true">
-      <h1 tabIndex={-1} className="v3-type-title-lg v3-screen__title">Automação</h1>
-      <span className="v3-auto-sr-only">Carregando a automação…</span>
+      <h1 tabIndex={-1} className="v3-type-title-lg v3-screen__title">{title}</h1>
+      <span className="v3-auto-sr-only">{status}</span>
       <div aria-hidden="true" className="v3-auto-skeletons">
         {[0, 1, 2].map((index) => (
           <div key={index} className="v3-auto-skeleton">
@@ -104,12 +110,19 @@ const OPEN_PROBLEMS_BY_CODE = {
 }
 const openProblemText = (problem) => OPEN_PROBLEMS_BY_CODE[problem.code] ?? OPEN_PROBLEMS[problem.field] ?? null
 
-function EditorBody({ existing, capabilities }) {
+// `existing` is the saved automation being edited; `source` is the one a new automation is copied from (card 410). The
+// source only fills the form: with `existing` null the editor creates, so the source is never written.
+function EditorBody({ existing, source = null, capabilities }) {
   const { automations, go, openRunNow, toast, scheduleInfo, registerLeaveGuard, markSaved } = useAutomationsData()
-  const startForm = useMemo(() => (existing ? formFromAutomation(existing, capabilities.data) : emptyForm(capabilities.data)), [existing, capabilities.data])
+  const startForm = useMemo(() => {
+    if (existing) return formFromAutomation(existing, capabilities.data)
+    return source ? cloneForm(source, capabilities.data) : emptyForm(capabilities.data)
+  }, [existing, source, capabilities.data])
+  // Where the draft lives while nothing was created yet: null is "Nova automação", a copy has its own.
+  const unsavedDraftId = source ? cloneDraftId(source.id) : null
   const [initial, setInitial] = useState(startForm)
   // A draft kept on this device (card 412) comes back over the saved form; the saved automation itself is not touched.
-  const [restored] = useState(() => readDraft(existing?.id ?? null, startForm))
+  const [restored] = useState(() => readDraft(existing?.id ?? unsavedDraftId, startForm))
   const [form, setFormState] = useState(restored ? { ...startForm, ...restored, approveAllConfirmed: startForm.approveAllConfirmed } : startForm)
   const [draftNotice, setDraftNotice] = useState(Boolean(restored))
   const [saved, setSaved] = useState(existing)
@@ -120,6 +133,11 @@ function EditorBody({ existing, capabilities }) {
   // { proceed } while the "Sair sem salvar?" dialog asks; `proceed` goes where the person asked to go.
   const [leaving, setLeaving] = useState(null)
   const commandRef = useRef(null)
+  const titleRef = useRef(null)
+  // A copy starts on its title: not on the name, which would open the keyboard of a phone and skip the notice.
+  useEffect(() => {
+    if (source) titleRef.current?.focus()
+  }, [source])
   const caps = capabilities.data
   const registry = useWorkspaceRegistry()
   const columns = useBoardColumns({ enabled: true })
@@ -175,8 +193,8 @@ function EditorBody({ existing, capabilities }) {
   const shown = showProblems ? problems : serverProblems
   const problemOf = (...fields) => shown.find((problem) => fields.includes(problem.field))?.message
   const dirty = isDirty(form, initial)
-  // The draft lives under the id of the saved automation ('new' until it is created).
-  const draftKey = saved?.id ?? null
+  // The draft lives under the id of the saved automation, once there is one.
+  const draftKey = saved?.id ?? unsavedDraftId
 
   // The latest values, for what outlives a render: the leave guard, the page events and a save that ends late.
   const latestRef = useRef(null)
@@ -274,6 +292,10 @@ function EditorBody({ existing, capabilities }) {
   }, [])
 
   const isNew = !saved
+  const isUnsavedCopy = Boolean(source) && isNew
+  // What the copy inherits broken is listed as soon as it opens; "Salvar" then shows the whole list instead.
+  const inheritedProblems = isUnsavedCopy && !showProblems ? clientProblems.filter((problem) => isCloneOpenField(problem.field)) : []
+  const confirmationNotCopied = source?.permission_mode === 'approve_all' && form.permissionMode === 'approve_all' && !form.approveAllConfirmed
   const eventTrigger = isEventTrigger(form.triggerEvent)
   const timed = isScheduleKind(form.triggerEvent)
   const hasCard = triggerHasCard(form.triggerEvent)
@@ -441,13 +463,18 @@ function EditorBody({ existing, capabilities }) {
     <div className="v3-screen v3-auto-screen v3-auto-editor">
       <header className="v3-auto-topbar">
         <Button variant="text" className="v3-auto-touch" onClick={() => askToLeave(() => go('/automations'))}>← Automações</Button>
-        <h1 tabIndex={-1} className="v3-type-title-lg v3-screen__title v3-auto-topbar__title">{saved?.name ?? 'Nova automação'}</h1>
+        <h1 ref={titleRef} tabIndex={-1} className="v3-type-title-lg v3-screen__title v3-auto-topbar__title">{saved?.name ?? 'Nova automação'}</h1>
       </header>
 
       {draftNotice && dirty ? (
         <div className="v3-callout v3-callout--info" role="status">
           <DialogIcon name="alert" />
-          {isNew ? (
+          {isUnsavedCopy ? (
+            <p className="v3-type-body-sm">
+              Continuando a cópia que você começou.{' '}
+              <button type="button" className="v3-auto-linkbtn" onClick={discardDraft}>Voltar à cópia sem mudanças</button>
+            </p>
+          ) : isNew ? (
             <p className="v3-type-body-sm">
               Continuando a automação que você começou.{' '}
               <button type="button" className="v3-auto-linkbtn" onClick={discardDraft}>Começar do zero</button>
@@ -458,6 +485,28 @@ function EditorBody({ existing, capabilities }) {
               <button type="button" className="v3-auto-linkbtn" onClick={discardDraft}>Descartar rascunho</button>
             </p>
           )}
+        </div>
+      ) : null}
+
+      {isUnsavedCopy ? (
+        <div className="v3-callout v3-callout--info" role="note" aria-label="Cópia de automação">
+          <DialogIcon name="info" />
+          <div className="v3-auto-copy v3-type-body-sm">
+            <p>Cópia de “{source.name}”. Nada é criado até você clicar em Salvar, e a original não muda.</p>
+            {!form.enabled ? (
+              <p>
+                {firesByItself(form.triggerEvent)
+                  ? 'A cópia abre desligada para não disparar junto com a original.'
+                  : 'A cópia vai ser criada desligada. Ligue pela lista quando quiser.'}
+              </p>
+            ) : null}
+            {confirmationNotCopied ? (
+              <p>
+                A confirmação de permissão total não é copiada. Confirme de novo antes de salvar.{' '}
+                <button type="button" className="v3-auto-linkbtn v3-auto-touch" onClick={() => focusById('v3-auto-f-permissions')}>Ir para as permissões</button>
+              </p>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -509,6 +558,18 @@ function EditorBody({ existing, capabilities }) {
               <DialogIcon name="alert" size={14} />
               <button type="button" className="v3-auto-linkbtn" onClick={() => focusById(fieldIdFor(item.field))}>{fieldLabelFor(item.field)}</button>
               : {openProblemText(item)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {inheritedProblems.length > 0 ? (
+        <ul className="v3-auto-problems" role="status" aria-label="Precisa de ajuste">
+          {inheritedProblems.map((problem, index) => (
+            <li key={`${problem.field}:${index}`} className="v3-msg v3-msg--warn">
+              <DialogIcon name="alert" size={14} />
+              <button type="button" className="v3-auto-linkbtn" onClick={() => focusById(fieldIdFor(problem.field))}>{fieldLabelFor(problem.field)}</button>
+              : {problem.message}
             </li>
           ))}
         </ul>
@@ -744,7 +805,9 @@ function EditorBody({ existing, capabilities }) {
           <p className="v3-type-body-sm">
             {saving
               ? 'O que você já enviou está sendo salvo e vai ficar salvo. A escolha vale só para o que você digitou depois de clicar em Salvar: guardar como rascunho neste aparelho ou deixar de lado. Se o salvamento falhar, você recebe um aviso.'
-              : isNew
+              : isUnsavedCopy
+                ? 'Esta cópia ainda não foi criada. Se guardar o rascunho, ele volta quando você clonar a mesma automação de novo.'
+                : isNew
                 ? 'Esta automação ainda não foi criada. Se guardar o rascunho, ele volta quando você abrir Nova automação.'
                 : 'O que você mudou nesta automação ainda não foi salvo. A automação salva continua como está; se guardar o rascunho, ele volta quando você reabrir.'}
           </p>
@@ -754,30 +817,44 @@ function EditorBody({ existing, capabilities }) {
   )
 }
 
-// The editor of a new automation or of one that exists. It waits for the two reads it stands on (the capabilities
-// and, for an existing one, the list); the body then owns the form.
-export default function AutomationEditor({ automationId }) {
+// The editor of a new automation, of one that exists or of a copy. It waits for the reads it stands on (the capabilities
+// and, when an automation is involved, the list); the body then owns the form.
+export default function AutomationEditor({ automationId, cloneFromId = null }) {
   const { capabilities, automations, go } = useAutomationsData()
-  const existing = automationId != null ? automations.automations.find((item) => item.id === automationId) ?? null : null
+  const findById = (id) => automations.automations.find((item) => item.id === id) ?? null
+  const existing = automationId != null ? findById(automationId) : null
+  const isCopy = cloneFromId != null
+  // The source of a copy is taken once, as first read: a later read of the list (or its deletion on another tab) must
+  // not replace or drop what the person is filling in.
+  const sourceRef = useRef(null)
+  if (isCopy && !sourceRef.current) sourceRef.current = findById(cloneFromId)
+  const source = sourceRef.current
+  const title = isCopy ? 'Nova automação' : 'Automação'
+  const waitsForList = automationId != null || (isCopy && !source)
   const back = <Button variant="secondary" size="sm" onClick={() => go('/automations')}>Voltar para as automações</Button>
 
   if (capabilities.status === 'failed') {
     return (
-      <Blocked title="Automação" action={<Button variant="secondary" size="sm" onClick={capabilities.refetch}>Tentar de novo</Button>}>
+      <Blocked title={title} action={<Button variant="secondary" size="sm" onClick={capabilities.refetch}>Tentar de novo</Button>}>
         <b>Não consegui carregar o que cada agente pode fazer.</b> Nada foi alterado.
       </Blocked>
     )
   }
-  if (capabilities.status !== 'ready' || (automationId != null && automations.status === 'loading')) return <Skeleton />
-  if (automationId != null && automations.status === 'failed') {
+  if (capabilities.status !== 'ready' || (waitsForList && automations.status === 'loading')) {
+    return <Skeleton title={title} status={isCopy ? 'Carregando a cópia…' : 'Carregando a automação…'} />
+  }
+  if (waitsForList && automations.status === 'failed') {
     return (
-      <Blocked title="Automação" action={<Button variant="secondary" size="sm" onClick={automations.refetch}>Tentar de novo</Button>}>
-        <b>Não consegui carregar a automação.</b> Nada foi alterado.
+      <Blocked title={title} action={<Button variant="secondary" size="sm" onClick={automations.refetch}>Tentar de novo</Button>}>
+        <b>{isCopy ? 'Não consegui carregar a automação que você quer clonar.' : 'Não consegui carregar a automação.'}</b> Nada foi alterado.
       </Blocked>
     )
   }
   if (automationId != null && !existing) {
-    return <Blocked title="Automação" action={back}><b>Esta automação não existe mais.</b></Blocked>
+    return <Blocked title={title} action={back}><b>Esta automação não existe mais.</b></Blocked>
   }
-  return <EditorBody existing={existing} capabilities={capabilities} />
+  if (isCopy && !source) {
+    return <Blocked title={title} action={back}><b>A automação que você quis clonar não existe mais.</b></Blocked>
+  }
+  return <EditorBody existing={existing} source={source} capabilities={capabilities} />
 }

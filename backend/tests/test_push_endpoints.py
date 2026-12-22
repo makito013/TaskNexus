@@ -426,6 +426,41 @@ def test_stop_with_background_work_waits_for_the_final_stop(client, fake_webpush
     _wait_for_push_calls(fake_webpush, 1)
 
 
+# A Stop input captured from claude CLI 2.1.354.
+_KEPT_SHELL = {
+    "id": "bmueh6kc6", "type": "shell", "status": "running",
+    "description": "[keep-running] dev server", "command": "sleep 40",
+}
+_PLAIN_SHELL = {"id": "b2", "type": "shell", "status": "running", "description": "run the tests"}
+
+
+def test_stop_with_a_shell_marked_to_keep_running_notifies(client, fake_webpush):
+    client.post("/api/push/subscriptions", json=_subscription_body())
+    _seed_session("sid-1")
+
+    client.post("/api/hooks/stop", json={"session_id": "sid-1", "background_tasks": [_KEPT_SHELL]})
+
+    _wait_for_push_calls(fake_webpush, 1)
+    assert _meta(client)["needs_attention"] is True
+
+
+@pytest.mark.parametrize("tasks", [
+    [_PLAIN_SHELL],
+    [{**_KEPT_SHELL, "type": "subagent"}],
+    [{**_KEPT_SHELL, "type": "workflow"}],
+    [_KEPT_SHELL, _PLAIN_SHELL],
+    [{**_PLAIN_SHELL, "command": "[keep-running] npm run dev"}],
+])
+def test_stop_keeps_waiting_when_the_marker_does_not_release(client, fake_webpush, tasks):
+    client.post("/api/push/subscriptions", json=_subscription_body())
+    _seed_session("sid-1")
+
+    client.post("/api/hooks/stop", json={"session_id": "sid-1", "background_tasks": tasks})
+
+    assert _meta(client)["needs_attention"] is False
+    assert fake_webpush.call_count == 0
+
+
 def test_stop_with_a_completed_sub_agent_still_notifies(client, fake_webpush):
     client.post("/api/push/subscriptions", json=_subscription_body())
     _seed_session("sid-1")

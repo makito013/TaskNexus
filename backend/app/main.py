@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pydantic import ValidationError
 from dotenv import load_dotenv
+from app.background_notice import is_keep_running, with_keep_running_instruction
 from app.conversation_store import ConversationStore
 from app.chat.availability import CliResolver, sdk_status, warn_if_session_env_inherited
 from app.automation_pty_host import (
@@ -1454,8 +1455,11 @@ def _build_pty_cmd(
     """Builds the claude CLI invocation for interactive PTY mode (PTY-03).
 
     No "-p", no "--output-format" — interactive REPL is required.
-    --append-system-prompt is only ever passed for fresh sessions; on
-    --resume, Claude already has the system prompt from the original spawn.
+    A single --append-system-prompt is always passed. A fresh session gets the
+    agent's prompt followed by the keep-running instruction (card 95). On
+    --resume the agent's prompt is not sent again (Claude already has it from
+    the original spawn), only the instruction, so conversations that predate
+    it still learn the marker.
 
     --mcp-config is added unconditionally (fresh AND resume) — the
     criar_tarefa_validacao tool must be available regardless of how the
@@ -1471,12 +1475,8 @@ def _build_pty_cmd(
         "--settings", _build_stop_hook_settings(),
         "--mcp-config", _build_mcp_config_json(session_id),
     ]
-    if resume:
-        cmd += ["--resume", session_id]
-    else:
-        cmd += ["--session-id", session_id]
-        if system_prompt:
-            cmd += ["--append-system-prompt", system_prompt]
+    cmd += ["--resume" if resume else "--session-id", session_id]
+    cmd += ["--append-system-prompt", with_keep_running_instruction(None if resume else system_prompt)]
     return cmd
 
 
@@ -2181,7 +2181,9 @@ _WAKING_BACKGROUND_TYPES = frozenset({"subagent", "shell", "workflow"})
 
 def _has_waking_background_task(payload: dict) -> bool:
     """Whether the Stop hook input of the claude CLI lists work still running in
-    the background. An old CLI or codex sends no `background_tasks`: False."""
+    the background that holds the notice. A shell whose description carries the
+    keep-running marker does not; sub-agents and workflows always do. An old CLI
+    or codex sends no `background_tasks`: False."""
     tasks = payload.get("background_tasks")
     if not isinstance(tasks, list):
         return False
@@ -2191,6 +2193,7 @@ def _has_waking_background_task(payload: dict) -> bool:
         isinstance(task, dict)
         and task.get("type") in _WAKING_BACKGROUND_TYPES
         and task.get("status", "running") == "running"
+        and not (task.get("type") == "shell" and is_keep_running(task.get("description")))
         for task in tasks
     )
 
@@ -2210,7 +2213,8 @@ async def hook_stop(request: Request):
 
     Card 95: kind "finished", once per turn (`_attention_notified`), never for
     a session whose automation run is active. While a sub-agent or a background
-    shell still runs, nothing is sent and the once-per-turn notice is not spent.
+    shell still runs, nothing is sent and the once-per-turn notice is not spent,
+    except for a shell marked to keep running (`_has_waking_background_task`).
 
     Card 413: an unnamed claude terminal is named first, so the push carries the name.
     """

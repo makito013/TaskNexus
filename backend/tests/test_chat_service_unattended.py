@@ -70,6 +70,8 @@ def test_create_unattended_stores_the_policy_and_starts_the_first_turn_in_line(e
     spec = env.engine.specs[-1]
     assert spec.unattended == UnattendedPolicy(mode=mode, allowed_tools=("Read", "Agent"), run_id="run-1")
     assert spec.permission_mode == cli_mode
+    # An automation notifies nothing, so it is not taught the keep-running marker (card 95).
+    assert spec.system_prompt_append is None
     assert env.engine.last.queries == ["run the automation"]  # sent before create_unattended returned
     wait_until(lambda: observer.settled)
     assert observer.settled[0]["is_error"] is False
