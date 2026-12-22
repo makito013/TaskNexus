@@ -5,7 +5,7 @@ import { api } from '../../services/api.js'
 import { automationsApi } from '../../services/automationsApi.js'
 import { workspacesApi } from '../../services/workspacesApi.js'
 import AppV3 from './AppV3.jsx'
-import { CAPABILITIES, automation } from './modules/automations/automationsFixtures.js'
+import { CAPABILITIES, automation, run } from './modules/automations/automationsFixtures.js'
 
 installDialogElementStub()
 
@@ -62,6 +62,20 @@ describe('AppV3 with Automações', () => {
     window.history.back()
     await waitFor(() => expect(window.location.pathname).toBe('/automations'))
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Automações' }).getAttribute('aria-selected')).toBe('true'))
+  })
+
+  it('the tab of the runs lives in the address, with no new entry in the history', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [run({ id: 'f', status: 'failed', ended_at: 5 })], next_before: null })
+    vi.spyOn(automationsApi, 'fetchRun').mockResolvedValue(run({ id: 'f', status: 'failed', ended_at: 5 }))
+    startAt('/automations/runs?run=f')
+    render(<AppV3 initialTheme="light" />)
+    await waitFor(() => expect(document.querySelector('[data-run-id="f"]')).toBeTruthy())
+    expect(window.location.search).toBe('?run=f&view=errors')
+    const entries = window.history.length
+    fireEvent.click(screen.getByRole('radio', { name: /^Concluídas/ }))
+    expect(window.location.search).toBe('?view=done')
+    expect(await screen.findByText('Nenhuma execução concluída ainda.')).toBeTruthy()
+    expect(window.history.length).toBe(entries)
   })
 
   it('opens the editor of a new automation from its route', async () => {

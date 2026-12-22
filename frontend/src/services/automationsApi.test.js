@@ -16,6 +16,10 @@ describe('automationsApi routes', () => {
     ['fetchRuns', [{ status: 'running', limit: 50 }], 'GET', '/api/automations/runs?status=running&limit=50'],
     ['fetchRuns', [{ automationId: 3, before: 12.5 }], 'GET', '/api/automations/runs?automation_id=3&before=12.5'],
     ['fetchRuns', [], 'GET', '/api/automations/runs'],
+    ['fetchRuns', [{ view: 'errors', limit: 50, before: 12.5, beforeId: 'a' }], 'GET', '/api/automations/runs?view=errors&limit=50&before=12.5&before_id=a'],
+    ['fetchRuns', [{ limit: 50, summary: 1 }], 'GET', '/api/automations/runs?limit=50&summary=1'],
+    ['triageRun', ['3f9c', 'done'], 'POST', '/api/automations/runs/3f9c/triage'],
+    ['untriageRun', ['3f9c'], 'DELETE', '/api/automations/runs/3f9c/triage'],
     ['fetchCardOptions', [{ q: '#132' }], 'GET', '/api/automations/card-options?q=%23132&limit=20'],
     ['fetchCardOptions', [{}], 'GET', '/api/automations/card-options?limit=20'],
     ['fetchCommands', [{ folderRef: 'a/b', agentId: 'claude-main' }], 'GET', '/api/automations/commands?folder_ref=a%2Fb&agent_id=claude-main'],
@@ -37,9 +41,13 @@ describe('automationsApi routes', () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
     await automationsApi.switchAgent('a/b', 'claude-podesubir')
     await automationsApi.retryNow('a/b')
+    await automationsApi.triageRun('a/b', 'error')
+    await automationsApi.untriageRun('a/b')
     expect(spy.mock.calls.map(([url, init]) => [url, init.method, init.body])).toEqual([
       ['/api/automations/runs/a%2Fb/switch-agent', 'POST', '{"agent_id":"claude-podesubir"}'],
       ['/api/automations/runs/a%2Fb/retry-now', 'POST', undefined],
+      ['/api/automations/runs/a%2Fb/triage', 'POST', '{"outcome":"error"}'],
+      ['/api/automations/runs/a%2Fb/triage', 'DELETE', undefined],
     ])
   })
 

@@ -5,7 +5,7 @@ import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 vi.mock('../../../../services/automationsApi.js', () => ({
   automationsApi: {
     getScheduleInfo: vi.fn(), schedulePreview: vi.fn(), putTimezone: vi.fn(),
-    fetchCapabilities: vi.fn(), fetchAutomations: vi.fn(), fetchRuns: vi.fn(), createAutomation: vi.fn(), updateAutomation: vi.fn(),
+    fetchCapabilities: vi.fn(), fetchAutomations: vi.fn(), fetchRuns: vi.fn(), fetchRun: vi.fn(), triageRun: vi.fn(), untriageRun: vi.fn(), createAutomation: vi.fn(), updateAutomation: vi.fn(),
     setEnabled: vi.fn(), deleteAutomation: vi.fn(), runNow: vi.fn(), cancelRun: vi.fn(), previewCommand: vi.fn(),
     fetchCardOptions: vi.fn(), fetchCommands: vi.fn(),
   },
@@ -25,6 +25,8 @@ const { monitorApi } = await import('../../../../services/monitorApi.js')
 const { gridListOf, gridOf } = await import('../../../../test/monitorGridFixtures.js')
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { default: AutomationsScreen } = await import('./AutomationsScreen.jsx')
+const { viewOf } = await import('./runStates.js')
+const { IslandProvider } = await import('../../IslandContext.jsx')
 const { CAPABILITIES, automation, run , SCHEDULE_INFO, SCHEDULE_PREVIEW } = await import('./automationsFixtures.js')
 
 installDialogElementStub()
@@ -131,23 +133,81 @@ describe('AutomationsScreen', () => {
     await screen.findByText('Você ainda não criou nenhuma automação.')
   })
 
-  it('counts the runs that ask for attention on the tab and clears the count when the tab opens', async () => {
-    automationsApi.fetchRuns.mockResolvedValue({
-      runs: [run({ id: 'r1', status: 'failed', failure_kind: 'timeout', ended_at: 1765300500 })],
+  describe('the counters of the runs', () => {
+    const warned = (id) => run({ id, status: 'succeeded_with_warnings', ended_at: 1765300500 })
+    const failed = (id, endedAt = 1765300500) => run({ id, status: 'failed', failure_kind: 'timeout', ended_at: endedAt })
+    // The server: every read answers the same runs, cut by the tab it asks for.
+    const serve = (runs, summary = {}) => automationsApi.fetchRuns.mockImplementation(async ({ view }) => ({
+      runs: view ? runs.filter((item) => viewOf(item) === view) : runs,
       next_before: null,
+      next_before_id: null,
+      summary: { attention: runs.filter((item) => viewOf(item) === 'attention').length, attention_capped: false, active: 0, ...summary },
+    }))
+    const RUNS = { tab: 'runs', automationId: null }
+
+    it('opening the tab does not lower what waits for a decision; deciding does', async () => {
+      serve([warned('r1')])
+      renderScreen(RUNS, '?view=attention')
+      const choice = await screen.findByRole('button', { name: /^Marcar como concluída/ })
+      expect(screen.getByRole('tab', { name: 'Execuções, 1 pede atenção' })).toBeTruthy()
+      automationsApi.triageRun.mockImplementation(async (id, outcome) => {
+        const triaged = { ...warned(id), triage: outcome, triaged_at: 1765300900 }
+        serve([triaged])
+        return triaged
+      })
+      fireEvent.click(choice)
+      await waitFor(() => expect(screen.getByRole('tab', { name: 'Execuções' })).toBeTruthy())
+      expect(automationsApi.triageRun).toHaveBeenCalledTimes(1)
+      expect(automationsApi.triageRun).toHaveBeenCalledWith('r1', 'done')
+      fireEvent.click(screen.getByRole('radio', { name: 'Concluídas' }))
+      expect(await screen.findByText('Marcada por você como concluída')).toBeTruthy()
     })
-    const first = renderScreen()
-    await screen.findByRole('tab', { name: 'Execuções, 1 pede atenção' })
-    first.unmount()
-    renderScreen({ tab: 'runs', automationId: null })
-    await screen.findByText('Revisar card', { selector: '.v3-auto-run__name' })
-    await waitFor(() => expect(screen.getByRole('tab', { name: 'Execuções' })).toBeTruthy())
+
+    it('the failures not seen on this device count apart, and showing "Erros" clears them', async () => {
+      serve([warned('w'), failed('f1'), failed('f2')])
+      const first = renderScreen()
+      await screen.findByRole('tab', { name: 'Execuções, 1 pede atenção, 2 erros não vistos' })
+      first.unmount()
+      const second = renderScreen(RUNS)
+      await screen.findByRole('radio', { name: 'Erros, 2 não vistas' })
+      expect(window.localStorage.getItem('tasknexus.v3.automations.runsSeenAt')).toBeNull()
+      fireEvent.click(screen.getByRole('radio', { name: 'Erros, 2 não vistas' }))
+      await screen.findByRole('radio', { name: 'Erros' })
+      expect(screen.getByRole('tab', { name: 'Execuções, 1 pede atenção' })).toBeTruthy()
+      expect(window.localStorage.getItem('tasknexus.v3.automations.runsSeenAt')).toBe('1765300500')
+      second.unmount()
+      serve([failed('f1'), failed('f3', 1765300999)])
+      renderScreen()
+      await screen.findByRole('tab', { name: 'Execuções, 1 erro não visto' })
+    })
+
+    it('says "200+" when the server stopped counting', async () => {
+      serve([warned('w')], { attention: 200, attention_capped: true })
+      renderScreen()
+      expect((await screen.findByRole('tab', { name: 'Execuções, 200+ pedem atenção' })).textContent).toBe('Execuções200+')
+    })
+
+    it.each([
+      ['what waits for a decision', [warned('w'), failed('f')], '1 execução pede sua atenção.', '/automations/runs?view=attention'],
+      ['the errors not seen', [failed('f'), run({ id: 'q', status: 'waiting_retry' })], '1 execução com erro ainda não vista.', '/automations/runs?view=errors'],
+      ['the ones that wait', [run({ id: 'q', status: 'waiting_retry' })], '1 execução esperando para tentar de novo.', '/automations/runs?view=active&status=waiting_retry'],
+    ])('the island leads to %s first', async (_label, runs, message, path) => {
+      serve(runs)
+      const reports = []
+      const navigate = vi.fn()
+      render(<IslandProvider value={(report) => reports.push(report)}><AutomationsScreen route={{ tab: 'list', automationId: null }} navigate={navigate} /></IslandProvider>)
+      await waitFor(() => expect(reports.at(-1)?.message).toBe(message))
+      reports.at(-1).actions[0].onClick()
+      expect(navigate).toHaveBeenCalledWith(path)
+    })
   })
 
   it('marks the run of the address in the list of runs', async () => {
-    automationsApi.fetchRuns.mockResolvedValue({ runs: [run({ id: 'r9' }), run({ id: 'r8' })], next_before: null })
+    const runs = [run({ id: 'r9' }), run({ id: 'r8' })]
+    automationsApi.fetchRuns.mockResolvedValue({ runs, next_before: null })
+    automationsApi.fetchRun.mockResolvedValue(runs[0])
     renderScreen({ tab: 'runs', automationId: null }, '?run=r9')
-    await waitFor(() => expect(document.querySelector('[data-run-id="r9"]').getAttribute('aria-current')).toBe('true'))
+    await waitFor(() => expect(document.querySelector('[data-run-id="r9"]')?.getAttribute('aria-current')).toBe('true'))
     expect(document.querySelector('[data-run-id="r8"]').getAttribute('aria-current')).toBeNull()
   })
 

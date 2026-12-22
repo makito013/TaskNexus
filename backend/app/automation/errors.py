@@ -8,6 +8,8 @@ HTTP_STATUS = {
     "automation_not_found": 404, "run_not_found": 404, "layout_not_found": 404,
     "automation_disabled": 409, "run_already_active": 409, "automation_has_active_run": 409,
     "run_already_finished": 409, "run_not_waiting": 409,
+    # Card 414: a run that cannot be triaged (still active, or skipped).
+    "run_not_finished": 409, "run_not_triageable": 409,
     # Phase 4 (contract C24.8). Codes of a refused grid, never of a run: they stay out of the lists of run codes below.
     "layout_conflict": 409, "last_layout": 409,
 }

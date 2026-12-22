@@ -83,6 +83,7 @@ const V3_CHAIN_SOURCES = [
   './modules/automations/RunRow.jsx',
   './modules/automations/RunStateChip.jsx',
   './modules/automations/RunsTab.jsx',
+  './modules/automations/RunsViewSwitch.jsx',
   './modules/automations/SentenceGaps.jsx',
   './modules/automations/ToolPermissionList.jsx',
   './modules/automations/VariablePalette.jsx',

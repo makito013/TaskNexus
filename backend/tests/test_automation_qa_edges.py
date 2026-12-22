@@ -295,7 +295,7 @@ def test_runs_listing_validates_paging_and_pages_without_repeats(env):
 
     assert len(page["runs"]) == 2 and page["next_before"] is not None
     assert not {r["id"] for r in page["runs"]} & {r["id"] for r in rest["runs"]}
-    for bad in ("limit=0", "limit=201", "limit=x", "automation_id=abc", "before=abc"):
+    for bad in ("limit=0", "limit=201", "limit=x", "automation_id=abc", "before=abc", "view=bogus"):
         assert env.client.get(f"/api/automations/runs?{bad}").status_code == 422, bad
 
 

@@ -281,7 +281,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   } else if (route?.view === 'automations') {
     // No screenKey: the tabs and the editor are routes of one screen, which keeps its data between them.
     Screen = AutomationsScreen
-    screenProps = { route, navigate, search, registerLeaveGuard }
+    screenProps = { route, navigate, replace, search, registerLeaveGuard }
   }
 
   return (

@@ -88,8 +88,11 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
     @router.get("/api/automations/runs")
     async def list_runs(
         status: str | None = None, automation_id: str | None = None, limit: str | None = None, before: str | None = None,
+        view: str | None = None, before_id: str | None = None, summary: str | None = None,
     ):
-        return await respond(lambda: service.list_runs(status, automation_id, limit, before))
+        return await respond(lambda: service.list_runs(
+            status, automation_id, limit, before, view=view, before_id=before_id, summary=summary,
+        ))
 
     @router.get("/api/automations/runs/{run_id}")
     async def get_run(run_id: str):
@@ -110,6 +113,14 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
     @router.post("/api/automations/runs/{run_id}/ack")
     async def ack_run(run_id: str):
         return await respond(lambda: service.ack_run(run_id), 204)
+
+    @router.post("/api/automations/runs/{run_id}/triage")
+    async def triage_run(run_id: str, request: Request):
+        return await respond(lambda: _with_body(request, lambda raw: service.triage_run(run_id, raw)))
+
+    @router.delete("/api/automations/runs/{run_id}/triage")
+    async def untriage_run(run_id: str):
+        return await respond(lambda: service.untriage_run(run_id))
 
     @router.get("/api/automations/runs/{run_id}/agent-options")
     async def agent_options(run_id: str):

@@ -1,8 +1,9 @@
+import { StrictMode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 
 vi.mock('../../../../services/automationsApi.js', () => ({
-  automationsApi: { fetchRuns: vi.fn(), cancelRun: vi.fn(), retryNow: vi.fn(), switchAgent: vi.fn(), ackRun: vi.fn() },
+  automationsApi: { fetchRuns: vi.fn(), cancelRun: vi.fn(), retryNow: vi.fn(), switchAgent: vi.fn(), ackRun: vi.fn(), triageRun: vi.fn(), untriageRun: vi.fn() },
 }))
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { useRuns, RUNS_POLL_MS } = await import('./useRuns.js')
@@ -21,6 +22,8 @@ beforeEach(() => {
   automationsApi.retryNow.mockReset()
   automationsApi.switchAgent.mockReset()
   automationsApi.ackRun.mockReset()
+  automationsApi.triageRun.mockReset()
+  automationsApi.untriageRun.mockReset()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -35,7 +38,7 @@ describe('useRuns', () => {
     expect(result.current.status).toBe('ready')
     expect(result.current.runs.map((item) => item.id)).toEqual(['a'])
     expect(automationsApi.fetchRuns).toHaveBeenCalledTimes(1)
-    expect(automationsApi.fetchRuns).toHaveBeenCalledWith({ limit: 50 })
+    expect(automationsApi.fetchRuns).toHaveBeenCalledWith({ limit: 50, summary: 1 })
     await act(async () => { await vi.advanceTimersByTimeAsync(RUNS_POLL_MS) })
     expect(automationsApi.fetchRuns).toHaveBeenCalledTimes(2)
     await act(async () => { await vi.advanceTimersByTimeAsync(RUNS_POLL_MS * 2) })
@@ -94,21 +97,68 @@ describe('useRuns', () => {
     expect(result.current.runs[0].id).toBe('b')
   })
 
-  it('loads older pages by the cursor and keeps them across the polling', async () => {
-    automationsApi.fetchRuns.mockResolvedValueOnce({ runs: [run('a')], next_before: 5 })
+  it('arrives under StrictMode too, which mounts the hook twice', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [run('a')], next_before: null })
+    const { result } = renderHook(() => useRuns(), { wrapper: StrictMode })
+    await act(async () => {})
+    expect(result.current.status).toBe('ready')
+  })
+
+  it('exposes the counts of the server, null until they arrive', async () => {
+    const summary = { attention: 3, attention_capped: false, active: 2 }
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [run('a')], next_before: null, summary })
+    const { result } = renderHook(() => useRuns())
+    expect(result.current.summary).toBeNull()
+    await act(async () => {})
+    expect(result.current.summary).toEqual(summary)
+  })
+
+  it('triage and untriage call the api once and answer the run with the summary read afterwards', async () => {
+    const counts = (attention) => ({ attention, attention_capped: false, active: 0 })
+    automationsApi.fetchRuns.mockResolvedValueOnce({ runs: [], next_before: null, summary: counts(2) })
     const { result } = renderHook(() => useRuns())
     await act(async () => {})
-    expect(result.current.hasMore).toBe(true)
-    automationsApi.fetchRuns.mockResolvedValueOnce({ runs: [run('old')], next_before: null })
-    await act(async () => { await result.current.loadMore() })
-    expect(automationsApi.fetchRuns).toHaveBeenLastCalledWith({ limit: 50, before: 5 })
-    expect(result.current.runs.map((item) => item.id)).toEqual(['a', 'old'])
-    expect(result.current.hasMore).toBe(false)
-    automationsApi.fetchRuns.mockResolvedValue({ runs: [run('a', { status: 'succeeded' })], next_before: 5 })
-    await act(async () => { await vi.advanceTimersByTimeAsync(RUNS_POLL_MS) })
-    expect(result.current.runs.map((item) => item.id)).toEqual(['a', 'old'])
-    expect(result.current.runs[0].status).toBe('succeeded')
-    expect(result.current.hasMore).toBe(false)
+    automationsApi.triageRun.mockResolvedValue({ id: 'a', triage: 'done' })
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null, summary: counts(1) })
+    let answer
+    await act(async () => { answer = await result.current.triage('a', 'done') })
+    expect(automationsApi.triageRun).toHaveBeenCalledTimes(1)
+    expect(automationsApi.triageRun).toHaveBeenCalledWith('a', 'done')
+    expect(answer.run).toEqual({ id: 'a', triage: 'done' })
+    expect(await answer.summary).toEqual(counts(1))
+    expect(result.current.summary.attention).toBe(1)
+    automationsApi.untriageRun.mockResolvedValue({ id: 'a', triage: null })
+    await act(async () => { await result.current.untriage('a') })
+    expect(automationsApi.untriageRun).toHaveBeenCalledWith('a')
+    expect(automationsApi.fetchRuns).toHaveBeenCalledTimes(3)
+  })
+
+  it('an undo waits for the triage of the same run that is still out, and not for one of another run', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
+    const { result } = renderHook(() => useRuns())
+    await act(async () => {})
+    let release
+    const order = []
+    automationsApi.triageRun.mockImplementation((id) => { order.push(`POST ${id}`); return id === 'a' ? new Promise((resolve) => { release = resolve }) : Promise.resolve({ id }) })
+    automationsApi.untriageRun.mockImplementation(async (id) => { order.push(`DELETE ${id}`); return { id, triage: null } })
+    await act(async () => { result.current.triage('a', 'done'); result.current.untriage('a'); result.current.triage('b', 'error') })
+    expect(order).toEqual(['POST a', 'POST b'])
+    await act(async () => { release({ id: 'a', triage: 'done' }) })
+    expect(order).toEqual(['POST a', 'POST b', 'DELETE a'])
+  })
+
+  it('an undo still goes out when the triage before it failed', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
+    const { result } = renderHook(() => useRuns())
+    await act(async () => {})
+    automationsApi.triageRun.mockRejectedValue(new TypeError('Failed to fetch'))
+    automationsApi.untriageRun.mockResolvedValue({ id: 'a', triage: null })
+    await act(async () => {
+      const failed = expect(result.current.triage('a', 'done')).rejects.toThrow('Failed to fetch')
+      await result.current.untriage('a')
+      await failed
+    })
+    expect(automationsApi.untriageRun).toHaveBeenCalledTimes(1)
   })
 
   it('cancel asks the server and reads again', async () => {

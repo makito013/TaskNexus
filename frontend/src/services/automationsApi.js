@@ -80,9 +80,11 @@ export const automationsApi = {
     return request(`/${encodeURIComponent(id)}/runs`, jsonRequest('POST', body))
   },
 
-  // { runs, next_before }. `status` is one run status; `before` pages by created_at.
-  fetchRuns({ status, automationId, limit, before } = {}, options) {
-    return request(`/runs${query({ status, automation_id: automationId, limit, before })}`, {}, options)
+  // { runs, next_before, next_before_id, summary? }. `view` is a tab of the runs (active, attention, errors, done);
+  // `status` is one run status (never both). `before` + `beforeId` are the cursor the previous page answered. `summary: 1`
+  // adds { attention, attention_capped, active }, counted over every run.
+  fetchRuns({ view, status, automationId, limit, before, beforeId, summary } = {}, options) {
+    return request(`/runs${query({ view, status, automation_id: automationId, limit, before, before_id: beforeId, summary })}`, {}, options)
   },
 
   fetchRun(runId) {
@@ -113,6 +115,17 @@ export const automationsApi = {
   // Clears the "pede atenção" mark of a run: 204.
   ackRun(runId) {
     return request(`/runs/${encodeURIComponent(runId)}/ack`, { method: 'POST' })
+  },
+
+  // The person's decision on an ended run (`outcome`: done or error): 200 with the run; 404 `run_not_found`; 409
+  // `run_not_finished` or `run_not_triageable`. Idempotent.
+  triageRun(runId, outcome) {
+    return request(`/runs/${encodeURIComponent(runId)}/triage`, jsonRequest('POST', { outcome }))
+  },
+
+  // Takes that decision back: 200 with the run, which returns to the tab it came from. Idempotent.
+  untriageRun(runId) {
+    return request(`/runs/${encodeURIComponent(runId)}/triage`, { method: 'DELETE' })
   },
 
   // The cards of the picker: at most `limit` (the server caps it at 50), never the whole board. `q` is a title
