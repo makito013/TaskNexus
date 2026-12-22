@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import * as directory from '../projects/chatDirectory.js'
 import { buildRegistryIndex } from '../projects/registryIndex.js'
 import { chatColumnScope, groupChatsByProject, singleProjectColumn } from './groupChatsByProject.js'
 
@@ -229,5 +230,63 @@ describe('groupChatsByProject: a fixed order', () => {
     const busy = chats.map((entry) => (entry.display_name === 'Chat old' ? { ...entry, updated_at: 99999 } : entry))
     const liveByKey = { 'Pessoal/a::claude::new': { status: 'running' } }
     expect(names(run({ chats: busy, liveByKey }).groups[0])).toEqual(['Chat new', 'Chat mid', 'Chat old'])
+  })
+})
+
+describe('hiddenKeys: automation chats in the column (card 413)', () => {
+  const A1 = 'Pessoal/a::claude::a1'
+  const A2 = 'Pessoal/a::claude::a2'
+  const B1 = 'Pessoal/b::claude::b1'
+  const keysOf = (column) => column.groups.flatMap((group) => group.chats).map((entry) => entry.session_key)
+
+  it('leaves them out of the groups and of the counts', () => {
+    const column = run({ hiddenKeys: new Set([A2, B1]) })
+    expect(keysOf(column)).toEqual([A1, 'Pessoal::claude::r1'])
+    expect(column.others).toBe(2)
+    expect(column.counts.all).toBe(2)
+  })
+
+  it('keeps the open chat listed even when it is one of them', () => {
+    const column = run({ hiddenKeys: new Set([A2, B1]), activeKey: A2 })
+    expect(keysOf(column)).toEqual([A1, A2, 'Pessoal::claude::r1'])
+  })
+
+  it('draws the open chat that the list of the API no longer has', () => {
+    const extraChat = chat('Pessoal/a', 'h9')
+    const column = run({ hiddenKeys: new Set([extraChat.session_key]), extraChat, activeKey: extraChat.session_key })
+    expect(column.groups[0].chats).toContain(extraChat)
+  })
+
+  it('does the same in the single project column', () => {
+    const extraChat = chat('Pessoal/a', 'h9')
+    const column = singleProjectColumn({
+      chats: CHATS, projectRef: 'Pessoal/a', projectName: 'alfa', hiddenKeys: new Set([A1, extraChat.session_key]),
+      activeKey: extraChat.session_key, extraChat,
+    })
+    expect(keysOf(column)).toEqual([A2, extraChat.session_key])
+    expect(column.total).toBe(2)
+  })
+})
+
+describe('numbering of the unnamed chats with a hidden one in between (card 413)', () => {
+  const unnamed = (suffix, created_at) => chat('Pessoal/a', suffix, { display_name: null, created_at })
+  const first = unnamed('m1', 1)
+  const hiddenChat = unnamed('au', 2)
+  const third = unnamed('m3', 3)
+  // The column shows names through its own labelling: the same one `listSessions` gives the rows.
+  const labelsOf = (overrides) => {
+    const spy = vi.spyOn(directory, 'buildChatDirectory')
+    run({ chats: [first, third], hiddenChats: [hiddenChat], hiddenKeys: new Set([hiddenChat.session_key]), ...overrides })
+    const labels = spy.mock.calls.at(-1)[0].rows.map((row) => row.label)
+    spy.mockRestore()
+    return labels.sort()
+  }
+
+  it('keeps the gap while the hidden chat is closed', () => {
+    expect(labelsOf()).toEqual(['Claude', 'Claude 3'])
+  })
+
+  it('keeps every number while the hidden chat is the open one', () => {
+    expect(labelsOf({ activeKey: hiddenChat.session_key, extraChat: hiddenChat })).toEqual(['Claude', 'Claude 2', 'Claude 3'])
   })
 })

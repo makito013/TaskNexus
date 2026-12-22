@@ -1,3 +1,4 @@
+import { withHiddenChats, withoutKeys } from '../../sessions/automationChats.js'
 import { buildProjectsLive } from '../../sessions/ProjectsSessionsProvider.jsx'
 import { filterSessions, listSessions } from '../projects/agentBoard.js'
 import { buildChatDirectory } from '../projects/chatDirectory.js'
@@ -16,6 +17,8 @@ import { buildChatDirectory } from '../projects/chatDirectory.js'
 //   projectLabel: with the 'all' scope, the project the folder belongs to (two folders may share a name); else null
 //   waitingCount: the chats of the group that need you (state of the directory, before the open chat's live override)
 //   total: the chats shown; overall: the chats of the scope before search / state / recency
+//   hiddenKeys (card 413: automation chats) are left out, except the open chat; `extraChat` is the open chat when the
+//   list of the API no longer has it (a hidden one).
 //   others: the chats shown besides the open one. The open chat is listed whatever the filters say (and so is its
 //   group, expanded); `counts` do not include it unless it passes the search and recency filters.
 
@@ -28,19 +31,33 @@ const inScope = (scope) => (row) => {
 const updatedAtOf = (chats) => Object.fromEntries(chats.map((chat) => [chat.session_key, chat.updated_at]))
 const createdAtOf = (chats) => Object.fromEntries(chats.map((chat) => [chat.session_key, chat.created_at]))
 
+const NO_KEYS = new Set()
+const chatKey = (chat) => chat.session_key
+
+export function withExtraChat(chats, extraChat) {
+  if (!extraChat || chats.some((chat) => chat.session_key === extraChat.session_key)) return chats
+  return [...chats, extraChat]
+}
+
 export function groupChatsByProject({
-  chats, liveByKey, registryIndex, agents, scope, filters, showArchived, activeKey = null,
+  chats, liveByKey, registryIndex, agents, scope, filters, showArchived, activeKey = null, hiddenKeys = NO_KEYS,
+  extraChat = null, hiddenChats = [],
 }) {
-  const { active, persisted } = buildProjectsLive(chats, liveByKey)
-  const scoped = listSessions({ registry: registryIndex, agents, active, persisted }).filter(inScope(scope))
+  // The hidden chats (and the open one among them) keep their creation position, so the numbering does not move.
+  const known = withHiddenChats(chats, withExtraChat(hiddenChats, extraChat))
+  const { active, persisted } = buildProjectsLive(known, liveByKey)
+  const hidden = new Set([...hiddenKeys, ...hiddenChats.map(chatKey)])
+  hidden.delete(activeKey)
+  const scoped = listSessions({ registry: registryIndex, agents, active, persisted, hiddenKeys: hidden })
+    .filter(inScope(scope))
   // The open chat stays listed even when its project is archived, or when a filter excludes it (`pinnedKey` below):
   // the list must always show where you are.
   const rows = filterSessions(scoped, { showArchived })
   const open = activeKey && !rows.some((row) => row.key === activeKey) ? scoped.find((row) => row.key === activeKey) : null
   const directory = buildChatDirectory({
     rows: open ? [...rows, open] : rows,
-    updatedAtByKey: updatedAtOf(chats),
-    createdAtByKey: createdAtOf(chats),
+    updatedAtByKey: updatedAtOf(known),
+    createdAtByKey: createdAtOf(known),
     query: filters.q,
     state: filters.state,
     recent: filters.recent ?? 'all',
@@ -48,7 +65,7 @@ export function groupChatsByProject({
     pinnedKey: activeKey,
   })
 
-  const byKey = new Map(chats.map((chat) => [chat.session_key, chat]))
+  const byKey = new Map(known.map((chat) => [chat.session_key, chat]))
   const groups = directory.workspaces.flatMap((workspace) => workspace.groups.map((group) => ({
     id: group.id,
     title: group.title,
@@ -65,8 +82,14 @@ export function groupChatsByProject({
 // The registry has not answered (or failed): rows cannot be placed, so the column is the chats of the open
 // chat's project in ONE group. Its id is the project reference, the id the registry gives the same group later, so
 // the group does not move nor lose its fold when the other ones arrive.
-export function singleProjectColumn({ chats, projectRef, projectName }) {
-  const own = chats.filter((chat) => chat.project_ref === projectRef)
+export function singleProjectColumn({
+  chats, projectRef, projectName, hiddenKeys = NO_KEYS, activeKey = null, extraChat = null,
+}) {
+  const own = withoutKeys(
+    withExtraChat(chats, extraChat).filter((chat) => chat.project_ref === projectRef),
+    hiddenKeys,
+    { keep: activeKey, keyOf: chatKey },
+  )
   return {
     groups: [{ id: projectRef, title: projectName, kind: 'project', project: null, waitingCount: 0, chats: own }],
     counts: null,

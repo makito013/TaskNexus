@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
 import {
-  countTerminals, isQueueRow, isWaitingRow, oneRowPerKey, panelKey, panelOf, queueRows, rowKey, rowState, sortRows, waitingSummary, withRunDetails,
+  countTerminals, isQueueRow, isWaitingRow, oneRowPerKey, panelKey, panelOf, queueRows, rowKey, rowState, sortRows, waitingSummary, withRunDetails, PROJECT_ROW_FILTERS, ROW_FILTERS,
 } from './activityModel.js'
 import ActivityList from './ActivityList.jsx'
 import ScheduleBlock from './ScheduleBlock.jsx'
@@ -155,17 +155,18 @@ function PhoneViewSwitch({ view, panelCount, onChange }) {
 // the queue folds above the grid. Desktop: side by side.
 //   runDetails: Map run id -> run (what the activity row lacks); waiting: { actions, notify } of the runs (the actions of a
 //   run that waits), both only for the automations
+//   rowFilter(row): when given, only the rows it accepts exist for the screen (card 413: the monitor of a project)
 //   projectName(key): the name of a project in the registry the host already reads (lot 3.5: the reasons name it)
-export default function MonitorScreen({ source, workspaceKey = null, markedKey = null, navigate, runDetails = null, waiting = null, scheduleInfo = null, toast = null, projectName = null }) {
+export default function MonitorScreen({ source, workspaceKey = null, markedKey = null, navigate, runDetails = null, waiting = null, scheduleInfo = null, toast = null, projectName = null, rowFilter = null }) {
   const activity = useActivity({ source, workspaceKey })
   const grids = useMonitorLayout({ source, workspaceKey })
   const [panelsPerRow, setPanelsPerRow] = usePanelsPerRow()
   const phone = useMediaQuery(PHONE_QUERY)
   const desktop = useMediaQuery(DESKTOP_QUERY)
-  const rows = useMemo(
-    () => sortRows(oneRowPerKey(withRunDetails(activity.rows.filter(isQueueRow), runDetails))),
-    [activity.rows, runDetails],
-  )
+  const rows = useMemo(() => {
+    const accepted = rowFilter ? activity.rows.filter(rowFilter) : activity.rows
+    return sortRows(oneRowPerKey(withRunDetails(accepted.filter(isQueueRow), runDetails)))
+  }, [activity.rows, runDetails, rowFilter])
   const rowsByKey = useMemo(() => new Map(rows.map((row) => [rowKey(row), row])), [rows])
   const pinnedKeys = useMemo(() => new Set(grids.panels.map(panelKey)), [grids.panels])
   const { text: announcement, announce } = useStateAnnouncer(rows, activity.status === 'ready', source === 'automations' ? activity.schedules : null)
@@ -176,6 +177,7 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
     () => queueRows(rows, { showAll: showAllChats, keep: new Set([...pinnedKeys, markedKey]) }),
     [rows, showAllChats, pinnedKeys, markedKey],
   )
+  const rowFilters = source === 'project' ? PROJECT_ROW_FILTERS : ROW_FILTERS
   const allChats = source === 'project'
     ? { checked: showAllChats, hidden: rows.length - listed.length, onChange: setShowAllChats }
     : null
@@ -255,6 +257,7 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
       status={activity.status}
       rows={listed}
       allChats={allChats}
+      rowFilters={rowFilters}
       onRetry={activity.refetch}
       onOpenChat={openChat}
       onOpenProcess={openProcess}
@@ -275,6 +278,7 @@ export default function MonitorScreen({ source, workspaceKey = null, markedKey =
       status={status}
       rows={listed}
       allChats={allChats}
+      rowFilters={rowFilters}
       error={activity.error}
       pinnedKeys={pinnedKeys}
       pinnedTerminals={countTerminals(grids.panels)}

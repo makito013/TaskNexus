@@ -161,7 +161,7 @@ function Row({ row, pinned, selected, marked, onToggle, onUnpin, onOpenProcess, 
 //   gridName: the active grid, where "Fixar" sends the rows; onPin(rows) -> Promise<{ ok, code? }>; onUnpin(key); onOpenProcess(row)
 export default function ActivityList({
   status, rows, error = null, pinnedKeys, pinnedTerminals, gridName = null, onPin, onUnpin, onRetry, onOpenProcess = null, markedKey = null, waiting = null,
-  allChats = null,
+  allChats = null, rowFilters = ROW_FILTERS,
 }) {
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -272,7 +272,7 @@ export default function ActivityList({
     <section ref={queueRef} className="v3-mon-queue" aria-labelledby="v3-mon-queue-title">
       <h2 ref={titleRef} id="v3-mon-queue-title" tabIndex={-1} className="v3-type-title-sm">Fila de atividade</h2>
       <div className="v3-mon-filters" role="group" aria-label="Filtrar a fila">
-        {ROW_FILTERS.map((item) => (
+        {rowFilters.map((item) => (
           <button
             key={item.id}
             type="button"

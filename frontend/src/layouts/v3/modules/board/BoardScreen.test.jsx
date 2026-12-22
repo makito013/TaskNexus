@@ -7,6 +7,7 @@ import { warmBoardChunk } from '../../../../test/warmLazyTabChunks.js'
 import { api } from '../../../../services/api.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
 import { resetProjectScopeMemoryForTests, writeProjectScope } from '../projects/projectScopeStorage.js'
+import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import BoardScreen from './BoardScreen.jsx'
 import { CARDS, COLUMNS } from './boardFixtures.js'
 
@@ -227,5 +228,26 @@ describe('BoardScreen', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Não carregou.')
     expect(screen.getByRole('heading', { level: 1, name: 'Board' })).toBeTruthy()
     vi.doUnmock('./BoardTab.jsx')
+  })
+})
+
+describe('BoardScreen: who waits for you (card 413)', () => {
+  const KEY = 'Pessoal::claude::auto1'
+  const waitingNames = async (hiddenKeys) => {
+    registryAnswers()
+    render(
+      <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, ptyPersisted: { [KEY]: { needs_attention: true } }, hiddenKeys }}>
+        <BoardScreen />
+      </ProjectsSessionsContext.Provider>,
+    )
+    await ready()
+    fireEvent.click(screen.getByRole('combobox', { name: /Projeto/ }))
+    return screen.getAllByRole('option').map((option) => option.textContent).join('|')
+  }
+
+  it('counts a waiting session, but not one of an automation chat', async () => {
+    expect(await waitingNames(new Set())).toMatch(/espera/)
+    cleanup()
+    expect(await waitingNames(new Set([KEY]))).not.toMatch(/espera/)
   })
 })

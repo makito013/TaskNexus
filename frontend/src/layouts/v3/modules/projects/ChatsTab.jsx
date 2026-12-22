@@ -17,6 +17,7 @@ const NO_IDS = new Set()
 // inside (ChatFolderAccordion), for "Todos" (`workspaceKey` ''), one project or "Sem projeto". A row is a real link to the
 // conversation (or the terminal view): a plain click opens it in the app, a modified click is left to the browser.
 // `rows` are the session rows already filtered by the screen ("Só quem espera você", "Mostrar arquivados");
+// `rows` never holds the chats an automation opened (card 413: the screen leaves them out).
 // `showIdle` is off while a filter hides chats (the folders it hides would look like folders without one).
 // `filters` ({ q, state, recent, folder }) and `onFiltersChange(patch)` give the list its own search and chips; they live in
 // the view context, per scope. `folder` is the id of the one folder shown, already checked by the screen. Without
@@ -50,12 +51,7 @@ export default function ChatsTab({
   onClearFolder = null,
   allRows = null,
 }) {
-  const { openChat, chats } = useProjectsSessions()
-  // The chats an automation opened (phase F): their line carries the "Automação" badge.
-  const automationKeys = useMemo(
-    () => new Set((Array.isArray(chats) ? chats : []).filter((chat) => chat?.origin === 'automation').map((chat) => chat.session_key)),
-    [chats],
-  )
+  const { openChat } = useProjectsSessions()
   const directory = useMemo(
     () => buildChatDirectory({
       rows, updatedAtByKey, createdAtByKey, query: filters.q, state: filters.state, recent: filters.recent, now: Date.now() / 1000, folder: filters.folder,
@@ -116,7 +112,7 @@ export default function ChatsTab({
           sections={sections}
           collapsed={collapsed}
           onCollapsedChange={onCollapsedChange}
-          renderRow={(row) => <ChatRowItem key={row.key} row={row} openChat={openChat} onEnd={onEndChat} automation={automationKeys.has(row.key)} />}
+          renderRow={(row) => <ChatRowItem key={row.key} row={row} openChat={openChat} onEnd={onEndChat} />}
           forcedOpen={forcedOpen}
           foldable={sections.length > 1}
           toggleAll

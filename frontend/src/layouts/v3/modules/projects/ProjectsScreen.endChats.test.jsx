@@ -33,7 +33,7 @@ const PERSISTED = {
   'Trabalho/gama::claude::k4': { display_name: 'Relatório' },
 }
 
-function mount(workspaceKey) {
+function mount(workspaceKey, hiddenKeys = INERT_SESSIONS.hiddenKeys) {
   vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(REGISTRY)
   vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
   vi.spyOn(api, 'fetchCards').mockResolvedValue([])
@@ -44,7 +44,7 @@ function mount(workspaceKey) {
   const refresh = vi.fn()
   render(
     <IslandProvider value={() => {}}>
-      <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, openChat: vi.fn(), goTo: vi.fn(), refresh }}>
+      <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, hiddenKeys, openChat: vi.fn(), goTo: vi.fn(), refresh }}>
         <ProjectsViewProvider>
           <ProjectsScreen workspaceKey={workspaceKey} />
         </ProjectsViewProvider>
@@ -83,6 +83,16 @@ describe('Projetos: ending chats', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Limpar conversas' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(terminate.mock.calls.map(([key]) => key).sort()).toEqual(['Pessoal/alfa::claude::k1', 'Pessoal/alfa::claude::k2'])
+  })
+
+  it('"Limpar conversas" leaves the automation chats of the folder alone (card 413)', async () => {
+    const { terminate } = mount('Pessoal', new Set(['Pessoal/alfa::claude::k2']))
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Ações da pasta alfa' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Limpar conversas' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Limpar conversas' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(terminate.mock.calls.map(([key]) => key)).toEqual(['Pessoal/alfa::claude::k1'])
   })
 
   it('offers it in "Todos" too, naming the project of the folder', async () => {

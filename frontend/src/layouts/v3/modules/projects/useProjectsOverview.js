@@ -29,6 +29,7 @@ const EMPTY_LIVE = { active: null, persisted: null, activeError: null, persisted
 // null` (never loaded) is "live state unavailable", never "nothing is running".
 //   extraLive (optional): { active, persisted } of chat sessions in the V2 shape, merged in the two
 //   view models only. Empty (the default) hands the original objects through untouched; no request.
+//   hiddenKeys (optional): session keys left out of both view models (card 413: automation chats).
 function mergeLive(base, extra) {
   if (!extra || Object.keys(extra).length === 0) return base
   if (base == null) return base // never loaded: "live state unavailable" stays so
@@ -39,7 +40,7 @@ function mergePersisted(base, extra) {
   return { ...(base ?? {}), ...extra }
 }
 
-export function useProjectsOverview({ extraLive = NO_EXTRA_LIVE } = {}) {
+export function useProjectsOverview({ extraLive = NO_EXTRA_LIVE, hiddenKeys } = {}) {
   const [stat, setStat] = useState(EMPTY_STATIC)
   const [live, setLive] = useState(EMPTY_LIVE)
   const mountedRef = useRef(true)
@@ -120,9 +121,10 @@ export function useProjectsOverview({ extraLive = NO_EXTRA_LIVE } = {}) {
         agents: stat.agents,
         active: mergeLive(live.active, extraLive.active),
         persisted: mergePersisted(live.persisted, extraLive.persisted),
+        hiddenKeys,
       })
       : null),
-    [registry, stat.agents, live.active, live.persisted, extraLive],
+    [registry, stat.agents, live.active, live.persisted, extraLive, hiddenKeys],
   )
   const sessions = useMemo(
     () => (registry
@@ -131,9 +133,10 @@ export function useProjectsOverview({ extraLive = NO_EXTRA_LIVE } = {}) {
         agents: stat.agents,
         active: mergeLive(live.active, extraLive.active),
         persisted: mergePersisted(live.persisted, extraLive.persisted),
+        hiddenKeys,
       })
       : []),
-    [registry, stat.agents, live.active, live.persisted, extraLive],
+    [registry, stat.agents, live.active, live.persisted, extraLive, hiddenKeys],
   )
   return {
     registry,

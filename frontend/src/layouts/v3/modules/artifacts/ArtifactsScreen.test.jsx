@@ -14,6 +14,7 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import { NARROW_WINDOW_QUERY } from '../../components/NarrowNotice/NarrowNotice.jsx'
 import { resetProjectScopeMemoryForTests, writeProjectScope } from '../projects/projectScopeStorage.js'
 import { ARTIFACTS, REGISTRY_RESPONSE, artifact } from './artifactFixtures.js'
+import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import ArtifactsScreen from './ArtifactsScreen.jsx'
 
 installDialogElementStub()
@@ -395,5 +396,27 @@ describe('ArtifactsScreen: the registry', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Não carregou.')
     expect(screen.getByRole('heading', { level: 1, name: 'Artefatos' })).toBeTruthy()
     vi.doUnmock('./ArtifactsTab.jsx')
+  })
+})
+
+describe('ArtifactsScreen: who waits for you (card 413)', () => {
+  const KEY = 'Pessoal::claude::auto1'
+  const waitingNames = async (hiddenKeys) => {
+    mockData()
+    render(
+      <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, ptyPersisted: { [KEY]: { needs_attention: true } }, hiddenKeys }}>
+        <Host />
+      </ProjectsSessionsContext.Provider>,
+    )
+    await findScopeCombobox()
+    await gallery()
+    fireEvent.click(scopeCombobox())
+    return screen.getAllByRole('option').map((option) => option.textContent).join('|')
+  }
+
+  it('counts a waiting session, but not one of an automation chat', async () => {
+    expect(await waitingNames(new Set())).toMatch(/espera/)
+    cleanup()
+    expect(await waitingNames(new Set([KEY]))).not.toMatch(/espera/)
   })
 })

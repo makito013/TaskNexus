@@ -679,23 +679,33 @@ class ChatService:
         for row in rows:
             if row.get("hidden_at") is not None:
                 continue  # card 415: an automation chat whose run ended is not listed (it opens by its key)
-            key = row["session_key"]
-            entry = meta.get(key, {})
-            runtime = self.manager.get(key)
-            pending = len(runtime.pending) if runtime else await self.chat_store.pending_count(key)
-            result.append({
-                "session_key": key, "project_ref": row["project_ref"], "agent_id": row["agent_id"],
-                "display_name": entry.get("display_name"), "engine": entry.get("engine", "chat"),
-                "origin": row["origin"], "status": row["status"],
-                "live_status": self._live_status(runtime), "pending_permissions": pending,
-                "needs_attention": entry.get("needs_attention", False),
-                "attention_kind": entry.get("attention_kind"),
-                "push_notified": entry.get("push_notified", False), "model": row["model"],
-                "permission_mode": row["permission_mode"], "last_error": public_last_error(row["last_error"]),
-                "last_seq": row["last_seq"], "created_at": row["created_at"], "updated_at": row["updated_at"],
-                **_automation_fields(row),
-            })
+            result.append(await self._session_entry(row, meta))
         return result
+
+    async def list_hidden_sessions(self) -> list[dict]:
+        """The chats `list_sessions` leaves out (card 413): a client needs them to recognise an automation chat that
+        went to the terminal, which the V2 sources list without its origin."""
+        rows = await self.chat_store.list_hidden_chat_sessions()
+        meta = await self.store.get_all_meta(include_engine=True, include_attention_kind=True)
+        return [await self._session_entry(row, meta) for row in rows]
+
+    async def _session_entry(self, row: dict, meta: dict) -> dict:
+        key = row["session_key"]
+        entry = meta.get(key, {})
+        runtime = self.manager.get(key)
+        pending = len(runtime.pending) if runtime else await self.chat_store.pending_count(key)
+        return {
+            "session_key": key, "project_ref": row["project_ref"], "agent_id": row["agent_id"],
+            "display_name": entry.get("display_name"), "engine": entry.get("engine", "chat"),
+            "origin": row["origin"], "status": row["status"],
+            "live_status": self._live_status(runtime), "pending_permissions": pending,
+            "needs_attention": entry.get("needs_attention", False),
+            "attention_kind": entry.get("attention_kind"),
+            "push_notified": entry.get("push_notified", False), "model": row["model"],
+            "permission_mode": row["permission_mode"], "last_error": public_last_error(row["last_error"]),
+            "last_seq": row["last_seq"], "created_at": row["created_at"], "updated_at": row["updated_at"],
+            **_automation_fields(row),
+        }
 
     @staticmethod
     def _live_status(runtime: ChatRuntime | None) -> str | None:

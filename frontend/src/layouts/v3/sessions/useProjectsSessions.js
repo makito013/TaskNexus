@@ -11,6 +11,8 @@ export const EMPTY_PROJECTS_LIVE = Object.freeze({ active: Object.freeze({}), pe
 
 export const INERT_SESSIONS = Object.freeze({
   chats: Object.freeze([]),
+  hiddenChats: Object.freeze([]),
+  hiddenKeys: Object.freeze(new Set()),
   liveByKey: Object.freeze({}),
   projectsLive: EMPTY_PROJECTS_LIVE,
   ptyPersisted: Object.freeze({}),

@@ -339,3 +339,54 @@ describe('MonitorScreen, older chats of a project', () => {
     expect(screen.queryByRole('checkbox', { name: 'Mostrar todos os chats' })).toBeNull()
   })
 })
+
+describe('MonitorScreen rowFilter (card 413)', () => {
+  const rows = [
+    { kind: 'chat', id: 'k1', title: 'Manual', status: 'idle', origin: 'manual', refs: { chat_session_key: 'k1' }, started_at: 10 },
+    { kind: 'chat', id: 'k2', title: 'Rotina', status: 'idle', origin: 'automation', refs: { chat_session_key: 'k2' }, started_at: 5 },
+  ]
+
+  it('drops the rows the filter refuses; without it every row is listed', async () => {
+    viewport(1440)
+    monitorApi.fetchActivity.mockResolvedValue({ rows })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([], { id: 'project:Pessoal', source: 'project', workspaceKey: 'Pessoal' })))
+    const onlyManual = (row) => row.origin !== 'automation'
+    render(<MonitorScreen source="project" workspaceKey="Pessoal" navigate={vi.fn()} rowFilter={onlyManual} />)
+    await screen.findByText('Manual')
+    expect(screen.queryByText('Rotina')).toBeNull()
+    cleanup()
+    render(<MonitorScreen source="project" workspaceKey="Pessoal" navigate={vi.fn()} />)
+    await screen.findByText('Rotina')
+  })
+
+  it('a refused item already pinned to the grid is out of the queue, with no panel of it', async () => {
+    viewport(1440)
+    monitorApi.fetchActivity.mockResolvedValue({ rows })
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf(
+      [{ kind: 'chat', ref: { chat_session_key: 'k2' } }], { id: 'project:Pessoal', source: 'project', workspaceKey: 'Pessoal' },
+    )))
+    const onlyManual = (row) => row.origin !== 'automation'
+    render(<MonitorScreen source="project" workspaceKey="Pessoal" navigate={vi.fn()} rowFilter={onlyManual} />)
+    expect(await screen.findByRole('button', { name: 'Soltar Item fora da fila da grade' })).toBeTruthy()
+    expect(screen.queryByRole('article', { name: 'painel Rotina' })).toBeNull()
+    expect(screen.queryByText('Rotina')).toBeNull()
+  })
+})
+
+describe('MonitorScreen "Automações" filter (card 413)', () => {
+  const filters = () => within(screen.getByRole('group', { name: 'Filtrar a fila' }))
+    .getAllByRole('button').map((button) => button.textContent)
+
+  it.each([['desktop', 1440], ['phone', 390]])('%s: only the monitor of a project lacks it', async (_name, width) => {
+    viewport(width)
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([], { id: 'project:Pessoal', source: 'project', workspaceKey: 'Pessoal' })))
+    render(<MonitorScreen source="project" workspaceKey="Pessoal" navigate={vi.fn()} />)
+    await screen.findByText('Deploy')
+    expect(filters()).toEqual(['Tudo', 'Chats', 'Terminais'])
+    cleanup()
+    vi.mocked(monitorApi.fetchGrids).mockResolvedValue(gridListOf(gridOf([])))
+    render(<MonitorScreen source="automations" navigate={vi.fn()} />)
+    await screen.findByText('Deploy')
+    expect(filters()).toEqual(['Tudo', 'Automações', 'Chats', 'Terminais'])
+  })
+})

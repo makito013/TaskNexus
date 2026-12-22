@@ -77,8 +77,8 @@ function ColumnProbe({ scope }) {
 }
 const stateOf = (scope) => JSON.parse(screen.getByTestId(`column-${scope}`).textContent)
 
-function tree({ activeKey, chats, spies, backTo = null }) {
-  const value = { ...INERT_SESSIONS, chats, graceKeys: [], loaded: true, liveAvailable: true, ...spies }
+function tree({ activeKey, chats, spies, backTo = null, hidden = {} }) {
+  const value = { ...INERT_SESSIONS, chats, graceKeys: [], loaded: true, liveAvailable: true, ...hidden, ...spies }
   return (
     <IslandProvider value={() => {}}>
       <ProjectsViewProvider>
@@ -94,14 +94,14 @@ function tree({ activeKey, chats, spies, backTo = null }) {
   )
 }
 
-async function renderScreen({ key = KEY, chats = CHATS, backTo = null } = {}) {
+async function renderScreen({ key = KEY, chats = CHATS, backTo = null, hidden = {} } = {}) {
   installMatchMedia(1440)
   const spies = { goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn() }
-  const view = render(tree({ activeKey: key, chats, spies, backTo }))
+  const view = render(tree({ activeKey: key, chats, spies, backTo, hidden }))
   await act(async () => {})
   act(() => lastSocket().open())
   act(() => lastSocket().receive(f('replay.complete', null, { last_seq: 0 })))
-  return { ...view, ...spies, rerenderWith: (nextKey) => view.rerender(tree({ activeKey: nextKey, chats, spies, backTo })) }
+  return { ...view, ...spies, rerenderWith: (nextKey) => view.rerender(tree({ activeKey: nextKey, chats, spies, backTo, hidden })) }
 }
 
 const list = () => document.querySelector('.v3-chat-list')
@@ -330,5 +330,32 @@ describe('the folds of the panel are its own', () => {
     expandFolder('lab')
     fireEvent.click(screen.getByRole('button', { name: 'seed' }))
     expect(toggle('lab').getAttribute('aria-expanded')).toBe('true')
+  })
+})
+
+describe('automation chats in the column (card 413)', () => {
+  const AUTO = chat(PROJECT, 'auto01', 'Rotina diária', { origin: 'automation' })
+  const HIDDEN = chat(PROJECT, 'auto02', 'Rotina encerrada', { origin: 'automation', live_status: null })
+
+  it('does not list them beside a manual chat', async () => {
+    await renderScreen({ chats: [...CHATS, AUTO], hidden: { hiddenKeys: new Set([AUTO.session_key]) } })
+    expect(has('Outro chat')).toBe(true)
+    expect(has('Rotina diária')).toBe(false)
+  })
+
+  it('leaves them out of the flat list of a registry that failed too', async () => {
+    workspacesApi.fetchWorkspaces.mockRejectedValue(new Error('down'))
+    await renderScreen({ chats: [...CHATS, AUTO], hidden: { hiddenKeys: new Set([AUTO.session_key]) } })
+    expect(list().getAttribute('aria-label')).toBe('Chats da pasta')
+    expect(has('Outro chat')).toBe(true)
+    expect(has('Rotina diária')).toBe(false)
+  })
+
+  it('lists the hidden one while it is open, and no longer after switching to another chat', async () => {
+    const hidden = { hiddenChats: [HIDDEN], hiddenKeys: new Set([HIDDEN.session_key]) }
+    const view = await renderScreen({ key: HIDDEN.session_key, hidden })
+    expect(has('Rotina encerrada')).toBe(true)
+    await act(async () => { view.rerenderWith(KEY) })
+    expect(has('Rotina encerrada')).toBe(false)
   })
 })

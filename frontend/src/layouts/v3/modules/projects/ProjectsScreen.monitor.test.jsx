@@ -10,8 +10,8 @@ import ProjectsScreen from './ProjectsScreen.jsx'
 installDialogElementStub()
 
 // Phase F: the "Monitor" button of the header opens the monitor of the chosen project; in "Todos" there is no project
-// to watch, so the button stays focusable but disabled, with the reason. A chat an automation opened carries the
-// "Automação" badge in the list.
+// to watch, so the button stays focusable but disabled, with the reason. A chat an automation opened is not in the list
+// (card 413).
 const folder = { id: 1, path: 'D:\\projetos\\Pessoal\\tn-sandbox', is_primary: true, position: 0, exists: true }
 const REGISTRY = {
   seeded: null,
@@ -37,10 +37,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function renderScreen(workspaceKey = '', chats = []) {
+async function renderScreen(workspaceKey = '', hiddenKeys = INERT_SESSIONS.hiddenKeys) {
   const goTo = vi.fn()
   render(
-    <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, goTo, chats }}>
+    <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, goTo, hiddenKeys }}>
       <IslandProvider value={() => {}}>
         <ProjectsScreen workspaceKey={workspaceKey} />
       </IslandProvider>
@@ -76,12 +76,12 @@ describe('Projetos: the "Monitor" button (phase F)', () => {
   })
 })
 
-describe('Projetos: a chat an automation opened (phase F)', () => {
-  it('carries the "Automação" badge in the list; a manual one does not', async () => {
-    await renderScreen('Pessoal', [{ session_key: SHELL_KEY, origin: 'automation' }])
-    expect(screen.getByRole('link', { name: /bash, Automação,/ })).toBeTruthy()
+describe('Projetos: a chat an automation opened (card 413)', () => {
+  it('is not listed; a manual one is', async () => {
+    await renderScreen('Pessoal', new Set([SHELL_KEY]))
+    expect(screen.queryByRole('link', { name: /bash/ })).toBeNull()
     cleanup()
-    await renderScreen('Pessoal', [{ session_key: SHELL_KEY, origin: 'chat' }])
-    expect(screen.getByRole('link', { name: /bash/ }).getAttribute('aria-label')).not.toContain('Automação')
+    await renderScreen('Pessoal')
+    expect(screen.getByRole('link', { name: /bash/ })).toBeTruthy()
   })
 })

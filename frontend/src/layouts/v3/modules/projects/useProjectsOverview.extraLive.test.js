@@ -105,3 +105,20 @@ describe('useProjectsOverview extraLive', () => {
     expect(calls).toEqual([1, 1, 0, 0, 1, 1])
   })
 })
+
+describe('useProjectsOverview hiddenKeys (card 413)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    mockSources()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('leaves the hidden keys out of the board and of the session list', async () => {
+    const hook = await mount({ extraLive: chatLive, hiddenKeys: new Set([PTY_KEY]) })
+    expect(hook.result.current.sessions.map((row) => row.key)).toEqual([CHAT_KEY])
+    expect(hook.result.current.board.groups[0].projects[0].agentCards[0].sessionCount).toBe(1)
+  })
+})

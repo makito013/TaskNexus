@@ -68,14 +68,7 @@ describe('ChatRowItem (format A)', () => {
     expect(openChat).toHaveBeenCalledWith('Pessoal/alfa::claude::k1')
   })
 
-  it('marks a chat an automation opened with the "Automação" badge, which is in the name of the link too (phase F)', () => {
-    renderRow({ automation: true })
-    const link = screen.getByRole('link')
-    expect(link.textContent).toContain('Automação')
-    expect(link.getAttribute('aria-label')).toMatch(/^Pix pago, Automação, Claude, /)
-  })
-
-  it('a manual chat has no "Automação" badge', () => {
+  it('has no "Automação" badge: automation chats never reach the list (card 413)', () => {
     renderRow()
     expect(screen.getByRole('link').textContent).not.toContain('Automação')
   })

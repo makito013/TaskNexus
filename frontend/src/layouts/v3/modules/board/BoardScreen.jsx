@@ -33,7 +33,7 @@ export default function BoardScreen({ boardId = DEFAULT_BOARD_ID }) {
   const scope = useProjectScopeFilter({
     owner: boardScopeOwner(boardId), index, showArchived, hasUnassigned: unassignedKnown,
   })
-  const { projectsLive, ptyPersisted, goTo } = useProjectsSessions()
+  const { hiddenKeys, projectsLive, ptyPersisted, goTo } = useProjectsSessions()
   const narrow = useNarrowWindow()
   const h1Ref = useRef(null)
   // The header button that opened each dialog, to give the focus back to it.
@@ -60,9 +60,10 @@ export default function BoardScreen({ boardId = DEFAULT_BOARD_ID }) {
         agents: NO_AGENTS,
         active: projectsLive.active,
         persisted: { ...ptyPersisted, ...projectsLive.persisted },
+        hiddenKeys,
       }))
       : null),
-    [index, projectsLive, ptyPersisted],
+    [index, projectsLive, ptyPersisted, hiddenKeys],
   )
 
   const retry = useCallback(() => refetch().catch(() => {}), [refetch])

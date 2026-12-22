@@ -105,6 +105,7 @@ export const CHAT_CHAIN_SOURCES = [
   './sessions/ProjectsSessionsProvider.jsx',
   './sessions/useProjectsSessions.js',
   './sessions/sessionsPoll.js',
+  './sessions/automationChats.js',
 ]
 
 // Outside the chain by design (see the header).
