@@ -14,6 +14,28 @@ import { FakeWebSocket, frames, lastSocket, resetSockets } from './chatTestKit.j
 // by its key, so the screen gets a key that is NOT in `chats` (no chat row).
 vi.mock('shiki', () => ({ codeToTokens: vi.fn(async () => ({ tokens: [] })) }))
 
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    constructor(options) {
+      this.options = { ...options }
+      this.cols = 80
+      this.rows = 24
+      this.textarea = document.createElement('textarea')
+      this.write = vi.fn()
+      this.dispose = vi.fn()
+      this.focus = vi.fn()
+    }
+    loadAddon() {}
+    open(element) { if (element) element.appendChild(this.textarea) }
+    onData() { return { dispose() {} } }
+    onResize() { return { dispose() {} } }
+    attachCustomKeyEventHandler() {}
+  },
+}))
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }))
+vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class { dispose() {} } }))
+vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: class {} }))
+
 installDialogElementStub()
 
 const PROJECT = 'Pessoal/tn-sandbox'
@@ -30,6 +52,7 @@ const NOT_FOUND = 'Não encontramos esta conversa.'
 beforeEach(() => {
   resetSockets()
   vi.stubGlobal('WebSocket', FakeWebSocket)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
   vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
   vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue({ seeded: null, workspaces: [] })
@@ -42,10 +65,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function renderHiddenChat() {
+async function renderHiddenChat(overrides = {}) {
   const value = {
     ...INERT_SESSIONS, chats: [LISTED_CHAT], liveByKey: {}, graceKeys: [], loaded: true, liveAvailable: true,
     goTo: vi.fn(), openChat: vi.fn(), registerCreated: vi.fn(), refresh: vi.fn(), setFocusedKey: vi.fn(),
+    ...overrides,
   }
   render(
     <IslandProvider value={() => {}}>
@@ -80,5 +104,13 @@ describe('ChatScreen with an automation chat hidden from the list', () => {
     await renderHiddenChat()
     await act(async () => { lastSocket().drop(4404) })
     expect(screen.getByRole('heading', { level: 1, name: NOT_FOUND })).toBeTruthy()
+  })
+
+  // Card 413: the hidden row says the conversation lives in the terminal, so the chat composer must not be offered.
+  it('opens a hidden chat that is in the terminal in the terminal view', async () => {
+    await renderHiddenChat({ hiddenChats: [{ ...LISTED_CHAT, session_key: HIDDEN_KEY, engine: 'pty', origin: 'automation' }] })
+    await vi.waitFor(() => expect(FakeWebSocket.instances.filter((socket) => socket.url.includes('/ws/pty/'))).toHaveLength(1))
+    expect(screen.queryByRole('combobox', { name: 'Mensagem para o agente' })).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: LISTED_CHAT.display_name })).toBeTruthy()
   })
 })

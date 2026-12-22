@@ -370,6 +370,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const meta = chats.find((chat) => chat.session_key === sessionKey) ?? null
   // A hidden automation chat is not in `chats`: its row is drawn in the panel while it is open (card 413).
   const extraChat = meta ? null : hiddenChats.find((chat) => chat.session_key === sessionKey) ?? null
+  // The row of this chat, listed or hidden: it says where the conversation lives.
+  const row = meta ?? extraChat
   const parsed = parseSessionKey(sessionKey)
   const agentId = meta?.agent_id ?? parsed.agentId
   const agent = agents.find((candidate) => candidate.id === agentId) ?? null
@@ -377,7 +379,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const engineOverride = engineOverrides[sessionKey] ?? null
   const vision = visionOf({
     override: engineOverride,
-    meta,
+    meta: row,
     agent,
     agentsLoaded: agentsStatus === 'ok',
     providerLoaded: loaded,
@@ -389,7 +391,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const projectName = resolveProjectName(projectRef, registry.index)
   const place = useMemo(() => resolveChatPlace(projectRef, registry), [projectRef, registry])
   const firstMessage = state.messages.find((item) => item.kind === 'user')?.text ?? ''
-  const title = inTerminal ? meta?.display_name?.trim() || agentName : chatTitle(meta, firstMessage)
+  const title = inTerminal ? row?.display_name?.trim() || agentName : chatTitle(meta, firstMessage)
 
   const failureBanner = state.banner && FAILURE_BANNER_KINDS.includes(state.banner.kind) ? state.banner : null
   const visionPending = vision === 'pending'
@@ -568,8 +570,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
 
   // The poll caught up with the switch: its answer is the truth again.
   useEffect(() => {
-    if (engineOverride && meta?.engine === (engineOverride === 'terminal' ? 'pty' : 'chat')) setEngineOverride(sessionKey, null)
-  }, [engineOverride, meta?.engine, sessionKey, setEngineOverride])
+    if (engineOverride && row?.engine === (engineOverride === 'terminal' ? 'pty' : 'chat')) setEngineOverride(sessionKey, null)
+  }, [engineOverride, row?.engine, sessionKey, setEngineOverride])
 
   // Tells the host which motor this key shows: only the chat view gets a /ws/chat reader (one motor per key).
   // 'pending' reports nothing: a key never decided has no reader yet, and one decided before (the screen
