@@ -329,6 +329,30 @@ export function formFromAutomation(automation, capabilities = null) {
   }
 }
 
+// -- the copy of an automation (card 410) ------------------------------------------------------------------------------
+
+const MAX_NAME_CHARS = 80
+// Cut by code point, as the server counts, so an emoji is never split.
+export const cloneName = (name) => Array.from(`Cópia de ${name}`).slice(0, MAX_NAME_CHARS).join('').trimEnd()
+
+// The form a copy starts from: the source, switched on only when it never fires by itself (decided by the saved trigger
+// type, so a trigger this screen cannot read stays off too) and with "Aprovar tudo" still to be confirmed.
+export function cloneForm(automation, capabilities) {
+  return {
+    ...formFromAutomation(automation, capabilities),
+    name: cloneName(automation.name),
+    enabled: automation.trigger_type === 'manual',
+    approveAllConfirmed: false,
+  }
+}
+
+// What a copy may inherit already broken from its source (a column deleted since, an agent that is gone...), shown as soon
+// as it opens. Parameter values (`params.*`) are included too.
+export const CLONE_OPEN_FIELDS = [
+  'agent_id', 'trigger_config.column', 'trigger_config.columns', 'on_finish.move_to_column', 'max_duration_seconds', 'idle_end_seconds',
+]
+export const isCloneOpenField = (field) => CLONE_OPEN_FIELDS.includes(field) || field.startsWith('params.')
+
 // A trigger picked on the gap "Quando": what the new trigger does not need is cleared (nothing stays hidden: the old
 // column, field or schedule fields go, without a dialog), and a NEW automation that fires by itself starts switched off
 // (it must not fire before the person says so). A trigger without a card cannot use "a pasta do card".

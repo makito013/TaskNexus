@@ -103,8 +103,13 @@ export const LEGACY_REDIRECTS = { '/browser': BOARD_PATH, '/projects/chats': '/p
 
 const withoutTrailingSlash = (pathname) => (pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname)
 
+// The address of a copy of an automation (card 410). One that is no route (a malformed id) goes to the list.
+const COPY_ADDRESS = /^\/automations\/[^/]+\/clone(\/|$)/
+
 export function legacyRedirectFor(pathname) {
-  return LEGACY_REDIRECTS[withoutTrailingSlash(pathname)] ?? null
+  const normalized = withoutTrailingSlash(pathname)
+  if (COPY_ADDRESS.test(normalized) && !routeForPath(normalized)) return AUTOMATIONS_PATH
+  return LEGACY_REDIRECTS[normalized] ?? null
 }
 
 // The pet that speaks for a module on the island: its own, or the borrowed one of a module with no pet.
@@ -173,12 +178,16 @@ function projectsMonitorRoute(normalized) {
 const AUTOMATION_TABS = { '': 'list', runs: 'runs', activity: 'activity' }
 const AUTOMATION_ID = /^[1-9]\d{0,15}$/
 
-// The rest of a path after "/automations/". Anything that is not a tab, "new" or a plain integer id is no route.
+// The rest of a path after "/automations/". Anything that is not a tab, "new", a plain integer id or "<id>/clone" is no route.
 function automationsRoute(rest) {
   const base = { moduleId: 'automations', view: 'automations', sessionKey: null }
   if (Object.hasOwn(AUTOMATION_TABS, rest)) return { ...base, tab: AUTOMATION_TABS[rest], automationId: null }
   if (rest === 'new') return { ...base, tab: 'editor', automationId: null }
   if (AUTOMATION_ID.test(rest)) return { ...base, tab: 'editor', automationId: Number(rest) }
+  const [sourceId, action, ...extra] = rest.split('/')
+  if (action === 'clone' && extra.length === 0 && AUTOMATION_ID.test(sourceId)) {
+    return { ...base, tab: 'editor', automationId: null, cloneFromId: Number(sourceId) }
+  }
   return null
 }
 
@@ -196,6 +205,7 @@ function automationsRoute(rest) {
 //   /automations/runs | /automations/activity         -> the tab "Execuções" / "Fila de atividade"
 //   /automations/new                                  -> the editor of a new automation
 //   /automations/<id>                                 -> the editor of automation <id> (a positive integer)
+//   /automations/<id>/clone                           -> the editor of a new automation copied from <id> (`cloneFromId`)
 //   /projects/monitor[/<encodeURIComponent(key)>]     -> the monitor of the chats of that project (view 'monitor';
 //                                                        workspaceKey '' when none was chosen)
 //   anything else                                     -> moduleForPath (a module's own screen)

@@ -6,6 +6,9 @@ const PREFIX = 'tasknexus.v3.automations.draft.'
 
 const keyOf = (automationId) => `${PREFIX}${automationId ?? 'new'}`
 
+// The draft of a copy that was not created yet (card 410): apart from the draft of "Nova automação" and of the source.
+export const cloneDraftId = (sourceId) => `clone:${sourceId}`
+
 export function readDraft(automationId, baseline) {
   try {
     const raw = window.localStorage.getItem(keyOf(automationId))
@@ -37,12 +40,12 @@ export function clearDraft(automationId) {
   }
 }
 
-// Drops the drafts of automations that no longer exist (deleted elsewhere, on another tab or device). The draft of a
-// new automation is kept: it has no id to check.
+// Drops the drafts of automations that no longer exist (deleted elsewhere, on another tab or device), and of copies
+// whose source no longer exists. The draft of a new automation is kept: it has no id to check.
 export function clearOrphanDrafts(existingIds) {
   try {
     const storage = window.localStorage
-    const kept = new Set([keyOf(null), ...existingIds.map((id) => keyOf(id))])
+    const kept = new Set([keyOf(null), ...existingIds.flatMap((id) => [keyOf(id), keyOf(cloneDraftId(id))])])
     const orphans = []
     for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index)

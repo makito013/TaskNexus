@@ -49,12 +49,25 @@ describe('routeForPath — Automações', () => {
     expect(routeForPath('/automations/7')).toEqual({ ...base, tab: 'editor', automationId: 7 })
   })
 
-  it.each(['/automations/0', '/automations/-1', '/automations/07', '/automations/1.5', '/automations/abc', '/automations/7/runs', '/automations/99999999999999999999', '/automations/constructor', '/automations/__proto__'])(
+  it('resolves the copy of an existing automation (card 410)', () => {
+    expect(routeForPath('/automations/7/clone')).toEqual({ ...base, tab: 'editor', automationId: null, cloneFromId: 7 })
+    expect(routeForPath('/automations/7/clone/')).toEqual({ ...base, tab: 'editor', automationId: null, cloneFromId: 7 })
+  })
+
+  it.each(['/automations/0/clone', '/automations/new/clone', '/automations/7/clone/x', '/automations/07/clone', '/automations/0', '/automations/-1', '/automations/07', '/automations/1.5', '/automations/abc', '/automations/7/runs', '/automations/99999999999999999999', '/automations/constructor', '/automations/__proto__'])(
     '%s is no route',
     (path) => {
       expect(routeForPath(path)).toBeNull()
     },
   )
+
+  it('sends the address of a copy with a malformed id to the list, and leaves a valid one alone (card 410)', () => {
+    for (const path of ['/automations/0/clone', '/automations/abc/clone/', '/automations/new/clone', '/automations/7/clone/x']) {
+      expect(legacyRedirectFor(path)).toBe('/automations')
+    }
+    expect(legacyRedirectFor('/automations/7/clone')).toBeNull()
+    expect(legacyRedirectFor('/automations/whatever')).toBeNull()
+  })
 
   it('moduleForPath still owns /automations', () => {
     expect(moduleForPath('/automations').id).toBe('automations')
