@@ -1,7 +1,7 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import LazyBoundary from '../../components/LazyBoundary/LazyBoundary.jsx'
-import NarrowNotice, { useNarrowWindow } from '../../components/NarrowNotice/NarrowNotice.jsx'
+import NarrowNotice, { BOARD_NARROW_WINDOW_QUERY, useNarrowWindow } from '../../components/NarrowNotice/NarrowNotice.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
 import { useBoardView } from '../../BoardViewContext.jsx'
 import { useIslandReport } from '../../IslandContext.jsx'
@@ -26,6 +26,8 @@ const NO_AGENTS = []
 
 // The Board module: one header (title, "Projeto", "Mostrar arquivados", "Resumo do board", "Novo card")
 // over the board. The h1 renders in every state, outside the lazy chunk: the shell moves the focus to it.
+const PHONE_MESSAGE = 'O Board precisa de uma janela de pelo menos 768 px de largura. Abra o TaskNexus no computador ou no tablet.'
+
 export default function BoardScreen({ boardId = DEFAULT_BOARD_ID }) {
   const registry = useWorkspaceRegistry()
   const { index, status: registryStatus, refetch } = registry
@@ -34,7 +36,7 @@ export default function BoardScreen({ boardId = DEFAULT_BOARD_ID }) {
     owner: boardScopeOwner(boardId), index, showArchived, hasUnassigned: unassignedKnown,
   })
   const { hiddenKeys, projectsLive, ptyPersisted, goTo } = useProjectsSessions()
-  const narrow = useNarrowWindow()
+  const narrow = useNarrowWindow(BOARD_NARROW_WINDOW_QUERY)
   const h1Ref = useRef(null)
   // The header button that opened each dialog, to give the focus back to it.
   const summaryTriggerRef = useRef(null)
@@ -139,7 +141,7 @@ export default function BoardScreen({ boardId = DEFAULT_BOARD_ID }) {
       </header>
       <p role="status" className="v3-projects__sr-only">{announcement}</p>
 
-      {narrow && <NarrowNotice />}
+      {narrow && <NarrowNotice message={PHONE_MESSAGE} />}
       {!narrow && registryStatus === 'loading' && <LoadingState />}
       {!narrow && failed && <TotalFailure onRetry={retry} />}
       {!narrow && ready && (
