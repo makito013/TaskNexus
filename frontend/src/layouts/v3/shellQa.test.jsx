@@ -54,9 +54,9 @@ describe('v3 shell QA', () => {
     expect(within(island).getByText(spec.name)).toBeTruthy()
     expect(island.querySelector(`.v3-pet--${spec.pet}.v3-pet--sleeping`)).toBeTruthy()
     expect(screen.getByRole('main').textContent).toContain(spec.panel)
-    // only the six colleague buttons: no actions and no voice button
+    // only the seven colleague buttons: no actions and no voice button
     const islandButtons = within(island).getAllByRole('button')
-    expect(islandButtons).toHaveLength(6)
+    expect(islandButtons).toHaveLength(7)
     expect(islandButtons.every((b) => /^Abrir .+ com .+$/.test(b.getAttribute('aria-label')))).toBe(true)
   })
 
@@ -71,6 +71,7 @@ describe('v3 shell QA', () => {
       'Abrir Board com Navi',
       'Abrir Automações com Kan',
       'Abrir Artefatos com Arti',
+      'Abrir Ajustes com Bit',
     ])
   })
 
@@ -89,7 +90,7 @@ describe('v3 shell QA', () => {
     render(<AppV3 initialTheme="light" />)
     const rail = screen.getByRole('navigation', { name: 'Módulos' })
     const focusables = [...rail.querySelectorAll('button, a[href], [tabindex]')]
-    expect(focusables.map((el) => el.tagName)).toEqual(Array(8).fill('BUTTON'))
+    expect(focusables.map((el) => el.tagName)).toEqual(Array(9).fill('BUTTON'))
     expect(focusables.every((el) => !(el.tabIndex > 0))).toBe(true)
     expect(focusables.map((el) => el.getAttribute('aria-label'))).toEqual([
       'Início, em breve',
@@ -99,6 +100,7 @@ describe('v3 shell QA', () => {
       'Board',
       'Automações',
       'Artefatos',
+      'Ajustes, configurações',
       'Mudar para tema escuro',
     ])
     // the rail comes before the island and the screen in DOM order

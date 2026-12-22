@@ -47,8 +47,18 @@ function BoltIcon() {
   )
 }
 
+function GearIcon() {
+  return (
+    <svg {...ICON_PROPS}>
+      <circle cx="12" cy="12" r="3" />
+      <circle cx="12" cy="12" r="7" />
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M4.9 19.1l2.2-2.2M16.9 7.1l2.2-2.2" />
+    </svg>
+  )
+}
+
 // The glyphs of the modules that have no pet (modules.js `icon`).
-const MODULE_ICONS = { bolt: BoltIcon }
+const MODULE_ICONS = { bolt: BoltIcon, gear: GearIcon }
 
 // The module navigation of the v3 shell. Modules without a screen stay clickable
 // (they lead to the "coming soon" screen) and say so in text, never only by tint.

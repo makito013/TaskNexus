@@ -130,7 +130,7 @@
   color: var(--v3-ink);
 }
 
-/* The glyph of a module that has no pet (Automações): same footprint as the nav pet so the labels line up. */
+/* The glyph of a module that has no pet (Automações, Ajustes): same footprint as the nav pet so the labels line up. */
 .v3-rail__glyph {
   display: grid;
   place-items: center;

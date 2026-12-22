@@ -10,6 +10,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from ..background_notice import is_keep_running
 from .engine import EngineMessage
 
 logger = logging.getLogger(__name__)
@@ -115,6 +116,8 @@ class NormalizerState:
     # signal ends a shell (`task_updated` or `task_notification`, whichever comes first); the other is dropped.
     shells: dict = field(default_factory=dict)
     ended_shells: set = field(default_factory=set)
+    # The open shells marked to keep running (card 95): they do not hold the "finished" notice.
+    released_shells: set = field(default_factory=set)
     # The last `AssistantMessage.error` of the main agent in the turn in course (a code such as "rate_limit"): it goes
     # out with that turn's `turn.ended` and is forgotten.
     assistant_error: str | None = None
@@ -457,6 +460,8 @@ class Normalizer:
         if not task_id or task_id in self.state.shells or task_id in self.state.ended_shells:
             return []
         self.state.shells[task_id] = data.get("tool_use_id")
+        if is_keep_running(data.get("description")):
+            self.state.released_shells.add(task_id)
         return [ChatEvent("shell.started", {
             "task_id": task_id,
             "tool_use_id": data.get("tool_use_id"),
@@ -466,6 +471,7 @@ class Normalizer:
     def _shell_ended(self, task_id: str, status: str) -> ChatEvent:
         """The one `shell.ended` of a shell: it leaves the open ones, so a later signal finds nothing."""
         self.state.shells.pop(task_id, None)
+        self.state.released_shells.discard(task_id)
         self.state.ended_shells.add(task_id)
         return ChatEvent("shell.ended", {"task_id": task_id, "status": status})
 
