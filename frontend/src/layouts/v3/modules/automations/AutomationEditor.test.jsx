@@ -845,4 +845,18 @@ describe('AutomationEditor: the copy of an automation (card 410)', () => {
     expect(screen.queryByRole('status', { name: 'Precisa de ajuste' })).toBeNull()
     expect(automationsApi.createAutomation).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['a model that is no longer allowed', { model: 'retired-model' }, /não está mais liberado/],
+    ['an unavailable agent', { agent_id: 'codex', model: null }, /O agente codex não está disponível/],
+  ])('warns about %s as soon as the copy opens, and saves nothing', async (_label, extra, message) => {
+    automationsApi.fetchCapabilities.mockResolvedValue(CAPABILITIES)
+    automationsApi.fetchAutomations.mockResolvedValue([source(extra)])
+    renderClone()
+    await opened()
+    await waitFor(() => expect(document.body.textContent).toMatch(message))
+    save()
+    expect((await screen.findByRole('status', { name: 'Problemas' })).textContent).toMatch(message)
+    expect(automationsApi.createAutomation).not.toHaveBeenCalled()
+  })
 })
