@@ -72,6 +72,11 @@ export const chatApi = {
     return request(`/chat/sessions${query}`)
   },
 
+  // The chats left out of listSessions (ended automation chats), same shape.
+  listHiddenSessions() {
+    return request('/chat/hidden-sessions')
+  },
+
   // GET /api/sessions/active?engine=all: V2 (pty) and chat entries together, keyed by session.
   listLiveSessions() {
     return request('/sessions/active?engine=all')

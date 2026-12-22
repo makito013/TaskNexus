@@ -346,6 +346,12 @@ class ChatStore:
         async with self._conn.execute(query, params) as cursor:
             return [_session_from_row(row) async for row in cursor]
 
+    async def list_hidden_chat_sessions(self) -> list[dict]:
+        """The chats that left the lists (card 415), for `GET /api/chat/hidden-sessions`."""
+        query = "SELECT * FROM chat_sessions WHERE hidden_at IS NOT NULL ORDER BY created_at, session_key"
+        async with self._conn.execute(query) as cursor:
+            return [_session_from_row(row) async for row in cursor]
+
     async def update_chat_session(self, session_key: str, **fields) -> None:
         """Update the given columns and bump `updated_at`. `last_seq` is owned by
         append_event and cannot be set here."""

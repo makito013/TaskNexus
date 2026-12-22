@@ -7,6 +7,7 @@ import { areNotificationsEnabled } from '../../../utils/sessionNotifications.js'
 import { commitNotifiedEvents, readNotifiedEvents } from '../../../utils/notifiedLedger.js'
 import { mergeAttentionRows, planChatNotifications } from '../../../utils/chatNotifications.js'
 import { NOTIFICATION_SETTINGS_CHANGED_EVENT } from '../../../hooks/useNotificationSettings.js'
+import { automationChatKeys, withHiddenChats } from './automationChats.js'
 import { EMPTY_PROJECTS_LIVE, ProjectsSessionsContext } from './useProjectsSessions.js'
 import { CREATED_GRACE_MS, createSessionsPoll } from './sessionsPoll.js'
 
@@ -67,6 +68,8 @@ export function buildProjectsLive(chats, liveByKey) {
 // `notifier` is injectable for tests only (a stub in place of Notification/AudioContext).
 export default function ProjectsSessionsProvider({ navigate, notifier = null, children }) {
   const [chats, setChats] = useState([])
+  // Card 413: the chats `listSessions` leaves out. The last good answer stays while a tick fails.
+  const [hiddenChats, setHiddenChats] = useState([])
   const [liveByKey, setLiveByKey] = useState({})
   const [health, setHealth] = useState(null)
   const [liveAvailable, setLiveAvailable] = useState(false)
@@ -137,15 +140,18 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
     const graceTimers = graceTimersRef.current
     const poll = createSessionsPoll({
       run: async ({ withHealth }) => {
-        const [live, list, terminal, healthResult] = await Promise.allSettled([
+        const [live, list, hidden, terminal, healthResult] = await Promise.allSettled([
           chatApi.listLiveSessions(),
           chatApi.listSessions(),
+          chatApi.listHiddenSessions(),
           api.fetchPersistedSessions(),
           withHealth ? chatApi.health() : Promise.resolve(undefined),
         ])
         if (!mountedRef.current) return
         if (live.status === 'fulfilled') setLiveByKey(live.value ?? {})
         if (list.status === 'fulfilled') setChats(Array.isArray(list.value) ? list.value : [])
+        // Not part of `liveAvailable`: an older server has no such route.
+        if (hidden.status === 'fulfilled' && Array.isArray(hidden.value)) setHiddenChats(hidden.value)
         if (terminal.status === 'fulfilled' && terminal.value && typeof terminal.value === 'object') {
           setPtyPersisted(terminal.value)
         }
@@ -197,12 +203,22 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
     pollRef.current?.trigger()
   }, [])
 
-  const projectsLive = useMemo(() => buildProjectsLive(chats, liveByKey), [chats, liveByKey])
+  // The hidden chats are in `projectsLive` only so the numbering counts them: every list drops them by `hiddenKeys`.
+  const projectsLive = useMemo(
+    () => buildProjectsLive(withHiddenChats(chats, hiddenChats), liveByKey),
+    [chats, hiddenChats, liveByKey],
+  )
+  // What the notification channel reads: the listed chats only.
+  const listedLive = useMemo(() => buildProjectsLive(chats, liveByKey), [chats, liveByKey])
+
+  // The same Set while its content does not change, so the lists are not rebuilt on every tick.
+  const hiddenSignature = JSON.stringify([...automationChatKeys(chats, hiddenChats)].sort())
+  const hiddenKeys = useMemo(() => new Set(JSON.parse(hiddenSignature)), [hiddenSignature])
 
   // What the notification channel watches: chats + terminal sessions.
   const attentionRows = useMemo(
-    () => (ptyPersisted === null ? null : mergeAttentionRows(projectsLive.persisted, ptyPersisted)),
-    [projectsLive, ptyPersisted],
+    () => (ptyPersisted === null ? null : mergeAttentionRows(listedLive.persisted, ptyPersisted)),
+    [listedLive, ptyPersisted],
   )
 
   // The conversation was acked (over its socket, or by REST in the terminal view): drop the mark now
@@ -244,6 +260,8 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
   const value = useMemo(
     () => ({
       chats,
+      hiddenChats,
+      hiddenKeys,
       liveByKey,
       projectsLive,
       ptyPersisted: ptyPersisted ?? NO_PTY_SESSIONS,
@@ -259,7 +277,7 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
       refresh,
       clearAttention,
     }),
-    [chats, liveByKey, projectsLive, ptyPersisted, health, liveAvailable, loaded, graceKeys, focusedKey, openChat, navigate, registerCreated, refresh, clearAttention],
+    [chats, hiddenChats, hiddenKeys, liveByKey, projectsLive, ptyPersisted, health, liveAvailable, loaded, graceKeys, focusedKey, openChat, navigate, registerCreated, refresh, clearAttention],
   )
 
   return <ProjectsSessionsContext.Provider value={value}>{children}</ProjectsSessionsContext.Provider>

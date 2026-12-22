@@ -486,3 +486,39 @@ describe('projectsIslandMessage', () => {
     )
   })
 })
+
+describe('hiddenKeys: automation chats (card 413)', () => {
+  const FIRST = 'Pessoal/tn-sandbox::claude::a1'
+  const HIDDEN = 'Pessoal/tn-sandbox::claude::b2'
+  const LAST = 'Pessoal/tn-sandbox::claude::c3'
+  const persisted = { [FIRST]: meta(), [HIDDEN]: meta(true), [LAST]: meta() }
+  const hiddenKeys = new Set([HIDDEN])
+
+  it('keeps the numbering of the others: the gap stays', () => {
+    const rows = listSessions({ registry, agents: AGENTS, active: {}, persisted, hiddenKeys })
+    expect(rows.map((row) => [row.key, row.label])).toEqual([[FIRST, 'Claude'], [LAST, 'Claude 3']])
+  })
+
+  it('leaves the hidden chat out of the cards, the strip and the counts', () => {
+    const board = buildAgentBoard({ registry, agents: AGENTS, active: {}, persisted, hiddenKeys })
+    expect(board.waiting).toEqual([])
+    expect(board.counts).toMatchObject({ needs_you: 0, free_resumable: 1 })
+    const card = board.groups[0].projects[0].agentCards[0]
+    expect(card.sessionCount).toBe(2)
+    expect(card.sessions.map((row) => row.key)).toEqual([FIRST, LAST])
+  })
+
+  it('takes a folder with only hidden chats as a folder with no chat', () => {
+    const board = buildAgentBoard({
+      registry, agents: AGENTS, active: {}, persisted: { [HIDDEN]: meta() }, hiddenKeys,
+    })
+    expect(board.groups.flatMap((group) => group.projects)).toEqual([])
+    const silent = board.groups.flatMap((group) => group.silent).map((entry) => entry.project.key)
+    expect(silent).toContain('Pessoal/tn-sandbox')
+  })
+
+  it('changes nothing with no hidden key', () => {
+    const plain = build({}, persisted)
+    expect(buildAgentBoard({ registry, agents: AGENTS, active: {}, persisted, hiddenKeys: new Set() })).toEqual(plain)
+  })
+})

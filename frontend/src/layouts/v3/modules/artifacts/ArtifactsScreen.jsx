@@ -27,7 +27,7 @@ export default function ArtifactsScreen() {
   const { index, status: registryStatus, refetch } = registry
   const { showArchived, setShowArchived, unassignedKnown, setUnassignedKnown } = useArtifactsView(ARTIFACTS_MODULE_KEY)
   const scope = useProjectScopeFilter({ owner: SCOPE_OWNER, index, showArchived, hasUnassigned: unassignedKnown })
-  const { projectsLive, ptyPersisted } = useProjectsSessions()
+  const { hiddenKeys, projectsLive, ptyPersisted } = useProjectsSessions()
   const narrow = useNarrowWindow()
   const [announcement, setAnnouncement] = useState('')
 
@@ -42,9 +42,10 @@ export default function ArtifactsScreen() {
         agents: NO_AGENTS,
         active: projectsLive.active,
         persisted: { ...ptyPersisted, ...projectsLive.persisted },
+        hiddenKeys,
       }))
       : null),
-    [index, projectsLive, ptyPersisted],
+    [index, projectsLive, ptyPersisted, hiddenKeys],
   )
 
   const retry = useCallback(() => refetch().catch(() => {}), [refetch])

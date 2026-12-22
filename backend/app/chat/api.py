@@ -104,6 +104,10 @@ def create_chat_router(service: ChatService) -> APIRouter:
     async def list_chat_sessions(project_ref: str | None = None):
         return await service.list_sessions(project_ref)
 
+    @router.get("/api/chat/hidden-sessions")
+    async def list_hidden_chat_sessions():
+        return await service.list_hidden_sessions()
+
     @router.get("/api/chat/sessions/{session_key:path}/events")
     async def chat_events(session_key: str, since: int = Query(0, ge=0), limit: int = Query(500, ge=1, le=1000)):
         return await guarded(service.events(session_key, since, limit))

@@ -72,6 +72,14 @@ describe('AppV3 push link (CA49)', () => {
     expect(active === document.body || Boolean(active?.closest('.v3-chat'))).toBe(true)
   })
 
+  // Card 413: the lists hide automation chats, the notification link still opens them.
+  it('/?session=<automation chat key> goes to the conversation too', async () => {
+    chatApi.listSessions.mockResolvedValue([{ session_key: CHAT_KEY, origin: 'automation', automation_run_id: 'run-1' }])
+    startAt(`/?session=${encodeURIComponent(CHAT_KEY)}`)
+    render(<AppV3 initialTheme="light" />)
+    await waitFor(() => expect(window.location.pathname).toBe(`/projects/chat/${encodeURIComponent(CHAT_KEY)}`))
+  })
+
   it('/?session=<unknown key> goes to Projects', async () => {
     startAt(`/?session=${encodeURIComponent(PTY_KEY)}`)
     render(<AppV3 initialTheme="light" />)

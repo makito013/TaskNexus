@@ -2,13 +2,24 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, waitFor } from '@testing-library/react'
 import { monitorApi } from '../../../../services/monitorApi.js'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
+import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import ProjectsMonitorScreen from './ProjectsMonitorScreen.jsx'
 
 vi.mock('../monitor/MonitorScreen.jsx', () => ({
-  default: ({ source, workspaceKey, projectName }) => (
-    <div data-testid="monitor" data-source={source} data-key={workspaceKey} data-project-name={projectName?.('Pessoal/tn-sandbox') ?? 'none'} />
+  default: ({ source, workspaceKey, projectName, rowFilter }) => (
+    <div data-testid="monitor" data-source={source} data-key={workspaceKey} data-project-name={projectName?.('Pessoal/tn-sandbox') ?? 'none'}>
+      {ACTIVITY.filter(rowFilter).map((row) => row.id).join(',')}
+    </div>
   ),
 }))
+
+// What the monitor reads for the source "project": chats and terminal processes.
+const ACTIVITY = vi.hoisted(() => [
+  { kind: 'chat', id: 'manual', origin: 'manual', refs: { chat_session_key: 'manual' } },
+  { kind: 'chat', id: 'auto', origin: 'automation', refs: { chat_session_key: 'auto' } },
+  { kind: 'chat', id: 'returned', origin: 'manual', refs: { chat_session_key: 'returned', run_id: 'run-1' } },
+  { kind: 'process', id: 'p-hidden', origin: 'manual', refs: { pty_session_key: 'hidden' } },
+])
 
 const REGISTRY = {
   seeded: null,
@@ -58,5 +69,16 @@ describe('ProjectsMonitorScreen (the "Monitor de chats" of a project, phase F)',
     render(<ProjectsMonitorScreen workspaceKey="Sumiu" navigate={vi.fn()} />)
     expect(await screen.findByRole('heading', { name: 'Projeto não encontrado' })).toBeTruthy()
     expect(screen.queryByTestId('monitor')).toBeNull()
+  })
+})
+
+describe('ProjectsMonitorScreen without automation chats (card 413)', () => {
+  it('hands the monitor a filter that keeps only the manual chats and terminals', () => {
+    render(
+      <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, hiddenKeys: new Set(['hidden']) }}>
+        <ProjectsMonitorScreen workspaceKey="Pessoal" navigate={vi.fn()} />
+      </ProjectsSessionsContext.Provider>,
+    )
+    expect(screen.getByTestId('monitor').textContent).toBe('manual')
   })
 })

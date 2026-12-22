@@ -104,9 +104,10 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
   const scopeTriggerRef = useRef(null)
   const arrivalHandledRef = useRef(false)
 
-  const { projectsLive } = useProjectsSessions()
+  const { projectsLive, hiddenKeys } = useProjectsSessions()
   const { registry, board, sessions, loading, errors, liveAvailable, refetch } = useProjectsOverview({
     extraLive: projectsLive,
+    hiddenKeys,
   })
   const mutations = useRegistryMutations({ onDone: refetch })
   const { goTo, chats, refresh } = useProjectsSessions()

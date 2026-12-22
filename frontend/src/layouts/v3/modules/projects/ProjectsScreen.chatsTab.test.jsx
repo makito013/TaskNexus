@@ -78,10 +78,10 @@ function Tree({ workspaceKey, sessions, show = true }) {
   )
 }
 
-async function renderTab(workspaceKey, { data = {}, chats = CHATS } = {}) {
+async function renderTab(workspaceKey, { data = {}, chats = CHATS, hiddenKeys = INERT_SESSIONS.hiddenKeys } = {}) {
   mockData(data)
   const openChat = vi.fn()
-  const sessions = { ...INERT_SESSIONS, chats, openChat, goTo: vi.fn() }
+  const sessions = { ...INERT_SESSIONS, chats, hiddenKeys, openChat, goTo: vi.fn() }
   const utils = render(<Tree workspaceKey={workspaceKey} sessions={sessions} />)
   await waitFor(() => expect(screen.queryByText('Carregando projetos…')).toBeNull())
   return { ...utils, openChat, sessions }
@@ -412,5 +412,36 @@ describe('Chats tab: nothing but reads', () => {
       expect(url in respond, `unexpected URL ${url}`).toBe(true)
       expect(init === undefined || init.method === undefined || init.method === 'GET', `non-GET to ${url}`).toBe(true)
     }
+  })
+})
+
+describe('automation chats are not listed (card 413)', () => {
+  const AUTO = 'Pessoal/tn-sandbox::claude::auto1'
+  const IN_TERMINAL = 'Pessoal/dotfiles::claude::auto2'
+  const data = {
+    persisted: {
+      ...PERSISTED,
+      [AUTO]: { display_name: 'Rotina diária', needs_attention: true },
+      [IN_TERMINAL]: { display_name: 'Rotina no terminal', needs_attention: true },
+    },
+  }
+
+  it('shows them nowhere: list, strip, folder selector and counts; the manual ones keep their names', async () => {
+    await renderTab('Pessoal', { data, hiddenKeys: new Set([AUTO, IN_TERMINAL]) })
+    expect(screen.queryByText('Rotina diária')).toBeNull()
+    expect(screen.queryByText('Rotina no terminal')).toBeNull()
+    expect(within(groupOf('tn-sandbox')).getByText('1 chat')).toBeTruthy()
+    expect(within(groupOf('tn-sandbox')).getByText('Aprovar migração')).toBeTruthy()
+    const strip = screen.getByRole('region', { name: 'Esperando você' })
+    expect(within(strip).queryByText(/dotfiles/)).toBeNull()
+  })
+
+  it('takes a folder with only automation chats as a folder without a chat', async () => {
+    await renderTab('Pessoal', {
+      data: { persisted: { [AUTO]: { display_name: 'Rotina diária', needs_attention: false } }, active: {} },
+      hiddenKeys: new Set([AUTO]),
+    })
+    expect(screen.queryByText('Rotina diária')).toBeNull()
+    expect(screen.getByText(/Pastas sem chat:/).closest('p').textContent).toContain('tn-sandbox')
   })
 })

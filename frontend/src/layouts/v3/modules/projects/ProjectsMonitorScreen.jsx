@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { resolveProjectName } from '../chat/useProjectName.js'
 import { PROJECTS_HOME_PATH, projectsMonitorPath, workspacePath } from '../../modules.js'
+import { isAutomationActivityRow } from '../../sessions/automationChats.js'
+import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import MonitorScreen from '../monitor/MonitorScreen.jsx'
 import ProjectScopeSelect from './ProjectScopeSelect.jsx'
 import { NO_WORKSPACE_VALUE } from './registryIndex.js'
@@ -8,13 +10,16 @@ import { useWorkspaceRegistry } from './useWorkspaceRegistry.js'
 import './ProjectsScreen.css'
 import './Workspaces.css'
 
-// "Monitor de chats" of Projetos (/projects/monitor/<key>): the shared monitor with the source "project", i.e. every
-// chat of the chosen project (manual and of automations, the latter with the "Automação" badge) and its live terminals.
+// "Monitor de chats" of Projetos (/projects/monitor/<key>): the shared monitor with the source "project", i.e. the
+// manual chats of the chosen project and its live terminals. The chats of automations are left out (card 413): they
+// are followed in the monitor of Automações.
 // Its grid is its own (layout `project:<key>`, one grid per source). The Projeto selector of the header changes the
 // address; with no project chosen ("Todos" has no monitor) the screen asks for one.
 export default function ProjectsMonitorScreen({ workspaceKey = '', navigate }) {
   const registry = useWorkspaceRegistry()
   const h1Ref = useRef(null)
+  const { hiddenKeys } = useProjectsSessions()
+  const manualOnly = useCallback((row) => !isAutomationActivityRow(row, hiddenKeys), [hiddenKeys])
   const workspace = registry.index?.workspaceByKey.get(workspaceKey) ?? null
   const missing = Boolean(workspaceKey) && registry.status === 'ready' && !workspace
   // Lot 3.5 (CA1.8): the reasons of a run in the monitor name the card's project by the registry, never by a path.
@@ -79,7 +84,7 @@ export default function ProjectsMonitorScreen({ workspaceKey = '', navigate }) {
           <p className="v3-type-body v3-state-box__text">Não há um projeto com a chave &quot;{workspaceKey}&quot; no cadastro.</p>
         </div>
       ) : (
-        <MonitorScreen key={workspaceKey} source="project" workspaceKey={workspaceKey} navigate={navigate} projectName={projectName} />
+        <MonitorScreen key={workspaceKey} source="project" workspaceKey={workspaceKey} navigate={navigate} projectName={projectName} rowFilter={manualOnly} />
       )}
     </div>
   )

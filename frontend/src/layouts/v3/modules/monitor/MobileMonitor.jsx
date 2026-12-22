@@ -117,7 +117,7 @@ function PhoneRow({ row, now, waiting, onOpen, pin = null }) {
 export default function MobileMonitor({
   status, rows, onRetry, onOpenChat, onOpenProcess, onSeeDenied, markedKey = null, waiting = null,
   gridName = null, pinnedKeys = null, onPin = null, onUnpin = null, onOpenSheet = null, onOpenGrid = null, inView = true, notice = null,
-  allChats = null,
+  allChats = null, rowFilters = ROW_FILTERS,
 }) {
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -248,7 +248,7 @@ export default function MobileMonitor({
       ) : null}
       {notice}
       <div className="v3-mon-filters v3-mon-filters--scroll" role="group" aria-label="Filtrar a fila">
-        {ROW_FILTERS.map((item) => (
+        {rowFilters.map((item) => (
           <button key={item.id} type="button" aria-pressed={filter === item.id} className={`v3-mon-filter v3-type-body-sm${filter === item.id ? ' v3-mon-filter--on' : ''}`} onClick={() => setFilter(item.id)}>
             {item.label}
           </button>

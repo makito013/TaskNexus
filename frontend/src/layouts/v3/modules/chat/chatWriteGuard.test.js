@@ -20,7 +20,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const V3 = path.join(HERE, '../..')
 
 export const READERS = [
-  'health', 'listSessions', 'listLiveSessions', 'fetchEvents', 'fetchSessionCommands', 'fetchCommands',
+  'health', 'listSessions', 'listHiddenSessions', 'listLiveSessions', 'fetchEvents', 'fetchSessionCommands', 'fetchCommands',
   'fetchModels', 'fetchConnectors',
 ]
 export const WRITERS = [

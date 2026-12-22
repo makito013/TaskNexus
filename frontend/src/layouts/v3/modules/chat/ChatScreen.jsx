@@ -5,6 +5,7 @@ import { api } from '../../../../services/api.js'
 import { runningShellCount } from '../../../../utils/chatEvents.js'
 import { useIslandReport } from '../../IslandContext.jsx'
 import { useProjectsView } from '../../ProjectsViewContext.jsx'
+import { withoutKeys } from '../../sessions/automationChats.js'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { parseSessionKey } from '../projects/agentBoard.js'
 import { agentInitials } from '../projects/AgentCard.jsx'
@@ -14,7 +15,7 @@ import { NO_WORKSPACE_VALUE } from '../projects/registryIndex.js'
 import { consumePickedInPanel, markPickedInPanel } from './panelArrival.js'
 import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, chatStateOf, chatTitle, islandFor, orderSubagents } from './chatLabels.js'
 import { resolveChatPlace } from './chatPlace.js'
-import { chatColumnScope, groupChatsByProject, singleProjectColumn } from './groupChatsByProject.js'
+import { chatColumnScope, groupChatsByProject, singleProjectColumn, withExtraChat } from './groupChatsByProject.js'
 import { useChatSessionContext } from './ChatSessionHost.jsx'
 import ModelCard from './cards/ModelCard.jsx'
 import ChatBreadcrumb from './ChatBreadcrumb.jsx'
@@ -225,7 +226,7 @@ function usePtyLookup(sessionKey, refused, livePty) {
 // provider because nothing outside this screen reads it.
 function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOverride, backTo }) {
   const sessions = useProjectsSessions()
-  const { chats, liveByKey, graceKeys, loaded, liveAvailable, refresh, openChat, registerCreated, setFocusedKey, goTo } = sessions
+  const { chats, hiddenChats, hiddenKeys, liveByKey, graceKeys, loaded, liveAvailable, refresh, openChat, registerCreated, setFocusedKey, goTo } = sessions
   const { state, connection } = session
   const [agents, setAgents] = useState([])
   // 'loading' | 'ok' | 'failed': a failed list is NOT a loaded one (it decides the motor of a key with no chat row).
@@ -367,6 +368,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   }, [view])
 
   const meta = chats.find((chat) => chat.session_key === sessionKey) ?? null
+  // A hidden automation chat is not in `chats`: its row is drawn in the panel while it is open (card 413).
+  const extraChat = meta ? null : hiddenChats.find((chat) => chat.session_key === sessionKey) ?? null
   const parsed = parseSessionKey(sessionKey)
   const agentId = meta?.agent_id ?? parsed.agentId
   const agent = agents.find((candidate) => candidate.id === agentId) ?? null
@@ -495,11 +498,18 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
         filters: { q: column.query, state: column.state, recent: columnRecent },
         showArchived,
         activeKey: sessionKey,
+        hiddenKeys,
+        hiddenChats,
+        extraChat,
       })
     }
-    if (registry.status === 'loading') return singleProjectColumn({ chats, projectRef, projectName: projectName || projectRef })
+    if (registry.status === 'loading') {
+      return singleProjectColumn({
+        chats, projectRef, projectName: projectName || projectRef, hiddenKeys, activeKey: sessionKey, extraChat,
+      })
+    }
     return null
-  }, [registryIndex, registry.status, chats, liveByKey, agents, scope, column.query, column.state, columnRecent, showArchived, sessionKey, projectRef, projectName])
+  }, [registryIndex, registry.status, chats, liveByKey, agents, scope, column.query, column.state, columnRecent, showArchived, sessionKey, projectRef, projectName, hiddenKeys, hiddenChats, extraChat])
   // Arriving at a chat (from Projetos, a link, the Board...) folds every folder of the panel but the open chat's; a chat
   // picked in the panel keeps the folds as they are (the folder opened to reach it stays open). Once, when the registry
   // and the chats are both in and the open chat is listed. Every folder of the scope folds, also the ones a filter hides
@@ -509,16 +519,23 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     if (arrivalHandledRef.current || !registryIndex || !loaded) return
     const everyFolder = groupChatsByProject({
       chats, liveByKey, registryIndex, agents, scope, filters: { q: '', state: 'all', recent: 'all' }, showArchived, activeKey: sessionKey,
+      hiddenKeys, hiddenChats, extraChat,
     }).groups
     const own = everyFolder.find((group) => group.chats.some((chat) => chat.session_key === sessionKey))?.id
     if (own === undefined) return
     arrivalHandledRef.current = true
     if (consumePickedInPanel(sessionKey)) return
     setColumnState(columnKey, { collapsed: everyFolder.map((group) => group.id).filter((id) => id !== own) })
-  }, [registryIndex, loaded, chats, liveByKey, agents, scope, showArchived, sessionKey, columnKey, setColumnState])
+  }, [registryIndex, loaded, chats, liveByKey, agents, scope, showArchived, sessionKey, columnKey, setColumnState, hiddenKeys, hiddenChats, extraChat])
   const projectChats = useMemo(
-    () => (listModel ? listModel.groups.flatMap((group) => group.chats) : chats.filter((chat) => chat.project_ref === projectRef)),
-    [listModel, chats, projectRef],
+    () => (listModel
+      ? listModel.groups.flatMap((group) => group.chats)
+      : withoutKeys(
+        withExtraChat(chats, extraChat).filter((chat) => chat.project_ref === projectRef),
+        hiddenKeys,
+        { keep: sessionKey, keyOf: (chat) => chat.session_key },
+      )),
+    [listModel, chats, projectRef, extraChat, hiddenKeys, sessionKey],
   )
   const overrides = useMemo(
     () => ({

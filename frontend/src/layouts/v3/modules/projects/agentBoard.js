@@ -12,6 +12,7 @@
 //     ever shown as running/stopped.
 import { tabLabels } from '../../../../utils/sessionLabels.js'
 import { compareProjectPaths } from '../../../../utils/projects.js'
+import { withoutKeys } from '../../sessions/automationChats.js'
 import {
   NO_WORKSPACE_VALUE,
   locationLabel,
@@ -23,6 +24,7 @@ import {
 export const STATE_PRIORITY = ['needs_you', 'running', 'stopped', 'free']
 const NO_RANK = STATE_PRIORITY.length
 const UNKNOWN_AGENT_NAME = 'agente desconhecido'
+const NO_KEYS = new Set()
 const COLLATOR = new Intl.Collator('pt-BR')
 
 const hasOwn = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key)
@@ -80,8 +82,9 @@ function agentLookup(agents) {
  */
 
 // One row per session key: the keys of `persisted` in its own order (so the
-// "Claude 2" numbering matches the V2), then the keys that are only live.
-export function listSessions({ registry, agents, active, persisted }) {
+// "Claude 2" numbering matches the V2), then the keys that are only live. `hiddenKeys` (card 413: automation chats)
+// leave AFTER the labelling, so the others keep their names and the gap stays.
+export function listSessions({ registry, agents, active, persisted, hiddenKeys = NO_KEYS }) {
   const keys = Object.keys(persisted || {})
   for (const key of Object.keys(active || {})) if (!hasOwn(persisted, key)) keys.push(key)
 
@@ -101,7 +104,7 @@ export function listSessions({ registry, agents, active, persisted }) {
   })
   const labelled = tabLabels(parsed, (entry) => lookup.get(entry.agentId)?.agent)
 
-  return labelled.map((entry) => {
+  return withoutKeys(labelled, hiddenKeys).map((entry) => {
     const resolved = resolveKey(entry.projectKey, registry)
     const state = sessionStateOf(entry.key, active, persisted)
     const agent = entry.rawAgentId == null ? null : lookup.get(entry.rawAgentId)?.agent ?? null
@@ -198,8 +201,8 @@ function withBest(group, cardLists) {
  *  liveAvailable: boolean,
  * }}
  */
-export function buildAgentBoard({ registry, agents, active, persisted }) {
-  const rows = listSessions({ registry, agents, active, persisted })
+export function buildAgentBoard({ registry, agents, active, persisted, hiddenKeys }) {
+  const rows = listSessions({ registry, agents, active, persisted, hiddenKeys })
   const lookup = agentLookup(agents)
 
   // Aggregate by "projectKey::agentId" (the suffix never becomes an agent).

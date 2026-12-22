@@ -98,6 +98,9 @@ export const ROW_FILTERS = [
   { id: 'terminals', label: 'Terminais', test: (row) => row.panel === 'terminal' || row.kind === 'process' },
 ]
 
+// The monitor of a project lists no automation rows (card 413), so it does not offer their filter.
+export const PROJECT_ROW_FILTERS = ROW_FILTERS.filter((item) => item.id !== 'automations')
+
 // What the queue lists: without `showAll`, the older chats of a project (`recent: false`) stay out, except the ones
 // whose key is in `keep` (pinned to the grid, or asked for by the address).
 export function queueRows(rows, { showAll = false, keep = new Set() } = {}) {
