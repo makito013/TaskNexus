@@ -136,9 +136,9 @@ describe('BoardScreen', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('below 1024 px shows only the title and the notice', async () => {
+  it('below 768 px (a phone) shows only the title and the notice', async () => {
     vi.stubGlobal('matchMedia', (query) => ({
-      matches: query === '(max-width: 1023px)', media: query, addEventListener: () => {}, removeEventListener: () => {},
+      matches: query === '(max-width: 767px)', media: query, addEventListener: () => {}, removeEventListener: () => {},
     }))
     registryAnswers()
     render(<BoardScreen />)
@@ -146,6 +146,16 @@ describe('BoardScreen', () => {
     expect(screen.queryByRole('combobox')).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('a portrait tablet (768-1023 px) shows the board, not the notice', async () => {
+    vi.stubGlobal('matchMedia', (query) => ({
+      matches: query === '(max-width: 1023px)', media: query, addEventListener: () => {}, removeEventListener: () => {},
+    }))
+    registryAnswers()
+    render(<BoardScreen />)
+    expect(await loaded()).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Abra no computador' })).toBeNull()
   })
 
   it('a saved "Sem projeto" falls back to "Todos" only when the cards say nothing is outside', async () => {
@@ -157,12 +167,12 @@ describe('BoardScreen', () => {
     await waitFor(() => expect(screen.getByRole('combobox', { name: /Projeto/ }).textContent).toContain('Todos'))
   })
 
-  it('crossing 1024 px swaps board and notice, but never under an open dialog', async () => {
+  it('crossing 768 px swaps board and notice, but never under an open dialog', async () => {
     const listeners = new Set()
     let narrow = false
     vi.stubGlobal('matchMedia', (query) => ({
       media: query,
-      get matches() { return query === '(max-width: 1023px)' && narrow },
+      get matches() { return query === '(max-width: 767px)' && narrow },
       addEventListener: (_type, listener) => listeners.add(listener),
       removeEventListener: (_type, listener) => listeners.delete(listener),
     }))
