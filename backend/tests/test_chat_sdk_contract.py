@@ -758,3 +758,7 @@ async def test_a_sub_agent_resumed_by_send_message_announces_its_new_run_under_t
     # What the resumed sub-agent does still comes under the tool use that spawned it, never under the SendMessage.
     interior = {m["parent"] for m in raw[second_run:] if m["parent"]}
     assert interior == {first["tool_use_id"]}
+    # The log holds both runs of the one sub-agent.
+    lifecycle = [(e["kind"], e["payload"]["parent_tool_use_id"]) for e in events
+                 if e["kind"] in ("subagent.started", "subagent.ended")]
+    assert lifecycle == [("subagent.started", first["tool_use_id"]), ("subagent.ended", first["tool_use_id"])] * 2

@@ -211,3 +211,101 @@ def test_a_nested_sub_agent_is_an_entry_of_its_own():
 
     assert nested[0].payload["parent_tool_use_id"] == "inner_agent"
     assert call[0].payload["parent_tool_use_id"] == "inner_agent"
+
+
+# -- a sub-agent that is resumed (card 423). On the real CLI the main agent's `SendMessage` starts the same `task_id`
+# again with the id of the SendMessage as `tool_use_id`, and its tools keep coming under the original parent.
+
+RESUME = "toolu_send_message"
+
+
+def _finish(n, task_id="a1", status="completed"):
+    return n.feed(task_message("notification", task_id, status=status, summary="done"))
+
+
+def test_a_task_that_starts_again_after_its_end_is_a_new_run_under_the_original_parent():
+    n = Normalizer()
+    _started(n)
+    _finish(n)
+
+    again = _started(n, parent=RESUME, is_backgrounded=True)
+    progress = n.feed(task_message("progress", tool_use_id=RESUME, last_tool_name="Read"))
+    ended = _finish(n, status="failed")
+
+    assert _kinds(again) == ["subagent.started"]
+    assert again[0].payload["parent_tool_use_id"] == P and again[0].payload["task_id"] == "a1"
+    assert again[0].payload["background"] is True and n.state.tasks["a1"].background is True
+    assert [e.payload["parent_tool_use_id"] for e in progress] == [P]
+    assert _kinds(ended) == ["subagent.ended"]
+    assert ended[0].payload["parent_tool_use_id"] == P and ended[0].payload["status"] == "failed"
+    assert _finish(n) == []
+
+
+def test_a_task_given_up_that_starts_again_is_running_again_and_can_be_given_up_again():
+    n = Normalizer()
+    _started(n, is_backgrounded=True)
+    n.give_up_task("a1")
+
+    again = _started(n, parent=RESUME, is_backgrounded=True)
+    given_up = n.give_up_task("a1")
+
+    assert _kinds(again) == ["subagent.started"] and again[0].payload["parent_tool_use_id"] == P
+    assert given_up is not None and given_up.payload["status"] == "unresponsive"
+
+
+def test_a_resumed_task_is_resolved_without_a_tool_use_id():
+    n = Normalizer()
+    _started(n)
+    _finish(n)
+
+    again = _started(n, parent=None)
+
+    assert [e.payload["parent_tool_use_id"] for e in again] == [P]
+
+
+def test_a_restart_that_does_not_say_whether_it_is_in_the_background_keeps_the_original_value():
+    n = Normalizer()
+    _started(n, is_backgrounded=True)
+    _finish(n)
+
+    again = _started(n, parent=RESUME, is_backgrounded=None)
+
+    assert again[0].payload["background"] is True and n.state.tasks["a1"].background is True
+
+
+def test_a_repeated_start_of_a_task_still_open_is_ignored():
+    n = Normalizer()
+    _started(n)
+
+    assert _started(n, parent=RESUME, is_backgrounded=True) == []
+    assert n.state.tasks["a1"].parent_tool_use_id == P and n.state.tasks["a1"].background is False
+
+
+def test_an_end_still_waiting_for_its_notification_goes_out_before_the_new_start():
+    n = Normalizer()
+    _started(n)
+    n.feed(task_message("updated", status="completed"))
+
+    assert _kinds(_started(n, parent=RESUME)) == ["subagent.ended", "subagent.started"]
+
+
+def test_a_new_process_takes_the_original_parent_from_the_seeded_map():
+    n = Normalizer()
+    n.state.original_parents = {"a1": P}
+
+    started = _started(n, parent=RESUME)
+    ended = _finish(n)
+    other = _started(n, "a2", P2)
+
+    assert started[0].payload["parent_tool_use_id"] == P and ended[0].payload["parent_tool_use_id"] == P
+    assert other[0].payload["parent_tool_use_id"] == P2
+
+
+def test_closing_the_process_stops_a_resumed_task_that_is_still_running():
+    n = Normalizer()
+    _started(n)
+    _finish(n)
+    _started(n, parent=RESUME)
+
+    assert [(e.kind, e.payload["parent_tool_use_id"], e.payload["status"]) for e in n.close_open_tasks()] == [
+        ("subagent.ended", P, "stopped")]

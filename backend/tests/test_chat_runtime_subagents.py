@@ -177,3 +177,73 @@ async def test_a_sub_agent_end_forgets_its_tools(db):
         await _until_logged(rig, "turn.ended")
 
         assert runtime.agent_tool_parent == {}
+
+
+# -- a sub-agent resumed by the main agent's SendMessage (card 423) -------------------------------------------
+
+RESUME = "toolu_send_message"
+
+
+async def _log_an_earlier_run(rig, task_id="a1"):
+    """What a process that is gone left in the log: one run of the sub-agent, with its end."""
+    await rig.store.append_event(rig.session_key, "subagent.started", {
+        "parent_tool_use_id": P, "task_id": task_id, "description": "Read two files", "background": False})
+    await rig.store.append_event(rig.session_key, "subagent.ended", {
+        "parent_tool_use_id": P, "task_id": task_id, "status": "completed"})
+
+
+async def test_a_sub_agent_of_an_earlier_process_that_is_resumed_is_logged_and_asks_under_its_original_parent(db):
+    async with Rig(db) as rig:
+        await _log_an_earlier_run(rig)
+        runtime = await rig.start()
+        process = rig.engine.last
+        process.push(task_message("started", "a1", tool_use_id=RESUME, is_backgrounded=True))
+        await rig.wait_for(lambda: "a1" in runtime.normalizer.state.tasks)
+        waiting = process.ask_permission("Write", {"file_path": "C:/work/proj/c.txt"},
+                                         tool_use_id="toolu_not_seen_yet", agent_id="a1")
+        await rig.wait_for(lambda: runtime.pending)
+        request = (await rig.events("permission.request"))[0]["payload"]
+        await runtime.decide(next(iter(runtime.pending)), behavior="deny")
+        await waiting
+        started = [e["payload"]["parent_tool_use_id"] for e in await rig.events("subagent.started")]
+        open_now = await rig.store.open_subagents(rig.session_key)
+
+    assert started == [P, P]
+    assert request["parent_tool_use_id"] == P
+    assert open_now == [{"parent_tool_use_id": P, "task_id": "a1"}]
+
+
+async def test_a_map_of_earlier_sub_agents_that_cannot_be_read_does_not_stop_the_start(db):
+    async with Rig(db) as rig:
+        async def broken(_session_key):
+            raise RuntimeError("no such table")
+
+        rig.store.first_task_parents = broken
+        runtime = await rig.start()
+
+        assert runtime.alive and runtime.normalizer.state.original_parents == {}
+
+
+async def test_a_resumed_background_sub_agent_holds_the_runtime_again_until_its_new_end(db):
+    async with Rig(db) as rig:
+        runtime = await rig.start()
+        process = rig.engine.last
+        process.push(task_message("started", "a1", tool_use_id=P, is_backgrounded=True))
+        await rig.wait_for(lambda: runtime.turn.background_tasks)
+        process.push(task_message("notification", "a1", tool_use_id=P, status="completed", summary="one"))
+        await rig.wait_for(lambda: not runtime.turn.background_tasks)
+        # The start of a resumed run that does not say it is in the background keeps what the first one said.
+        process.push(task_message("started", "a1", tool_use_id=RESUME, is_backgrounded=None))
+        await rig.wait_for(lambda: runtime.turn.background_tasks)
+        held = runtime.idle
+        process.push(task_message("notification", "a1", tool_use_id=RESUME, status="completed", summary="two"))
+        await rig.wait_for(lambda: not runtime.turn.background_tasks)
+        for _ in range(300):
+            if len(await rig.events("subagent.ended")) == 2:
+                break
+            await asyncio.sleep(0.01)
+        events = [(e["kind"], e["payload"]["parent_tool_use_id"]) for e in await rig.events()
+                  if e["kind"].startswith("subagent.")]
+
+    assert held is False
+    assert events == [("subagent.started", P), ("subagent.ended", P)] * 2

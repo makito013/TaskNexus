@@ -535,6 +535,12 @@ def test_task_started_becomes_a_task_message_with_the_spawning_tool_use_and_the_
     assert "secret prompt" not in repr(out)
 
 
+def test_a_task_started_that_does_not_say_whether_it_is_in_the_background_says_neither():
+    out, = _translate(_task_started(is_backgrounded=None))
+
+    assert out.data["is_backgrounded"] is None
+
+
 def test_task_progress_carries_the_last_tool_and_the_usage():
     message = sdk.TaskProgressMessage(
         subtype="task_progress", data={}, task_id="a1", description="Reading a.txt", uuid="u", session_id="s",

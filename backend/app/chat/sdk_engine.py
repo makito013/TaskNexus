@@ -221,10 +221,12 @@ class SdkTranslator:
 
     def _TaskStartedMessage(self, message: Any) -> list[EngineMessage]:
         data = message.data if isinstance(message.data, dict) else {}
+        backgrounded = data.get("is_backgrounded")
         return [_task_message(
             "started", message, description=message.description, task_type=message.task_type,
-            # Only in the raw frame: the criterion of a background task (S6).
-            is_backgrounded=data.get("is_backgrounded") is True,
+            # Only in the raw frame: the criterion of a background task (S6). None when the frame does not say it: a
+            # resumed task then keeps what its first start said (card 423).
+            is_backgrounded=backgrounded if isinstance(backgrounded, bool) else None,
             subagent_type=data.get("subagent_type") if isinstance(data.get("subagent_type"), str) else None,
         )]
 
