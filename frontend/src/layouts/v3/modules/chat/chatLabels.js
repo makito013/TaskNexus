@@ -362,12 +362,23 @@ export function orderSubagents(subagents) {
   })
 }
 
-export function subagentsSummary(entries) {
-  const running = entries.filter((entry) => entry.status === 'running').length
-  if (running > 0) return `${running} rodando`
-  // "concluído" only when every one did complete: a failed, stopped or unresponsive one is not.
-  const word = entries.every((entry) => entry.status === 'completed') ? 'concluído' : 'encerrado'
-  return entries.length === 1 ? `1 ${word}` : `${entries.length} ${word}s`
+// The one definition of an active sub-agent (card 423), for the header's button, the list and the "working" line: it
+// runs, and the process it runs in is there. Whatever the log left open, nothing works in a stopped process.
+export function activeSubagents(entries, processStopped) {
+  return processStopped ? [] : entries.filter((entry) => entry.status === 'running')
+}
+
+// The entries as the chips, the detail and the permission card show them: with the process stopped, one the log left
+// running reads "Parado", with no duration (when it stopped is not known). The same object when nothing changes.
+export function subagentsAsShown(byId, processStopped) {
+  if (!processStopped || !Object.values(byId).some((entry) => entry.status === 'running')) return byId
+  return Object.fromEntries(Object.entries(byId).map(([id, entry]) => (
+    [id, entry.status === 'running' ? { ...entry, status: 'stopped' } : entry]
+  )))
+}
+
+export function subagentsSummary(count) {
+  return `${count} rodando`
 }
 
 // The line over the composer while sub-agents run (card 334): the conversation is not idle even when the main
@@ -385,8 +396,8 @@ export function backgroundWorkText(subagents, shells) {
   return `${subagentPart} e ${shellPart} rodando…`
 }
 
-export function subagentsButtonLabel(total, running) {
-  return running > 0 ? `Subagentes: ${total}, ${running} rodando` : `Subagentes: ${total}`
+export function subagentsButtonLabel(count) {
+  return `Subagentes: ${subagentsSummary(count)}`
 }
 
 const SUBAGENT_END_WORD = { completed: 'concluído', failed: 'falhou', stopped: 'parado', unresponsive: 'sem resposta' }

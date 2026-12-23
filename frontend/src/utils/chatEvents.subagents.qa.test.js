@@ -30,10 +30,11 @@ const mainCall = (id, name = 'Agent', input = {}) => ev('message.assistant', {
 const user = () => ev('message.user', { client_msg_id: 'c1', message_id: 'id-c1', text: 'go', origin: 'ui', delivery: 'sent' })
 
 describe('sub-agent reducer under adverse order', () => {
-  it('a start that comes after its end does not bring a finished sub-agent back to running', () => {
+  // Card 423 (ADR-02): the log is read in order and the server writes a start after an end only for a new run.
+  it('a start that comes after its end is a new run: the sub-agent is running again', () => {
     const state = fold([ended(P), started(P)])
 
-    expect(state.subagents.byId[P].status).toBe('completed')
+    expect(state.subagents.byId[P]).toMatchObject({ status: 'running', endedAt: null })
   })
 
   it('the result of a sub-agent tool that comes before its call still lands in the entry and out of the thread', () => {

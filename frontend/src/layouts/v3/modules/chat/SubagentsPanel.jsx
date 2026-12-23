@@ -10,7 +10,7 @@ import {
   subagentsSummary,
 } from './chatLabels.js'
 
-// The sub-agents of the conversation (fatia 4, read only): the entry button of the header and the folding strip
+// The sub-agents running in the conversation (fatia 4, read only; only the active ones since card 423): the entry button of the header and the folding strip
 // between the notices and the thread (05-design-layout-t2 4.2-4.4, t3 2, t5 4). Nothing here talks to the server:
 // everything comes from the log through the reducer (`state.subagents`).
 
@@ -39,25 +39,22 @@ function BranchIcon() {
   )
 }
 
-// The header's way in: rendered only once the conversation had a sub-agent. The text (regular profile), the count
-// and "{M} rodando" are always in the DOM; the stylesheet keeps the icon and a badge in the compact header.
-export const SubagentsButton = forwardRef(function SubagentsButton({ entries, expanded, onToggle }, ref) {
-  const running = entries.filter((entry) => entry.status === 'running').length
+// The header's way in: rendered only while a sub-agent runs (`count`: how many). The text (regular profile) and the
+// count are always in the DOM; the stylesheet keeps the icon and a badge in the compact header.
+export const SubagentsButton = forwardRef(function SubagentsButton({ count, expanded, onToggle }, ref) {
   return (
     <button
       ref={ref}
       type="button"
       className="v3-chat-agents-button"
-      aria-label={subagentsButtonLabel(entries.length, running)}
+      aria-label={subagentsButtonLabel(count)}
       aria-expanded={expanded}
       aria-controls={SUBAGENTS_PANEL_ID}
-      data-running={running > 0 ? 'true' : undefined}
       onClick={onToggle}
     >
       <BranchIcon />
       <span className="v3-chat-agents-button__label" aria-hidden="true">Subagentes</span>
-      <span className="v3-chat-agents-button__count" aria-hidden="true">{entries.length}</span>
-      {running > 0 ? <span className="v3-chat-agents-button__running" aria-hidden="true">{running} rodando</span> : null}
+      <span className="v3-chat-agents-button__count" aria-hidden="true">{count}</span>
     </button>
   )
 })
@@ -135,15 +132,14 @@ export function SubagentsAnnouncer({ entries, live }) {
   return <div className="v3-chat-sr-only" role="status">{text}</div>
 }
 
-//   entries      ordered entries (running first, then the most recent)
+//   entries      the active sub-agents, the most recent start first (`activeSubagents`): one that ends leaves the list
 //   loading      the replay is not over yet ("Carregando subagentes…")
 //   queueCount   messages waiting for the next turn: the strip says so and gives the thread more room
 //   hidden       the detail of one sub-agent is open: the strip stays mounted (scroll, rows) but out of view
 //   onOpen(id, element)   a row opens the detail of its sub-agent
 //   onCollapse()          "Recolher"
 export default function SubagentsPanel({ entries, loading = false, queueCount = 0, hidden = false, onOpen, onCollapse }) {
-  const running = entries.some((entry) => entry.status === 'running')
-  const now = useNow(running && !hidden)
+  const now = useNow(entries.length > 0 && !hidden)
 
   let body
   if (loading) {
@@ -151,8 +147,8 @@ export default function SubagentsPanel({ entries, loading = false, queueCount = 
   } else if (entries.length === 0) {
     body = (
       <div className="v3-chat-agents__empty" role="status">
-        <p className="v3-chat-agents__empty-title v3-type-body-sm">Nenhum subagente nesta conversa.</p>
-        <p className="v3-chat-agents__note v3-type-caption">Quando o agente abrir um, ele aparece aqui.</p>
+        <p className="v3-chat-agents__empty-title v3-type-body-sm">Nenhum subagente rodando agora.</p>
+        <p className="v3-chat-agents__note v3-type-caption">Quando houver um rodando, ele aparece aqui. Os encerrados ficam em “Ver subagente”, na conversa.</p>
       </div>
     )
   } else {
@@ -172,8 +168,9 @@ export default function SubagentsPanel({ entries, loading = false, queueCount = 
       hidden={hidden}
     >
       <div className="v3-chat-agents__head">
-        <h2 className="v3-chat-agents__title v3-type-label">Subagentes</h2>
-        {entries.length > 0 && !loading ? <span className="v3-chat-agents__summary v3-type-caption">{subagentsSummary(entries)}</span> : null}
+        {/* Takes the focus when the row (or the button) that had it is gone and there is no other row. */}
+        <h2 className="v3-chat-agents__title v3-type-label" tabIndex={-1}>Subagentes</h2>
+        {entries.length > 0 && !loading ? <span className="v3-chat-agents__summary v3-type-caption">{subagentsSummary(entries.length)}</span> : null}
         {queueCount > 0 ? <span className="v3-chat-agents__queue v3-type-caption">Na fila: {queueCount}</span> : null}
         {/* The control size (44 px) at every width: "44 em toque" (05-design-layout-t2 4.3), and a touch screen can be wide. */}
         <Button variant="text" className="v3-chat-agents__collapse" onClick={onCollapse}>Recolher</Button>

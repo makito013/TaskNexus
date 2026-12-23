@@ -2158,8 +2158,7 @@
     min-width: var(--v3-control);
     padding: 0;
   }
-  .v3-chat .v3-chat-header .v3-chat-agents-button__label,
-  .v3-chat .v3-chat-header .v3-chat-agents-button__running {
+  .v3-chat .v3-chat-header .v3-chat-agents-button__label {
     display: none;
   }
   .v3-chat .v3-chat-header .v3-chat-agents-button__count {
@@ -2171,8 +2170,6 @@
     padding: 0;
     font-size: var(--v3-type-micro-size);
     line-height: 16px;
-  }
-  .v3-chat .v3-chat-header .v3-chat-agents-button[data-running] .v3-chat-agents-button__count {
     background-color: var(--v3-kan);
     color: var(--v3-surface);
   }
@@ -2617,16 +2614,10 @@
   min-width: var(--v3-space-5);
   padding: 0 var(--v3-space-1);
   border-radius: var(--v3-radius-pill);
-  background-color: var(--v3-surface-2);
-  font-size: var(--v3-type-caption-size);
-  text-align: center;
-}
-.v3-chat-agents-button__running {
-  padding: 0 var(--v3-space-2);
-  border-radius: var(--v3-radius-pill);
   background-color: var(--v3-kan-tint);
   color: var(--v3-kan-ink);
   font-size: var(--v3-type-caption-size);
+  text-align: center;
 }
 
 .v3-chat-agents {
@@ -2848,8 +2839,7 @@
 
 /* Phone: the icon and the count; the strip takes the width of the panel. */
 @media (max-width: 767px) {
-  .v3-chat-agents-button__label,
-  .v3-chat-agents-button__running {
+  .v3-chat-agents-button__label {
     display: none;
   }
   .v3-chat-agents {
@@ -3023,8 +3013,7 @@
   min-width: var(--v3-control);
   padding: 0;
 }
-.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-agents-button__label,
-.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-agents-button__running {
+.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-agents-button__label {
   display: none;
 }
 .v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-agents-button__count {
@@ -3036,8 +3025,6 @@
   padding: 0;
   font-size: var(--v3-type-micro-size);
   line-height: 16px;
-}
-.v3-chat[data-viewer-dock] .v3-chat-header .v3-chat-agents-button[data-running] .v3-chat-agents-button__count {
   background-color: var(--v3-kan);
   color: var(--v3-surface);
 }

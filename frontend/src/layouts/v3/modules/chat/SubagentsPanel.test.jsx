@@ -5,13 +5,14 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, within } from '@testing-library/react'
 import SubagentsPanel, { SubagentsAnnouncer, SubagentsButton } from './SubagentsPanel.jsx'
 import {
+  activeSubagents,
   durationLabel,
   orderSubagents,
   subagentEndAnnouncement,
   subagentMetaText,
   subagentOriginText,
   subagentStateText,
-  subagentsSummary,
+  subagentsAsShown,
 } from './chatLabels.js'
 
 afterEach(cleanup)
@@ -55,9 +56,24 @@ describe('sub-agent labels', () => {
     const lost = entry('a', { status: 'unresponsive', endedAt: 43_000 })
     expect(subagentStateText(lost)).toBe('Sem resposta · 42 s')
     expect(subagentEndAnnouncement(lost)).toBe('Subagente "Subagente a" sem resposta.')
-    expect(subagentsSummary([lost])).toBe('1 encerrado')
-    expect(subagentsSummary([entry('b', { status: 'completed' }), entry('c', { status: 'failed' })])).toBe('2 encerrados')
-    expect(subagentsSummary([entry('b', { status: 'completed' }), entry('c', { status: 'completed' })])).toBe('2 concluídos')
+  })
+
+  it('active means running in a process that is there: every end leaves, and a stopped process has none', () => {
+    const entries = [
+      entry('a'), entry('b', { status: 'completed' }), entry('c', { status: 'failed' }), entry('d', { status: 'stopped' }),
+      entry('e', { status: 'unresponsive' }), entry('f'),
+    ]
+    expect(activeSubagents(entries, false).map((item) => item.id)).toEqual(['a', 'f'])
+    expect(activeSubagents(entries, true)).toEqual([])
+  })
+
+  it('with the process stopped a sub-agent the log left running reads "Parado", with no duration', () => {
+    const byId = { a: entry('a'), b: entry('b', { status: 'completed', endedAt: 43_000 }) }
+    const shown = subagentsAsShown(byId, true)
+    expect(subagentStateText(shown.a, 90_000)).toBe('Parado')
+    expect(shown.b).toBe(byId.b)
+    expect(subagentsAsShown(byId, false)).toBe(byId)
+    expect(subagentsAsShown({ b: byId.b }, true)).toEqual({ b: byId.b })
   })
 
   it('cuts the description of the card chip at 28 characters', () => {
@@ -73,27 +89,34 @@ describe('SubagentsPanel', () => {
   })
 
   it('lists five sub-agents as buttons inside list items with the summary and the queue', () => {
-    const entries = ['a', 'b', 'c', 'd', 'e'].map((id, index) => entry(id, index > 1 ? { status: 'completed', endedAt: 5000 } : {}))
+    const entries = ['a', 'b', 'c', 'd', 'e'].map((id) => entry(id))
     render(<SubagentsPanel entries={entries} queueCount={2} onOpen={vi.fn()} onCollapse={vi.fn()} />)
 
     const list = screen.getByRole('list', { name: 'Subagentes da conversa' })
     expect(within(list).getAllByRole('listitem')).toHaveLength(5)
     expect(within(list).getAllByRole('button')).toHaveLength(5)
-    expect(screen.getByText('2 rodando')).toBeTruthy()
+    expect(screen.getByText('5 rodando')).toBeTruthy()
     expect(screen.getByText('Na fila: 2')).toBeTruthy()
+  })
+
+  it('with none running it says so and where the ended ones are, with no summary', () => {
+    render(<SubagentsPanel entries={[]} onOpen={vi.fn()} onCollapse={vi.fn()} />)
+    expect(screen.getByText('Nenhum subagente rodando agora.')).toBeTruthy()
+    expect(screen.getByText('Quando houver um rodando, ele aparece aqui. Os encerrados ficam em “Ver subagente”, na conversa.')).toBeTruthy()
+    expect(document.querySelector('.v3-chat-agents__summary')).toBeNull()
   })
 
   it('a row opens its sub-agent with the row as origin, and "Recolher" collapses', () => {
     const onOpen = vi.fn()
     const onCollapse = vi.fn()
-    render(<SubagentsPanel entries={[entry('a', { status: 'completed', endedAt: 3000 })]} onOpen={onOpen} onCollapse={onCollapse} />)
+    render(<SubagentsPanel entries={[entry('a')]} onOpen={onOpen} onCollapse={onCollapse} />)
     const row = screen.getByRole('button', { name: /Subagente a/ })
     fireEvent.click(row)
     fireEvent.click(screen.getByRole('button', { name: 'Recolher' }))
 
     expect(onOpen).toHaveBeenCalledWith('a', row)
     expect(onCollapse).toHaveBeenCalled()
-    expect(screen.getByText('1 concluído')).toBeTruthy()
+    expect(screen.getByText('1 rodando')).toBeTruthy()
   })
 })
 
@@ -111,11 +134,10 @@ describe('the "Recolher" button', () => {
 })
 
 describe('SubagentsButton', () => {
-  it('shows the text, the count and how many run, with the full sentence as its name', () => {
-    render(<SubagentsButton entries={[entry('a'), entry('b', { status: 'completed' })]} expanded={false} onToggle={vi.fn()} />)
-    const button = screen.getByRole('button', { name: 'Subagentes: 2, 1 rodando' })
-    expect(button.textContent).toBe('Subagentes21 rodando')
-    expect(button.getAttribute('data-running')).toBe('true')
+  it('shows the text and one number, how many run, with the full sentence as its name', () => {
+    render(<SubagentsButton count={2} expanded={false} onToggle={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'Subagentes: 2 rodando' })
+    expect(button.textContent).toBe('Subagentes2')
     expect(button.getAttribute('aria-controls')).toBe('v3-chat-agents-panel')
   })
 })
@@ -146,6 +168,17 @@ describe('SubagentsAnnouncer', () => {
     rerender(<SubagentsAnnouncer entries={[done('a', twin), done('b', twin)]} live />)
 
     expect(first).toBe('Subagente "Mesma tarefa" concluído.')
+    expect(region().textContent).not.toBe(first)
+    expect(region().textContent.trim()).toBe(first)
+  })
+
+  it('reads the end of a resumed sub-agent again, even with the same text', () => {
+    const { rerender } = render(<SubagentsAnnouncer entries={[entry('a')]} live />)
+    rerender(<SubagentsAnnouncer entries={[done('a')]} live />)
+    const first = region().textContent
+    rerender(<SubagentsAnnouncer entries={[entry('a')]} live />)
+    rerender(<SubagentsAnnouncer entries={[done('a')]} live />)
+
     expect(region().textContent).not.toBe(first)
     expect(region().textContent.trim()).toBe(first)
   })

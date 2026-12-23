@@ -92,7 +92,7 @@ function ConversationsIcon() {
 //   modeControl    the <PermissionModeControl/> node, built by the screen. It lives in the zone of controls and takes
 //                  the place of the plain mode chip; without it (the terminal view, a screen that does not own the
 //                  mode) the chip stays
-//   subagents      the <SubagentsButton/> node (only once the conversation had a sub-agent), after the mode in the zone
+//   subagents      the <SubagentsButton/> node (only while a sub-agent runs), after the mode in the zone
 //                  of controls
 //   onOpenSubagents  when given, the "Subagentes" menu item (always there in the chat: the only way to the empty strip)
 //   onBack         phone only (the screen passes it below 768): "Chats", back to the list of chats, 44px tall,
