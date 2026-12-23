@@ -58,6 +58,14 @@ describe('waiting rows in the queue model', () => {
     expect(rows.map((row) => row.id)).toEqual(['now', 'run', 'soon', 'late'])
   })
 
+  it('keeps the failures among the ones that ask for attention, until the person decides on them', () => {
+    const ended = (id, status, startedAt, extra = {}) => ({ kind: 'run', id, status, started_at: startedAt, ...extra })
+    const rows = [ended('ok', 'succeeded', 90), ended('warned', 'succeeded_with_warnings', 80), ended('failed', 'failed', 10), ended('notice', 'succeeded', 5, { attention_at: 6 })]
+    expect(sortRows(rows).map((row) => row.id)).toEqual(['warned', 'failed', 'notice', 'ok'])
+    const triaged = withRunDetails(rows, new Map([['warned', { id: 'warned', triage: 'done' }], ['notice', { id: 'notice', triage: 'error' }]]))
+    expect(sortRows(triaged).map((row) => row.id)).toEqual(['failed', 'ok', 'warned', 'notice'])
+  })
+
   it('does not list a skipped run in the queue', () => {
     expect(isQueueRow({ kind: 'run', status: 'skipped' })).toBe(false)
     expect(isQueueRow({ kind: 'run', status: 'failed' })).toBe(true)

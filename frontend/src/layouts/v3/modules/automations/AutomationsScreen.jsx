@@ -14,7 +14,7 @@ import RunNowDialog from './RunNowDialog.jsx'
 import RunsTab from './RunsTab.jsx'
 import { isActive, isWaiting } from './runStates.js'
 import { clearOrphanDrafts } from './editorDraft.js'
-import { countUnseenAttention, newestAttentionEnd, readSeenAt, writeSeenAt } from './runsSeen.js'
+import { countUnseenErrors, readSeenAt, writeSeenAt } from './runsSeen.js'
 import { useAutomations } from './useAutomations.js'
 import { useCapabilities } from './useCapabilities.js'
 import { useRuns } from './useRuns.js'
@@ -102,10 +102,10 @@ function LoadFailure({ onRetry }) {
 // The module Automações: the heading, the tabs (Automações, Execuções, Fila de atividade) and the editor. The h1
 // renders in every state (the shell moves the focus to it). The data is read once here and handed down by context.
 //   route: the route of modules.js ({ tab: 'list' | 'runs' | 'activity' | 'editor', automationId, cloneFromId? })
-//   navigate: the shell's navigate; search: its query string ("?run=<id>" marks a run of the list)
+//   navigate, replace: the shell's (`replace` changes the address without a new entry in the history); search: its query string ("?run=<id>" marks a run of the list)
 //   registerLeaveGuard(guard): the shell's hook for the editor's "Sair sem salvar?" (card 412); absent, only the
 //     editor's own back button asks
-export default function AutomationsScreen({ route, navigate, search = '', registerLeaveGuard = null }) {
+export default function AutomationsScreen({ route, navigate, replace = null, search = '', registerLeaveGuard = null }) {
   const toast = useToast()
   const capabilities = useCapabilities()
   const runs = useRuns()
@@ -137,21 +137,29 @@ export default function AutomationsScreen({ route, navigate, search = '', regist
   const openRunNow = useCallback((automation, options = {}) => setRunNowTarget({ automation, ...options }), [])
   const closeRunNow = useCallback(() => setRunNowTarget(null), [])
 
-  // Opening the tab of the runs marks what asks for attention as seen on this device.
-  useEffect(() => {
-    if (tab !== 'runs' || runs.status !== 'ready') return
-    const newest = newestAttentionEnd(runs.runs)
-    if (newest > seenAt) {
-      writeSeenAt(newest)
-      setSeenAt(newest)
-    }
-  }, [tab, runs.status, runs.runs, seenAt])
+  // "Erros" was shown: its failures, up to that instant, are seen on this device.
+  const markErrorsSeen = useCallback((newest) => {
+    if (newest <= seenAt) return
+    writeSeenAt(newest)
+    setSeenAt(newest)
+  }, [seenAt])
 
-  const unseen = useMemo(() => countUnseenAttention(runs.runs, seenAt), [runs.runs, seenAt])
+  // What waits for a decision is counted by the server (the same number on every device; only deciding lowers it). The
+  // failures not seen yet are counted here, among the newest runs.
+  const attention = runs.summary?.attention ?? 0
+  const attentionText = `${attention}${runs.summary?.attention_capped ? '+' : ''}`
+  const unseenErrors = useMemo(() => countUnseenErrors(runs.runs, seenAt), [runs.runs, seenAt])
   const activeCount = useMemo(() => runs.runs.filter(isActive).length, [runs.runs])
   const waitingCount = useMemo(() => runs.runs.filter(isWaiting).length, [runs.runs])
   const counters = {
-    runs: unseen > 0 ? { count: unseen, label: `Execuções, ${unseen} ${unseen === 1 ? 'pede' : 'pedem'} atenção` } : null,
+    runs: attention + unseenErrors > 0 ? {
+      count: `${attention + unseenErrors}${runs.summary?.attention_capped ? '+' : ''}`,
+      label: [
+        'Execuções',
+        attention > 0 ? `${attentionText} ${attention === 1 ? 'pede' : 'pedem'} atenção` : null,
+        unseenErrors > 0 ? `${unseenErrors} ${unseenErrors === 1 ? 'erro não visto' : 'erros não vistos'}` : null,
+      ].filter(Boolean).join(', '),
+    } : null,
     activity: activeCount > 0 ? { count: activeCount, label: `Fila de atividade, ${activeCount} ${activeCount === 1 ? 'ativa' : 'ativas'}` } : null,
   }
 
@@ -160,22 +168,29 @@ export default function AutomationsScreen({ route, navigate, search = '', regist
     if (failed) {
       return { message: 'Não consegui carregar as automações.', state: 'alert', actions: [{ label: 'Tentar de novo', onClick: automations.refetch }] }
     }
-    if (unseen > 0 && tab !== 'runs') {
+    if (attention > 0 && tab !== 'runs') {
       return {
-        message: `${unseen} ${unseen === 1 ? 'execução pede' : 'execuções pedem'} sua atenção.`,
+        message: `${attentionText} ${attention === 1 ? 'execução pede' : 'execuções pedem'} sua atenção.`,
         state: 'alert',
-        actions: [{ label: 'Ver execuções', onClick: () => go(TABS[1].path) }],
+        actions: [{ label: 'Ver execuções', onClick: () => go(`${TABS[1].path}?view=attention`) }],
+      }
+    }
+    if (unseenErrors > 0 && tab !== 'runs') {
+      return {
+        message: `${unseenErrors} ${unseenErrors === 1 ? 'execução com erro ainda não vista' : 'execuções com erro ainda não vistas'}.`,
+        state: 'alert',
+        actions: [{ label: 'Ver execuções', onClick: () => go(`${TABS[1].path}?view=errors`) }],
       }
     }
     if (waitingCount > 0 && tab !== 'runs') {
       return {
         message: `${waitingCount} ${waitingCount === 1 ? 'execução esperando' : 'execuções esperando'} para tentar de novo.`,
         state: 'idle',
-        actions: [{ label: 'Ver execuções', onClick: () => go(`${TABS[1].path}?status=waiting_retry`) }],
+        actions: [{ label: 'Ver execuções', onClick: () => go(`${TABS[1].path}?view=active&status=waiting_retry`) }],
       }
     }
     return { message: moduleById('automations').islandMessage, state: 'idle', actions: [] }
-  }, [failed, unseen, waitingCount, tab, automations.refetch, go])
+  }, [failed, attention, attentionText, unseenErrors, waitingCount, tab, automations.refetch, go])
   useIslandReport('automations', island)
 
   // The name of a project by its key (lot 3.5: the reasons of a run name the card's project, never its path).
@@ -250,7 +265,7 @@ export default function AutomationsScreen({ route, navigate, search = '', regist
                 : failed ? <LoadFailure onRetry={automations.refetch} />
                   : <AutomationList />
             )}
-            {item.id === tab && item.id === 'runs' && <RunsTab search={search} />}
+            {item.id === tab && item.id === 'runs' && <RunsTab search={search} replace={replace} unseenErrors={unseenErrors} onErrorsSeen={markErrorsSeen} />}
             {item.id === tab && item.id === 'activity' && <ActivityTab search={search} />}
           </div>
         ))}

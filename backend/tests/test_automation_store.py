@@ -3,13 +3,16 @@ and the writes next to the other stores of the same file."""
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
+from app.automation.models import RUN_STATUSES, RUN_VIEWS
 from app.automation.store import ActivePairError, AutomationStore
 from app.chat.store import ChatStore
 
@@ -304,3 +307,153 @@ async def test_cardless_runs_are_numbered_by_the_order_they_started(store, autom
 
     assert [await store.cardless_run_number(run_id) for run_id in (first, tied, second_tied)] == [1, 2, 3]
     assert await store.cardless_run_number(skipped) == 0
+
+
+# -- card 414: the tabs of the list of runs and the triage -----------------------------------------------------------
+
+# The one table of cases of the predicate; `runStates.test.js` reads the same file for its mirror (`viewOf`).
+VIEW_CASES = Path(__file__).resolve().parents[2] / "frontend/src/layouts/v3/modules/automations/runViewCases.json"
+
+
+async def add_run(store, automation_id, **fields) -> str:
+    """A run in any state: `insert_run` only takes the states a run is born in."""
+    row = run_row(automation_id, None)
+    await store.insert_run(row)
+    await store.update_run(row["id"], **{"status": "succeeded", "ended_at": 100.0, **fields})
+    return row["id"]
+
+
+async def views_of(store, run_id) -> list[str]:
+    return [view for view in RUN_VIEWS if run_id in {run["id"] for run in await store.list_runs(view=view, limit=200)}]
+
+
+async def ids_by_page(store, limit, **filters) -> list[str]:
+    """Every id of a list, page by page, following the composite cursor."""
+    ids, before, before_id = [], None, None
+    while page := await store.list_runs(limit=limit, before=before, before_id=before_id, **filters):
+        ids += [run["id"] for run in page]
+        before, before_id = page[-1].get("sort_at", page[-1]["created_at"]), page[-1]["id"]
+    return ids
+
+
+@pytest.mark.asyncio
+async def test_every_case_of_the_shared_table_is_in_exactly_its_view(store, automation):
+    if not VIEW_CASES.exists():
+        pytest.skip(f"the shared table of cases is not here: {VIEW_CASES}")
+    cases = json.loads(VIEW_CASES.read_text(encoding="utf-8"))
+    ids = [
+        await add_run(store, automation["id"], **{name: case[name] for name in ("status", "triage", "attention_at", "triaged_at")})
+        for case in cases
+    ]
+    found = {view: {run["id"] for run in await store.list_runs(view=view, limit=200)} for view in RUN_VIEWS}
+
+    actual = {case["name"]: [view for view in RUN_VIEWS if run_id in found[view]] for case, run_id in zip(cases, ids)}
+    assert actual == {case["name"]: [case["view"]] for case in cases}
+    assert {case["status"] for case in cases} == set(RUN_STATUSES)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", RUN_STATUSES)
+async def test_the_views_split_the_runs_whatever_the_triage_and_the_notice(store, automation, status):
+    for triage in (None, "done", "error"):
+        for attention_at in (None, 5.0):
+            run_id = await add_run(store, automation["id"], status=status, triage=triage, attention_at=attention_at)
+            assert len(await views_of(store, run_id)) == 1, (status, triage, attention_at)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("view,fields", [
+    ("attention", {"status": "succeeded_with_warnings"}), ("errors", {"status": "failed"}), ("done", {}),
+])
+async def test_the_cursor_of_a_history_view_loses_and_repeats_nothing_on_a_tie(store, automation, view, fields):
+    ids = {await add_run(store, automation["id"], ended_at=ended_at, **fields) for ended_at in (0.1 + 0.2, *[200.5] * 3, 300.0)}
+
+    paged = await ids_by_page(store, 2, view=view)
+
+    assert len(paged) == 5 and set(paged) == ids
+    assert paged == [run["id"] for run in await store.list_runs(view=view)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("view", ["active", None])
+async def test_the_cursor_by_creation_loses_nothing_on_a_tie(tmp_path, view):
+    store = AutomationStore(db_path=str(tmp_path / "tie.db"), clock=lambda: 1000.25)  # every run at the same instant
+    await store.initialize()
+    automation = await store.create_automation(AUTOMATION)
+    ids = {await add_run(store, automation["id"], status="queued") for _ in range(5)}
+
+    paged = await ids_by_page(store, 2, view=view)
+    strict = await store.list_runs(view=view, before=1000.25)
+    await store.close()
+
+    assert len(paged) == 5 and set(paged) == ids
+    assert strict == []  # without the id the cut stays strict, as before card 414
+
+
+@pytest.mark.asyncio
+async def test_a_view_filters_by_automation_and_a_triaged_run_comes_first(store, automation):
+    other = await store.create_automation(AUTOMATION)
+    waiting = await add_run(store, automation["id"], status="succeeded_with_warnings", ended_at=1.0)
+    newer = await add_run(store, automation["id"], ended_at=500.0)
+    foreign = await add_run(store, other["id"], ended_at=600.0)
+
+    assert [run["id"] for run in await store.list_runs(view="done")] == [foreign, newer]
+    await store.set_triage(waiting, "done")
+
+    assert [run["id"] for run in await store.list_runs(view="done", automation_id=automation["id"])] == [waiting, newer]
+
+
+@pytest.mark.asyncio
+async def test_set_triage_is_idempotent_and_changes_the_outcome(tmp_path):
+    now = [1000.0]
+    store = AutomationStore(db_path=str(tmp_path / "clock.db"), clock=lambda: now[0])
+    await store.initialize()
+    automation = await store.create_automation(AUTOMATION)
+    run_id = await add_run(store, automation["id"], status="succeeded_with_warnings")
+    seen = []
+    for at, outcome in ((1010.0, "done"), (1020.0, "done"), (1030.0, "error")):
+        now[0] = at
+        run = await asyncio.wait_for(store.set_triage(run_id, outcome), 2)
+        seen.append((run["triage"], run["triaged_at"], run["updated_at"]))
+    for at in (1040.0, 1050.0):
+        now[0] = at
+        run = await asyncio.wait_for(store.clear_triage(run_id), 2)
+        seen.append((run["triage"], run["triaged_at"], run["updated_at"]))
+    await store.close()
+
+    assert seen == [
+        ("done", 1010.0, 1010.0), ("done", 1010.0, 1010.0), ("error", 1030.0, 1030.0),
+        (None, None, 1040.0), (None, None, 1040.0),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["queued", "running", "waiting_retry", "skipped"])
+async def test_an_active_or_skipped_run_is_never_triaged(store, automation, status):
+    run_id = await add_run(store, automation["id"], status=status)
+    before = await store.get_run(run_id)
+
+    assert await store.set_triage(run_id, "done") == before
+    assert await store.set_triage("ghost", "done") is None and await store.clear_triage("ghost") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["succeeded", "succeeded_with_warnings", "failed", "interrupted", "cancelled"])
+async def test_undoing_the_triage_gives_a_run_with_a_notice_back_to_attention(store, automation, status):
+    run_id = await add_run(store, automation["id"], status=status, attention_at=5.0)
+    assert await views_of(store, run_id) == ["attention"]
+
+    assert (await store.set_triage(run_id, "error"))["attention_at"] == 5.0
+    assert await views_of(store, run_id) == ["errors"]
+    assert (await store.clear_triage(run_id))["attention_at"] == 5.0
+    assert await views_of(store, run_id) == ["attention"]
+
+
+@pytest.mark.asyncio
+async def test_count_attention_stops_one_above_the_cap(store, automation):
+    for _ in range(4):
+        await add_run(store, automation["id"], status="succeeded_with_warnings")
+    await add_run(store, automation["id"], status="failed")
+
+    assert await store.count_attention(10) == 4
+    assert await store.count_attention(3) == 4 and await store.count_attention(2) == 3

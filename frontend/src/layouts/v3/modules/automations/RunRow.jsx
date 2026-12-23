@@ -10,7 +10,7 @@ import { agentLabel, cardLabel, describeTrigger, formatAgo, formatDuration, form
 import { finalStepRunning, onFinishRows } from './onFinishModel.js'
 import { denialsOf, formatClock, lastFailureReason, reasonFor, warningLines } from './runReasons.js'
 import { scheduleOriginText } from './scheduleModel.js'
-import { canCancel, hasPendingAttention } from './runStates.js'
+import { canCancel, hasPendingAttention, naturalViewOf, viewLabel } from './runStates.js'
 import { formatServerDay, formatServerWhen } from './serverClock.js'
 import { useNow } from './useNow.js'
 
@@ -85,12 +85,64 @@ function dayAndHour(epochSeconds) {
   return `${formatServerDay(epochSeconds)}, ${formatClock(epochSeconds)}`
 }
 
+const TRIAGE_CHOICES = [
+  { outcome: 'done', label: 'Marcar como concluída' },
+  { outcome: 'error', label: 'Marcar como erro' },
+]
+
+// What the person decides about a run: the two choices in "Pedem atenção" (`asking`), or what was decided with the way
+// back. `error`: the text of a choice that did not go through. (The list looks for the buttons by `data-triage`.)
+function Triage({ run, asking, error, extraActions, onTriage, onUntriage }) {
+  const back = `Voltar para ${viewLabel(naturalViewOf(run))}`
+  return (
+    <>
+      <div className="v3-auto-triage" role="group" aria-label="Triagem desta execução">
+        {asking ? TRIAGE_CHOICES.map(({ outcome, label }) => (
+          <Button
+            key={outcome}
+            data-triage={outcome}
+            variant="secondary"
+            size="sm"
+            className="v3-auto-touch"
+            aria-label={`${label}: ${rowName(run)}`}
+            onClick={() => onTriage(run, outcome)}
+          >
+            {label}
+          </Button>
+        )) : (
+          <>
+            <Chip tone="neutral">{run.triage === 'done' ? 'Marcada por você como concluída' : 'Marcada por você como erro'}</Chip>
+            <Button data-triage="undo" variant="text" size="sm" className="v3-auto-touch" aria-label={`${back}: ${rowName(run)}`} onClick={() => onUntriage(run)}>{back}</Button>
+          </>
+        )}
+        {extraActions}
+      </div>
+      {error ? <p className="v3-msg v3-msg--err" role="alert">{error}</p> : null}
+    </>
+  )
+}
+
+// "Revisar card, 14:32": how a control of a row says which run it acts on.
+function rowName(run) {
+  return [run.automation_name, formatClock(run.ended_at ?? run.started_at ?? run.queued_at)].filter(Boolean).join(', ')
+}
+
 // One run of the list. The detail is a disclosure; a run that ended "com avisos" opens by itself (never hidden), and
 // so does the one a link marked (`marked`). A run that waits shows its next attempt and the three actions; a skipped one
 // says why it was skipped and has no chat.
 //   columnLabel(slug): the name of a Board column (the origin of an event says it by slug)
-export default function RunRow({ run, marked = false, columnLabel = (slug) => slug }) {
-  const { automations, runs, go, openRunNow, toast, capabilities, projectName } = useAutomationsData()
+//   triageMode: 'attention' offers the two choices of the triage in place of "Marcar como vista"
+//   autoAck: whether opening the detail, the chat or the monitor counts as seeing the notice
+//   onTriage(run, outcome), onUntriage(run), triageError: see Triage; extraActions: more controls of that group
+//   findRun(id): a run already loaded, or undefined (the parent of a chain); without it, only the newest runs are looked at
+//   onChanged(): an action changed the run on the server (or found it changed), so the list is stale
+export default function RunRow({
+  run, marked = false, columnLabel = (slug) => slug, triageMode = null, autoAck = true, onTriage = null, onUntriage = null,
+  triageError = null, extraActions = null, findRun = null, onChanged = null,
+}) {
+  const { automations, runs: allRuns, go, openRunNow, toast, capabilities, projectName } = useAutomationsData()
+  const asking = triageMode === 'attention'
+  const runs = withChangeNotice(allRuns, onChanged)
   const automation = automations.automations.find((item) => item.id === run.automation_id) ?? null
   const attempt = run.attempts?.at(-1) ?? null
   const warned = run.status === 'succeeded_with_warnings'
@@ -120,12 +172,13 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
   }
   const chainMax = capabilities?.data?.limits?.chain?.max_depth ?? CHAIN_MAX_FALLBACK
   const pending = hasPendingAttention(run)
-  const parent = run.parent_run_id ? runs.runs?.find((item) => item.id === run.parent_run_id) ?? null : null
+  const lookUp = findRun ?? ((id) => runs.runs?.find((item) => item.id === id))
+  const parent = run.parent_run_id ? lookUp(run.parent_run_id) ?? null : null
 
   const ack = () => runs.ack(run.id).catch(() => toast.push({ text: 'Não consegui marcar como vista.', kind: 'error' }))
   // Opening the detail (or the chat, or the monitor) from the row counts as seeing the notice.
   const seen = () => {
-    if (pending && !ackedRef.current) {
+    if (autoAck && pending && !ackedRef.current) {
       ackedRef.current = true
       ack()
     }
@@ -188,7 +241,7 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
   const reasonAction = usable(reason?.action) ? reason.action : null
 
   return (
-    <li ref={rowRef} className={`v3-auto-run${marked ? ' v3-auto-run--marked' : ''}`} data-run-id={run.id} aria-current={marked ? 'true' : undefined}>
+    <li ref={rowRef} className={`v3-auto-run${marked ? ' v3-auto-run--marked' : ''}`} data-run-id={run.id} aria-current={marked ? 'true' : undefined} {...(asking ? { tabIndex: -1, 'aria-label': rowName(run) } : {})}>
       <div className="v3-auto-run__head">
         <RunStateChip status={run.status} />
         <span className="v3-auto-run__name v3-type-body-sm">{run.automation_name}</span>
@@ -293,7 +346,7 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
         )}
         {chatKey ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => { seen(); go(chatPath(chatKey)) }}>Abrir chat</Button> : null}
         {canRerun ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => openRunNow(automation, { cardId: run.card_id, card: run.card })}>Rodar de novo</Button> : null}
-        {pending ? <Button variant="text" size="sm" className="v3-auto-touch" onClick={ack}>Marcar como vista</Button> : null}
+        {pending && !asking ? <Button variant="text" size="sm" className="v3-auto-touch" onClick={ack}>Marcar como vista</Button> : null}
         <Button
           variant="text"
           size="sm"
@@ -305,6 +358,10 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
           {open ? 'Ocultar detalhes' : 'Detalhes'}
         </Button>
       </div>
+
+      {asking || (onUntriage && run.triage && run.triaged_at) ? (
+        <Triage run={run} asking={asking} error={triageError} extraActions={extraActions} onTriage={onTriage} onUntriage={onUntriage} />
+      ) : null}
 
       {open ? (
         <div id={`v3-auto-run-detail-${run.id}`} className="v3-auto-run__detail">
@@ -336,6 +393,19 @@ export default function RunRow({ run, marked = false, columnLabel = (slug) => sl
       {confirming ? <CancelDialog run={run} busy={cancelling} finalStep={finalRunning} onClose={() => setConfirming(false)} onConfirm={doCancel} /> : null}
     </li>
   )
+}
+
+// The actions of the runs, telling `onChanged` when one goes through or is refused because the run is in another state.
+function withChangeNotice(runs, onChanged) {
+  if (!onChanged) return runs
+  const telling = (action) => (...args) => action(...args).then((answer) => {
+    onChanged()
+    return answer
+  }, (error) => {
+    if (error?.status === 409) onChanged()
+    throw error
+  })
+  return { ...runs, cancel: telling(runs.cancel), retryNow: telling(runs.retryNow), switchAgent: telling(runs.switchAgent), ack: telling(runs.ack) }
 }
 
 const LATE_SHOWN_AFTER_SECONDS = 60

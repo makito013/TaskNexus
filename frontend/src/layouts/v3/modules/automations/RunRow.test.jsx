@@ -11,7 +11,7 @@ import { automation, eventAutomation, run, waitingRun } from './automationsFixtu
 installDialogElementStub()
 afterEach(() => cleanup())
 
-function setup(item, { cancel = vi.fn().mockResolvedValue({}), extra = {}, automations = [automation()], otherRuns = [] } = {}) {
+function setup(item, { cancel = vi.fn().mockResolvedValue({}), props = {}, extra = {}, automations = [automation()], otherRuns = [] } = {}) {
   const data = {
     automations: { automations },
     runs: { cancel, refetch: vi.fn(), retryNow: vi.fn().mockResolvedValue({}), switchAgent: vi.fn().mockResolvedValue({}), ack: vi.fn().mockResolvedValue(null), runs: otherRuns, ...extra },
@@ -19,7 +19,7 @@ function setup(item, { cancel = vi.fn().mockResolvedValue({}), extra = {}, autom
     openRunNow: vi.fn(),
     toast: { push: vi.fn() },
   }
-  render(<AutomationsProvider value={data}><ul><RunRow run={item} /></ul></AutomationsProvider>)
+  render(<AutomationsProvider value={data}><ul><RunRow run={item} {...props} /></ul></AutomationsProvider>)
   return data
 }
 
@@ -89,6 +89,72 @@ describe('RunRow', () => {
     const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'Automations.css'), 'utf8')
     expect(css).toMatch(/\.v3-auto-run__card\s*\{[^}]*max-width:\s*100%[^}]*min-width:\s*0/)
     expect(css).toMatch(/\.v3-auto-run__card-text\s*\{[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap/)
+  })
+
+  describe('triage (card 414)', () => {
+    const notice = (extra = {}) => run({ status: 'succeeded', attention_at: 1765300300, ended_at: 1765300300, ...extra })
+
+    it('offers the two choices, named after the run, only in the mode of the tab "Pedem atenção"', () => {
+      const onTriage = vi.fn()
+      const item = notice()
+      setup(item, { props: { triageMode: 'attention', autoAck: false, onTriage } })
+      const group = screen.getByRole('group', { name: 'Triagem desta execução' })
+      expect([...group.querySelectorAll('button')].map((node) => node.textContent)).toEqual(['Marcar como concluída', 'Marcar como erro'])
+      expect(screen.queryByRole('button', { name: 'Marcar como vista' })).toBeNull()
+      expect(screen.getByText('Pede sua atenção')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: /^Marcar como concluída: Revisar card, \d{2}:\d{2}$/ }))
+      expect(onTriage).toHaveBeenCalledWith(item, 'done')
+      fireEvent.click(screen.getByRole('button', { name: /^Marcar como erro: / }))
+      expect(onTriage).toHaveBeenLastCalledWith(item, 'error')
+      cleanup()
+      setup(notice())
+      expect(screen.queryByRole('group', { name: 'Triagem desta execução' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Marcar como vista' })).toBeTruthy()
+    })
+
+    it('has a place for more actions in the group', () => {
+      setup(notice(), { props: { triageMode: 'attention', onTriage: vi.fn(), extraActions: <button type="button">Extra</button> } })
+      expect(screen.getByRole('group', { name: 'Triagem desta execução' }).textContent).toContain('Extra')
+    })
+
+    it('without autoAck, seeing the run does not clear the notice', () => {
+      const data = setup(notice({ attempts: [{ chat_session_key: 'p::c1' }] }), { props: { autoAck: false } })
+      for (const name of ['Detalhes', 'Abrir chat', 'Abrir no monitor']) fireEvent.click(screen.getByRole('button', { name }))
+      expect(data.runs.ack).not.toHaveBeenCalled()
+    })
+
+    it.each([['done', 'concluída'], ['error', 'erro']])('says it was marked as %s, with the way back', (triage, word) => {
+      const onUntriage = vi.fn()
+      const item = run({ status: 'succeeded_with_warnings', triage, triaged_at: 1765300900 })
+      setup(item, { props: { onUntriage } })
+      expect(screen.getByText(`Marcada por você como ${word}`)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: /^Voltar para Pedem atenção/ }))
+      expect(onUntriage).toHaveBeenCalledWith(item)
+    })
+
+    it('a run the migration triaged (no triaged_at) is a common row', () => {
+      setup(run({ status: 'succeeded_with_warnings', triage: 'done', triaged_at: null }), { props: { onUntriage: vi.fn() } })
+      expect(screen.queryByText(/Marcada por você/)).toBeNull()
+      expect(screen.queryByRole('button', { name: /Voltar para/ })).toBeNull()
+    })
+
+    it('tells the list when an action went through or found the run in another state, not when the network failed', async () => {
+      const onChanged = vi.fn()
+      const cancel = vi.fn().mockResolvedValueOnce({})
+        .mockRejectedValueOnce(Object.assign(new Error('x'), { status: 409, code: 'run_already_finished' }))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      const data = setup(run({ status: 'queued' }), { cancel, props: { onChanged } })
+      const click = () => fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+      click()
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Cancelar' }).disabled).toBe(false))
+      click()
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Cancelar' }).disabled).toBe(false))
+      click()
+      await waitFor(() => expect(data.toast.push).toHaveBeenLastCalledWith({ text: 'Não consegui cancelar a execução.', kind: 'error' }))
+      expect(onChanged).toHaveBeenCalledTimes(2)
+    })
   })
 
   describe('phase 2', () => {

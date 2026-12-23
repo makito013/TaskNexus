@@ -19,8 +19,8 @@ import aiosqlite
 
 from .errors import GROUPED_SCHEDULE_FAILURES
 from .models import (
-    ACTIVE_RUN_STATUSES, DEFAULT_LAYOUT_NAME, LIMIT_SKIP_KINDS, MAX_LAYOUT_PANELS, MAX_LAYOUTS_PER_SCOPE,
-    MAX_TERMINAL_PANELS,
+    ACTIVE_RUN_STATUSES, DEFAULT_LAYOUT_NAME, ERROR_STATUSES, LIMIT_SKIP_KINDS, MAX_LAYOUT_PANELS,
+    MAX_LAYOUTS_PER_SCOPE, MAX_TERMINAL_PANELS, TRIAGE_STATUSES,
 )
 
 _SCHEMA = (
@@ -167,6 +167,11 @@ _RUN_COLUMNS_PHASE2 = {
     "on_finish_state": "TEXT",
     "attention_at": "REAL",
 }
+# Card 414: the user's decision about a finished run, created together with the backfill of the history, in one
+# transaction. `triage` is NULL (not decided), 'done' or 'error'; `triaged_at` is NULL too when the backfill decided.
+_TRIAGE_COLUMNS = {"triage": "TEXT", "triaged_at": "REAL"}
+# The order of the tabs of finished runs: a run just triaged comes first in the tab it went to.
+_HISTORY_SORT = "COALESCE(triaged_at, ended_at, created_at)"
 # Its own migration (contingency C34): created together with the reset of the phase 1 retries, in one transaction.
 _DEDUP_COLUMN = "dedup_discarded_count"
 
@@ -197,7 +202,7 @@ _BOOLEAN_COLUMNS = ("use_card_folder", "enabled", "prompt_echo_ok")
 _RUN_UPDATABLE = frozenset({
     "status", "attempt_count", "warnings", "failure_kind", "failure_detail", "started_at", "ended_at",
     "cancel_requested_at", "next_attempt_at", "queued_at", "repeat_count", "main_outcome", "on_finish_state",
-    "attention_at", "automation_snapshot",
+    "attention_at", "automation_snapshot", "triage", "triaged_at",
 })
 _ATTEMPT_UPDATABLE = frozenset({
     "status", "chat_session_key", "pty_key", "process_pid", "process_identity", "codex_thread_id", "prompt_sha256",
@@ -312,6 +317,28 @@ def _merge_panels(current: list[dict], added: list[dict]) -> list[dict]:
     return merged
 
 
+def _marks(values: tuple) -> str:
+    return ",".join("?" for _ in values)
+
+
+def _view_clause(view: str) -> tuple[str, tuple]:
+    """The predicate of one tab of the list of runs (card 414) and its parameters: every run is in exactly one. The
+    triage decides when there is one; without it, a pending notice ("Me avisar") or a status of `TRIAGE_STATUSES` waits
+    in `attention`, a failure is in `errors` and the rest is in `done`. `skipped` never waits."""
+    active = f"status IN ({_marks(ACTIVE_RUN_STATUSES)})"
+    if view == "active":
+        return active, ACTIVE_RUN_STATUSES
+    waits = f"((attention_at IS NOT NULL AND status != 'skipped') OR status IN ({_marks(TRIAGE_STATUSES)}))"
+    failed = f"status IN ({_marks(ERROR_STATUSES)})"
+    natural = (*TRIAGE_STATUSES, *ERROR_STATUSES)
+    clause, params = {
+        "attention": (f"triage IS NULL AND {waits}", TRIAGE_STATUSES),
+        "errors": (f"(triage = 'error' OR (triage IS NULL AND NOT {waits} AND {failed}))", natural),
+        "done": (f"(triage = 'done' OR (triage IS NULL AND NOT {waits} AND NOT {failed}))", natural),
+    }[view]
+    return f"NOT {active} AND {clause}", (*ACTIVE_RUN_STATUSES, *params)
+
+
 def _row(table: str, row: aiosqlite.Row | None) -> dict | None:
     if row is None:
         return None
@@ -364,6 +391,7 @@ class AutomationStore:
         await self._conn.commit()
         await self._add_dedup_column_and_reset_phase1_retries()
         await self._add_missing_columns("automation_runs", _RUN_COLUMNS_PHASE2)
+        await self._add_triage_columns_and_backfill()  # after phase 2: the backfill reads `attention_at`
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_PHASE3)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_CARD_FILTER)
         await self._migrate_layouts_phase4()
@@ -395,6 +423,26 @@ class AutomationStore:
 
     async def _reset_phase1_retries(self) -> None:
         await self._conn.execute("UPDATE automations SET retry_max = 0")
+
+    async def _add_triage_columns_and_backfill(self) -> None:
+        """Card 414: the columns of the triage and, in the same transaction, the history filed so the tab "Pedem atenção"
+        starts empty. Triggered only by the missing column, so it runs once: a crash in between rolls all back."""
+        if "triage" in await self._columns("automation_runs"):
+            return
+        async with self._write():
+            for name, ddl in _TRIAGE_COLUMNS.items():
+                await self._conn.execute(f"ALTER TABLE automation_runs ADD COLUMN {name} {ddl}")
+            await self._backfill_triage()
+
+    async def _backfill_triage(self) -> None:
+        """Every run that would wait in `attention` is filed: a failure as an error, the others as done. `triaged_at`
+        stays NULL (nobody decided, and "now" would move the whole history to the top of its tab)."""
+        clause, params = _view_clause("attention")
+        await self._conn.execute(
+            f"UPDATE automation_runs SET triage = CASE WHEN status IN ({_marks(ERROR_STATUSES)}) THEN 'error' "
+            f"ELSE 'done' END WHERE {clause}",
+            (*ERROR_STATUSES, *params),
+        )
 
     async def _migrate_layouts_phase4(self) -> None:
         """All the steps or none: a failure rolls the column back and the next boot starts over. Once the column is
@@ -773,9 +821,10 @@ class AutomationStore:
             open_id = await self._open_grouped_failure(row, saved_at)
             if open_id is not None:
                 # A1 = B: `ended_at` moves too, so a row refused every day stays in the 48 h window of the monitor.
+                # Card 414: a repeat undoes the triage, so a failure already filed shows up again in its natural tab.
                 await self._conn.execute(
-                    "UPDATE automation_runs SET repeat_count = repeat_count + 1, updated_at = ?, ended_at = ? "
-                    "WHERE id = ?",
+                    "UPDATE automation_runs SET repeat_count = repeat_count + 1, updated_at = ?, ended_at = ?, "
+                    "triage = NULL, triaged_at = NULL WHERE id = ?",
                     (row["updated_at"], row["updated_at"], open_id),
                 )
                 return "repeated", open_id
@@ -1024,22 +1073,73 @@ class AutomationStore:
 
     async def list_runs(
         self, status: str | None = None, automation_id: int | None = None, limit: int = 50, before: float | None = None,
+        *, view: str | None = None, before_id: str | None = None,
     ) -> list[dict]:
+        """Newest first. The views of finished runs are ordered by `sort_at` (a column of their rows), the others by
+        `created_at`. `before` is a value of that key; with `before_id`, the runs of the same instant that come after
+        that id are included, so a tie on the edge of a page loses nothing."""
+        history = view is not None and view != "active"
+        key = _HISTORY_SORT if history else "created_at"
+        columns = f"*, {key} AS sort_at" if history else "*"
         clauses, params = [], []
+        if view is not None:
+            clause, view_params = _view_clause(view)
+            clauses.append(clause)
+            params.extend(view_params)
         if status:
             clauses.append("status = ?")
             params.append(status)
         if automation_id is not None:
             clauses.append("automation_id = ?")
             params.append(automation_id)
-        if before is not None:
-            clauses.append("created_at < ?")
+        if before is not None and before_id is not None:
+            clauses.append(f"({key} < ? OR ({key} = ? AND id < ?))")
+            params.extend((before, before, before_id))
+        elif before is not None:
+            clauses.append(f"{key} < ?")
             params.append(before)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         return await self._fetch(
             "automation_runs",
-            f"SELECT * FROM automation_runs {where} ORDER BY created_at DESC, id DESC LIMIT ?", (*params, limit),
+            f"SELECT {columns} FROM automation_runs {where} ORDER BY {key} DESC, id DESC LIMIT ?", (*params, limit),
         )
+
+    async def count_attention(self, cap: int) -> int:
+        """How many runs wait in `attention`, counted up to `cap + 1` (above `cap` the exact number is not needed)."""
+        clause, params = _view_clause("attention")
+        rows = await self._query(
+            f"SELECT COUNT(*) FROM (SELECT 1 FROM automation_runs WHERE {clause} LIMIT ?)", (*params, cap + 1),
+        )
+        return rows[0][0]
+
+    async def set_triage(self, run_id: str, outcome: str) -> dict | None:
+        """File a finished run as `done` or `error`; the run as it is afterwards, None when it does not exist. An active
+        or a skipped run is left alone (its `triage` stays NULL: the caller tells). The same outcome again writes
+        nothing. `attention_at` is never touched, so `clear_triage` gives the run back to the tab it came from."""
+        now = self._clock()
+        return await self._write_triage(
+            run_id,
+            "UPDATE automation_runs SET triage = ?, triaged_at = ?, updated_at = ? WHERE id = ? "
+            f"AND status NOT IN ({_marks(ACTIVE_RUN_STATUSES)}) AND status != 'skipped' AND triage IS NOT ?",
+            (outcome, now, now, run_id, *ACTIVE_RUN_STATUSES, outcome),
+        )
+
+    async def clear_triage(self, run_id: str) -> dict | None:
+        """Undo the triage; without one nothing is written. The run as it is afterwards, None when it does not exist."""
+        return await self._write_triage(
+            run_id,
+            "UPDATE automation_runs SET triage = NULL, triaged_at = NULL, updated_at = ? "
+            "WHERE id = ? AND triage IS NOT NULL",
+            (self._clock(), run_id),
+        )
+
+    async def _write_triage(self, run_id: str, statement: str, params: tuple) -> dict | None:
+        """The write and the read of its result in one transaction. The read uses the connection itself: `get_run` takes
+        the lock `_write` already holds."""
+        async with self._write():
+            await self._conn.execute(statement, params)
+            async with self._conn.execute("SELECT * FROM automation_runs WHERE id = ?", (run_id,)) as cursor:
+                return _row("automation_runs", await cursor.fetchone())
 
     async def runs_by_ids(self, run_ids: list[str]) -> dict[str, dict]:
         """`{id: {id, automation_id, status, created_at, ended_at}}` of the runs that exist (card 415: the retention of

@@ -546,7 +546,53 @@
 .v3-auto-summary ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--v3-space-1); }
 .v3-auto-runnotes { display: flex; flex-direction: column; gap: var(--v3-space-1); }
 
+/* The four tabs of the runs: one line with room, a 2x2 grid on a narrow screen. The chosen one is told by its border and
+   weight, not by the colour alone. */
+.v3-auto-seg {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: var(--v3-space-1);
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--v3-space-1);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface-2);
+}
+.v3-auto-seg__choice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--v3-space-1) var(--v3-space-2);
+  min-width: 0;
+  min-height: var(--v3-control);
+  padding: var(--v3-space-1) var(--v3-space-4);
+  border: 1px solid transparent;
+  border-radius: var(--v3-radius-md);
+  background: none;
+  color: var(--v3-ink-muted);
+  font-family: var(--v3-font-sans);
+  text-align: center;
+  cursor: pointer;
+}
+.v3-auto-seg__choice:hover { color: var(--v3-ink); }
+.v3-auto-seg__choice[aria-checked="true"] {
+  border-color: var(--v3-ink);
+  background-color: var(--v3-surface);
+  color: var(--v3-ink);
+  font-weight: 600;
+}
+.v3-auto-tab__count--warn { background-color: var(--v3-fin-tint); color: var(--v3-fin-ink); }
+.v3-auto-runs__results { display: flex; flex-direction: column; gap: var(--v3-space-3); min-width: 0; }
+.v3-auto-runs__results p { margin: 0; }
+.v3-auto-runs__more { display: flex; flex-direction: column; align-items: flex-start; gap: var(--v3-space-2); }
+.v3-auto-triage { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v3-space-2); }
+
 @media (max-width: 760px) {
+  .v3-auto-seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-self: stretch; }
+  .v3-auto-seg__choice { padding: var(--v3-space-1) var(--v3-space-2); }
+  .v3-auto-triage > .v3-auto-touch { flex: 1 1 100%; }
   .v3-auto-run__actions > .v3-auto-touch { flex: 1 1 100%; }
   .v3-auto-row { grid-template-columns: minmax(0, 1fr); }
 }

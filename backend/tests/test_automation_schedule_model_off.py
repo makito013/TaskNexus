@@ -311,3 +311,23 @@ async def test_other_preflight_failures_are_not_grouped(rig, code):
     assert summary(runs) == [("failed", code, 0)] * 3
     assert len({run["dedupe_key"] for run in runs}) == 3
     assert (await rig.automation_row(automation["id"]))["fire_count"] == 3
+
+
+# -- card 414: a repeat undoes the triage ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("attention_at,view", [(NINE, "attention"), (None, "errors")])
+async def test_a_repeat_on_a_triaged_failure_gives_it_back_to_its_natural_view(rig, attention_at, view):
+    automation = await blocked_interval(rig)
+    await step_to(rig, occurrence(1) + 1)
+    run = (await time_runs(rig, automation["id"]))[0]
+    await rig.store.update_run(run["id"], attention_at=attention_at)
+    await rig.store.set_triage(run["id"], "done")
+    assert [r["id"] for r in await rig.store.list_runs(view="done")] == [run["id"]]
+
+    await step_to(rig, occurrence(2) + 1)
+
+    repeated = await rig.store.get_run(run["id"])
+    assert (repeated["repeat_count"], repeated["triage"], repeated["triaged_at"]) == (1, None, None)
+    assert repeated["attention_at"] == attention_at
+    assert [r["id"] for r in await rig.store.list_runs(view=view)] == [run["id"]]

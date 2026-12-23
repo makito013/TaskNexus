@@ -17,6 +17,16 @@ describe('ResultStrip (lot 3.5, F2)', () => {
     expect(screen.queryByRole('button', { name: 'Ver o que foi negado' })).toBeNull()
   })
 
+  it('asks for attention until the notice is seen or the run is triaged', () => {
+    const actions = { ack: vi.fn() }
+    render(<ResultStrip row={runRow({ status: 'succeeded', attention_at: 5 })} actions={actions} />)
+    expect(screen.getByRole('button', { name: 'Marcar como vista' })).toBeTruthy()
+    cleanup()
+    render(<ResultStrip row={runRow({ status: 'succeeded', attention_at: 5, triage: 'done' })} actions={actions} />)
+    expect(screen.queryByText('Pede sua atenção')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Marcar como vista' })).toBeNull()
+  })
+
   it('labels slash_command_unknown without the denied action', () => {
     const row = runRow({ warning: 'slash_command_unknown', warnings: [{ code: 'slash_command_unknown', command: 'nao-existe', step: 'main' }] })
     render(<ResultStrip row={row} onSeeDenied={vi.fn()} />)

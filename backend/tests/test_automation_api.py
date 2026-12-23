@@ -877,3 +877,143 @@ def test_activity_rows_carry_the_waiting_the_chain_and_the_attention(env):
     assert (row["attempt_count"], row["retry_max"], row["chain_depth"]) == (1, 1, 0)
     assert row["next_attempt_at"] > time.time() + 30 and row["warnings"] == [] and row["attention_at"] is None
     assert {"failure_kind", "exit_code", "max_duration_seconds", "refs", "card", "started_at", "ended_at"} <= set(row)
+
+
+# -- card 414: the tabs of the list of runs and the triage -----------------------------------------------------------
+
+
+def stored_run(env, run_id, status, created_at=100.0, **columns):
+    """A run written straight in the table, in any state."""
+    values = {
+        "id": run_id, "automation_id": 7, "automation_name": "Stored", "automation_snapshot": "{}", "status": status,
+        "trigger_source": "manual", "project_ref": PROJECT, "created_at": created_at, "queued_at": created_at,
+        "updated_at": created_at, "ended_at": created_at, **columns,
+    }
+    conn = sqlite3.connect(env.db)
+    with conn:
+        conn.execute(
+            f"INSERT INTO automation_runs ({', '.join(values)}) VALUES ({', '.join('?' for _ in values)})",
+            tuple(values.values()),
+        )
+    conn.close()
+
+
+def list_page(env, **params):
+    response = env.client.get("/api/automations/runs", params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def ids_of(page):
+    return [r["id"] for r in page["runs"]]
+
+
+def test_a_view_pages_by_its_cursor_without_an_empty_last_page(env):
+    for run_id, ended_at in (("a", 0.1 + 0.2), ("b", 1765300000.123457), ("c", 1765300000.123457), ("d", 1765300001.0)):
+        stored_run(env, run_id, "failed", ended_at=ended_at)
+    stored_run(env, "e", "succeeded")
+
+    first = list_page(env, view="errors", limit=2)
+    second = list_page(env, view="errors", limit=2, before=first["next_before"], before_id=first["next_before_id"])
+
+    assert ids_of(first) == ["d", "c"] and first["next_before_id"] == "c"
+    assert first["next_before"] == first["runs"][-1]["sort_at"] == 1765300000.123457
+    assert ids_of(second) == ["b", "a"]
+    assert second["next_before"] is None and second["next_before_id"] is None  # a full page, and the last one
+    assert ids_of(list_page(env, view="done")) == ["e"] and ids_of(list_page(env, view="errors", automation_id=8)) == []
+    everything = list_page(env, limit=2)
+    assert "sort_at" not in everything["runs"][0] and everything["next_before_id"] == everything["runs"][-1]["id"]
+    assert "summary" not in everything
+
+
+@pytest.mark.parametrize("query,field", [
+    ("view=bogus", "view"), ("view=errors&status=failed", "status"), ("before_id=x", "before_id"),
+    ("before=nan", "before"), ("before=inf", "before"), ("view=done&before=abc", "before"),
+])
+def test_a_bad_filter_of_the_runs_names_its_field(env, query, field):
+    response = env.client.get(f"/api/automations/runs?{query}")
+
+    assert response.status_code == 422
+    assert (response.json()["code"], response.json()["field"]) == ("validation_error", field)
+
+
+def test_the_summary_counts_every_automation_and_stops_at_the_cap(env, monkeypatch):
+    _runner = env.main.automation_runner
+    _runner.max_concurrent = 0  # nothing starts: the queued run stays active
+    started = run(env, create(env, command="go")["id"])
+    assert started.status_code == 201
+    for index in range(3):
+        stored_run(env, f"w{index}", "succeeded_with_warnings")
+    stored_run(env, "f", "failed")
+
+    expected = {"attention": 3, "attention_capped": False, "active": 1}
+    assert list_page(env, summary="1")["summary"] == expected
+    assert list_page(env, summary="true", view="errors", automation_id=99)["summary"] == expected
+    assert "summary" not in list_page(env, summary="0")
+    monkeypatch.setattr("app.automation.service.ATTENTION_COUNT_CAP", 2)
+    assert list_page(env, summary="1")["summary"] == {"attention": 2, "attention_capped": True, "active": 1}
+
+
+def test_triage_files_a_run_and_the_undo_gives_it_back(env):
+    stored_run(env, "w", "succeeded_with_warnings", attention_at=5.0)
+    url = "/api/automations/runs/w/triage"
+
+    filed = env.client.post(url, json={"outcome": "error"})
+    again = env.client.post(url, json={"outcome": "error"})
+
+    assert filed.status_code == 200 and filed.json()["triage"] == "error" and filed.json()["attention_at"] == 5.0
+    assert filed.json()["triaged_at"] is not None and again.json() == filed.json() == get_run(env, "w")
+    assert ids_of(list_page(env, view="errors")) == ["w"] and ids_of(list_page(env, view="attention")) == []
+    assert env.client.post(url, json={"outcome": "done"}).json()["triage"] == "done"
+    for _ in range(2):
+        undone = env.client.delete(url)
+        assert undone.status_code == 200 and (undone.json()["triage"], undone.json()["triaged_at"]) == (None, None)
+    assert ids_of(list_page(env, view="attention")) == ["w"]
+
+
+@pytest.mark.parametrize("status,code", [
+    ("queued", "run_not_finished"), ("running", "run_not_finished"), ("waiting_retry", "run_not_finished"),
+    ("skipped", "run_not_triageable"),
+])
+def test_triage_refuses_an_active_or_skipped_run(env, status, code):
+    env.main.automation_runner.max_concurrent = 0
+    stored_run(env, "r", status, next_attempt_at=time.time() + 3600)
+
+    response = env.client.post("/api/automations/runs/r/triage", json={"outcome": "done"})
+
+    assert (response.status_code, response.json()["code"]) == (409, code)
+    assert get_run(env, "r")["triage"] is None
+
+
+def test_triage_of_a_ghost_run_and_with_a_bad_body(env):
+    stored_run(env, "w", "succeeded_with_warnings")
+    url = "/api/automations/runs/w/triage"
+
+    for call in (env.client.post("/api/automations/runs/ghost/triage", json={"outcome": "done"}),
+                 env.client.delete("/api/automations/runs/ghost/triage")):
+        assert (call.status_code, call.json()["code"]) == (404, "run_not_found")
+    for body, field in (({"outcome": "maybe"}, "outcome"), ({}, "outcome"), ({"outcome": "done", "note": "x"}, "note")):
+        refused = env.client.post(url, json=body)
+        assert (refused.status_code, refused.json()["code"], refused.json()["field"]) == (422, "validation_error", field)
+    assert env.client.post(url, content=b"").status_code == 422
+    assert get_run(env, "w")["triage"] is None
+
+
+def test_marking_a_notice_as_seen_takes_the_run_out_of_attention(env):
+    stored_run(env, "ok", "succeeded", attention_at=5.0)
+    stored_run(env, "bad", "failed", attention_at=5.0)
+    assert set(ids_of(list_page(env, view="attention"))) == {"ok", "bad"}
+
+    for run_id in ("ok", "bad"):
+        assert env.client.post(f"/api/automations/runs/{run_id}/ack").status_code == 204
+
+    assert ids_of(list_page(env, view="done")) == ["ok"] and ids_of(list_page(env, view="errors")) == ["bad"]
+
+
+def test_the_monitor_carries_the_triage_of_a_run(env):
+    stored_run(env, "w", "succeeded_with_warnings", created_at=time.time())
+    env.client.post("/api/automations/runs/w/triage", json={"outcome": "done"})
+
+    rows = env.client.get("/api/monitor/activity?source=automations").json()["rows"]
+
+    assert [(row["triage"], row["triaged_at"] is not None) for row in rows if row["id"] == "w"] == [("done", True)]
