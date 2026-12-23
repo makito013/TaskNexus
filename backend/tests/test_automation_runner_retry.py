@@ -542,3 +542,20 @@ async def test_when_no_end_can_be_written_the_run_stays_running_for_the_boot_and
     assert row["status"] == "running"  # the next boot reconciles it
     assert [(a["status"], a["error_kind"]) for a in attempts] == [("succeeded", None)]
     assert rig.executor.handles[0].closed == 1
+
+
+# -- card 413: the name of the conversation is the same on every try ------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_retry_names_its_new_chat_with_the_number_of_the_run(retry_rig):
+    rig = retry_rig
+    automation = await rig.automation(trigger_type="manual", retry_max=1, command="check the build")
+    run = await run_now(rig, automation, None)
+    await attempt_opened(rig, rig.executor, 1)
+    row = await fail_last(rig, run["id"], Closed(1))
+
+    await reach_due(rig, row)
+    await attempt_opened(rig, rig.executor, 2)
+
+    assert [spec.title for spec in rig.executor.specs] == ["On review 1", "On review 1"]

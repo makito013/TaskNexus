@@ -1198,6 +1198,19 @@ class AutomationStore:
             (self._clock() if now is None else now,),
         )
 
+    async def cardless_run_number(self, run_id: str) -> int:
+        """The position of this run among the started runs without a card of its automation, itself included. Stable:
+        `started_at` is written at the first opening and kept by retries, and runs are never deleted. 0 when the run
+        has not started."""
+        rows = await self._query(
+            "SELECT COUNT(*) AS number FROM automation_runs AS other JOIN automation_runs AS run ON run.id = ? "
+            "WHERE other.automation_id = run.automation_id AND other.card_id IS NULL "
+            "AND (other.started_at < run.started_at "
+            "OR (other.started_at = run.started_at AND other.rowid <= run.rowid))",
+            (run_id,),
+        )
+        return rows[0]["number"]
+
     async def update_run(self, run_id: str, only_if: tuple[str, ...] | None = None, **fields) -> bool:
         """Update columns of a run (`only_if`: only while it is in one of these states, so a late event never
         rewrites a final state). True when a row changed."""

@@ -106,6 +106,17 @@ describe('ChatScreen with an automation chat hidden from the list', () => {
     expect(screen.getByRole('heading', { level: 1, name: NOT_FOUND })).toBeTruthy()
   })
 
+  // Card 413: the automation names its chat, and hiding it must not lose the name.
+  it('titles a hidden chat with its name, not with the first message', async () => {
+    await renderHiddenChat({ hiddenChats: [{ ...LISTED_CHAT, session_key: HIDDEN_KEY, display_name: 'Nightly check 3', origin: 'automation' }] })
+    await act(async () => {
+      lastSocket().open()
+      lastSocket().receive(f('message.user', 1, { client_msg_id: 'c1', text: 'Rodar a checagem', origin: 'ui' }))
+      lastSocket().receive(f('replay.complete', null, { last_seq: 1 }))
+    })
+    expect(screen.getByRole('heading', { level: 1, name: 'Nightly check 3' })).toBeTruthy()
+  })
+
   // Card 413: the hidden row says the conversation lives in the terminal, so the chat composer must not be offered.
   it('opens a hidden chat that is in the terminal in the terminal view', async () => {
     await renderHiddenChat({ hiddenChats: [{ ...LISTED_CHAT, session_key: HIDDEN_KEY, engine: 'pty', origin: 'automation' }] })

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
 from ..background_notice import with_keep_running_instruction
-from . import availability, commands, permissions, sdk_engine
+from . import availability, commands, naming, permissions, sdk_engine
 from .agents import NOT_CHAT_CAPABLE_MESSAGE, expanded_env, require_chat_capable
 from .config import ChatConfig
 from .connector_admin import ConnectorAdmin
@@ -43,6 +43,10 @@ logger = logging.getLogger(__name__)
 _BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
 RESOLVE_TIMEOUT_SECONDS = 15.0
 AUTOMATION_ORIGIN = "automation"
+# Waits between the looks for the title the CLI writes for a new conversation (30 s in all).
+AI_TITLE_DELAYS = (1, 2, 3, 5, 9, 10)
+# The Stop hook of a terminal never waits longer than this for its transcript.
+TERMINAL_TITLE_READ_SECONDS = 2.0
 
 
 def _automation_fields(row: dict) -> dict:
@@ -112,6 +116,11 @@ class ChatService:
         self.catalog = command_catalog or commands.CommandCatalog(chat_store, Path.home())
         self._hubs: dict[str, SessionHub] = {}
         self._background: set[asyncio.Task] = set()
+        # Automatic names (card 413), swappable like `engine_factory`. Their tasks are kept apart: shutdown cancels only them.
+        self.transcript_reader = naming.read_transcript
+        self.title_delays = AI_TITLE_DELAYS
+        self.terminal_read_timeout = TERMINAL_TITLE_READ_SECONDS
+        self._naming_tasks: set[asyncio.Task] = set()
         # The listener of each automation chat while its run is active (in memory: a restart ends every run).
         self._observers: dict[str, UnattendedObserver] = {}
         self._hooks = RuntimeHooks(
@@ -232,14 +241,19 @@ class ChatService:
             "session_key": key, "project_ref": project_ref, "agent_id": agent_id, "cwd": cwd,
             "add_dirs": add_dirs, "model": model, "permission_mode": mode,
         })
-        self._spawn_task(self._start_in_background(key, first_message))
+        # Named before the start, so the list is born with a name.
+        title_clip = await self._name_new_chat(key, first_message) if first_message else None
+        self._spawn_task(self._start_in_background(key, first_message, title_clip))
         return {"session_key": key, "status": "new"}
 
-    async def _start_in_background(self, key: str, first_message: str | None) -> None:
+    async def _start_in_background(self, key: str, first_message: str | None, title_clip: str | None = None) -> None:
+        """`title_clip`: the clip of the first message, to be replaced by the title of the CLI once it is accepted."""
         try:
             runtime = await self.ensure_runtime(key)
             if first_message:
                 await runtime.submit("send", text=first_message, client_msg_id=None)
+                if title_clip:
+                    self._schedule_ai_title(key, title_clip)
         except ChatCommandError as exc:
             await self._record_first_message_failure(key, exc)
         except ChatError:
@@ -255,11 +269,99 @@ class ChatService:
         except Exception:  # noqa: BLE001
             logger.exception("chat %s: could not record the failure of the first message", key)
 
+    # -- automatic names (card 413) ---------------------------------------------------------------------------------
+    # Naming is best effort: nothing here may fail or undo what the person asked for. Only the key is logged.
+
+    async def _name_new_chat(self, key: str, first_message: str) -> str | None:
+        """The clip of the first message as the name. Returns it when the title of the CLI may replace it."""
+        try:
+            named = naming.first_name([first_message])
+            if named is None:
+                return None
+            name, from_command = named
+            if not await self.store.rename_if(key, name) or from_command:
+                return None
+            return name
+        except Exception:  # noqa: BLE001
+            logger.exception("chat %s: could not name the conversation", key)
+            return None
+
+    async def _name_after_send(self, key: str, text: str) -> None:
+        """Name a conversation that has none from its first nameable message, which may not be the one just sent."""
+        try:
+            row = await self.chat_store.get_chat_session(key)
+            if row is None or row.get("origin") == AUTOMATION_ORIGIN:
+                return
+            if (await self.store.get_display_name(key) or "").strip():
+                return
+            named = naming.first_name(await self.chat_store.first_user_texts(key) or [text])
+            if named is None:
+                return
+            name, from_command = named
+            if await self.store.rename_if(key, name) and not from_command:
+                self._schedule_ai_title(key, name)
+        except Exception:  # noqa: BLE001
+            logger.exception("chat %s: could not name the conversation", key)
+
+    def _schedule_ai_title(self, key: str, clip: str) -> None:
+        task = asyncio.ensure_future(self._replace_with_ai_title(key, clip))
+        self._naming_tasks.add(task)
+        task.add_done_callback(self._naming_tasks.discard)
+
+    async def _replace_with_ai_title(self, key: str, clip: str) -> None:
+        try:
+            for delay in self.title_delays:
+                await asyncio.sleep(delay)
+                row = await self.chat_store.get_chat_session(key)
+                if row is None:
+                    return
+                _, agent = self.resolve_agent(row["project_ref"], row["agent_id"])
+                # The id is read on every try: a `/clear` or a restart changes it.
+                names = await asyncio.to_thread(
+                    self.transcript_reader, await self.store.get(key), naming.claude_config_dir(agent)
+                )
+                title = naming.clean_title(names.ai_title or "", naming.AI_TITLE_MAX)
+                if title:
+                    await self.store.rename_if(key, title, expected=clip)
+                    return
+        except Exception:  # noqa: BLE001
+            logger.exception("chat %s: could not read the title of the conversation", key)
+
+    async def name_terminal_session(self, key: str, claude_session_id: str, agent) -> None:
+        """Name an unnamed claude terminal at the end of a turn, from its transcript."""
+        try:
+            if agent is None or agent.ia != "claude":
+                return
+            if (await self.store.get_display_name(key) or "").strip():
+                return
+            row = await self.chat_store.get_chat_session(key)
+            if row is not None and row.get("origin") == AUTOMATION_ORIGIN:
+                return
+            names = await asyncio.wait_for(
+                asyncio.to_thread(self.transcript_reader, claude_session_id, naming.claude_config_dir(agent)),
+                self.terminal_read_timeout,
+            )
+            name = naming.clean_title(names.ai_title or "", naming.AI_TITLE_MAX)
+            if not name:
+                named = naming.first_name(names.user_texts)
+                name = named[0] if named else None
+            if name:
+                await self.store.rename_if(key, name)
+        except Exception:  # noqa: BLE001
+            logger.exception("chat %s: could not name the terminal conversation", key)
+
+    async def stop_naming(self) -> None:
+        """Shutdown: no naming task may still be running when the stores close."""
+        tasks = list(self._naming_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
     # -- automation chats (ADR-AUT-01, contract C2: internal, no route) ---------------------------------------------
 
     async def create_unattended(
         self, *, project_ref: str, agent_id: str, model: str | None, policy: UnattendedPolicy, run_id: str,
-        first_message: str, observer: UnattendedObserver,
+        first_message: str, observer: UnattendedObserver, title: str | None = None,
     ) -> str:
         """Open an automation chat and start its first turn, in line: a failure reaches the caller (a `ChatError`
         with the code, `capacity_exceeded` included) and leaves no policy behind. The CLI mode comes from the
@@ -298,6 +400,11 @@ class ChatService:
             "add_dirs": add_dirs, "model": model, "permission_mode": cli_mode, "origin": AUTOMATION_ORIGIN,
             "automation_run_id": run_id, "unattended_policy": policy.to_json(),
         })
+        if title:
+            try:
+                await self.store.rename_if(key, title)
+            except Exception:  # noqa: BLE001 - a name never stops a run
+                logger.exception("chat %s: could not name the automation chat", key)
         self._observers[key] = observer  # before the spawn: nothing the process says is missed
         try:
             runtime = await self.ensure_runtime(key)
@@ -554,14 +661,20 @@ class ChatService:
     async def send(self, key: str, text: str, client_msg_id: str | None = None) -> None:
         await self._refuse_during_run(key)
         await self._reject_ui_command(text)
-        await self._unhide_for_person(key)
+        # The same refusal as the runtime, ahead of it: a refused message leaves a hidden chat hidden.
+        if not text or len(text) > MAX_SEND_CHARS:
+            raise ChatCommandError("invalid_frame", f"text must be 1 to {MAX_SEND_CHARS} characters")
         runtime = await self.ensure_runtime(key)
+        await self._unhide_for_person(key)
         await runtime.submit("send", text=text, client_msg_id=client_msg_id)
+        await self._name_after_send(key, text)
 
     async def _unhide_for_person(self, key: str) -> None:
         """A person writes in a hidden automation chat (card 415): it is their conversation now, back in the lists and
-        out of the retention. Under the session lock, so a retention pass that holds it sees either the hidden row
-        before this or the visible row after; released before `ensure_runtime`, which takes the same lock."""
+        out of the retention. Called once `ensure_runtime` succeeded, so a chat that cannot take the message stays
+        hidden (the live runtime keeps the retention away meanwhile), and before `submit`, which may fail after the
+        message is already in the log. Under the session lock, so a retention pass that holds it sees either the hidden
+        row before this or the visible row after."""
         async with self.session_lock(key):
             row = await self.chat_store.get_chat_session(key)
             if row is not None and row.get("hidden_at") is not None:

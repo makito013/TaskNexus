@@ -286,6 +286,29 @@ async def test_promote_due_retries_moves_only_the_due_ones_with_their_due_time_a
     assert await store.promote_due_retries(clock.now) == 0
 
 
+@pytest.mark.asyncio
+async def test_cardless_runs_are_numbered_by_the_order_they_started(store, automation):
+    other = await store.create_automation({**AUTOMATION, "name": "Other"})
+
+    async def add(automation_id, card_id=None, started_at=None):
+        run = await store.insert_run(run_row(automation_id, card_id))
+        if started_at is not None:
+            await store.update_run(run["id"], started_at=started_at, status="succeeded")
+        else:
+            await store.update_run(run["id"], status="skipped")
+        return run["id"]
+
+    first = await add(automation["id"], started_at=10.0)
+    skipped = await add(automation["id"])
+    await add(automation["id"], card_id=7, started_at=11.0)
+    await add(other["id"], started_at=12.0)
+    tied = await add(automation["id"], started_at=20.0)
+    second_tied = await add(automation["id"], started_at=20.0)
+
+    assert [await store.cardless_run_number(run_id) for run_id in (first, tied, second_tied)] == [1, 2, 3]
+    assert await store.cardless_run_number(skipped) == 0
+
+
 # -- card 414: the tabs of the list of runs and the triage -----------------------------------------------------------
 
 # The one table of cases of the predicate; `runStates.test.js` reads the same file for its mirror (`viewOf`).

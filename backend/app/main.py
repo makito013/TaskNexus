@@ -691,6 +691,10 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - a stuck run must not skip the rest
         print(f"==> AVISO: o encerramento das automações falhou: {exc!r}", flush=True)
     try:
+        await chat_service.stop_naming()
+    except Exception as exc:  # noqa: BLE001
+        print(f"==> AVISO: o encerramento da nomeação dos chats falhou: {exc!r}", flush=True)
+    try:
         await chat_manager.shutdown()
     except Exception as exc:  # noqa: BLE001 - a stuck chat process must not skip the rest
         print(f"==> AVISO: o encerramento do chat falhou: {exc!r}", flush=True)
@@ -2157,6 +2161,18 @@ async def _notify_terminal_attention(session_key: str, kind: str) -> bool:
     return True
 
 
+async def _name_terminal_session(session_key: str, claude_session_id: str) -> None:
+    """Card 413: an unnamed claude terminal takes its name at the end of a turn. The transcript is found by the id and
+    the profile of the agent, never by a path received over HTTP. Never breaks the hook."""
+    try:
+        project_ref, _, rest = session_key.partition("::")
+        _, agent = _chat_resolve_agent(project_ref, rest.split("::", 1)[0] or None)
+    except Exception as exc:  # noqa: BLE001
+        print(f"==> AVISO: falha ao nomear {session_key}: {exc!r}", flush=True)
+        return
+    await chat_service.name_terminal_session(session_key, claude_session_id, agent)
+
+
 # Background work whose end wakes the main agent again, so its next Stop is the
 # real end of the turn. Other kinds (a monitor, a teammate) may live for the
 # whole session and would mute the notice for good.
@@ -2199,6 +2215,8 @@ async def hook_stop(request: Request):
     a session whose automation run is active. While a sub-agent or a background
     shell still runs, nothing is sent and the once-per-turn notice is not spent,
     except for a shell marked to keep running (`_has_waking_background_task`).
+
+    Card 413: an unnamed claude terminal is named first, so the push carries the name.
     """
     try:
         payload = await request.json()
@@ -2209,12 +2227,11 @@ async def hook_stop(request: Request):
     claude_session_id = payload.get("session_id")
     if claude_session_id:
         session_key = await store.get_session_key_by_claude_id(claude_session_id)
-        if (
-            session_key
-            and not _codex_notify_is_ignored(session_key, payload.get("codex"))
-            and not _has_waking_background_task(payload)
-        ):
-            await _notify_terminal_attention(session_key, "finished")
+        if session_key and not _codex_notify_is_ignored(session_key, payload.get("codex")):
+            if not payload.get("codex"):
+                await _name_terminal_session(session_key, claude_session_id)
+            if not _has_waking_background_task(payload):
+                await _notify_terminal_attention(session_key, "finished")
     return {"status": "ok"}
 
 

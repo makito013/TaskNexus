@@ -50,6 +50,7 @@ class AttemptSpec:
     model: str | None
     max_duration_seconds: int
     idle_end_seconds: int | None
+    title: str | None = None  # the name of the conversation the attempt opens (claude chat only)
 
 
 # A warning of an attempt that does not stop it (contract C20): `{"code": <one of WARNING_CODES>, ...}`, never text of a

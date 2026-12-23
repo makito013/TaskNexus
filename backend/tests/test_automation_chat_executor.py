@@ -194,3 +194,10 @@ def test_every_event_of_the_custom_turn_carries_generation_1(summary, kind):
 
     assert isinstance(events[0], kind)
     assert [event.generation for event in events] == [1] * len(events) and len(events) >= 2
+
+
+@pytest.mark.asyncio
+async def test_the_title_of_the_attempt_names_the_chat(rig):
+    await rig.executor.start(spec(title="Fix the login"), lambda e: None)
+
+    assert rig.service.created[0]["title"] == "Fix the login"

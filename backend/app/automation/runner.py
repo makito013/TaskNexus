@@ -12,10 +12,11 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal
 
+from ..chat import naming
 from ..chat.errors import public_detail
 from ..process_tree import ProcessIdentity, kill_tree_if_same
 from . import catalog
@@ -972,6 +973,8 @@ class AutomationRunner:
             automation, run["id"], attempt["id"], attempt["attempt_no"], run["project_ref"], run["context"], executor,
             card_folder=_opens_in_card_folder(run),
         )
+        spec = replace(spec, title=await self._conversation_title(run))
+
         async def open_attempt():
             # Contract C20: what the preflight lets through with a warning is written on the run before the attempt
             # starts, so a run that ends any way (a boot, a recovery) reads it from the row. A refusal raises from here.
@@ -991,6 +994,22 @@ class AutomationRunner:
             if exc.retry_later:
                 raise _RequeueRun() from None
             raise
+
+    async def _conversation_title(self, run: dict) -> str | None:
+        """The name of the chat of a run (card 413): the title of its card, else "<automation name> N". A failure
+        leaves the chat unnamed and the run goes on."""
+        try:
+            limit = naming.CARD_TITLE_MAX
+            if run["card_id"] is not None:
+                title = str(run["context"]["values"].get("card.title") or "")
+                return naming.clean_title(title, limit) or naming.clean_title(run["automation_name"], limit)
+            number = await self.store.cardless_run_number(run["id"])
+            suffix = f" {number}"
+            name = naming.clean_title(run["automation_name"], limit - len(suffix))  # the number is never cut
+            return f"{name}{suffix}" if number and name else None
+        except Exception:  # noqa: BLE001
+            logger.exception("automation run %s: could not name its conversation", run["id"])
+            return None
 
     async def _cancel_was_asked(self, run_id: str, queue: asyncio.Queue) -> bool:
         while not queue.empty():

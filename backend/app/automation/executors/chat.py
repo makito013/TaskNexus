@@ -146,6 +146,7 @@ class ChatExecutor:
             key = await self._service.create_unattended(
                 project_ref=spec.project_ref, agent_id=spec.agent_id, model=spec.model, policy=policy,
                 run_id=spec.run_id, first_message=spec.prompt, observer=observer,
+                title=spec.title,
             )
         except ChatError as exc:
             if exc.code == "capacity_exceeded":

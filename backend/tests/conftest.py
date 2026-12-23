@@ -11,6 +11,17 @@ purpose; a test that needs its own database still sets it itself.
 """
 import os
 import tempfile
+from pathlib import Path
+
+import pytest
 
 os.environ["CHAT_ALLOWED_HOSTS"] = "testserver"
 os.environ["SESSIONS_DB"] = os.path.join(tempfile.mkdtemp(prefix="tn-tests-"), "sessions.db")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_claude_transcripts(monkeypatch):
+    """Automatic chat names (card 413) read the transcripts of the agent: never the ones of this machine. A test that
+    needs a profile of its own puts the original function back."""
+    empty = Path(tempfile.gettempdir()) / "tn-tests-no-claude-profile"
+    monkeypatch.setattr("app.chat.naming.claude_config_dir", lambda agent: empty)

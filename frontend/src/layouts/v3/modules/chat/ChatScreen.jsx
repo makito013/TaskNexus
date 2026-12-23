@@ -391,7 +391,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const projectName = resolveProjectName(projectRef, registry.index)
   const place = useMemo(() => resolveChatPlace(projectRef, registry), [projectRef, registry])
   const firstMessage = state.messages.find((item) => item.kind === 'user')?.text ?? ''
-  const title = inTerminal ? row?.display_name?.trim() || agentName : chatTitle(meta, firstMessage)
+  const title = inTerminal ? row?.display_name?.trim() || agentName : chatTitle(row, firstMessage)
 
   const failureBanner = state.banner && FAILURE_BANNER_KINDS.includes(state.banner.kind) ? state.banner : null
   const visionPending = vision === 'pending'
