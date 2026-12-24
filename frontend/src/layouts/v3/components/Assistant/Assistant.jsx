@@ -91,7 +91,7 @@ export default function Assistant({ module, report, openKey, location, navigate 
     const button = document.querySelector(NOTICES_BUTTON_SELECTOR)
     if (button) setButtonAnchor(squareAround(button.getBoundingClientRect()))
     else setOpen(false)
-  }, [open, enabled, viewport, phone, keyboardOpen, location])
+  }, [open, enabled, viewport, phone, keyboardOpen])
   const anchor = enabled ? { point, size } : buttonAnchor
   const fit = fitWindow({ ...anchor, viewport, wantedWidth: open ? TALK_WIDTH : BUBBLE_WIDTH })
   const place = placeWindow({ ...anchor, viewport, fit, height: windowHeight })
@@ -197,9 +197,14 @@ export default function Assistant({ module, report, openKey, location, navigate 
     openTalk()
   }
   const toggleFromButton = useCallback((button) => toggleRef.current(button), [])
+  // The list stands next to its button: it closes when that one leaves the page, and on any other address.
+  const closeList = useCallback(() => setOpen(false), [])
   useLayoutEffect(() => {
-    publishNotices(enabled ? null : { count: notices.count, open, toggle: toggleFromButton })
-  }, [publishNotices, enabled, notices.count, open, toggleFromButton])
+    if (!enabled) setOpen(false)
+  }, [enabled, location])
+  useLayoutEffect(() => {
+    publishNotices(enabled ? null : { count: notices.count, open, toggle: toggleFromButton, onGone: closeList })
+  }, [publishNotices, enabled, notices.count, open, toggleFromButton, closeList])
   useLayoutEffect(() => () => publishNotices(null), [publishNotices])
 
   const handleKeyDownRef = useRef(null)

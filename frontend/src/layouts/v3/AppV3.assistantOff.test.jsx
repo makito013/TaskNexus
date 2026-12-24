@@ -180,6 +180,14 @@ describe('turning the assistant off', () => {
     expect(spoken.join(' ')).toContain('Assistente ligado neste aparelho.')
   })
 
+  it('turned off in another tab, the robot leaves this one too', async () => {
+    await open('/tasks')
+    startOff()
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: PREFS_KEY })) })
+    expect(robot()).toBeNull()
+    expect(avisos()).toBeTruthy()
+  })
+
   it('an ignored notice stays ignored, off and on again', async () => {
     chats = [chatOf('a')]
     await open('/settings')
@@ -226,6 +234,18 @@ describe('the list of the "Avisos" button', () => {
     await press(avisos())
     fireEvent.pointerDown(screen.getByRole('main'))
     expect(list()).toBeNull()
+  })
+
+  it('closes when the address changes, with the same button on the page', async () => {
+    await open('/tasks')
+    const button = avisos()
+    await press(button)
+    await act(async () => {
+      window.history.replaceState({}, '', '/board')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(list()).toBeNull()
+    expect(avisos()).toBe(button)
   })
 
   it('opens beside the button', async () => {
@@ -308,6 +328,24 @@ describe('on a phone', () => {
     if (document.querySelector('dialog[open]')) return
     await press(avisos())
     expect(list()).toBeTruthy()
+  })
+
+  it('the Back of the browser closes the open list, and the focus is on the screen', async () => {
+    await open('/tasks')
+    await press(avisos())
+    await press(within(list()).getByRole('button', { name: 'Ir para lá: Chat a, site' }))
+    await pass(1000)
+    await press(avisos())
+    expect(list()).toBeTruthy()
+    await act(async () => {
+      window.history.replaceState({}, '', '/tasks')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await pass(1000)
+    expect(list()).toBeNull()
+    expect(avisos().getAttribute('aria-expanded')).toBe('false')
+    expect(rail().contains(avisos())).toBe(true)
+    expect(screen.getByRole('main').contains(document.activeElement)).toBe(true)
   })
 
   it('Escape on the button of the chat closes the list and does not interrupt the turn', async () => {

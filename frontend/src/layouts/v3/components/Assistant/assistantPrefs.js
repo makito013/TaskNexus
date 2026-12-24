@@ -6,7 +6,8 @@ export const PREFS_KEY = 'tasknexus.v3.assistant.prefs'
 export const AUTO_PET = 'auto'
 export const DEFAULT_PREFS = Object.freeze({ enabled: true, pet: AUTO_PET })
 
-export function readPrefs() {
+// `fallback`: what holds when the storage cannot be read.
+export function readPrefs(fallback = DEFAULT_PREFS) {
   try {
     const saved = JSON.parse(window.localStorage.getItem(PREFS_KEY))
     return {
@@ -14,8 +15,8 @@ export function readPrefs() {
       pet: PET_IDS.includes(saved?.pet) ? saved.pet : DEFAULT_PREFS.pet,
     }
   } catch {
-    // Refused storage or a broken value: the defaults.
-    return DEFAULT_PREFS
+    // Refused storage or a broken value.
+    return fallback
   }
 }
 

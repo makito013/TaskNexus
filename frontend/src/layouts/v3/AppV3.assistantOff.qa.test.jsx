@@ -321,20 +321,19 @@ describe('the list on a phone', () => {
     expect(list()).toBeTruthy()
   })
 
-  it('a change of width swaps the button: there is still only one, and Escape goes back to the one on screen', async () => {
+  it('a change of width swaps the button: there is still only one, the open list closes and the focus goes to it', async () => {
     const setNarrow = useResizableScreen(false)
     await open(pathOf('a'))
-    await press(avisos())
     for (const narrow of [true, false]) {
+      await press(avisos())
+      expect(list()).toBeTruthy()
       await setNarrow(narrow)
       expect(document.querySelectorAll('[data-notices-button]')).toHaveLength(1)
       expect(Boolean(avisos().closest('.v3-chat-header'))).toBe(narrow)
-      expect(avisos().getAttribute('aria-expanded')).toBe('true')
+      expect(list()).toBeNull()
+      expect(avisos().getAttribute('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(avisos())
     }
-    await setNarrow(true)
-    fireEvent.keyDown(list().querySelector('ul'), { key: 'Escape' })
-    expect(list()).toBeNull()
-    expect(document.activeElement).toBe(avisos())
   })
 })
 
@@ -356,11 +355,9 @@ describe('a phone, when the header of the chat becomes its bar', () => {
     expect(document.querySelectorAll('[data-notices-button]')).toHaveLength(1)
   }
 
-  it('an open list stays open, and Escape goes to the button on screen', async () => {
+  it('an open list closes with its button, and the focus goes to the one on screen', async () => {
     await press(avisos())
     await refuseTheChat()
-    expect(list()).toBeTruthy()
-    fireEvent.keyDown(list().querySelector('ul'), { key: 'Escape' })
     expect(list()).toBeNull()
     expect(document.activeElement).toBe(avisos())
   })

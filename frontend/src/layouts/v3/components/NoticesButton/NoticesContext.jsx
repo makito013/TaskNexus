@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
 
-// The way to the notices when the assistant is off: the assistant publishes { count, open, toggle(button) }, or null
-// while it is on, and the "Avisos" button reads it. Two contexts, so that publishing does not redraw the publisher.
+// The way to the notices when the assistant is off: the assistant publishes { count, open, toggle(button), onGone() }, or
+// null while it is on, and the "Avisos" button reads it. Two contexts, so that publishing does not redraw the publisher.
 const NoticesContext = createContext(null)
 const PublishNoticesContext = createContext(() => {})
 

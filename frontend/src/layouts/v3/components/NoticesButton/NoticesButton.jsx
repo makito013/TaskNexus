@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { isPlainEscape } from '../../../../utils/plainEscape.js'
 import { useFocusHandover, useNotices } from './NoticesContext.jsx'
 import './NoticesButton.css'
@@ -13,9 +13,10 @@ export default function NoticesButton({ labelled = false }) {
   return notices ? <Button labelled={labelled} {...notices} /> : null
 }
 
-function Button({ labelled, count, open, toggle }) {
+function Button({ labelled, count, open, toggle, onGone }) {
   const buttonRef = useRef(null)
   useFocusHandover(buttonRef)
+  useLayoutEffect(() => onGone, [onGone])
 
   // Here and not in the assistant: in the header of the chat an Escape left alone interrupts the turn.
   const handleKeyDown = (event) => {
