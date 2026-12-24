@@ -30,11 +30,10 @@ describe('runBoot', () => {
     expect(s.loadV3).not.toHaveBeenCalled()
   })
 
-  it('hands v3 a switch to v2 and v2 a switch to v3', async () => {
+  it('hands v2 a switch to v3 and boots v3 with no switch', async () => {
     const s = setup()
     await runBoot({ layout: 'v3', ...s })
-    s.bootV3.mock.calls[0][0].onSwitchToV2()
-    expect(s.switchLayout).toHaveBeenLastCalledWith('v2')
+    expect(s.bootV3).toHaveBeenCalledWith()
 
     await runBoot({ layout: 'v2', ...s })
     s.bootV2.mock.calls[0][0].onSwitchToV3()

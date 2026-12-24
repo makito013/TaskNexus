@@ -250,7 +250,7 @@ function EditorBody({ existing, source = null, capabilities }) {
   }, [flushDraft])
 
   // Closing or reloading the tab with unsaved changes asks first (the draft is kept either way). Not once the person
-  // chose to leave: the switch to the V2 reloads the page right after.
+  // chose to leave: the browser's back only travels later, with the editor and this listener still mounted.
   useEffect(() => {
     if (!dirty) return undefined
     const warn = (event) => {
@@ -264,7 +264,7 @@ function EditorBody({ existing, source = null, capabilities }) {
   }, [dirty, flushDraft])
 
   // The leave guard (card 412): any way out of the editor (its back button, the rail, the island, a chat, the browser's
-  // back, the switch to the V2) asks once when there are changes; with none, it just goes.
+  // back) asks once when there are changes; with none, it just goes.
   const shouldAsk = useCallback(() => latestRef.current.dirty && !closedRef.current, [])
   const askToLeave = useCallback((proceed) => {
     if (shouldAsk()) setLeaving({ proceed })

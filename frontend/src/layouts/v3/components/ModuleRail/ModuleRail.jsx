@@ -30,23 +30,6 @@ function SunIcon() {
   )
 }
 
-function BackIcon() {
-  return (
-    <svg {...ICON_PROPS} width={18} height={18}>
-      <path d="M9 14 4 9l5-5" />
-      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-    </svg>
-  )
-}
-
-function BoltIcon() {
-  return (
-    <svg {...ICON_PROPS}>
-      <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z" />
-    </svg>
-  )
-}
-
 function GearIcon() {
   return (
     <svg {...ICON_PROPS}>
@@ -58,14 +41,12 @@ function GearIcon() {
 }
 
 // The glyphs of the modules that have no pet (modules.js `icon`).
-const MODULE_ICONS = { bolt: BoltIcon, gear: GearIcon }
+const MODULE_ICONS = { gear: GearIcon }
 
 // The module navigation of the v3 shell. Modules without a screen stay clickable
 // (they lead to the "coming soon" screen) and say so in text, never only by tint.
 //   modules:  entries of modules.js
 //   activeId: id of the open module, or null when none is open
-//   onSwitchToV2: the transitional switch back to the V2 (from the boot); the
-//                 button exists only while the boot provides it
 // The pet of the module, or its glyph when it has none (never both, never nothing).
 function ModuleMark({ module }) {
   if (module.pet) return <Pet pet={module.pet} state={module.ready ? 'idle' : 'sleeping'} size="nav" decorative />
@@ -77,7 +58,7 @@ function ModuleMark({ module }) {
   )
 }
 
-export default function ModuleRail({ modules, activeId, onSelect, theme, onToggleTheme, onSwitchToV2 }) {
+export default function ModuleRail({ modules, activeId, onSelect, theme, onToggleTheme }) {
   const nextTheme = theme === 'dark' ? 'claro' : 'escuro'
 
   return (
@@ -110,18 +91,6 @@ export default function ModuleRail({ modules, activeId, onSelect, theme, onToggl
       >
         {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
       </button>
-
-      {onSwitchToV2 && (
-        <button
-          type="button"
-          className="v3-rail__switch"
-          title="Abre a versão anterior do TaskNexus nesta aba"
-          onClick={onSwitchToV2}
-        >
-          <BackIcon />
-          <span>Voltar para a V2</span>
-        </button>
-      )}
     </nav>
   )
 }

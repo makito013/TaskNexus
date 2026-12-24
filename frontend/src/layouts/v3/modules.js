@@ -7,7 +7,7 @@ export { PET_NAMES }
 //   ready:           the module has a real screen (the others render ComingSoon)
 //   islandMessage:   static phrase of the island while the module has no live data
 //   comingSoonCopy:  text of the ComingSoon panel (pet voice), only for !ready modules
-//   pet:             the module's own pet, or null (Automações, Ajustes). `icon` is then the rail glyph and `islandPet`
+//   pet:             the module's own pet, or null (Ajustes). `icon` is then the rail glyph and `islandPet`
 //                    the pet that speaks on the island; use petOf(module) for "the pet to draw".
 export const AUTOMATIONS_PATH = '/automations'
 
@@ -65,12 +65,8 @@ export const MODULES = [
     comingSoonCopy: null,
   },
   {
-    // The first module with no pet of its own (interim, see design/automacoes-lacunas.md): the rail shows `icon`, the
-    // island is spoken by `islandPet`.
     id: 'automations',
-    pet: null,
-    icon: 'bolt',
-    islandPet: 'kan',
+    pet: 'volt',
     path: AUTOMATIONS_PATH,
     label: 'Automações',
     ariaLabel: 'Automações',
@@ -89,7 +85,7 @@ export const MODULES = [
     comingSoonCopy: null,
   },
   {
-    // No pet of its own either. The rail label is the short "Ajustes": "Configurações" does not fit the 72px item.
+    // No pet of its own: the rail shows `icon`, the island is spoken by `islandPet`. The rail label is the short "Ajustes": "Configurações" does not fit the 72px item.
     id: 'settings',
     pet: null,
     icon: 'gear',

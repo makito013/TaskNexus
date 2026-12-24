@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMediaQuery } from '../../hooks/useMediaQuery.js'
 import { useRoute } from '../../hooks/useRoute.js'
 import ComingSoon from './components/ComingSoon/ComingSoon.jsx'
@@ -65,7 +65,7 @@ function PushLinkRedirect({ sessionKey, replace }) {
 // The island is ONE element for the whole session (never keyed by module), so
 // its role="status" phrase is announced when it changes. Modules with live data
 // drive it through IslandContext; the others show their static phrase.
-export default function AppV3({ initialTheme, onSwitchToV2 }) {
+export default function AppV3({ initialTheme }) {
   const { theme, toggleTheme } = useV3Theme({ initialTheme })
 
   // The leave guard of a screen with unsaved work (the automation editor, card 412): { shouldAsk(), ask(proceed) }.
@@ -94,7 +94,6 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   // Every navigation the shell hands out (rail, island, screens, chats, links) passes the guard. `replace` does not:
   // it only serves redirects.
   const navigate = useCallback((to) => runGuarded(() => navigateNow(to)), [runGuarded, navigateNow])
-  const switchToV2 = useMemo(() => (onSwitchToV2 ? () => runGuarded(onSwitchToV2) : undefined), [onSwitchToV2, runGuarded])
   const [islandReport, setIslandReport] = useState(null)
 
   // Read once: after the redirect the query string is gone from the address.
@@ -307,7 +306,6 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
                   onSelect={openModule}
                   theme={theme}
                   onToggleTheme={toggleTheme}
-                  onSwitchToV2={switchToV2}
                 />
                 <div className="v3-main-column v3-shell__column">
                   <Island

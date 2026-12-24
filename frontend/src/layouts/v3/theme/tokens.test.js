@@ -58,6 +58,7 @@ describe('v3 generated tokens', () => {
     expect(unthemed).toContain('--v3-island-name-kan: #c4b5fd;')
     expect(unthemed).toContain('--v3-island-name-navi: #7fd6b4;')
     expect(unthemed).toContain('--v3-island-name-arti: #f5a3cb;')
+    expect(unthemed).toContain('--v3-island-name-volt: #cbe36a;')
   })
 
   it('ground is #f3f4f1 in light and #0f1114 in dark', () => {
@@ -98,6 +99,15 @@ describe('v3 generated tokens', () => {
     expect(byName['arti-tint']).toEqual({ light: '#fbe9f2', dark: '#3a1528' })
     expect(byName['arti-ink']).toEqual({ light: '#8f1f5a', dark: '#f5a3cb' })
     expect(byName['arti-on']).toEqual({ light: '#1f0412', dark: '#1f0412' })
+  })
+
+  it('defines the volt family in both themes', () => {
+    const byName = Object.fromEntries(tokens.color.tokens.map((token) => [token.name, token.value]))
+    expect(byName.volt).toEqual({ light: '#8cab1f', dark: '#8cab1f' })
+    expect(byName['volt-deep']).toEqual({ light: '#4f6310', dark: '#4f6310' })
+    expect(byName['volt-tint']).toEqual({ light: '#eef4d8', dark: '#242c12' })
+    expect(byName['volt-ink']).toEqual({ light: '#4f6310', dark: '#cbe36a' })
+    expect(byName['volt-on']).toEqual({ light: '#141a03', dark: '#141a03' })
   })
 
   it('fails with a hint to rerun the generator when tokens.css is edited by hand', () => {

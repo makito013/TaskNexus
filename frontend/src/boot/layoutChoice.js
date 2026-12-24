@@ -1,11 +1,11 @@
-// Which layout this tab boots: V3 by default, V2 only after the person asked for
-// it with the transitional switch button. The choice lives in sessionStorage, so
-// it is per tab: a reload keeps it, while a new tab or a reopened PWA starts on
-// V3 again. Any storage failure (private window, blocked site data) reads as V3.
+// Which layout this tab boots: V3 by default, V2 only when the tab already has
+// that choice stored (V2 also opens as the fallback when V3 fails to load, see
+// runBoot.js). The choice lives in sessionStorage, so it is per tab: a reload
+// keeps it, while a new tab or a reopened PWA starts on V3 again. Any storage failure (private window, blocked site data) reads as V3.
 //
-// This is the only module that reads or writes the choice. The two layouts never
-// touch the key themselves: they receive `switchLayout` as a callback from the
-// boot (layouts/v3 may not import src/boot, see boundaries.test.js).
+// This is the only module that reads or writes the choice. The layouts never
+// touch the key themselves: V2 receives `switchLayout` as a callback from the
+// boot, and layouts/v3 may not import src/boot (see boundaries.test.js).
 
 export const LAYOUT_STORAGE_KEY = 'tasknexus.layout'
 export const DEFAULT_LAYOUT = 'v3'

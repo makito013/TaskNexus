@@ -21,6 +21,7 @@ export const ISLAND_NAME_SOURCES = {
   kan: ['kan-ink', 'dark'],
   navi: ['navi-ink', 'dark'],
   arti: ['arti-ink', 'dark'],
+  volt: ['volt-ink', 'dark'],
 }
 
 const FAMILY_VARIABLE = {
