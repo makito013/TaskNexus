@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
+import { IdScopeProvider, idToken, scopedId } from '../../idScope.js'
 import { MAX_TERMINAL_PANELS, agentLabel, countTerminals, panelKey, rowCaption } from './activityModel.js'
 import ChatPanel from './ChatPanel.jsx'
 import { useFocusReturn } from './focusReturn.js'
@@ -12,6 +13,9 @@ import PanelHeader from './PanelHeader.jsx'
 import PanelsPerRowControl from './PanelsPerRowControl.jsx'
 import TerminalPanel from './TerminalPanel.jsx'
 import { gridText } from './useMonitorLayout.js'
+import { slotOf, terminalSlotsOf, useTerminalGate } from './useTerminalGate.js'
+
+export { RELEASE_OFF_SCREEN_MS } from './useTerminalGate.js'
 
 export const MIN_PANEL_WIDTH = 300
 
@@ -22,7 +26,8 @@ export function effectiveColumns(chosen, width) {
   return Math.max(1, Math.min(chosen, Math.floor(width / MIN_PANEL_WIDTH)))
 }
 
-function useWidth(ref) {
+// `absent`: the element is not on the page now (it is measured when it comes back).
+function useWidth(ref, absent) {
   const [width, setWidth] = useState(0)
   useEffect(() => {
     const element = ref.current
@@ -32,17 +37,17 @@ function useWidth(ref) {
     const observer = new ResizeObserver(() => setWidth(element.clientWidth))
     observer.observe(element)
     return () => observer.disconnect()
-  }, [ref])
+  }, [ref, absent])
   return width
 }
 
-const domId = (key) => `v3-mon-panel-${String(key).replace(/[^A-Za-z0-9_-]/g, '_')}`
+const NO_SLOTS = []
+const NO_PANELS = []
+
+const domId = (key) => `v3-mon-panel-${idToken(key)}`
 
 // Where the focus of the bar goes: the open tab (desktop, tablet) or the grid selector (phone).
 const ACTIVE_TAB = '[role="tab"][aria-selected="true"], [data-grid-selector]'
-
-// A connected terminal that left the screen on the phone lets go after this long (it may only be a scroll past it).
-export const RELEASE_OFF_SCREEN_MS = 3000
 
 const panelWord = (count) => `${count} ${count === 1 ? 'painel' : 'painéis'}`
 
@@ -80,8 +85,9 @@ function DeadPanel({ panelId, title, onUnpin }) {
   )
 }
 
-// The live grid of the ACTIVE saved grid: the pinned panels in the order they were pinned, as many per row as this device
-// chose (and the width holds). A `<ul>` of `<li><article>`; no panel animates its size. Only the active grid is mounted.
+// A live grid: the pinned panels in the order they were pinned, as many per row as this device chose (and the width holds).
+// A `<ul>` of `<li><article>`; no panel animates its size. By default it is the grid of the monitor: the ACTIVE saved grid,
+// with the tabs, the actions and the notices of all of them.
 //   grids: what useMonitorLayout returns (the one writer); announce(sentence): the status region of the screen
 //   rowsByKey: the rows of the activity by rowKey; queueReady: the queue was read (a pinned item missing from a read
 //   queue is "Fora da fila"; before that it is only not known yet)
@@ -89,76 +95,49 @@ function DeadPanel({ panelId, title, onUnpin }) {
 //   grid is shown (false on the phone's "Fila" view, where the grid stays mounted but hidden); onOpenSheet(): the sheet
 //   of grids; onGoToQueue(): the "Fila" view
 //
-// The gate of every terminal panel lives here, and only here (C26.5, ADR-AUT-41): desktop and tablet connect them all;
+// Several grids on one page: one LiveGrid per grid, each bound to its own by `gridId` and named by it, whichever is active.
+// The host keeps ONE useMonitorLayout and ONE useActivity, and what belongs to all the grids at once is the host's: tabs,
+// create, rename, move and delete, the notices and the undo with their announcements, and the focus when a grid is deleted
+// elsewhere (a bound grid that is gone draws nothing, it never becomes another one). When the grids could not be read, each
+// bound grid says it and offers "Tentar de novo"; saying it aloud is the host's (N grids would say it N times).
+//   gridId: the grid (null: the active one); onUnpin(key, gridId) then says which one the panel leaves
+//   idScope: what sets the ids of this copy apart, unique on the page (by default made here); only with `gridId`
+//   gate: the useTerminalGate of the host, the same for every grid (the phone connects ONE terminal on the whole page)
+//
+// The gate of every terminal panel is useTerminalGate, and only it (C26.5, ADR-AUT-41): desktop and tablet connect them all;
 // the phone connects ONE, by touch, lets it go 3 s after it leaves the screen, and none while the grid is hidden.
 // Every slot of the head is `condition ? <A/> : null` in the same place, so the chain down to each panel is the same
 // element at every width and crossing 767/768 never remounts a terminal (C142).
 export default function LiveGrid({
   grids, announce, rowsByKey, queueReady = true, panelsPerRow, onPanelsPerRowChange, onUnpin, onOpenChat, onSeeDenied, waiting = null,
-  phone = false, inView = true, onOpenSheet = null, onGoToQueue = null,
+  phone = false, inView = true, onOpenSheet = null, onGoToQueue = null, gridId = null, idScope = null, gate = null,
 }) {
-  const { status, layouts, limits, active, activeId, panels, busy, notice, undo } = grids
+  const { status, layouts, limits, activeId, busy } = grids
+  const bound = gridId !== null
+  const active = bound ? layouts.find((item) => item.id === gridId) ?? null : grids.active
+  const panels = bound ? active?.panels ?? NO_PANELS : grids.panels
+  const notice = bound ? null : grids.notice
+  const undo = bound ? null : grids.undo
+  const gone = bound && status === 'ready' && !active
+  const unread = bound && status === 'failed'
+  const ownScope = useId()
+  const scope = bound ? idToken(idScope ?? ownScope) : ''
   const gridRef = useRef(null)
   const barRef = useRef(null)
   const tabPanelRef = useRef(null)
   const focusTabRef = useRef(false)
   // Id of the grid the rename dialog was opened on (null = closed): a write made for it never lands on another grid (C26.4).
   const [renamingId, setRenamingId] = useState(null)
-  const width = useWidth(gridRef)
+  const width = useWidth(gridRef, gone)
   const columns = effectiveColumns(phone ? 1 : panelsPerRow, width)
 
-  // -- the gate of the terminals on the phone ---------------------------------------------------------------------
-  const [connectedKey, setConnectedKey] = useState(null)
-  const visibleRef = useRef(new Map()) // panel key -> on screen, as each terminal panel reports it
-  const readingRef = useRef(new Map()) // panel key -> its terminal is mounted and reading, as each panel reports it
-  const connectedRef = useRef(null)
-  const releaseTimerRef = useRef(null)
-  const liveTerminalKeys = panels
-    .filter((panel) => panel.kind === 'terminal' && (!queueReady || rowsByKey.has(panelKey(panel))))
-    .map(panelKey)
-  // Decided while rendering, never in an effect: a commit with every gate closed would unmount the terminal that has to
-  // stay connected across 767/768 (CA17). Falling to the phone keeps the first terminal (grid order) that is on screen
-  // AND really reading (C144): a queued, waiting, blocked or gone terminal before it never takes its place.
-  const [seenPhone, setSeenPhone] = useState(phone)
-  const [seenActiveId, setSeenActiveId] = useState(activeId)
-  if (seenPhone !== phone) {
-    setSeenPhone(phone)
-    const kept = liveTerminalKeys.find((key) => readingRef.current.get(key) === true && visibleRef.current.get(key) !== false)
-    setConnectedKey(phone && inView ? kept ?? null : null)
-  } else if (phone && !inView && connectedKey !== null) {
-    setConnectedKey(null) // the grid is hidden: nothing stays connected, and coming back connects nothing by itself
-  } else if (connectedKey !== null && (seenActiveId !== activeId || !liveTerminalKeys.includes(connectedKey))) {
-    // Another grid became active, or the connected panel left this grid: the key lets go, so the same run pinned again
-    // (here or in the other grid) waits for a touch (CA16).
-    setConnectedKey(null)
-  }
-  if (seenActiveId !== activeId) setSeenActiveId(activeId)
-  connectedRef.current = phone ? connectedKey : null
-
-  const stopReleaseTimer = useCallback(() => {
-    clearTimeout(releaseTimerRef.current)
-    releaseTimerRef.current = null
-  }, [])
-  const releaseLater = useCallback((key) => {
-    stopReleaseTimer()
-    releaseTimerRef.current = setTimeout(() => {
-      releaseTimerRef.current = null
-      setConnectedKey((current) => (current === key ? null : current))
-    }, RELEASE_OFF_SCREEN_MS)
-  }, [stopReleaseTimer])
-  const onTerminalVisible = useCallback((key, visible) => {
-    visibleRef.current.set(key, visible)
-    if (key !== connectedRef.current) return
-    if (visible) stopReleaseTimer()
-    else releaseLater(key)
-  }, [releaseLater, stopReleaseTimer])
-  // A new connected terminal (or none): the timer of the previous one no longer applies.
-  useEffect(() => {
-    stopReleaseTimer()
-    if (connectedRef.current !== null && visibleRef.current.get(connectedRef.current) === false) releaseLater(connectedRef.current)
-  }, [connectedKey, phone, releaseLater, stopReleaseTimer])
-  useEffect(() => stopReleaseTimer, [stopReleaseTimer])
-  const gateOf = (key) => !phone || (inView && connectedKey === key)
+  // A screen with several grids shares one gate; alone, the grid makes its own (idle while the shared one is given).
+  const ownGate = useTerminalGate({
+    phone,
+    slots: gate ? NO_SLOTS : terminalSlotsOf({ gridId, panels, rowsByKey, queueReady, inView }),
+    resetKey: bound ? null : activeId,
+  })
+  const terminalGate = gate ?? ownGate
   const terminals = countTerminals(panels)
   const ready = status === 'ready' && active
   const deadCount = queueReady ? panels.filter((panel) => !rowsByKey.has(panelKey(panel))).length : 0
@@ -229,120 +208,140 @@ export default function LiveGrid({
   }
   const renameTo = (name) => grids.rename(renamingId, name)
 
+  if (gone) return null
+  const titleId = scopedId(scope, 'v3-mon-grid-title')
+  const tabbed = !phone && !bound
+
   return (
-    <section className={`v3-mon-grid${phone ? ' v3-mon-grid--phone' : ''}`} aria-labelledby="v3-mon-grid-title">
-      <div className="v3-mon-grid__head">
-        <h2 id="v3-mon-grid-title" tabIndex={-1} className="v3-type-title-sm">Grade ao vivo</h2>
-        {phone ? null : <PanelsPerRowControl value={panelsPerRow} onChange={onPanelsPerRowChange} />}
-      </div>
-      <GridNotice
-        notice={notice}
-        undo={undo}
-        onDismissNotice={grids.dismissNotice}
-        onRetry={grids.retry}
-        onUndo={undoRemove}
-        onDismissUndo={grids.dismissUndo}
-      />
-      <div ref={barRef} className="v3-mon-gbar">
-        {phone ? (
-          <GridSelector active={active} ready={Boolean(ready)} onOpen={onOpenSheet} />
-        ) : (
-          <GridTabs status={status} layouts={layouts} activeId={activeId} limits={limits} onSelect={select} onCreate={create} />
-        )}
-        {ready && !phone ? (
-          <GridManageBar active={active} layouts={layouts} busy={busy} onRename={() => setRenamingId(active.id)} onMove={move} onDelete={remove} />
-        ) : null}
-      </div>
-      <GridNameDialog
-        open={renamingId !== null && Boolean(ready)}
-        grid={layouts.find((item) => item.id === renamingId) ?? null}
-        maxLength={limits.max_name_length}
-        onSubmit={renameTo}
-        onClose={() => setRenamingId(null)}
-        returnFocusTo={() => barRef.current?.querySelector('[data-grid-rename]')}
-      />
-      <div
-        ref={tabPanelRef}
-        id={GRID_PANEL_ID}
-        role={phone ? undefined : 'tabpanel'}
-        tabIndex={-1}
-        aria-labelledby={activeId && !phone ? gridTabId(activeId) : undefined}
-        className="v3-mon-gpanel"
-      >
-        <p className="v3-mon-grid__info v3-type-caption">
-          {panels.length} {panels.length === 1 ? 'fixado' : 'fixados'} · {terminals} {terminals === 1 ? 'terminal' : 'terminais'} (máx. {MAX_TERMINAL_PANELS})
-          {deadCount > 0 ? (
-            <span className="v3-mon-grid__dead"> · <DialogIcon name="alert" size={12} /> {deadCount} fora da fila</span>
-          ) : null}
-          {!phone && columns < panelsPerRow ? <span> · Cabem {columns} por linha nesta largura.</span> : null}
-          {atCap ? <span> · {gridText.tooManyLayouts(limits.max_layouts)}</span> : null}
-          {ready && onlyOne ? <span id="v3-mon-glast"> · A última grade não pode ser excluída.</span> : null}
-        </p>
-        <div ref={gridRef} className="v3-mon-grid__area" aria-busy={status === 'loading' ? 'true' : undefined}>
-          {status === 'loading' ? null : panels.length === 0 ? (
-            phone ? (
-              <div className="v3-mon-grid__empty">
-                <p className="v3-type-body-sm"><b>Nenhum painel nesta grade.</b></p>
-                <p className="v3-type-caption v3-mon-muted">Na fila, toque em Fixar na grade e volte aqui.</p>
-                <button type="button" className="v3-mon-link v3-mon-touch" onClick={onGoToQueue}>Ir para a fila</button>
-              </div>
-            ) : (
-              <div className="v3-mon-grid__empty">
-                <p className="v3-type-body-sm"><b>Nenhum painel fixado.</b></p>
-                <p className="v3-type-caption v3-mon-muted">Marque linhas na fila e toque em Fixar.</p>
-              </div>
-            )
-          ) : (
-            <ul className="v3-mon-grid__list" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} data-columns={columns}>
-              {panels.map((panel) => {
-                const key = panelKey(panel)
-                const row = rowsByKey.get(key) ?? null
-                const title = row?.title ?? 'Item fora da fila'
-                const caption = row ? rowCaption(row) : null
-                const id = domId(key)
-                const unpin = () => onUnpin(key)
-                let content
-                if (!row && queueReady) {
-                  content = <DeadPanel panelId={id} title={title} onUnpin={unpin} />
-                } else if (panel.kind === 'terminal') {
-                  content = (
-                    <TerminalPanel
-                      panelId={id}
-                      row={row}
-                      title={title}
-                      caption={caption}
-                      attemptId={row?.refs?.attempt_id ?? null}
-                      waiting={waiting}
-                      agentName={agentLabel(row?.agent_kind) || 'terminal'}
-                      onUnpin={unpin}
-                      connect={gateOf(key)}
-                      onConnect={() => setConnectedKey(key)}
-                      onVisibleChange={(visible) => onTerminalVisible(key, visible)}
-                      onReadingChange={(reading) => readingRef.current.set(key, reading)}
-                    />
-                  )
-                } else {
-                  content = (
-                    <ChatPanel
-                      panelId={id}
-                      row={row}
-                      title={title}
-                      caption={caption}
-                      sessionKey={row?.refs?.chat_session_key ?? panel.ref?.chat_session_key ?? null}
-                      waiting={waiting}
-                      onUnpin={unpin}
-                      onOpenFull={() => onOpenChat(row?.refs?.chat_session_key ?? panel.ref?.chat_session_key)}
-                      onSeeDenied={row?.refs?.run_id ? () => onSeeDenied(row.refs.run_id) : null}
-                      connect={inView}
-                    />
-                  )
-                }
-                return <li key={key} className="v3-mon-grid__item">{content}</li>
-              })}
-            </ul>
-          )}
+    <IdScopeProvider value={scope}>
+      <section className={`v3-mon-grid${phone ? ' v3-mon-grid--phone' : ''}`} aria-labelledby={titleId}>
+        <div className="v3-mon-grid__head">
+          <h2 id={titleId} tabIndex={-1} className="v3-mon-grid__title v3-type-title-sm">{(bound && active?.name) || 'Grade ao vivo'}</h2>
+          {phone || !onPanelsPerRowChange ? null : <PanelsPerRowControl value={panelsPerRow} onChange={onPanelsPerRowChange} />}
         </div>
-      </div>
-    </section>
+        <GridNotice
+          notice={notice}
+          undo={undo}
+          onDismissNotice={grids.dismissNotice}
+          onRetry={grids.retry}
+          onUndo={undoRemove}
+          onDismissUndo={grids.dismissUndo}
+        />
+        {bound ? null : (
+          <div ref={barRef} className="v3-mon-gbar">
+            {phone ? (
+              <GridSelector active={active} ready={Boolean(ready)} onOpen={onOpenSheet} />
+            ) : (
+              <GridTabs status={status} layouts={layouts} activeId={activeId} limits={limits} onSelect={select} onCreate={create} />
+            )}
+            {ready && !phone ? (
+              <GridManageBar active={active} layouts={layouts} busy={busy} onRename={() => setRenamingId(active.id)} onMove={move} onDelete={remove} />
+            ) : null}
+          </div>
+        )}
+        <GridNameDialog
+          open={renamingId !== null && Boolean(ready)}
+          grid={layouts.find((item) => item.id === renamingId) ?? null}
+          maxLength={limits.max_name_length}
+          onSubmit={renameTo}
+          onClose={() => setRenamingId(null)}
+          returnFocusTo={() => barRef.current?.querySelector('[data-grid-rename]')}
+        />
+        <div
+          ref={tabPanelRef}
+          id={scopedId(scope, GRID_PANEL_ID)}
+          role={tabbed ? 'tabpanel' : undefined}
+          tabIndex={-1}
+          aria-labelledby={activeId && tabbed ? gridTabId(activeId) : undefined}
+          className="v3-mon-gpanel"
+        >
+          {unread ? null : (
+            <p className="v3-mon-grid__info v3-type-caption">
+              {panels.length} {panels.length === 1 ? 'fixado' : 'fixados'} · {terminals} {terminals === 1 ? 'terminal' : 'terminais'} (máx. {MAX_TERMINAL_PANELS})
+              {deadCount > 0 ? (
+                <span className="v3-mon-grid__dead"> · <DialogIcon name="alert" size={12} /> {deadCount} fora da fila</span>
+              ) : null}
+              {!phone && columns < panelsPerRow ? <span> · Cabem {columns} por linha nesta largura.</span> : null}
+              {atCap && !bound ? <span> · {gridText.tooManyLayouts(limits.max_layouts)}</span> : null}
+              {ready && onlyOne && !bound ? <span id="v3-mon-glast"> · A última grade não pode ser excluída.</span> : null}
+            </p>
+          )}
+          <div ref={gridRef} className="v3-mon-grid__area" aria-busy={status === 'loading' ? 'true' : undefined}>
+            {status === 'loading' ? null : unread ? (
+              <div className="v3-mon-state">
+                <p className="v3-type-body-sm"><b>Não consegui carregar a grade.</b></p>
+                <button type="button" className="v3-mon-link v3-mon-touch" onClick={grids.retry}>Tentar de novo</button>
+              </div>
+            ) : panels.length === 0 ? (
+              bound ? (
+                <div className="v3-mon-grid__empty">
+                  <p className="v3-type-body-sm"><b>Nenhum painel nesta grade.</b></p>
+                </div>
+              ) : phone ? (
+                <div className="v3-mon-grid__empty">
+                  <p className="v3-type-body-sm"><b>Nenhum painel nesta grade.</b></p>
+                  <p className="v3-type-caption v3-mon-muted">Na fila, toque em Fixar na grade e volte aqui.</p>
+                  <button type="button" className="v3-mon-link v3-mon-touch" onClick={onGoToQueue}>Ir para a fila</button>
+                </div>
+              ) : (
+                <div className="v3-mon-grid__empty">
+                  <p className="v3-type-body-sm"><b>Nenhum painel fixado.</b></p>
+                  <p className="v3-type-caption v3-mon-muted">Marque linhas na fila e toque em Fixar.</p>
+                </div>
+              )
+            ) : (
+              <ul className="v3-mon-grid__list" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} data-columns={columns}>
+                {panels.map((panel) => {
+                  const key = panelKey(panel)
+                  const row = rowsByKey.get(key) ?? null
+                  const title = row?.title ?? 'Item fora da fila'
+                  const caption = row ? rowCaption(row) : null
+                  const id = scopedId(scope, domId(key))
+                  const slot = slotOf(gridId, key)
+                  const unpin = () => (bound ? onUnpin(key, gridId) : onUnpin(key))
+                  let content
+                  if (!row && queueReady) {
+                    content = <DeadPanel panelId={id} title={title} onUnpin={unpin} />
+                  } else if (panel.kind === 'terminal') {
+                    content = (
+                      <TerminalPanel
+                        panelId={id}
+                        row={row}
+                        title={title}
+                        caption={caption}
+                        attemptId={row?.refs?.attempt_id ?? null}
+                        waiting={waiting}
+                        agentName={agentLabel(row?.agent_kind) || 'terminal'}
+                        onUnpin={unpin}
+                        connect={(!phone || inView) && terminalGate.isOpen(slot)}
+                        onConnect={() => terminalGate.connect(slot)}
+                        onVisibleChange={(visible) => terminalGate.onVisibleChange(slot, visible)}
+                        onReadingChange={(reading) => terminalGate.onReadingChange(slot, reading)}
+                      />
+                    )
+                  } else {
+                    content = (
+                      <ChatPanel
+                        panelId={id}
+                        row={row}
+                        title={title}
+                        caption={caption}
+                        sessionKey={row?.refs?.chat_session_key ?? panel.ref?.chat_session_key ?? null}
+                        waiting={waiting}
+                        onUnpin={unpin}
+                        onOpenFull={() => onOpenChat(row?.refs?.chat_session_key ?? panel.ref?.chat_session_key)}
+                        onSeeDenied={row?.refs?.run_id ? () => onSeeDenied(row.refs.run_id) : null}
+                        connect={inView}
+                      />
+                    )
+                  }
+                  return <li key={slot} className="v3-mon-grid__item">{content}</li>
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
+    </IdScopeProvider>
   )
 }

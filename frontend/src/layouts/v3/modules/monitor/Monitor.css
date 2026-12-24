@@ -219,7 +219,7 @@
 .v3-mon-gselect[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 .v3-mon-gselect__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .v3-mon-gselect__action { flex: none; color: var(--v3-ink-muted); }
-.v3-mon-gselect:focus-visible, #v3-mon-grid-title:focus-visible { outline: 2px solid var(--v3-ink); outline-offset: 2px; }
+.v3-mon-gselect:focus-visible, #v3-mon-grid-title:focus-visible, .v3-mon-grid__title:focus-visible { outline: 2px solid var(--v3-ink); outline-offset: 2px; }
 .v3-mon-grid--phone .v3-mon-panel { height: clamp(320px, 56vh, 480px); }
 .v3-mon-connect__released { margin: 0; color: var(--v3-ink-muted); }
 .v3-mon-connect__button { min-height: var(--v3-control-lg); }
