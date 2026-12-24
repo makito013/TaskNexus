@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
+import NoticesButton from '../../components/NoticesButton/NoticesButton.jsx'
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { api } from '../../../../services/api.js'
 import { runningShellCount } from '../../../../utils/chatEvents.js'
@@ -88,7 +89,8 @@ function EmptyThread({ agentName }) {
 // item (the title of the chat is not known here). On a phone it is the "Chats" button (back to the list view,
 // which has its own way out) instead of the path; with no list view to go back to (`onBack` absent) the path
 // stays. `chatsPanel` is the "Chats" button of the panel beside the chat (see ChatHeader); a phone has none.
-function ChatExitBar({ place, goTo, onBack, chatsPanel = null, exit = null }) {
+// `showNotices` is the "Avisos" button of the phone (see ChatHeader).
+function ChatExitBar({ place, goTo, onBack, chatsPanel = null, exit = null, showNotices = false }) {
   return (
     <div className="v3-chat-exit" data-has-back={onBack ? 'true' : undefined}>
       {onBack ? <BackButton onBack={onBack} /> : null}
@@ -97,6 +99,7 @@ function ChatExitBar({ place, goTo, onBack, chatsPanel = null, exit = null }) {
       {chatsPanel ? (
         <Button size="sm" className="v3-chat-conversations-button" {...chatsPanelAttributes(chatsPanel)}>Chats</Button>
       ) : null}
+      {showNotices ? <NoticesButton /> : null}
     </div>
   )
 }
@@ -261,6 +264,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const previousViewRef = useRef('chat')
   const phone = useMediaQuery(PHONE_QUERY)
   const [view, setView] = useState('chat') // phone only: 'chat' | 'list'
+  // Both views stay mounted: only the one on screen has the "Avisos" button. Null where the module rail has it.
+  const noticesIn = phone ? view : null
   const actions = useChatListActions({ onChanged: refresh })
 
   // The list names the agents AND says which motor a key with no chat row uses (`ia`): a failure leaves the key
@@ -783,6 +788,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       exit={exit}
       onBack={phone ? () => setView('list') : undefined}
       chatsPanel={chatsPanel}
+      showNotices={noticesIn === 'chat'}
     />
   )
 
@@ -823,6 +829,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       onNewChat={openNewChat}
       onEnd={(chat) => setEndTarget(chat)}
       onRetry={refresh}
+      showNotices={noticesIn === 'list'}
       onLeave={phone ? () => goTo(place.path) : undefined}
       leaveLabel={place.workspace ? `Voltar para ${place.workspace.name}` : undefined}
       onOpenTerminal={(chat) => setSwitchDialog({ key: chat.session_key, direction: 'pty' })}
@@ -867,6 +874,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               exit={exit}
               sessionKey={sessionKey}
               chatsPanel={chatsPanel}
+              showNotices={noticesIn === 'chat'}
             />
             <TerminalView
               sessionKey={sessionKey}
@@ -932,6 +940,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               exit={exit}
               sessionKey={sessionKey}
               chatsPanel={chatsPanel}
+              showNotices={noticesIn === 'chat'}
             />
             <StatusBanner banner={state.banner} connection={connection} canOpenConnectors canOpenTerminal onAction={onBannerAction} />
             {modeFailed ? (
@@ -1131,7 +1140,7 @@ export default function ChatScreen({ sessionKey, backTo = null }) {
     return (
       <section className="v3-chat" aria-label="Chat" data-session-key={sessionKey} data-list-drawer={tablet ? '' : undefined}>
         <div className="v3-chat-panel">
-          <ChatExitBar place={place} goTo={goTo} exit={exitArrowOf({ place, registry, backTo, goTo, phone })} />
+          <ChatExitBar place={place} goTo={goTo} exit={exitArrowOf({ place, registry, backTo, goTo, phone })} showNotices={phone} />
           <ThreadSkeleton />
         </div>
       </section>

@@ -38,13 +38,14 @@ describe('useV3Theme', () => {
     expect(result.current.theme).toBe('dark')
   })
 
-  it('toggle flips data-theme and persists to localStorage', () => {
+  it('setTheme changes data-theme and persists to localStorage', () => {
     const { result } = renderHook(() => useV3Theme({ initialTheme: 'light' }))
-    act(() => result.current.toggleTheme())
+    act(() => result.current.setTheme('dark'))
     expect(result.current.theme).toBe('dark')
+    expect(result.current.unsaved).toBe(false)
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
-    act(() => result.current.toggleTheme())
+    act(() => result.current.setTheme('light'))
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
   })
@@ -54,15 +55,16 @@ describe('useV3Theme', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
     const { result } = renderHook(() => useV3Theme({ initialTheme: 'dark' }))
     expect(result.current.theme).toBe('dark')
-    act(() => result.current.toggleTheme())
+    act(() => result.current.setTheme('light'))
     expect(result.current.theme).toBe('light')
+    expect(result.current.unsaved).toBe(true)
     expect(document.documentElement.dataset.theme).toBe('light')
   })
 
   it('never calls updateAppearance', () => {
     const writer = vi.spyOn(api, 'updateAppearance').mockResolvedValue({})
     const { result } = renderHook(() => useV3Theme({ initialTheme: 'light' }))
-    act(() => result.current.toggleTheme())
+    act(() => result.current.setTheme('dark'))
     expect(writer).not.toHaveBeenCalled()
   })
 })

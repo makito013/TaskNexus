@@ -121,14 +121,16 @@ describe('AppV3', () => {
     expect(push).not.toHaveBeenCalled()
   })
 
-  it('theme toggle flips data-theme without calling updateAppearance', () => {
+  it('the theme of the settings applies at once, without calling updateAppearance', () => {
     const writer = vi.spyOn(api, 'updateAppearance').mockResolvedValue({})
-    startAt('/tasks')
+    vi.spyOn(api, 'fetchNotificationSettings').mockResolvedValue({})
+    startAt('/settings')
     render(<AppV3 initialTheme="light" />)
     expect(document.documentElement.dataset.theme).toBe('light')
-    fireEvent.click(screen.getByRole('button', { name: 'Mudar para tema escuro' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Escuro' }))
     expect(document.documentElement.dataset.theme).toBe('dark')
-    expect(screen.getByRole('button', { name: 'Mudar para tema claro' })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Escuro' }).checked).toBe(true)
+    expect(screen.queryByRole('button', { name: /tema/i })).toBeNull()
     expect(writer).not.toHaveBeenCalled()
   })
 
