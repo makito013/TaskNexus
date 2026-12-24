@@ -83,7 +83,7 @@
   font-weight: 400;
 }
 
-/* Whatever goes at the bottom of the rail ("Avisos" while the assistant is off, the switch to the V2). */
+/* Whatever goes at the bottom of the rail ("Avisos" while the assistant is off). */
 .v3-rail__foot {
   display: flex;
   flex-direction: column;
@@ -92,36 +92,7 @@
   margin-top: auto;
 }
 
-/* Transitional switch back to the V2: the last one at the foot of the
-   rail, in the muted ink of the rail labels. Same 72px column as the module items;
-   the label wraps to two micro lines instead of widening the rail. */
-.v3-rail__switch {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  width: 72px;
-  min-height: var(--v3-control);
-  padding: 6px 4px;
-  border: 1px solid var(--v3-line-strong);
-  border-radius: var(--v3-radius-lg);
-  background-color: transparent;
-  color: var(--v3-ink-muted);
-  font-family: var(--v3-font-sans);
-  font-size: var(--v3-type-micro-size);
-  line-height: var(--v3-type-micro-line);
-  font-weight: 500;
-  text-align: center;
-  cursor: pointer;
-  transition: background-color var(--v3-dur-fast) var(--v3-ease-out);
-}
-.v3-rail__switch:hover {
-  background-color: var(--v3-surface-2);
-  color: var(--v3-ink);
-}
-
-/* The glyph of a module that has no pet (Automações, Ajustes): same footprint as the nav pet so the labels line up. */
+/* The glyph of a module that has no pet (Ajustes): same footprint as the nav pet so the labels line up. */
 .v3-rail__glyph {
   display: grid;
   place-items: center;

@@ -1,12 +1,12 @@
-// Static geometry of the six pet silhouettes (viewBox 0 0 48 48), copied from the
+// Static geometry of the seven pet silhouettes (viewBox 0 0 48 48), copied from the
 // design-system sheet Pets.dc.html. Colours are CSS custom properties only (tokens),
 // never hex, so the pets follow the theme and the generated tokens.
 //
 // An accessory is drawn BEFORE the body (the body covers its base).
 
-export const PET_IDS = ['bit', 'tiq', 'fin', 'kan', 'navi', 'arti']
+export const PET_IDS = ['bit', 'tiq', 'fin', 'kan', 'navi', 'arti', 'volt']
 
-export const PET_NAMES = { bit: 'Bit', tiq: 'Tiq', fin: 'Fin', kan: 'Kan', navi: 'Navi', arti: 'Arti' }
+export const PET_NAMES = { bit: 'Bit', tiq: 'Tiq', fin: 'Fin', kan: 'Kan', navi: 'Navi', arti: 'Arti', volt: 'Volt' }
 
 const DOME_BODY = 'M8 29a16 16 0 0 1 32 0v5a6 6 0 0 1-6 6H14a6 6 0 0 1-6-6z'
 
@@ -67,6 +67,14 @@ export const PET_SHAPES = {
       { tag: 'rect', props: { x: 41, y: 24, width: 5, height: 8, rx: 2, fill: color('arti-deep') } },
     ],
   },
+  volt: {
+    body: 'M14 13h20a4 4 0 0 1 3.5 2l6 11a4 4 0 0 1 0 4l-6 11a4 4 0 0 1-3.5 2H14a4 4 0 0 1-3.5-2l-6-11a4 4 0 0 1 0-4l6-11a4 4 0 0 1 3.5-2z',
+    visor: { x: 12, width: 24 },
+    accessory: [
+      // lightning bolt antenna (its base is covered by the body)
+      { tag: 'path', props: { d: 'M28 2 18 11h5l-2 7 11-11h-6z', fill: color('volt') } },
+    ],
+  },
 }
 
 export const SIZE_PIXELS = { front: 60, side: 40, nav: 34 }
@@ -80,5 +88,6 @@ export const SIDE_IDLE_TIMING = {
   kan: { bob: 3.1, blink: 5.1 },
   navi: { bob: 3.6, blink: 4.2 },
   arti: { bob: 3.3, blink: 4.9 },
+  volt: { bob: 2.9, blink: 4.4 },
 }
 export const DEFAULT_IDLE_TIMING = { bob: 3, blink: 4 }

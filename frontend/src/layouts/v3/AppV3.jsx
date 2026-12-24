@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMediaQuery } from '../../hooks/useMediaQuery.js'
 import { useRoute } from '../../hooks/useRoute.js'
 import Assistant from './components/Assistant/Assistant.jsx'
@@ -67,7 +67,7 @@ function PushLinkRedirect({ sessionKey, replace }) {
 // The screens tell the shell how they are through IslandContext; the one status
 // region of the shell (StatusAnnouncer) says the reports that ask for it, and the
 // floating assistant shows them with their actions.
-export default function AppV3({ initialTheme, onSwitchToV2 }) {
+export default function AppV3({ initialTheme }) {
   const { theme, setTheme, unsaved: themeUnsaved } = useV3Theme({ initialTheme })
 
   // The leave guard of a screen with unsaved work (the automation editor, card 412): { shouldAsk(), ask(proceed) }.
@@ -96,7 +96,6 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   // Every navigation the shell hands out (rail, screens, chats, links) passes the guard. `replace` does not:
   // it only serves redirects.
   const navigate = useCallback((to) => runGuarded(() => navigateNow(to)), [runGuarded, navigateNow])
-  const switchToV2 = useMemo(() => (onSwitchToV2 ? () => runGuarded(onSwitchToV2) : undefined), [onSwitchToV2, runGuarded])
   const [islandReport, setIslandReport] = useState(null)
 
   // Read once: after the redirect the query string is gone from the address.
@@ -315,7 +314,6 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
                     activeId={activeId}
                     onSelect={openModule}
                     showNotices={!(isChat && phone)}
-                    onSwitchToV2={switchToV2}
                   />
                   <div className="v3-main-column v3-shell__column">
                     <main className="v3-shell__screen">

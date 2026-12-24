@@ -11,7 +11,7 @@ import {
 describe('modules', () => {
   it('lists the eight modules in rail order, settings last', () => {
     expect(MODULES.map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects', 'board', 'automations', 'artifacts', 'settings'])
-    expect(MODULES.map((module) => module.pet)).toEqual(['bit', 'tiq', 'fin', 'kan', 'navi', null, 'arti', null])
+    expect(MODULES.map((module) => module.pet)).toEqual(['bit', 'tiq', 'fin', 'kan', 'navi', 'volt', 'arti', null])
     expect(MODULES.map((module) => module.path)).toEqual([
       '/home', '/tasks', '/finance', '/projects', '/board', '/automations', '/artifacts', '/settings',
     ])
@@ -25,12 +25,12 @@ describe('modules', () => {
     expect(module.ariaLabel).toContain(module.label)
   })
 
-  it('Automações has no pet of its own: a rail icon and a borrowed pet to speak (interim)', () => {
+  it('Automações has its own pet, Volt', () => {
     const module = moduleById('automations')
-    expect(module.pet).toBeNull()
-    expect(module.icon).toBe('bolt')
-    expect(module.islandPet).toBe('kan')
-    expect(petOf(module)).toBe('kan')
+    expect(module.pet).toBe('volt')
+    expect(module.icon).toBeUndefined()
+    expect(module.islandPet).toBeUndefined()
+    expect(petOf(module)).toBe('volt')
     expect(petOf(moduleById('board'))).toBe('navi')
     expect(module.ready).toBe(true)
   })
@@ -57,7 +57,7 @@ describe('modules', () => {
     }
   })
 
-  it('names the six pets', () => {
-    expect(PET_NAMES).toEqual({ bit: 'Bit', tiq: 'Tiq', fin: 'Fin', kan: 'Kan', navi: 'Navi', arti: 'Arti' })
+  it('names the seven pets', () => {
+    expect(PET_NAMES).toEqual({ bit: 'Bit', tiq: 'Tiq', fin: 'Fin', kan: 'Kan', navi: 'Navi', arti: 'Arti', volt: 'Volt' })
   })
 })
