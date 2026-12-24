@@ -16,6 +16,7 @@ export const INERT_SESSIONS = Object.freeze({
   liveByKey: Object.freeze({}),
   projectsLive: EMPTY_PROJECTS_LIVE,
   ptyPersisted: Object.freeze({}),
+  ptyAvailable: false,
   health: null,
   liveAvailable: false,
   loaded: false,

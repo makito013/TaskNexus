@@ -38,6 +38,7 @@ import { useProjectsSessions } from './sessions/useProjectsSessions.js'
 import TasksScreen from './modules/tasks/TasksScreen.jsx'
 import ViewerShell from './modules/viewer/ViewerShell.jsx'
 import { ProjectsViewProvider } from './ProjectsViewContext.jsx'
+import AttentionProvider from './sessions/AttentionProvider.jsx'
 import { useV3Theme } from './theme/useV3Theme.js'
 import './AppV3.css'
 
@@ -288,46 +289,49 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   return (
     <IslandProvider value={setIslandReport}>
       <ProjectsSessionsProvider navigate={navigate}>
-        {/* The view state of Projetos, Board and Artefatos and the toasts outlive the screens: a trip to a chat or to another
-            module and back finds each one as it was. */}
-        <ProjectsViewProvider>
-          <BoardViewProvider>
-          <ArtifactsViewProvider>
-          <ToastHost>
-            {pendingPushKey ? <PushLinkRedirect sessionKey={pendingPushKey} replace={replace} /> : null}
-            {/* Above <main>: the open conversation's socket outlives the screen (CA38). Inert until a chat is opened. */}
-            <ChatSessionHost activeKey={isChat ? route.sessionKey : null}>
-              {/* The file viewer's state and toasts live here too: its tabs and open panel survive a trip to another screen. */}
-              <ViewerShell activeSessionKey={isChat ? route.sessionKey : null}>
-                {/* Anchors the shell root to the visual viewport (soft keyboard) only on the chat route, <= 1279. */}
-                {isChat && narrowShell ? <ChatViewportShell /> : null}
-                <ModuleRail
-                  modules={MODULES}
-                  activeId={activeId}
-                  onSelect={openModule}
-                  theme={theme}
-                  onToggleTheme={toggleTheme}
-                  onSwitchToV2={switchToV2}
-                />
-                <div className="v3-main-column v3-shell__column">
-                  <Island
-                    pet={petOf(activeModule)}
-                    state={petState}
-                    message={message}
-                    actions={liveReport?.actions}
-                    colleagues={colleaguesOf(activeModule.id)}
-                    onColleagueSelect={openModule}
+        {/* The one list of what waits for the person (useAttention), for any screen. */}
+        <AttentionProvider openKey={isChat ? route.sessionKey : null}>
+          {/* The view state of Projetos, Board and Artefatos and the toasts outlive the screens: a trip to a chat or to another
+              module and back finds each one as it was. */}
+          <ProjectsViewProvider>
+            <BoardViewProvider>
+            <ArtifactsViewProvider>
+            <ToastHost>
+              {pendingPushKey ? <PushLinkRedirect sessionKey={pendingPushKey} replace={replace} /> : null}
+              {/* Above <main>: the open conversation's socket outlives the screen (CA38). Inert until a chat is opened. */}
+              <ChatSessionHost activeKey={isChat ? route.sessionKey : null}>
+                {/* The file viewer's state and toasts live here too: its tabs and open panel survive a trip to another screen. */}
+                <ViewerShell activeSessionKey={isChat ? route.sessionKey : null}>
+                  {/* Anchors the shell root to the visual viewport (soft keyboard) only on the chat route, <= 1279. */}
+                  {isChat && narrowShell ? <ChatViewportShell /> : null}
+                  <ModuleRail
+                    modules={MODULES}
+                    activeId={activeId}
+                    onSelect={openModule}
+                    theme={theme}
+                    onToggleTheme={toggleTheme}
+                    onSwitchToV2={switchToV2}
                   />
-                  <main className="v3-shell__screen">
-                    {Screen ? <Screen key={screenKey} {...screenProps} /> : <ComingSoon key={activeModule.id} module={activeModule} />}
-                  </main>
-                </div>
-              </ViewerShell>
-            </ChatSessionHost>
-          </ToastHost>
-          </ArtifactsViewProvider>
-          </BoardViewProvider>
-        </ProjectsViewProvider>
+                  <div className="v3-main-column v3-shell__column">
+                    <Island
+                      pet={petOf(activeModule)}
+                      state={petState}
+                      message={message}
+                      actions={liveReport?.actions}
+                      colleagues={colleaguesOf(activeModule.id)}
+                      onColleagueSelect={openModule}
+                    />
+                    <main className="v3-shell__screen">
+                      {Screen ? <Screen key={screenKey} {...screenProps} /> : <ComingSoon key={activeModule.id} module={activeModule} />}
+                    </main>
+                  </div>
+                </ViewerShell>
+              </ChatSessionHost>
+            </ToastHost>
+            </ArtifactsViewProvider>
+            </BoardViewProvider>
+          </ProjectsViewProvider>
+        </AttentionProvider>
       </ProjectsSessionsProvider>
     </IslandProvider>
   )
