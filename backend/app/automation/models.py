@@ -232,11 +232,12 @@ class SchedulePreviewRequest(BaseModel):
 
 
 class PanelInput(BaseModel):
-    """One panel of a grid. The content of `ref` is checked by the service (`panel_invalid`), after the caps."""
+    """One panel of a grid. The content of `ref` is checked by the service (`panel_invalid`), after the caps. `process`,
+    the compact card of a manual terminal, exists only in the grids of the Dashboard."""
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["chat", "terminal"]
+    kind: Literal["chat", "terminal", "process"]
     ref: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -252,6 +253,20 @@ class LayoutInput(BaseModel):
 # of the contract (`layout_scope_invalid`, `layout_name_invalid`, `panel_invalid`), not a generic `validation_error`.
 
 
+GridOrigin = Literal["automations", "projects"]
+OriginDate = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
+
+
+class AutoInput(BaseModel):
+    """The automatic entry of a grid: the origins that are on, or `{origin: since}` to restore their dates (the undo of a
+    delete). `workspace_keys` filters the projects origin; null is every project."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    origins: list[GridOrigin] | dict[GridOrigin, OriginDate]
+    workspace_keys: list[Annotated[str, Field(min_length=1, max_length=512)]] | None = None
+
+
 class GridCreateInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -262,10 +277,24 @@ class GridCreateInput(BaseModel):
     index: int | None = Field(default=None, strict=True, ge=0, le=MAX_LAYOUTS_PER_SCOPE)
 
 
+class DashboardGridCreateInput(GridCreateInput):
+    """A widget of the Dashboard. The other sources refuse these fields as unknown ones."""
+
+    kind: Literal["chat_grid", "waiting"] = "chat_grid"
+    auto: AutoInput | None = None
+    removed_keys: list[Any] = Field(default_factory=list)
+
+
 class GridRenameInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Any = None
+
+
+class DashboardGridPatchInput(GridRenameInput):
+    """`auto: null` turns the automatic entry off, so the caller tells it from an absent one by `model_fields_set`."""
+
+    auto: AutoInput | None = None
 
 
 class GridPinInput(BaseModel):
