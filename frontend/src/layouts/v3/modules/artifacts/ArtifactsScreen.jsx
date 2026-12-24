@@ -55,9 +55,17 @@ export default function ArtifactsScreen() {
       message: 'Não consegui carregar o cadastro de projetos.',
       state: 'alert',
       actions: [{ label: 'Tentar de novo', onClick: retry }],
+      bubble: 'sticky',
+      // A narrow window shows only its notice, so nothing on the screen tells the failure.
+      ...(narrow ? { announce: true } : null),
     }
-    : { message: moduleById('artifacts').islandMessage, state: 'idle', actions: [] }
-  ), [failed, retry])
+    : {
+      message: moduleById('artifacts').islandMessage,
+      state: 'idle',
+      actions: [],
+      ...(registryStatus === 'loading' ? { loading: true } : null),
+    }
+  ), [failed, narrow, registryStatus, retry])
   useIslandReport('artifacts', island)
 
   const ready = registryStatus === 'ready' && Boolean(index)

@@ -7,6 +7,7 @@ vi.mock('../../../../services/automationsApi.js', () => ({
 }))
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { useRuns, RUNS_POLL_MS } = await import('./useRuns.js')
+const { readSeenById } = await import('./runsSeen.js')
 
 const run = (id, extra = {}) => ({ id, status: 'running', queued_at: 1, ...extra })
 
@@ -24,6 +25,7 @@ beforeEach(() => {
   automationsApi.ackRun.mockReset()
   automationsApi.triageRun.mockReset()
   automationsApi.untriageRun.mockReset()
+  window.localStorage.clear()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -191,6 +193,35 @@ describe('useRuns', () => {
     await act(async () => { await result.current.ack('a') })
     expect(automationsApi.ackRun).toHaveBeenCalledWith('a')
     expect(calls()).toBe(before + 1)
+  })
+
+  it('marks a failed run as seen once the server took the ack, before the read that follows', async () => {
+    let answer
+    automationsApi.ackRun.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const marksAtRead = []
+    automationsApi.fetchRuns.mockImplementation(async () => {
+      marksAtRead.push(readSeenById())
+      return { runs: [], next_before: null }
+    })
+    const { result } = renderHook(() => useRuns())
+    await act(async () => {})
+    let done
+    act(() => { done = result.current.ack('a', 50) })
+    expect(readSeenById()).toEqual({})
+    await act(async () => {
+      answer(null)
+      await done
+    })
+    expect(marksAtRead).toEqual([{}, { a: 50 }])
+  })
+
+  it('marks nothing when the ack fails', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [], next_before: null })
+    automationsApi.ackRun.mockRejectedValue(new TypeError('Failed to fetch'))
+    const { result } = renderHook(() => useRuns())
+    await act(async () => {})
+    await act(async () => { await expect(result.current.ack('a', 50)).rejects.toThrow('Failed to fetch') })
+    expect(readSeenById()).toEqual({})
   })
 
   it('reads the list again after a 409 and still rejects with the error', async () => {

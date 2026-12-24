@@ -1,8 +1,7 @@
 /*
  * Shell of the v3 layout. #root is the grid (rail | content) and the content
- * column is the scroll container (see theme/base.css), so the island can be
- * `position: sticky` and nothing in the chain is fixed or creates a
- * containing block.
+ * column is the scroll container (see theme/base.css), so nothing in the chain
+ * is fixed or creates a containing block.
  *
  * The ONE exception is the chat route at <= 1279px (decision L7): there the root
  * must be anchored to the visual viewport when the soft keyboard opens (the Safari
@@ -17,11 +16,10 @@
 .v3-shell__column {
   display: flex;
   flex-direction: column;
-  gap: var(--v3-space-5);
 }
 
 .v3-shell__screen {
-  padding: 0 var(--v3-space-7) var(--v3-space-7);
+  padding: max(var(--v3-space-7), env(safe-area-inset-top, 0px)) var(--v3-space-7) var(--v3-space-7);
 }
 
 /* Shared by the screens that have a plain heading + content body. */
@@ -47,15 +45,12 @@
   :root[data-layout="v3"] #root[data-v3-route="chat"] .v3-main-column {
     overflow: hidden;
   }
-  :root[data-layout="v3"] #root[data-v3-route="chat"] .v3-shell__column {
-    gap: var(--v3-space-3);
-  }
   :root[data-layout="v3"] #root[data-v3-route="chat"] .v3-shell__screen {
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
     min-height: 0;
-    padding: 0 var(--v3-space-4) var(--v3-space-4);
+    padding: max(var(--v3-space-4), env(safe-area-inset-top, 0px)) var(--v3-space-4) var(--v3-space-4);
   }
 }
 
@@ -69,10 +64,7 @@
   :root[data-layout="v3"] #root[data-v3-route="chat"] .v3-main-column {
     grid-column: 1;
   }
-  :root[data-layout="v3"] #root[data-v3-route="chat"] .v3-shell__column {
-    gap: var(--v3-space-2);
-  }
   :root[data-layout="v3"] #root[data-v3-route="chat"] .v3-shell__screen {
-    padding: 0;
+    padding: env(safe-area-inset-top, 0px) 0 0;
   }
 }

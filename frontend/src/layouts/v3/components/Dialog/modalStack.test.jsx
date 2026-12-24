@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import Dialog from './Dialog.jsx'
-import { pushModal, subscribeModals, topModal, useTopModal } from './modalStack.js'
+import { pushModal, pushOverlay, subscribeModals, topModal, useOverlayOpen, useTopModal } from './modalStack.js'
 import { installDialogElementStub, resetDialogElementStubState } from '../../../../test/dialogElementStub.js'
 
 installDialogElementStub()
@@ -68,6 +68,27 @@ describe('modalStack', () => {
   it('useTopModal follows the stack', () => {
     render(<Probe />)
     expect(screen.getByText('none')).toBeTruthy()
+  })
+})
+
+describe('overlays', () => {
+  function OverlayProbe() {
+    return <p>{useOverlayOpen() ? 'covered' : 'clear'}</p>
+  }
+
+  it('are counted apart from the modals, and released once each', () => {
+    render(<OverlayProbe />)
+    let releases
+    act(() => { releases = [pushOverlay(), pushOverlay()] })
+    expect(screen.getByText('covered')).toBeTruthy()
+    expect(topModal()).toBeNull()
+    act(() => {
+      releases[0]()
+      releases[0]()
+    })
+    expect(screen.getByText('covered')).toBeTruthy()
+    act(() => releases[1]())
+    expect(screen.getByText('clear')).toBeTruthy()
   })
 })
 

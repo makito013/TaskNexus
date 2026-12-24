@@ -46,13 +46,12 @@ describe('AppV3 with Automações', () => {
     expect(labels.indexOf('Automações')).toBeLessThan(labels.findIndex((label) => label?.startsWith('Artefatos')))
   })
 
-  it('opens the module on its route, speaks with the borrowed pet and walks the tabs and back', async () => {
+  it('opens the module on its route and walks the tabs and back', async () => {
     startAt('/tasks')
     render(<AppV3 initialTheme="light" />)
     fireEvent.click(screen.getByRole('button', { name: 'Automações' }))
     expect(window.location.pathname).toBe('/automations')
     expect(screen.getByRole('heading', { level: 1, name: 'Automações' })).toBeTruthy()
-    expect(document.querySelector('.v3-island .v3-pet--kan, [aria-label="Equipe"] .v3-pet--kan')).toBeTruthy()
     await screen.findByText('Revisar card')
 
     fireEvent.click(screen.getByRole('tab', { name: 'Execuções' }))
@@ -146,16 +145,6 @@ describe('AppV3: leaving the automation editor (card 412)', () => {
     expect(screen.getByLabelText('Nome da automação').value).toBe('Changed')
 
     fireEvent.click(screen.getByRole('button', { name: 'Board' }))
-    fireEvent.click(within(dialog()).getByRole('button', { name: 'Sair e guardar rascunho' }))
-    expect(window.location.pathname).toBe('/board')
-    expect(draftOf(7).form.name).toBe('Changed')
-  })
-
-  it('a colleague of the island asks too, and leaving opens that module', async () => {
-    await openEditorFromList()
-    editName('Changed')
-    fireEvent.click(screen.getByRole('button', { name: /^Abrir Board/ }))
-    expect(window.location.pathname).toBe('/automations/7')
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Sair e guardar rascunho' }))
     expect(window.location.pathname).toBe('/board')
     expect(draftOf(7).form.name).toBe('Changed')

@@ -25,9 +25,9 @@
   display: grid;
   grid-template-columns: var(--v3-sidebar) minmax(0, 1fr);
   gap: var(--v3-space-4);
-  /* The column is the scroll container and the island is sticky above it: the panel takes what is left. */
-  height: calc(100vh - 140px);
-  height: calc(100dvh - 140px);
+  /* The visible height less the padding of the screen, above and below (.v3-shell__screen in AppV3.css). */
+  height: calc(100vh - 2 * var(--v3-space-7));
+  height: calc(100dvh - 2 * var(--v3-space-7));
   min-height: 480px;
 }
 
@@ -1560,7 +1560,7 @@
 /* ---- responsive (Designer 10) ----
  * Phone <= 767: one column, two views of the same screen (data-view on .v3-chat shows the list or the
  * conversation; both stay mounted). Tablet 768-1279: list (236px, a constant local to this route) |
- * conversation. The shell around it (rail, island pill, fixed root) is AppV3.css and Island.css, keyed on
+ * conversation. The shell around it (rail, padding, fixed root) is AppV3.css, keyed on
  * the route attribute of #root. Nothing here is fixed, and nothing creates a containing block. */
 .v3-chat {
   --chat-list-width-tablet: 236px;

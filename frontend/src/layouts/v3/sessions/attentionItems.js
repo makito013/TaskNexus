@@ -2,7 +2,8 @@
 // the chats, the terminal sessions and the automation runs. It is STATE (what is pending now), not the transitions that
 // make a sound (utils/chatNotifications.js).
 import { AUTOMATIONS_PATH } from '../modules.js'
-import { isActive, isPlainFailure, needsAttention } from '../modules/automations/runStates.js'
+import { FAILURE_STATUSES, isActive, needsAttention } from '../modules/automations/runStates.js'
+import { isAckedFailure, isUnseenFailure } from '../modules/automations/runsSeen.js'
 import { DEFAULT_TITLE } from '../modules/chat/chatLabels.js'
 import { parseSessionKey } from '../modules/projects/agentBoard.js'
 import { isAutomationChat } from './automationChats.js'
@@ -68,7 +69,7 @@ function conversationsOf({ chats, hiddenChats, ptyPersisted, openKey }) {
 }
 
 export function buildAttentionItems({
-  chats = [], hiddenChats = [], ptyPersisted = {}, runs = [], seenAt = 0, openKey = null, agents = [], projectName = () => '',
+  chats = [], hiddenChats = [], ptyPersisted = {}, runs = [], seen = { at: 0, byId: {} }, openKey = null, agents = [], projectName = () => '',
 }) {
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.nome]))
   const agentNameOf = (agentId) => (agentId ? agentNames.get(agentId) || agentId : null)
@@ -112,13 +113,19 @@ export function buildAttentionItems({
   }
 
   for (const run of byId.values()) {
-    if (needsAttention(run) || (isPlainFailure(run) && (run.ended_at ?? 0) > seenAt)) keepBest(run.id, runItem(run))
+    // A seen failure also beats an `attention_at` that the last read still carries.
+    if (!isAckedFailure(run, seen) && (needsAttention(run) || isUnseenFailure(run, seen))) keepBest(run.id, runItem(run))
   }
   for (const entry of conversationsOf({ chats, hiddenChats, ptyPersisted, openKey })) {
     const run = byKey.get(entry.key) ?? byId.get(entry.chat?.automation_run_id)
-    // A finished turn says nothing while the run goes on, nor of a chat that only the hidden list still carries.
+    // A finished turn says nothing while the run goes on or after it failed (the run is the notice), nor of a chat that
+    // only the hidden list still carries.
     const hiddenOnly = entry.sources.size === 1 && entry.sources.has('hidden')
-    if (entry.type === 'done' && (hiddenOnly || (run && isActive(run)))) continue
+    // A run too old to be listed is still known by the mark of its failure.
+    const muted = run
+      ? isActive(run) || FAILURE_STATUSES.includes(run.status)
+      : Object.hasOwn(seen.byId, entry.chat?.automation_run_id ?? '')
+    if (entry.type === 'done' && (hiddenOnly || muted)) continue
     const item = conversationItem(entry, run)
     if (run) keepBest(run.id, item)
     else standalone.push(item)

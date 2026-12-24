@@ -1,6 +1,6 @@
 /*
- * Menu of an artifact card. One of the three named `position: fixed` leaves of the V3 (with the toast
- * region and the viewer drawer): it is rendered by a portal into <body>, so no ancestor of it creates a
+ * Menu of an artifact card. One of the four named `position: fixed` leaves of the V3 (with the toast
+ * region, the viewer drawer and the assistant): it is rendered by a portal into <body>, so no ancestor of it creates a
  * containing block. Only --v3-* tokens; nothing animates.
  */
 .v3-artifact-menu__scrim {

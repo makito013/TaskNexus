@@ -64,6 +64,9 @@
   to { opacity: 1; }
 }
 .v3-viewer-drawer {
+  /* Above the assistant (40), below the menu of an artifact (60). */
+  position: relative;
+  z-index: 50;
   animation: v3-viewer-fade var(--v3-dur-fast) ease-out;
 }
 .v3-viewer-drawer__panel {

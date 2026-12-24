@@ -3,7 +3,7 @@ import { OpenSessionButton, agentInitials, cardSessionKey } from './AgentCard.js
 
 // "Esperando você": every session that needs the user, on top of both tabs. No
 // Permitir/Negar - there is no backend for it yet, so the strip only warns.
-// tabIndex=-1 so the island action "Ver quem espera" can move focus here.
+// tabIndex=-1 so the report action "Ver quem espera" can move focus here.
 export default function WaitingStrip({ cards }) {
   return (
     <section id="waiting" tabIndex={-1} aria-label="Esperando você" className="v3-waiting">

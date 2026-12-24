@@ -4,7 +4,8 @@ import { api } from '../../../services/api.js'
 import { automationsApi } from '../../../services/automationsApi.js'
 import { workspacesApi } from '../../../services/workspacesApi.js'
 import { run } from '../modules/automations/automationsFixtures.js'
-import { writeSeenAt } from '../modules/automations/runsSeen.js'
+import { markRunSeen, writeSeenAt } from '../modules/automations/runsSeen.js'
+import { useRuns } from '../modules/automations/useRuns.js'
 import AttentionProvider from './AttentionProvider.jsx'
 import { POLL_INTERVAL_MS } from './sessionsPoll.js'
 import { INERT_ATTENTION, useAttention } from './useAttention.js'
@@ -103,6 +104,28 @@ describe('AttentionProvider', () => {
     expect(ids(result)).toEqual([`chat:${KEY}`])
   })
 
+  it('drops a failure marked as seen, stale attention included, and keeps it out after a new mount', async () => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [{ ...failed, attention_at: 60 }], next_before: null })
+    const first = await mount()
+    act(() => markRunSeen('r1', failed.ended_at))
+    expect(ids(first.result)).toEqual([`chat:${KEY}`])
+    first.unmount()
+    const second = await mount()
+    expect(ids(second.result)).toEqual([`chat:${KEY}`])
+  })
+
+  it.each([
+    ['goes through', () => Promise.resolve({}), [`chat:${KEY}`]],
+    ['fails', () => Promise.reject(new Error('down')), [`chat:${KEY}`, 'run:r1']],
+  ])('after "Marcar como vista" that %s, lists what is left', async (_label, answer, expected) => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [{ ...failed, attention_at: 60 }], next_before: null })
+    vi.spyOn(automationsApi, 'ackRun').mockImplementation(answer)
+    const { result } = renderHook(() => ({ attention: useAttention(), runs: useRuns() }), { wrapper })
+    await settle()
+    await act(() => result.current.runs.ack('r1', failed.ended_at).catch(() => {}))
+    expect(result.current.attention.items.map((item) => item.id)).toEqual(expected)
+  })
+
   it('keeps the list and its order while chats that wait get newer events', async () => {
     const other = chat({ session_key: 'acme/site::claude::b2', updated_at: 200 })
     update({ chats: [chat(), other] })
@@ -121,6 +144,7 @@ describe('AttentionProvider', () => {
     openKey = KEY
     rerender()
     expect(ids(result)).not.toContain(`chat:${KEY}`)
+    expect(result.current.openType).toBe('request')
     await setHidden(true)
     expect(ids(result)).toEqual(order)
     await setHidden(false)

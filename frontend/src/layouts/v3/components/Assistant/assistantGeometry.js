@@ -1,0 +1,115 @@
+// Where the assistant and its window go. Pure: the only side effect is reading and writing the saved position.
+// `viewport` is { width, height }, a `point` is the top-left corner of the robot, a `place` is { x, y } in fractions
+// of the travel (0 = left/top, 1 = right/bottom), so it survives a resize and a rotation.
+import { clampPosition, getPositionBounds, percentToPx, pxToPercent } from '../../../../utils/fabGeometry.js'
+
+export const POSITION_KEY = 'tasknexus.v3.assistant.position'
+const POSITION_VERSION = 1
+
+export const ROBOT_SIZE = 60
+export const PHONE_ROBOT_SIZE = 48
+// High enough to stay clear of "Enviar", "Ver pedido" and the floating "Arquivos" of the chat.
+export const DEFAULT_PLACE = Object.freeze({ x: 1, y: 0.7 })
+export const ARROW_STEP = 0.05
+
+export const TALK_WIDTH = 360
+export const BUBBLE_WIDTH = 320
+const WINDOW_GAP = 12
+const WINDOW_EDGE = 8
+const MIN_SIDE_WIDTH = 240
+const MIN_WINDOW_HEIGHT = 120
+
+// The strip of the screen the toasts use, and how tall a full stack of them gets.
+const TOAST_BAND = 440
+const TOAST_STACK_HEIGHT = 200
+
+const NO_INSETS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 })
+
+const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max))
+const isFraction = (value) => Number.isFinite(value) && value >= 0 && value <= 1
+
+export function travelBounds(viewport, size) {
+  return getPositionBounds({ viewport: { left: 0, top: 0, ...viewport }, insets: NO_INSETS, width: size, height: size })
+}
+
+// A screen smaller than the robot and its margins: a position measured there means nothing.
+export const isDegenerate = (bounds) => bounds.maxLeft <= bounds.minLeft || bounds.maxTop <= bounds.minTop
+
+export const clampPoint = clampPosition
+
+export function placeToPoint({ x, y }, bounds) {
+  return clampPosition(percentToPx({ xPercent: x, yPercent: y }, bounds), bounds)
+}
+
+export function pointToPlace(point, bounds) {
+  const { xPercent, yPercent } = pxToPercent(clampPosition(point, bounds), bounds)
+  return { x: clamp(xPercent, 0, 1), y: clamp(yPercent, 0, 1) }
+}
+
+export function movePlace({ x, y }, [dx, dy]) {
+  return { x: clamp(x + dx * ARROW_STEP, 0, 1), y: clamp(y + dy * ARROW_STEP, 0, 1) }
+}
+
+export function readPlace() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(POSITION_KEY))
+    return saved?.v === POSITION_VERSION && isFraction(saved.x) && isFraction(saved.y) ? { x: saved.x, y: saved.y } : null
+  } catch {
+    // Refused storage or a broken value: the default place.
+    return null
+  }
+}
+
+export function writePlace({ x, y }) {
+  try {
+    window.localStorage.setItem(POSITION_KEY, JSON.stringify({ v: POSITION_VERSION, x, y }))
+  } catch {
+    // The place still holds until the page is reloaded.
+  }
+}
+
+// The size the window may have, on the side with room: next to the robot when a readable width fits there, above or
+// below it otherwise. The height of the content is only known after drawing it at this width (see placeWindow).
+export function fitWindow({ point, size, viewport, wantedWidth }) {
+  const { width: screenWidth, height: screenHeight } = viewport
+  const onRight = point.left + size / 2 > screenWidth / 2
+  const onBottom = point.top + size / 2 > screenHeight / 2
+  const sideRoom = (onRight ? point.left : screenWidth - point.left - size) - WINDOW_GAP - WINDOW_EDGE
+  const beside = sideRoom >= MIN_SIDE_WIDTH
+  const width = Math.max(0, Math.min(wantedWidth, beside ? sideRoom : screenWidth - 2 * WINDOW_EDGE))
+  const room = beside
+    ? (onBottom ? point.top + size : screenHeight - point.top) - WINDOW_EDGE
+    : (onBottom ? point.top : screenHeight - point.top - size) - WINDOW_GAP - WINDOW_EDGE
+  const maxHeight = Math.max(0, Math.min(Math.max(MIN_WINDOW_HEIGHT, room), screenHeight - 2 * WINDOW_EDGE))
+  return { width, maxHeight, onRight, onBottom, beside }
+}
+
+export function placeWindow({ point, size, viewport, fit, height }) {
+  const { width, onRight, onBottom, beside } = fit
+  let left
+  let top
+  if (beside) {
+    left = onRight ? point.left - WINDOW_GAP - width : point.left + size + WINDOW_GAP
+    top = onBottom ? point.top + size - height : point.top
+  } else {
+    left = onRight ? point.left + size - width : point.left
+    top = onBottom ? point.top - WINDOW_GAP - height : point.top + size + WINDOW_GAP
+  }
+  return {
+    left: clamp(left, WINDOW_EDGE, viewport.width - width - WINDOW_EDGE),
+    top: clamp(top, WINDOW_EDGE, viewport.height - height - WINDOW_EDGE),
+  }
+}
+
+// How far up the toasts go so that they do not cover the assistant, in px. `boxes` are { left, top, width, height }.
+// Only what stands where the toasts are counts, and what they would reach once they moved up.
+export function toastLift(boxes, viewport) {
+  let lift = 0
+  const byBottom = [...boxes].sort((a, b) => (b.top + b.height) - (a.top + a.height))
+  for (const { left, top, width, height } of byBottom) {
+    const inBand = left + width > viewport.width - TOAST_BAND
+    const reached = top + height > viewport.height - lift - TOAST_STACK_HEIGHT
+    if (inBand && reached) lift = Math.max(lift, viewport.height - top)
+  }
+  return Math.round(Math.min(lift, viewport.height / 2))
+}

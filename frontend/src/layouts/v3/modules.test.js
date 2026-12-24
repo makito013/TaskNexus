@@ -3,7 +3,6 @@ import {
   MODULES,
   DEFAULT_MODULE_ID,
   PET_NAMES,
-  colleaguesOf,
   moduleById,
   moduleForPath,
   petOf,
@@ -18,7 +17,7 @@ describe('modules', () => {
     ])
   })
 
-  it('Ajustes has no pet of its own: a gear on the rail and Bit on the island', () => {
+  it('Ajustes has no pet of its own: a gear on the rail, and Bit speaks for it', () => {
     const module = moduleById('settings')
     expect(module.pet).toBeNull()
     expect(module.icon).toBe('gear')
@@ -26,7 +25,7 @@ describe('modules', () => {
     expect(module.ariaLabel).toContain(module.label)
   })
 
-  it('Automações has no pet of its own: a rail icon and a borrowed island pet (interim)', () => {
+  it('Automações has no pet of its own: a rail icon and a borrowed pet to speak (interim)', () => {
     const module = moduleById('automations')
     expect(module.pet).toBeNull()
     expect(module.icon).toBe('bolt')
@@ -56,11 +55,6 @@ describe('modules', () => {
       expect(module.ariaLabel.toLowerCase()).toContain('em breve')
       expect(module.ariaLabel).toContain(module.label)
     }
-  })
-
-  it('colleaguesOf excludes the active module and keeps rail order', () => {
-    expect(colleaguesOf('tasks').map((module) => module.id)).toEqual(['home', 'finance', 'projects', 'board', 'automations', 'artifacts', 'settings'])
-    expect(colleaguesOf('board').map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects', 'automations', 'artifacts', 'settings'])
   })
 
   it('names the six pets', () => {

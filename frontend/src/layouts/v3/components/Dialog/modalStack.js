@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react'
 // modal and a "window too narrow" notice must wait for it to close. Dialog.jsx
 // registers here; the toast and the notice read.
 const stack = []
+let overlays = 0
 const listeners = new Set()
 
 function notifyAll() {
@@ -39,4 +40,24 @@ export function subscribeModals(listener) {
 // React view of the stack: the element on top (null when empty).
 export function useTopModal() {
   return useSyncExternalStore(subscribeModals, topModal, () => null)
+}
+
+// A panel over the whole page that is not a <dialog> (the drawer of the viewer). It is counted apart: the toasts must
+// not move inside it and a narrow notice must not wait for it, but the assistant has to stay out of the way.
+export function pushOverlay() {
+  overlays += 1
+  notifyAll()
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    overlays -= 1
+    notifyAll()
+  }
+}
+
+const isOverlayOpen = () => overlays > 0
+
+export function useOverlayOpen() {
+  return useSyncExternalStore(subscribeModals, isOverlayOpen, () => false)
 }

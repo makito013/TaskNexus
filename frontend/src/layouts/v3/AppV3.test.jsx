@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act, cleanup, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react'
 import { api } from '../../services/api.js'
 import { workspacesApi } from '../../services/workspacesApi.js'
 import AppV3 from './AppV3.jsx'
@@ -8,8 +8,9 @@ function startAt(pathname) {
   window.history.replaceState({}, '', pathname)
 }
 
-function island() {
-  return screen.getByRole('region', { name: 'Equipe' })
+// The region of the shell, not the ones the screens have of their own.
+function statusRegion() {
+  return document.querySelector('.v3-status-announcer[role="status"]')
 }
 
 describe('AppV3', () => {
@@ -52,18 +53,12 @@ describe('AppV3', () => {
     expect(screen.getByRole('button', { name: 'Tarefas' }).getAttribute('aria-current')).toBe('page')
   })
 
-  it('switching modules updates island pet, name, message and aria-current', () => {
+  it('switching modules updates the address and aria-current', () => {
     startAt('/tasks')
     render(<AppV3 initialTheme="light" />)
-    expect(island().querySelector('.v3-pet--tiq')).toBeTruthy()
-    expect(screen.getByText('Tiq')).toBeTruthy()
-
     fireEvent.click(screen.getByRole('button', { name: 'Finanças, em breve' }))
 
     expect(window.location.pathname).toBe('/finance')
-    expect(island().querySelector('.v3-pet--fin')).toBeTruthy()
-    expect(screen.getByText('Fin')).toBeTruthy()
-    expect(screen.getByRole('status').textContent).toBe('Ainda não cheguei por aqui.')
     const current = document.querySelectorAll('[aria-current="page"]')
     expect(current).toHaveLength(1)
     expect(current[0].getAttribute('aria-label')).toBe('Finanças, em breve')
@@ -118,14 +113,6 @@ describe('AppV3', () => {
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Board' }))
   })
 
-  it('opens a module from a colleague button on the island', () => {
-    startAt('/tasks')
-    render(<AppV3 initialTheme="light" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Abrir Projetos com Kan' }))
-    expect(window.location.pathname).toBe('/projects')
-    expect(screen.getByRole('heading', { level: 1, name: 'Projetos e agentes' })).toBeTruthy()
-  })
-
   it('does not push a duplicate history entry when the active module is selected again', () => {
     startAt('/tasks')
     render(<AppV3 initialTheme="light" />)
@@ -167,18 +154,19 @@ describe('AppV3', () => {
     expect(screen.queryByRole('heading', { name: /galeria/i })).toBeNull()
   })
 
-  it('keeps one island element across module switches so the status phrase is announced', () => {
+  it('keeps one status region across module switches, empty while nothing asks to be said', () => {
     startAt('/tasks')
     render(<AppV3 initialTheme="light" />)
-    const before = island()
-    fireEvent.click(screen.getByRole('button', { name: 'Finanças, em breve' }))
-    expect(island()).toBe(before)
-    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
-    expect(island()).toBe(before)
-    expect(within(before).getByRole('status').textContent).toBe('Pronto pra cuidar do seu board.')
+    const before = statusRegion()
+    expect(before.textContent).toBe('')
+    for (const name of ['Finanças, em breve', 'Board']) {
+      fireEvent.click(screen.getByRole('button', { name }))
+      expect(statusRegion()).toBe(before)
+    }
+    expect(document.querySelectorAll('.v3-status-announcer')).toHaveLength(1)
   })
 
-  it('drives the island from the tasks data and falls back to the static phrase elsewhere', async () => {
+  it('announces the overdue tasks, and the static phrase of another module is never said', async () => {
     vi.spyOn(api, 'fetchBoardColumns').mockResolvedValue([
       { slug: 'a_fazer', label: 'A fazer', position: 0, is_done: false },
       { slug: 'feito', label: 'Feito', position: 1, is_done: true },
@@ -188,18 +176,16 @@ describe('AppV3', () => {
     ])
     startAt('/tasks')
     render(<AppV3 initialTheme="light" />)
-
-    await waitFor(() => expect(within(island()).getByRole('status').textContent).toBe('1 atrasada. Quer ver?'))
-    expect(island().querySelector('.v3-pet--tiq.v3-pet--alert')).toBeTruthy()
-    expect(within(island()).getByRole('button', { name: 'Ver atrasadas' })).toBeTruthy()
+    const said = []
+    const observer = new MutationObserver(() => { if (statusRegion().textContent) said.push(statusRegion().textContent) })
+    observer.observe(statusRegion(), { childList: true, characterData: true, subtree: true })
+    await waitFor(() => expect(said).toEqual(['1 atrasada. Quer ver?']))
 
     fireEvent.click(screen.getByRole('button', { name: 'Finanças, em breve' }))
-    expect(within(island()).getByRole('status').textContent).toBe('Ainda não cheguei por aqui.')
-    expect(island().querySelector('.v3-pet--fin.v3-pet--sleeping')).toBeTruthy()
-    expect(within(island()).queryByRole('button', { name: 'Ver atrasadas' })).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Tarefas' }))
-    await waitFor(() => expect(within(island()).getByRole('status').textContent).toBe('1 atrasada. Quer ver?'))
+    await waitFor(() => expect(statusRegion().textContent).toBe(''), { timeout: 2000 })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    expect(said).toEqual(['1 atrasada. Quer ver?'])
+    observer.disconnect()
   })
 
   it('renders exactly one h1 on every screen', async () => {

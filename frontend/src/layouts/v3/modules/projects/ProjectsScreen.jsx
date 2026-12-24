@@ -180,7 +180,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     selectScope(value)
   }, [selectScope])
 
-  // "Ver quem espera": the strip follows the project filter while the island counts everything. In a project it
+  // "Ver quem espera": the strip follows the project filter while the report counts everything. In a project it
   // stays here when someone waits here, and otherwise goes up to "Todos", where the badges say who does.
   const waitingHere = filteredBoard ? filteredBoard.waiting.length : 0
   const showWaiting = useCallback(() => {
@@ -199,7 +199,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     && filteredBoard.groups.length === 1 && filteredBoard.groups[0].empty
     ? filteredBoard.groups[0]
     : null
-  // "Empty" with archived projects behind it is not "no projects": the island says so
+  // "Empty" with archived projects behind it is not "no projects": the report says so
   // here because its phrase for the truly empty workspace lives in agentBoard.js.
   const emptyAllArchived = Boolean(emptyGroup && emptyGroup.workspace.projects.length > 0)
   const emptyWorkspaceName = emptyGroup && !emptyAllArchived ? emptyGroup.workspace.name : null
@@ -218,10 +218,11 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     }
     : baseIsland
   const islandContent = useMemo(() => {
-    let actions = []
-    if (totalFailure) actions = [{ label: 'Tentar de novo', onClick: refetch }]
-    else if (!loading && waitingCount > 0) actions = [{ label: 'Ver quem espera', onClick: showWaiting }]
-    return { message: island.text, state: island.state, actions }
+    const report = { message: island.text, state: island.state, actions: [] }
+    if (totalFailure) return { ...report, actions: [{ label: 'Tentar de novo', onClick: refetch }], bubble: 'sticky' }
+    // No bubble: each request already reaches the person through the AttentionProvider.
+    if (!loading && waitingCount > 0) return { ...report, actions: [{ label: 'Ver quem espera', onClick: showWaiting }] }
+    return report
   }, [island.text, island.state, totalFailure, loading, waitingCount, refetch, showWaiting])
   useIslandReport('projects', islandContent)
 

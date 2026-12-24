@@ -85,11 +85,10 @@ describe('AppV3 chat route', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Nova conversa' })).toBeTruthy()
   })
 
-  it('keeps Projects as the active module and the Kan pet on the chat route', () => {
+  it('keeps Projects as the active module on the chat route', () => {
     startAt(CHAT_PATH)
     render(<AppV3 initialTheme="light" />)
     expect(screen.getByRole('button', { name: 'Projetos e agentes' }).getAttribute('aria-current')).toBe('page')
-    expect(screen.getByRole('region', { name: 'Equipe' }).querySelector('.v3-pet--kan')).toBeTruthy()
   })
 
   it('redirects an empty chat key to the default module', () => {

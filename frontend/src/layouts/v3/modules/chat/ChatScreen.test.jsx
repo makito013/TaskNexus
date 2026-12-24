@@ -214,6 +214,26 @@ describe('ChatScreen conversation (CA35)', () => {
     expect(screen.getAllByRole('status').map((node) => node.textContent)).not.toContain('Resposta de Claude concluída.')
   })
 
+  it.each([
+    ['ended in error', { subtype: 'error_during_execution', is_error: true }, true],
+    ['was interrupted', { subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_streaming' }, false],
+  ])('a turn that %s says so only when it is an error', async (_label, ending, announced) => {
+    await ready()
+    play(turnStart(1), assistant(2, 'm1', [{ type: 'text', text: 'oi' }]))
+    play(f('turn.ended', 3, { duration_ms: 1000, ...ending }))
+    const texts = screen.getAllByRole('status').map((node) => node.textContent)
+    expect(texts.includes('A resposta de Claude terminou com erro.')).toBe(announced)
+    expect(texts).not.toContain('Resposta de Claude concluída.')
+  })
+
+  it('an error only replayed from the log is not announced', async () => {
+    await renderScreen()
+    open()
+    play(turnStart(1), assistant(2, 'm1', [{ type: 'text', text: 'antiga' }]))
+    play(f('turn.ended', 3, { subtype: 'error_during_execution', is_error: true, duration_ms: 1000 }), f('replay.complete', null, { last_seq: 3 }))
+    expect(screen.getAllByRole('status').map((node) => node.textContent)).not.toContain('A resposta de Claude terminou com erro.')
+  })
+
   it('announces the end of the reply once, politely', async () => {
     await ready()
     play(turnStart(1))
@@ -882,11 +902,26 @@ describe('ChatScreen header actions and the island', () => {
   it('the island follows the chat: idle, working, waiting for you', async () => {
     const view = await ready()
     const last = () => view.reports.filter(Boolean).at(-1)
-    expect(last()).toMatchObject({ message: 'Chat aberto com Claude.', state: 'idle' })
+    expect(last()).toMatchObject({ message: 'Chat aberto com Claude.', state: 'idle', scope: KEY })
+    expect(last()).not.toHaveProperty('announce')
     play(turnStart(1))
-    expect(last()).toMatchObject({ message: 'Claude está trabalhando. Aviso quando terminar.', state: 'thinking' })
+    expect(last()).toMatchObject({
+      message: 'Claude está trabalhando. Aviso quando terminar.', state: 'thinking', scope: KEY, bubble: 'brief', announce: true, turnKey: expect.any(Number),
+    })
     play(card('p1'))
-    expect(last()).toMatchObject({ message: 'Claude está esperando você.', state: 'alert' })
+    expect(last()).toMatchObject({ message: 'Claude está esperando você.', state: 'alert', scope: KEY, announce: true })
+    expect(last()).not.toHaveProperty('bubble')
+  })
+
+  it('a request that is still waiting speaks only once the replay is over', async () => {
+    const view = await renderScreen()
+    const last = () => view.reports.filter(Boolean).at(-1)
+    open()
+    play(turnStart(1), card('p1'))
+    expect(last()).toMatchObject({ message: 'Claude está esperando você.' })
+    expect(last()).not.toHaveProperty('announce')
+    play(f('replay.complete', null, { last_seq: 102 }))
+    expect(last()).toMatchObject({ message: 'Claude está esperando você.', announce: true })
   })
 
   it('tells the provider which chat has the focus, and clears it on leaving', async () => {
