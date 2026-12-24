@@ -40,3 +40,41 @@
 .v3-settings__error {
   color: var(--v3-danger-ink);
 }
+
+.v3-settings__choices {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* On or off right away, drawn as a switch. With forced colours the browser draws its own checkbox. */
+@media (forced-colors: none) {
+  .v3-settings__switch input[role="switch"] {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    width: 44px;
+    height: 24px;
+    padding: 0 3px;
+    appearance: none;
+    border: 1px solid var(--v3-ink-muted);
+    border-radius: var(--v3-radius-pill);
+    background-color: var(--v3-surface-2);
+  }
+  .v3-settings__switch input[role="switch"]::before {
+    content: "";
+    width: 16px;
+    height: 16px;
+    border-radius: var(--v3-radius-pill);
+    background-color: var(--v3-ink-muted);
+  }
+  .v3-settings__switch input[role="switch"]:checked {
+    justify-content: flex-end;
+    border-color: var(--v3-action);
+    background-color: var(--v3-action);
+  }
+  .v3-settings__switch input[role="switch"]:checked::before {
+    background-color: var(--v3-action-ink);
+  }
+}

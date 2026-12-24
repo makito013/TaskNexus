@@ -75,7 +75,7 @@ describe('v3 shell QA', () => {
     render(<AppV3 initialTheme="light" />)
     const rail = screen.getByRole('navigation', { name: 'Módulos' })
     const focusables = [...rail.querySelectorAll('button, a[href], [tabindex]')]
-    expect(focusables.map((el) => el.tagName)).toEqual(Array(9).fill('BUTTON'))
+    expect(focusables.map((el) => el.tagName)).toEqual(Array(8).fill('BUTTON'))
     expect(focusables.every((el) => !(el.tabIndex > 0))).toBe(true)
     expect(focusables.map((el) => el.getAttribute('aria-label'))).toEqual([
       'Início, em breve',
@@ -86,7 +86,6 @@ describe('v3 shell QA', () => {
       'Automações',
       'Artefatos',
       'Ajustes, configurações',
-      'Mudar para tema escuro',
     ])
     // the rail comes before the screen in DOM order
     expect(rail.compareDocumentPosition(screen.getByRole('main')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -131,7 +130,6 @@ describe('v3 shell CSS contracts', () => {
     const rail = readCss('./components/ModuleRail/ModuleRail.css')
     expect(rail).toMatch(/\.v3-rail__item\s*\{[^}]*width:\s*72px/)
     expect(rail).toMatch(/\.v3-rail__item\s*\{[^}]*min-height:\s*56px/)
-    expect(rail).toMatch(/\.v3-rail__theme\s*\{[^}]*width:\s*48px[^}]*height:\s*48px/s)
   })
 
   it('screen headings shrink to the text so the focus ring hugs it, and the ring is not removed', () => {

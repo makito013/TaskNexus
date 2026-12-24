@@ -1,10 +1,14 @@
 import { useNotificationSettings } from '../../../../hooks/useNotificationSettings.js'
 import Panel from '../../components/Panel/Panel.jsx'
+import AssistantSettings from './AssistantSettings.jsx'
+import GeneralSettings from './GeneralSettings.jsx'
 import './Settings.css'
 
-// The V3 settings screen. For now it holds the master notifications switch, the same value the V2 edits (the hook
-// broadcasts every save, so the sound and the browser notice follow without a reload). On by default.
-export default function SettingsScreen() {
+// The V3 settings screen: the theme and the assistant, kept on this device, and the master notifications switch, the same
+// value the V2 edits (the hook broadcasts every save, so the sound and the browser notice follow without a reload; on by
+// default).
+//   theme, setTheme, themeUnsaved: of the shell (useV3Theme)
+export default function SettingsScreen({ theme, setTheme, themeUnsaved = false }) {
   const { settings, loading, saving, error, save } = useNotificationSettings()
   // Without the loaded value (still loading, or the load failed) the switch never claims to be on.
   const unknown = settings === null
@@ -18,6 +22,9 @@ export default function SettingsScreen() {
   return (
     <div className="v3-screen">
       <h1 tabIndex={-1} className="v3-type-title-lg v3-screen__title">Configurações</h1>
+
+      <GeneralSettings theme={theme} setTheme={setTheme} themeUnsaved={themeUnsaved} />
+      <AssistantSettings />
 
       <Panel as="section" className="v3-settings__panel" aria-labelledby="v3-settings-notifications">
         <h2 id="v3-settings-notifications" className="v3-type-title-sm v3-settings__title">Notificações</h2>

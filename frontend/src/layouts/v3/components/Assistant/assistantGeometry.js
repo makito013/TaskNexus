@@ -60,12 +60,29 @@ export function readPlace() {
   }
 }
 
+// Both return whether the browser kept it: the place holds until the page is reloaded either way.
 export function writePlace({ x, y }) {
   try {
     window.localStorage.setItem(POSITION_KEY, JSON.stringify({ v: POSITION_VERSION, x, y }))
+    return true
   } catch {
-    // The place still holds until the page is reloaded.
+    return false
   }
+}
+
+export function clearPlace() {
+  try {
+    window.localStorage.removeItem(POSITION_KEY)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// A button of any shape as the square fitWindow and placeWindow work with, on the same centre.
+export function squareAround({ left, top, width, height }) {
+  const size = Math.max(width, height)
+  return { point: { left: left - (size - width) / 2, top: top - (size - height) / 2 }, size }
 }
 
 // The size the window may have, on the side with room: next to the robot when a readable width fits there, above or
