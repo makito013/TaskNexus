@@ -378,11 +378,25 @@ describe('ArtifactsScreen: the registry', () => {
     await screen.findByRole('alert')
     expect(island()).toMatchObject({ moduleId: 'artifacts', state: 'alert', message: 'Não consegui carregar o cadastro de projetos.' })
     expect(island().actions.map((action) => action.label)).toEqual(['Tentar de novo'])
+    expect(island().bubble).toBe('sticky')
+    expect(island()).not.toHaveProperty('announce')
 
-    await act(() => island().actions[0].onClick())
+    act(() => { island().actions[0].onClick() })
+    expect(island()).toMatchObject({ state: 'idle', loading: true })
     await gallery()
     expect(workspacesApi.fetchWorkspaces).toHaveBeenCalledTimes(2)
     expect(island()).toMatchObject({ state: 'idle', message: 'Pronto pra cuidar dos seus artefatos.', actions: [] })
+    expect(island()).not.toHaveProperty('loading')
+  })
+
+  it('in a narrow window, where only the notice shows, the failure is announced', async () => {
+    installMatchMedia(true)
+    mockData()
+    workspacesApi.fetchWorkspaces.mockRejectedValueOnce(new Error('down'))
+    const report = vi.fn()
+    render(<Host report={report} />)
+    await waitFor(() => expect(report.mock.lastCall[0]).toMatchObject({ state: 'alert', bubble: 'sticky', announce: true }))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('a chunk that does not load keeps the title and says "Não carregou."', async () => {

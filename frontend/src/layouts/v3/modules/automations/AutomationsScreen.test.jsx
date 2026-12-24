@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 
 vi.mock('../../../../services/automationsApi.js', () => ({
@@ -26,6 +26,7 @@ const { gridListOf, gridOf } = await import('../../../../test/monitorGridFixture
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { default: AutomationsScreen } = await import('./AutomationsScreen.jsx')
 const { viewOf } = await import('./runStates.js')
+const { markRunSeen } = await import('./runsSeen.js')
 const { IslandProvider } = await import('../../IslandContext.jsx')
 const { CAPABILITIES, automation, run , SCHEDULE_INFO, SCHEDULE_PREVIEW } = await import('./automationsFixtures.js')
 
@@ -97,6 +98,29 @@ describe('AutomationsScreen', () => {
     await screen.findByText('Não consegui carregar as automações.', { selector: 'b' })
     fireEvent.click(screen.getAllByRole('button', { name: 'Tentar de novo' })[0])
     await screen.findByText('Revisar card')
+  })
+
+  it('reports the failure of the list: silent beside its panel, announced on the other tabs, loading while it is read again', async () => {
+    automationsApi.fetchAutomations.mockRejectedValue(new Error('down'))
+    const reports = []
+    const report = (content) => reports.push(content)
+    const at = (tab) => (
+      <IslandProvider value={report}><AutomationsScreen route={{ tab, automationId: null }} navigate={vi.fn()} /></IslandProvider>
+    )
+    const { rerender } = render(at('list'))
+    expect(reports.at(-1)).toMatchObject({ state: 'idle', loading: true })
+    await waitFor(() => expect(reports.at(-1)).toMatchObject({ message: 'Não consegui carregar as automações.', bubble: 'sticky' }))
+    expect(reports.at(-1)).not.toHaveProperty('announce')
+    rerender(at('runs'))
+    expect(reports.at(-1)).toMatchObject({ bubble: 'sticky', announce: true })
+
+    let answer
+    automationsApi.fetchAutomations.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    act(() => { reports.at(-1).actions[0].onClick() })
+    expect(reports.at(-1)).toMatchObject({ state: 'idle', loading: true })
+    await act(async () => answer([automation()]))
+    expect(reports.at(-1)).not.toHaveProperty('loading')
+    expect(reports.at(-1)).not.toHaveProperty('bubble')
   })
 
   it('turns an automation off through the switch', async () => {
@@ -181,6 +205,26 @@ describe('AutomationsScreen', () => {
       await screen.findByRole('tab', { name: 'Execuções, 1 erro não visto' })
     })
 
+    it('a failure marked as seen leaves the count, the others stay, also after a new mount', async () => {
+      serve([failed('f1'), failed('f2', 1765300999)])
+      const first = renderScreen()
+      await screen.findByRole('tab', { name: 'Execuções, 2 erros não vistos' })
+      act(() => markRunSeen('f1', 1765300500))
+      expect(screen.getByRole('tab', { name: 'Execuções, 1 erro não visto' })).toBeTruthy()
+      first.unmount()
+      renderScreen()
+      await screen.findByRole('tab', { name: 'Execuções, 1 erro não visto' })
+    })
+
+    it('the island stops reporting a failure once it is marked as seen', async () => {
+      serve([failed('f1')])
+      const reports = []
+      render(<IslandProvider value={(report) => reports.push(report)}><AutomationsScreen route={{ tab: 'list', automationId: null }} navigate={vi.fn()} /></IslandProvider>)
+      await waitFor(() => expect(reports.at(-1)?.message).toBe('1 execução com erro ainda não vista.'))
+      act(() => markRunSeen('f1', 1765300500))
+      expect(reports.at(-1)).toMatchObject({ state: 'idle', actions: [] })
+    })
+
     it('says "200+" when the server stopped counting', async () => {
       serve([warned('w')], { attention: 200, attention_capped: true })
       renderScreen()
@@ -197,6 +241,9 @@ describe('AutomationsScreen', () => {
       const navigate = vi.fn()
       render(<IslandProvider value={(report) => reports.push(report)}><AutomationsScreen route={{ tab: 'list', automationId: null }} navigate={navigate} /></IslandProvider>)
       await waitFor(() => expect(reports.at(-1)?.message).toBe(message))
+      // failures and requests of the runs already warn through the AttentionProvider
+      expect(reports.at(-1)).not.toHaveProperty('bubble')
+      expect(reports.at(-1)).not.toHaveProperty('announce')
       reports.at(-1).actions[0].onClick()
       expect(navigate).toHaveBeenCalledWith(path)
     })

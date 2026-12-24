@@ -5,10 +5,10 @@ export { PET_NAMES }
 
 // The only route table of the v3 shell. Order is the order of the module rail.
 //   ready:           the module has a real screen (the others render ComingSoon)
-//   islandMessage:   static phrase of the island while the module has no live data
+//   islandMessage:   what the pet says while the screen of the module reports nothing
 //   comingSoonCopy:  text of the ComingSoon panel (pet voice), only for !ready modules
 //   pet:             the module's own pet, or null (Automações, Ajustes). `icon` is then the rail glyph and `islandPet`
-//                    the pet that speaks on the island; use petOf(module) for "the pet to draw".
+//                    the pet that speaks for it; use petOf(module) for "the pet to draw".
 export const AUTOMATIONS_PATH = '/automations'
 
 export const MODULES = [
@@ -65,8 +65,8 @@ export const MODULES = [
     comingSoonCopy: null,
   },
   {
-    // The first module with no pet of its own (interim, see design/automacoes-lacunas.md): the rail shows `icon`, the
-    // island is spoken by `islandPet`.
+    // The first module with no pet of its own (interim, see design/automacoes-lacunas.md): the rail shows `icon`,
+    // `islandPet` speaks.
     id: 'automations',
     pet: null,
     icon: 'bolt',
@@ -125,7 +125,7 @@ export function legacyRedirectFor(pathname) {
   return LEGACY_REDIRECTS[normalized] ?? null
 }
 
-// The pet that speaks for a module on the island: its own, or the borrowed one of a module with no pet.
+// The pet that speaks for a module: its own, or the borrowed one of a module with no pet.
 export function petOf(module) {
   return module.islandPet ?? module.pet
 }
@@ -274,9 +274,4 @@ export function pushSessionKey(pathname, search) {
   if (pathname !== '/') return null
   const key = new URLSearchParams(search || '').get('session')
   return isSafeSessionKey(key) ? key : null
-}
-
-// Every module but the active one, in rail order.
-export function colleaguesOf(moduleId) {
-  return MODULES.filter((module) => module.id !== moduleId)
 }

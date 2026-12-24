@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { clearViewerContentCache } from '../../../../hooks/useViewerContent.js'
 import Dialog from '../../components/Dialog/Dialog.jsx'
+import { useOverlayOpen } from '../../components/Dialog/modalStack.js'
 import { ChatHarness, KEY, contentBody, createHarness, jsonResponse, probe, viewerItem } from './viewerTestKit.jsx'
 import ViewerButton from './ViewerButton.jsx'
 
@@ -43,6 +44,15 @@ describe('the drawer', () => {
     expect(drawer().parentElement).toBe(document.body)
     expect(drawer().firstChild.style.position).toBe('fixed')
     expect(screen.getByTestId('viewer-drawer-scrim').style.position).toBe('fixed')
+  })
+
+  it('counts as an overlay while it is open, so the assistant stays out of the way', async () => {
+    const OverlayProbe = () => <p data-testid="overlay">{String(useOverlayOpen())}</p>
+    await mount(<OverlayProbe />)
+    act(() => probe.actions.setOpen('chat', true))
+    expect(screen.getByTestId('overlay').textContent).toBe('true')
+    fireEvent.click(screen.getByTestId('viewer-drawer-scrim'))
+    expect(screen.getByTestId('overlay').textContent).toBe('false')
   })
 
   it('a click on the scrim closes it', async () => {

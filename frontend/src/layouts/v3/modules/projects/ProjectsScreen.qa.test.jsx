@@ -338,6 +338,9 @@ describe('Projetos e agentes: island', () => {
     await waitFor(() => expect(lastReport().message).toMatch(/^1 agente espera você em tn-sandbox\./))
     expect(lastReport().state).toBe('alert')
     expect(lastReport().actions.map((action) => action.label)).toEqual(['Ver quem espera'])
+    // the request itself already warns the person (AttentionProvider): the report stays quiet
+    expect(lastReport()).not.toHaveProperty('bubble')
+    expect(lastReport()).not.toHaveProperty('announce')
 
     chooseScope('podesubir')
     await screen.findByRole('heading', { level: 1, name: 'podesubir' })
@@ -387,6 +390,9 @@ describe('Projetos e agentes: island', () => {
       const last = reports.filter(Boolean).at(-1)
       expect(last.message).toBe('Não consegui ler o cadastro de projetos, então não sei onde cada agente está.')
       expect(last.actions.map((action) => action.label)).toEqual(['Tentar de novo'])
+      expect(last.bubble).toBe('sticky')
+      expect(last).not.toHaveProperty('announce')
     })
+    expect(within(screen.getByRole('alert')).getByRole('button', { name: 'Tentar de novo' })).toBeTruthy()
   })
 })

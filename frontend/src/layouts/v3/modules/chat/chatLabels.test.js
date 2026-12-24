@@ -7,6 +7,7 @@ import {
   clockTime,
   elapsedLabel,
   islandFor,
+  islandNoticeOf,
   MODE_COMPOSER_NOTE,
   MODE_HINT,
   MODE_MENU_FOOTER,
@@ -189,6 +190,30 @@ describe('orderChats', () => {
       { session_key: 'idle', live_status: 'idle', updated_at: 2 },
     ]
     expect(orderChats(rows).map(({ session }) => session.session_key)).toEqual(['n', 'run', 'idle', 'r1', 'r2', 'f'])
+  })
+})
+
+describe('islandNoticeOf', () => {
+  const live = { pendingCount: 0, running: false, turnKey: 42, replayComplete: true }
+
+  it.each([
+    ['not found', { notFound: true, running: true, replayComplete: false }, { announce: true }],
+    ['failed', { failed: true, pendingCount: 1, replayComplete: false }, { announce: true }],
+    ['waiting, even with the turn running', { pendingCount: 1, running: true }, { announce: true, waiting: true }],
+    ['working', { running: true, subagentsWorking: 1 }, { bubble: 'brief', announce: true, turnKey: 42, waiting: false }],
+    ['sub-agents left running', { subagentsWorking: 1 }, { announce: true, waiting: false }],
+    ['shells left running', { shellsWorking: 1 }, { announce: true, waiting: false }],
+    ['at rest', {}, { waiting: false }],
+  ])('%s', (_label, situation, expected) => {
+    expect(islandNoticeOf({ ...live, ...situation })).toEqual(expected)
+  })
+
+  it.each([
+    ['waiting', { pendingCount: 1 }],
+    ['working', { running: true }],
+    ['background work', { subagentsWorking: 1 }],
+  ])('%s is silent while the log is replayed', (_label, situation) => {
+    expect(islandNoticeOf({ ...live, ...situation, replayComplete: false })).toEqual({})
   })
 })
 

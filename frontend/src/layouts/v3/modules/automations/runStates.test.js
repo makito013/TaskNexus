@@ -82,9 +82,9 @@ describe('the failures this device has not seen', () => {
     run({ status: 'succeeded_with_warnings', ended_at: 900 }),
   ]
   it('counts only the plain failures after the mark', () => {
-    expect(countUnseenErrors(runs, 0)).toBe(2)
-    expect(countUnseenErrors(runs, 100)).toBe(1)
-    expect(countUnseenErrors(runs, 150)).toBe(0)
+    expect(countUnseenErrors(runs, { at: 0, byId: {} })).toBe(2)
+    expect(countUnseenErrors(runs, { at: 100, byId: {} })).toBe(1)
+    expect(countUnseenErrors(runs, { at: 150, byId: {} })).toBe(0)
   })
   it('the mark goes to the newest of them', () => {
     expect(newestErrorEnd(runs)).toBe(150)

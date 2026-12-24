@@ -13,7 +13,7 @@ import ChatFilterBar from '../projects/ChatFilterBar.jsx'
 import { routeForPath } from '../../modules.js'
 import { NO_WORKSPACE_VALUE } from '../projects/registryIndex.js'
 import { consumePickedInPanel, markPickedInPanel } from './panelArrival.js'
-import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, chatStateOf, chatTitle, islandFor, orderSubagents } from './chatLabels.js'
+import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, chatStateOf, chatTitle, islandFor, islandNoticeOf, orderSubagents } from './chatLabels.js'
 import { resolveChatPlace } from './chatPlace.js'
 import { chatColumnScope, groupChatsByProject, singleProjectColumn, withExtraChat } from './groupChatsByProject.js'
 import { useChatSessionContext } from './ChatSessionHost.jsx'
@@ -414,7 +414,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   useStickToEnd(threadRef, vision === 'chat' && !notFound && !loading && !emptyChat)
 
   const subagentEntries = useMemo(() => orderSubagents(state.subagents), [state.subagents])
-  // Card 334: sub-agents still running keep the conversation active (row, island, the line over the composer) even
+  // Card 334: sub-agents still running keep the conversation active (row, report, the line over the composer) even
   // after the main agent's turn ended. The turn itself (`running`) is untouched: the composer stays free. With no
   // process (the server's `session.state` says so) nothing can still be working, whatever the log left open.
   const processStopped = state.sessionState?.process === 'stopped'
@@ -562,10 +562,20 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     ? { state: 'failed', label: 'Falhou ao iniciar', accent: 'danger', className: '' }
     : chatStateOf(meta ?? {}, overrides[sessionKey])
 
-  const island = useMemo(
-    () => islandFor({ agentName, pendingCount: state.pendingCount, running, subagentsWorking, shellsWorking, failed: Boolean(failureBanner), notFound: notFound && ptyLookup === 'none' }),
-    [agentName, state.pendingCount, running, subagentsWorking, shellsWorking, failureBanner, notFound, ptyLookup],
-  )
+  const island = useMemo(() => {
+    const situation = {
+      pendingCount: state.pendingCount, running, subagentsWorking, shellsWorking, failed: Boolean(failureBanner), notFound: notFound && ptyLookup === 'none',
+    }
+    return {
+      ...islandFor({ agentName, ...situation }),
+      ...islandNoticeOf({ ...situation, turnKey: state.turn.startedAt, replayComplete: state.replayComplete }),
+      // Two chats of one agent say the same phrase: the key tells them apart.
+      scope: sessionKey,
+    }
+  }, [
+    agentName, state.pendingCount, state.turn.startedAt, state.replayComplete, running, subagentsWorking, shellsWorking,
+    failureBanner, notFound, ptyLookup, sessionKey,
+  ])
   useIslandReport('projects', island)
 
   // The poll caught up with the switch: its answer is the truth again.

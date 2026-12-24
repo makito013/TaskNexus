@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import ResultStrip from './ResultStrip.jsx'
 import { ProjectNameProvider } from './projectNameContext.js'
 
@@ -25,6 +25,17 @@ describe('ResultStrip (lot 3.5, F2)', () => {
     render(<ResultStrip row={runRow({ status: 'succeeded', attention_at: 5, triage: 'done' })} actions={actions} />)
     expect(screen.queryByText('Pede sua atenção')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Marcar como vista' })).toBeNull()
+  })
+
+  it.each([
+    ['failed', 90],
+    ['interrupted', 90],
+    ['succeeded', undefined],
+  ])('"Marcar como vista" of a %s run sends the end to mark: %s', (status, sent) => {
+    const actions = { ack: vi.fn() }
+    render(<ResultStrip row={runRow({ status, attention_at: 5, ended_at: 90 })} actions={actions} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Marcar como vista' }))
+    expect(actions.ack).toHaveBeenCalledWith('run-1', sent)
   })
 
   it('labels slash_command_unknown without the denied action', () => {
