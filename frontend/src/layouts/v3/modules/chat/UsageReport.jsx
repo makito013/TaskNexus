@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Dialog from '../../components/Dialog/Dialog.jsx'
+import { scopedId, useIdScope } from '../../idScope.js'
 import { resolveResetTime } from '../../../../utils/usageText.js'
 import { formatResetAt, limitLabel, periodTitle, usageTone } from './usageFormat.js'
 
@@ -40,11 +41,14 @@ function UsageBar({ percent, label }) {
 // the double effect of StrictMode, and the late native `close` event then closes it for good.
 function UsageDialog({ item, open, onClose, returnFocusTo }) {
   const { report } = item
+  const scope = useIdScope()
+  const titleId = scopedId(scope, TITLE_ID)
+  const contributionsId = scopedId(scope, 'usage-contrib-title')
   return (
     <Dialog
       open={open}
       title="Uso do plano"
-      titleId={TITLE_ID}
+      titleId={open || !scope ? titleId : undefined}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       footer={<Button data-autofocus onClick={onClose}>Fechar</Button>}
@@ -68,8 +72,8 @@ function UsageDialog({ item, open, onClose, returnFocusTo }) {
           })}
         </ul>
         {report.periods.length > 0 ? (
-          <section className="v3-usage__section" aria-labelledby="usage-contrib-title">
-            <h3 id="usage-contrib-title" className="v3-usage__section-title">O que mais pesa no uso</h3>
+          <section className="v3-usage__section" aria-labelledby={contributionsId}>
+            <h3 id={contributionsId} className="v3-usage__section-title">O que mais pesa no uso</h3>
             {report.note ? <p className="v3-usage__note v3-type-caption">{report.note}</p> : null}
             {report.periods.map((period) => (
               <div key={period.title} className="v3-usage__period">

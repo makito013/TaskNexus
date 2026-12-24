@@ -13,8 +13,13 @@ import { useActiveGrid } from './monitorPrefs.js'
 //     notice,                                      // null | { id, kind, text, speech } (GRID_NOTICE)
 //     undo,                                        // null | { layout, refusal: null | { code, text, speech } }
 //     select(id), create(), rename(id, name), remove(id), undoRemove(), dismissUndo(), dismissNotice(),
-//     move(id, direction), pin(panels), unpin(key), retry(),
+//     move(id, direction), pin(panels), unpin(key, gridId?), retry(),
 //   }
+//
+// A screen that shows several grids of a scope at once still calls this hook ONCE and takes each grid from `layouts` (a
+// second instance would read the writes of the first as another device's). `unpin(key)` takes the panel off the active
+// grid; `unpin(key, gridId)` off that grid, whichever is active: a grid the list lacks is 'layout_not_found', never
+// another one, and the write is always sent, also for a key that is not in its `panels` (the server decides).
 //
 // The writes resolve { ok: true, layout } (the grid the server wrote: created, renamed, moved, deleted, restored or pinned
 // into) or { ok: false, code }; none of them rejects. Codes of this device: 'layout_not_ready' (the list was not read yet,
@@ -336,9 +341,11 @@ export function useMonitorLayout({ source, workspaceKey = null } = {}) {
     return send(generation, known, { gridId: grid.id, ownId: grid.id, call: () => monitorApi.pinGrid(grid.id, fresh) })
   }), [write, send])
 
-  const unpin = useCallback((key) => write((generation, known) => {
-    const grid = activeOf(known)
-    if (!grid.panels.some((panel) => panelKey(panel) === key)) return { ok: true, layout: grid }
+  const unpin = useCallback((key, gridId) => write((generation, known) => {
+    const named = gridId !== undefined
+    const grid = named ? known.find((layout) => layout.id === gridId) : activeOf(known)
+    if (!grid) return { ok: false, code: 'layout_not_found' }
+    if (!named && !grid.panels.some((panel) => panelKey(panel) === key)) return { ok: true, layout: grid }
     return send(generation, known, { gridId: grid.id, ownId: grid.id, call: () => monitorApi.unpinGrid(grid.id, [key]) })
   }), [write, send])
 
