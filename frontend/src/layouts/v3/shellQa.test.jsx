@@ -69,7 +69,7 @@ describe('v3 shell QA', () => {
       'Abrir Tarefas com Tiq',
       'Abrir Projetos com Kan',
       'Abrir Board com Navi',
-      'Abrir Automações com Kan',
+      'Abrir Automações com Volt',
       'Abrir Artefatos com Arti',
       'Abrir Ajustes com Bit',
     ])
