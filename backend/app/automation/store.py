@@ -123,7 +123,10 @@ _SCHEMA = (
         panels TEXT NOT NULL DEFAULT '[]',
         position INTEGER NOT NULL DEFAULT 0,
         created_at REAL NOT NULL,
-        updated_at REAL NOT NULL
+        updated_at REAL NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'chat_grid',
+        auto_config TEXT,
+        removed_keys TEXT NOT NULL DEFAULT '[]'
     )""",
     # `revision` (phase 4) is missing above on purpose: only `_migrate_layouts_phase4` creates it, on every database.
     "CREATE INDEX IF NOT EXISTS ix_monitor_layouts_scope ON monitor_layouts(source, workspace_key, position)",
@@ -190,11 +193,25 @@ _LAYOUTS_PHASE4_STEPS = (
     *_LAYOUTS_NORMALIZE_STEPS,
 )
 
+# The grids of the Dashboard (scope `dashboard`): the widget kind, the rule of the automatic entry (NULL = a manual grid)
+# and the panels the user took out, which never come back by themselves. The panels of an automatic grid are computed on
+# every read (`dashboard_grid.py`), never stored. The other scopes keep the defaults. An older database gets them after
+# the phase 4 migration, which must find the table exactly as phase 3 left it.
+_LAYOUT_COLUMNS_DASHBOARD = {
+    "kind": "TEXT NOT NULL DEFAULT 'chat_grid'",
+    "auto_config": "TEXT",
+    "removed_keys": "TEXT NOT NULL DEFAULT '[]'",
+}
+_LAYOUT_DASHBOARD_DEFAULTS = {"kind": "chat_grid", "auto_config": None, "removed_keys": []}
+# How many ended runs of each panel kind one read of a grid considers, the newest ended first. Well above the 12 panels:
+# it only bounds how many ended runs "Sem espaço" can list.
+ENDED_RUNS_PER_KIND = 100
+
 _JSON_COLUMNS = {
     "automations": ("trigger_config", "params", "allowed_tools", "on_finish", "card_filter"),
     "automation_runs": ("automation_snapshot", "context", "warnings", "trigger_detail"),
     "automation_run_attempts": ("permission_denials", "process_identity"),
-    "monitor_layouts": ("panels",),
+    "monitor_layouts": ("panels", "auto_config", "removed_keys"),
 }
 # Set on an automation row whose JSON columns could not be read: the names of those columns (absent otherwise).
 UNREADABLE_KEY = "unreadable_columns"
@@ -278,6 +295,10 @@ class LayoutPanelLimit(Exception):
         self.code = code
 
 
+class LayoutPanelRefused(Exception):
+    """The grid does not take these panels: a `process` outside the Dashboard, or any panel on a `waiting` widget."""
+
+
 def check_panel_caps(panels: list[dict]) -> None:
     if len(panels) > MAX_LAYOUT_PANELS:
         raise LayoutPanelLimit("too_many_panels")
@@ -302,18 +323,26 @@ def _virtual_layout(source: str, workspace_key: str | None) -> dict:
     }
 
 
-def _panel_key(panel: dict) -> str | None:
+def panel_key(panel: dict) -> str | None:
     """The identity of a panel (the `panelKey` of the frontend)."""
-    return panel["ref"].get("run_id") or panel["ref"].get("chat_session_key")
+    ref = panel["ref"]
+    return ref.get("run_id") or ref.get("chat_session_key") or ref.get("pty_session_key")
+
+
+def _check_panels_fit(layout: dict, panels: list[dict]) -> None:
+    if layout.get("kind") == "waiting" or (
+        layout["source"] != "dashboard" and any(panel["kind"] == "process" for panel in panels)
+    ):
+        raise LayoutPanelRefused
 
 
 def _merge_panels(current: list[dict], added: list[dict]) -> list[dict]:
     """`current` followed by the panels of `added` it does not have yet, in their order."""
-    merged, seen = list(current), {_panel_key(panel) for panel in current}
+    merged, seen = list(current), {panel_key(panel) for panel in current}
     for panel in added:
-        if _panel_key(panel) not in seen:
+        if panel_key(panel) not in seen:
             merged.append(panel)
-            seen.add(_panel_key(panel))
+            seen.add(panel_key(panel))
     return merged
 
 
@@ -377,6 +406,8 @@ class AutomationStore:
         self._clock = clock
         self._conn: aiosqlite.Connection | None = None
         self._tx_lock = asyncio.Lock()
+        # How many conversations ended in this process: how `terminal_dates` knows that a list of terminals got old.
+        self.ended_conversations = 0
 
     async def initialize(self) -> None:
         self._conn = await aiosqlite.connect(self.db_path)
@@ -395,6 +426,8 @@ class AutomationStore:
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_PHASE3)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_CARD_FILTER)
         await self._migrate_layouts_phase4()
+        await self._add_missing_columns("monitor_layouts", _LAYOUT_COLUMNS_DASHBOARD)
+        await self._create_dashboard_terminals()
 
     async def _columns(self, table: str) -> set[str]:
         async with self._conn.execute(f"PRAGMA table_info({table})") as cursor:
@@ -456,6 +489,25 @@ class AutomationStore:
         async with self._write():
             for statement in steps:
                 await self._conn.execute(statement)
+
+    async def _create_dashboard_terminals(self) -> None:
+        """The creation date of the manual terminals, which nothing else stores. Created together with the backfill, in
+        one transaction: every conversation already known is old (0), so it never enters an automatic grid by itself.
+        The tables read belong to `ConversationStore`; a store alone on its file does not have them."""
+        if await self._table_exists("dashboard_terminals"):
+            return
+        known = [name for name in ("sessions", "session_was_chat") if await self._table_exists(name)]
+        async with self._write():
+            await self._conn.execute(
+                "CREATE TABLE dashboard_terminals (session_key TEXT PRIMARY KEY, first_seen_at REAL NOT NULL)"
+            )
+            for name in known:
+                await self._conn.execute(
+                    f"INSERT OR IGNORE INTO dashboard_terminals (session_key, first_seen_at) SELECT session_key, 0 FROM {name}"
+                )
+
+    async def _table_exists(self, name: str) -> bool:
+        return bool(await self._query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)))
 
     async def close(self) -> None:
         if self._conn:
@@ -1293,8 +1345,11 @@ class AutomationStore:
     )
 
     async def list_layouts(self, source: str, workspace_key: str | None) -> list[dict]:
-        """The grids of a scope in their order; the virtual default grid when it has none. Never writes."""
+        """The grids of a scope in their order; the virtual default grid when it has none (the Dashboard has no default
+        grid: its list may be empty). Never writes."""
         rows = await self._fetch("monitor_layouts", self._SCOPE_QUERY, (source, workspace_key))
+        if source == "dashboard":
+            return rows
         return rows or [_virtual_layout(source, workspace_key)]
 
     async def get_layout(self, layout_id: str) -> dict:
@@ -1311,20 +1366,25 @@ class AutomationStore:
 
     async def create_layout(
         self, source: str, workspace_key: str | None, name: str, panels: list[dict], index: int | None = None,
+        *, kind: str = "chat_grid", auto_config: dict | None = None, removed_keys: list[str] | None = None,
     ) -> tuple[dict, list[dict]]:
         """Add a grid at `index` (at the end without it). In an empty scope the virtual default grid the user was
-        seeing is stored first, so it does not vanish."""
+        seeing is stored first, so it does not vanish. The keyword fields are of the Dashboard only."""
+        _check_panels_fit({"source": source}, panels)
+        merged = _merge_panels([], panels)
         async with self._write():
+            await self._check_caps_locked(source, merged)
             now = self._clock()
             rows = await self._layout_rows_locked(self._SCOPE_QUERY, (source, workspace_key))
-            if not rows:
+            if not rows and source != "dashboard":
                 rows = [await self._save_layout_locked(_virtual_layout(source, workspace_key), {}, now)]
             if len(rows) >= MAX_LAYOUTS_PER_SCOPE:
                 raise TooManyLayouts
             position = len(rows) if index is None else min(index, len(rows))
             created = await self._save_layout_locked(
                 {**_virtual_layout(source, workspace_key), "id": f"g_{uuid.uuid4().hex}", "position": position},
-                {"name": name, "panels": _merge_panels([], panels)}, now,
+                {"name": name, "panels": merged, "kind": kind, "auto_config": auto_config,
+                 "removed_keys": removed_keys or []}, now,
             )
             await self._renumber_layouts_locked([*rows[:position], created, *rows[position:]])
             return await self._layout_result_locked(created)
@@ -1336,29 +1396,61 @@ class AutomationStore:
                 layout = await self._save_layout_locked(layout, {"name": name}, self._clock())
             return await self._layout_result_locked(layout)
 
-    async def pin_panels(self, layout_id: str, panels: list[dict]) -> tuple[dict, list[dict]]:
-        """Append the panels the stored grid does not have yet; over a cap nothing is written."""
+    async def update_layout(self, layout_id: str, change: Callable[[dict], dict]) -> tuple[dict, list[dict]]:
+        """Write what `change` answers for the grid as it is now (columns and their new values), as one revision;
+        nothing when no value differs."""
         async with self._write():
             layout = await self._target_layout_locked(layout_id)
+            changes = {name: value for name, value in change(layout).items() if layout[name] != value}
+            if changes:
+                layout = await self._save_layout_locked(layout, changes, self._clock())
+            return await self._layout_result_locked(layout)
+
+    async def pin_panels(self, layout_id: str, panels: list[dict]) -> tuple[dict, list[dict]]:
+        """Append the panels the stored grid does not have yet; over a cap nothing is written. A pinned panel is no
+        longer a removed one."""
+        async with self._write():
+            layout = await self._target_layout_locked(layout_id)
+            _check_panels_fit(layout, panels)
+            changes = {}
             merged = _merge_panels(layout["panels"], panels)
             if len(merged) > len(layout["panels"]):
-                check_panel_caps(merged)
-                layout = await self._save_layout_locked(layout, {"panels": merged}, self._clock())
+                await self._check_caps_locked(layout["source"], merged)
+                changes["panels"] = merged
+            removed = layout.get("removed_keys") or []
+            pinned = {panel_key(panel) for panel in panels}
+            if pinned.intersection(removed):
+                changes["removed_keys"] = [key for key in removed if key not in pinned]
+            if changes:
+                layout = await self._save_layout_locked(layout, changes, self._clock())
             return await self._layout_result_locked(layout)
 
     async def unpin_panels(self, layout_id: str, keys: list[str]) -> tuple[dict, list[dict]]:
-        """Remove the panels with these identities; an unknown key is ignored."""
+        """Remove the panels with these identities; an unknown key is ignored. An automatic grid also remembers every
+        key, stored or not: its panels are computed, and one taken out never comes back by itself."""
         async with self._write():
             layout = await self._target_layout_locked(layout_id)
-            kept = [panel for panel in layout["panels"] if _panel_key(panel) not in keys]
+            _check_panels_fit(layout, [])
+            changes = {}
+            kept = [panel for panel in layout["panels"] if panel_key(panel) not in keys]
             if len(kept) < len(layout["panels"]):
-                layout = await self._save_layout_locked(layout, {"panels": kept}, self._clock())
+                changes["panels"] = kept
+            if layout.get("auto_config"):
+                removed = list(dict.fromkeys([*layout["removed_keys"], *keys]))
+                if len(removed) > len(layout["removed_keys"]):
+                    changes["removed_keys"] = removed
+            if changes:
+                layout = await self._save_layout_locked(layout, changes, self._clock())
             return await self._layout_result_locked(layout)
 
     async def replace_layout_panels(self, layout_id: str, panels: list[dict]) -> dict:
-        """The legacy PUT: the whole list, last writer wins. A repeated panel is stored once (contingency C124)."""
+        """The legacy PUT: the whole list, last writer wins. A repeated panel is stored once (contingency C124). A tab
+        old enough to use it does not know the Dashboard, whose rules (`removed_keys`) it would bypass."""
         async with self._write():
             layout = await self._target_layout_locked(layout_id)
+            if layout["source"] == "dashboard":
+                raise LayoutNotFound(layout_id)
+            _check_panels_fit(layout, panels)
             return await self._save_layout_locked(layout, {"panels": _merge_panels([], panels)}, self._clock())
 
     async def move_layout(self, layout_id: str, direction: str) -> tuple[dict, list[dict]]:
@@ -1386,11 +1478,25 @@ class AutomationStore:
                 raise LayoutConflict(layout)
             scope = (layout["source"], layout["workspace_key"])
             rows = await self._layout_rows_locked(self._SCOPE_QUERY, scope)
-            if len(rows) == 1:
+            if len(rows) == 1 and layout["source"] != "dashboard":
                 raise LastLayout
             await self._conn.execute("DELETE FROM monitor_layouts WHERE id = ?", (layout_id,))
             await self._renumber_layouts_locked([row for row in rows if row["id"] != layout_id])
             return layout, await self._layout_rows_locked(self._SCOPE_QUERY, scope)
+
+    async def _check_caps_locked(self, source: str, panels: list[dict]) -> None:
+        """The caps of the stored panels. In the Dashboard an ended run does not count: it gives its seat up when the
+        grid is computed, so it never blocks a write and is never erased to make room."""
+        if source == "dashboard":
+            run_ids = [panel["ref"]["run_id"] for panel in panels if "run_id" in panel["ref"]]
+            async with self._conn.execute(
+                "SELECT id FROM automation_runs WHERE id IN (SELECT value FROM json_each(?)) "
+                f"AND status NOT IN ({_marks(ACTIVE_RUN_STATUSES)})",
+                (_dump(run_ids), *ACTIVE_RUN_STATUSES),
+            ) as cursor:
+                ended = {row["id"] for row in await cursor.fetchall()}
+            panels = [panel for panel in panels if panel["ref"].get("run_id") not in ended]
+        check_panel_caps(panels)
 
     async def _layout_rows_locked(self, query: str, params: tuple) -> list[dict]:
         """A read of `monitor_layouts` inside the open transaction."""
@@ -1409,22 +1515,25 @@ class AutomationStore:
         return _virtual_layout(*scope)
 
     async def _save_layout_locked(self, layout: dict, changes: dict, now: float) -> dict:
-        """Store `layout` with `changes` (`name`, `panels`) and return it: one more revision, or a new row born with
+        """Store `layout` with `changes` (columns and values) and return it: one more revision, or a new row born with
         revision 1 and the changes already in it (contingency C126). Only the virtual grid has no `created_at`; a
         stored row may have revision 0, when a phase 3 server still running on the file wrote it."""
-        saved = {**layout, **changes, "revision": layout["revision"] + 1, "updated_at": now}
+        saved = {**_LAYOUT_DASHBOARD_DEFAULTS, **layout, **changes, "revision": layout["revision"] + 1, "updated_at": now}
+        auto_config = _dump(saved["auto_config"]) if saved["auto_config"] else None
         if layout["created_at"] is not None:
             await self._conn.execute(
-                "UPDATE monitor_layouts SET name = ?, panels = ?, revision = ?, updated_at = ? WHERE id = ?",
-                (saved["name"], _dump(saved["panels"]), saved["revision"], now, saved["id"]),
+                "UPDATE monitor_layouts SET name = ?, panels = ?, kind = ?, auto_config = ?, removed_keys = ?, "
+                "revision = ?, updated_at = ? WHERE id = ?",
+                (saved["name"], _dump(saved["panels"]), saved["kind"], auto_config, _dump(saved["removed_keys"]),
+                 saved["revision"], now, saved["id"]),
             )
             return saved
         saved["created_at"] = now
         await self._conn.execute(
-            "INSERT INTO monitor_layouts (id, name, source, workspace_key, panels, position, revision, created_at, "
-            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO monitor_layouts (id, name, source, workspace_key, panels, position, kind, auto_config, "
+            "removed_keys, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (saved["id"], saved["name"], saved["source"], saved["workspace_key"], _dump(saved["panels"]),
-             saved["position"], saved["revision"], now, now),
+             saved["position"], saved["kind"], auto_config, _dump(saved["removed_keys"]), saved["revision"], now, now),
         )
         return saved
 
@@ -1442,3 +1551,83 @@ class AutomationStore:
         if not rows:  # an unpin or a move that left the default grid virtual
             return layout, [layout]
         return next(row for row in rows if row["id"] == layout["id"]), rows
+
+    # -- the automatic grids of the Dashboard ------------------------------------------------------------------
+
+    async def dashboard_runs(self, since: float | None, removed: list[str], pinned: list[str]) -> list[dict]:
+        """The runs one grid may show, only with what `dashboard_grid` needs: `{id, status, created_at, ended_at,
+        is_chat}`. The pinned ones always; with `since` (the automations origin is on), also every active run created
+        from then on and the newest ended ones. The removed are left out before that limit, and the order is the one
+        the grid evicts by, so a run that has a seat is never cut. The limit is per panel kind: the terminals have a
+        cap of their own, and a flood of them must not hide the chats that still fit."""
+        active = _marks(ACTIVE_RUN_STATUSES)
+        rows = await self._query(
+            "WITH runs AS (SELECT id, status, created_at, COALESCE(ended_at, created_at) AS ended_at, "
+            f"status IN ({active}) AS active, "
+            "json_extract(automation_snapshot, '$.agent_kind') IS 'claude' AS is_chat, "
+            "id IN (SELECT value FROM json_each(?)) AS pinned FROM automation_runs "
+            "WHERE id IN (SELECT value FROM json_each(?)) OR (created_at >= ? AND status != 'skipped' "
+            "AND id NOT IN (SELECT value FROM json_each(?)))), "
+            "ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY active, pinned, is_chat ORDER BY ended_at DESC, id DESC) "
+            "AS place FROM runs) "
+            "SELECT id, status, created_at, ended_at, is_chat FROM ranked WHERE active OR pinned OR place <= ?",
+            # Without `since` the comparison with NULL is never true: only the pinned runs are left.
+            (*ACTIVE_RUN_STATUSES, _dump(pinned), _dump(pinned), since, _dump(removed), ENDED_RUNS_PER_KIND),
+        )
+        return [dict(row) for row in rows]
+
+    async def full_runs(self, run_ids: list[str]) -> list[dict]:
+        """The runs with these ids, newest first."""
+        return await self._fetch(
+            "automation_runs",
+            "SELECT * FROM automation_runs WHERE id IN (SELECT value FROM json_each(?)) ORDER BY created_at DESC, id DESC",
+            (_dump(run_ids),),
+        )
+
+    async def note_terminal(self, session_key: str) -> None:
+        """A manual terminal was opened: its first instant is stored once and never overwritten."""
+        await self.terminal_dates([session_key])
+
+    async def noted_terminals(self, session_keys: list[str]) -> dict[str, float]:
+        """`{session_key: first_seen_at}` of the keys that have a date. Never writes."""
+        if not session_keys:
+            return {}
+        rows = await self._query(
+            "SELECT session_key, first_seen_at FROM dashboard_terminals WHERE session_key IN (SELECT value FROM json_each(?))",
+            (_dump(session_keys),),
+        )
+        return {row["session_key"]: row["first_seen_at"] for row in rows}
+
+    async def terminal_dates(self, session_keys: list[str], ended_before: int | None = None) -> dict[str, float]:
+        """`{session_key: first_seen_at}` of live terminals. One nobody noted yet is stored as seen now; when all are
+        known, the usual case, nothing is written. `ended_before` is `ended_conversations` as it was before the caller
+        listed the terminals: if one ended since, the list may name a dead one and nothing is stored (the next read
+        does it), or its date would pass on to a new terminal with the same key."""
+        dates = await self.noted_terminals(session_keys)
+        missing = [key for key in session_keys if key not in dates]
+        if missing:
+            now = self._clock()
+            async with self._write():
+                if ended_before in (None, self.ended_conversations):
+                    await self._conn.executemany(
+                        "INSERT OR IGNORE INTO dashboard_terminals (session_key, first_seen_at) VALUES (?, ?)",
+                        [(key, now) for key in missing],
+                    )
+            dates.update(dict.fromkeys(missing, now))
+        return dates
+
+    async def forget_conversation(self, session_key: str) -> None:
+        """A conversation was really ended: the Dashboard forgets its key, since the V2 reuses `project::agent` and a new
+        chat there must not be born removed. No revision: it is not an edit of the user. Never called because a key is
+        absent from a list: after a restart every terminal is, and the removed ones would come back."""
+        async with self._write():
+            self.ended_conversations += 1
+            await self._conn.execute("DELETE FROM dashboard_terminals WHERE session_key = ?", (session_key,))
+            for layout in await self._layout_rows_locked(self._SCOPE_QUERY, ("dashboard", None)):
+                panels = [panel for panel in layout["panels"] if panel_key(panel) != session_key]
+                removed = [key for key in layout["removed_keys"] if key != session_key]
+                if panels != layout["panels"] or removed != layout["removed_keys"]:
+                    await self._conn.execute(
+                        "UPDATE monitor_layouts SET panels = ?, removed_keys = ? WHERE id = ?",
+                        (_dump(panels), _dump(removed), layout["id"]),
+                    )

@@ -6,6 +6,7 @@ import { installDialogElementStub } from '../../test/dialogElementStub.js'
 import { api } from '../../services/api.js'
 import { automationsApi } from '../../services/automationsApi.js'
 import { chatApi } from '../../services/chatApi.js'
+import { monitorApi } from '../../services/monitorApi.js'
 import { workspacesApi } from '../../services/workspacesApi.js'
 import { CAPABILITIES, automation, run } from './modules/automations/automationsFixtures.js'
 import { POLL_INTERVAL_MS } from './sessions/sessionsPoll.js'
@@ -83,6 +84,7 @@ beforeEach(() => {
   vi.spyOn(chatApi, 'listLiveSessions').mockResolvedValue({})
   vi.spyOn(chatApi, 'health').mockResolvedValue({})
   vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(REGISTRY)
+  vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue({ layouts: [], limits: {} })
   vi.spyOn(automationsApi, 'fetchRuns').mockResolvedValue({ runs: [], next_before: null, summary: { attention: 0, active: 0 } })
   vi.spyOn(automationsApi, 'fetchCapabilities').mockResolvedValue(CAPABILITIES)
   vi.spyOn(automationsApi, 'fetchAutomations').mockResolvedValue([automation()])
@@ -220,7 +222,7 @@ describe('the actions the bar at the top used to have', () => {
     await open('/home')
     expect(bubble()).toBeNull()
     await press(robot())
-    expect(within(talk()).getByText('Ainda não abri o Início. Volto logo.')).toBeTruthy()
+    expect(within(talk()).getByText('Fico de olho no que você escolher acompanhar.')).toBeTruthy()
     expect(within(talk()).getByText('Ninguém está esperando você agora.')).toBeTruthy()
   })
 })

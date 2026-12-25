@@ -171,8 +171,8 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
         return await respond(lambda: _with_body(request, service.create_grid), 201)
 
     @router.patch("/api/monitor/grids/{layout_id}")
-    async def rename_grid(layout_id: str, request: Request):
-        return await respond(lambda: _with_body(request, lambda raw: service.rename_grid(layout_id, raw)))
+    async def update_grid(layout_id: str, request: Request):
+        return await respond(lambda: _with_body(request, lambda raw: service.update_grid(layout_id, raw)))
 
     @router.delete("/api/monitor/grids/{layout_id}")
     async def delete_grid(layout_id: str, revision: str | None = None):

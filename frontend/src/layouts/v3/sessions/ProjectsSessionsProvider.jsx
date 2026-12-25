@@ -174,9 +174,8 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
     }
   }, [])
 
-  const refresh = useCallback(() => {
-    pollRef.current?.trigger()
-  }, [])
+  // Resolves when the read it asked for, or the one already in flight, is over.
+  const refresh = useCallback(() => pollRef.current?.trigger() ?? Promise.resolve(), [])
 
   const openChat = useCallback(
     (sessionKey) => {

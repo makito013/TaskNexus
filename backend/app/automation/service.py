@@ -6,6 +6,7 @@ import contextlib
 import logging
 import math
 import re
+import sqlite3
 import time
 import unicodedata
 from datetime import datetime
@@ -16,7 +17,7 @@ from pydantic import ValidationError
 from ..card_events import TRIGGER_FIELDS
 from ..chat import commands as chat_commands
 from . import capabilities as caps_module
-from . import catalog, context as run_context, schedule_rules, templating
+from . import catalog, context as run_context, dashboard_grid, schedule_rules, templating
 from .clock import AutomationClock, ZoneState
 from .errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
@@ -24,15 +25,16 @@ from .models import (
     MAX_LAYOUT_NAME_CHARS, MAX_LAYOUT_PANELS, MAX_LAYOUTS_PER_SCOPE, MAX_ON_FINISH_CUSTOM_CHARS, MAX_PARAM_VALUE_CHARS,
     MAX_TERMINAL_PANELS, RETRY_MAX_LIMITS, RUN_VIEWS, SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT,
     SCHEDULE_INTERVAL_MINUTES, SCHEDULE_KINDS, SCHEDULE_MISSED_WINDOW_SECONDS, SCHEDULE_PASS_GAP_SECONDS,
-    SCHEDULE_PENDING_MAX, SCHEDULE_PREVIEW_COUNT, SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, WALL_KINDS, AutomationInput, EnabledInput, GridCreateInput,
+    SCHEDULE_PENDING_MAX, SCHEDULE_PREVIEW_COUNT, SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, WALL_KINDS, AutoInput, AutomationInput,
+    DashboardGridCreateInput, DashboardGridPatchInput, EnabledInput, GridCreateInput,
     GridMoveInput, GridPinInput, GridRenameInput, GridUnpinInput, LayoutInput, PanelInput, PreviewRequest, RunRequest,
     ScheduleConfig, SchedulePreviewRequest, SwitchAgentInput, TimezoneInput, TriageInput, TriggerConfig, TriggerContext,
     parse,
 )
 from .runner import AutomationRunner, RunnerDeps
 from .store import (
-    UNREADABLE_KEY, AutomationStore, LastLayout, LayoutConflict, LayoutNotFound, LayoutPanelLimit, TooManyLayouts,
-    check_panel_caps, default_layout_scope,
+    UNREADABLE_KEY, AutomationStore, LastLayout, LayoutConflict, LayoutNotFound, LayoutPanelLimit, LayoutPanelRefused,
+    TooManyLayouts, check_panel_caps, default_layout_scope, panel_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -120,6 +122,8 @@ class AutomationService:
         list_models: Callable[[], Awaitable[list[dict]]] | None = None,
         now_local: Callable[[], datetime] = datetime.now, clock: Callable[[], float] = time.time,
         zone_clock: AutomationClock | None = None,
+        list_hidden_chat_sessions: Callable[[], Awaitable[list[dict]]] | None = None,
+        list_known_terminals: Callable[[], Awaitable[list[dict]]] | None = None,
     ):
         self.store = store
         # The zone of the time triggers (schedule info, the local time of a fire, the timezone setting). The app hands
@@ -134,6 +138,10 @@ class AutomationService:
         self._list_chat_sessions = list_chat_sessions
         self._scope_of = scope_of
         self._list_pty_processes = list_pty_processes
+        # What only the Dashboard reads: the chats the lists leave out, and every stored conversation in the shape of
+        # `list_pty_processes`, alive or not.
+        self._list_hidden_chat_sessions = list_hidden_chat_sessions
+        self._list_known_terminals = list_known_terminals
         self._list_models = list_models
         self._now_local = now_local
         self._clock = clock
@@ -1141,7 +1149,103 @@ class AutomationService:
             if not workspace_key:
                 raise AutomationError("source_invalid", "workspace_key is required for source=project", field="workspace_key")
             return {"rows": await self._project_rows(workspace_key, include_all), "generated_at": self._clock()}
-        raise AutomationError("source_invalid", "source is 'automations' or 'project'", field="source")
+        if source == "dashboard":
+            return await self._dashboard_activity()
+        raise AutomationError("source_invalid", "source is 'automations', 'project' or 'dashboard'", field="source")
+
+    async def _dashboard_activity(self) -> dict:
+        """What each chat grid of the Dashboard shows and what waits for a seat, with the rows they name. Reading never
+        writes a grid: its revision only moves with an edit of the user."""
+        now = self._clock()
+        layouts = [row for row in await self.store.list_layouts("dashboard", None) if row["kind"] == "chat_grid"]
+        if not layouts:
+            return {"rows": [], "grids": [], "generated_at": now}
+        items, rows = await self._conversations(layouts)
+        grids, shown = [], {}  # `shown` keeps the order of the grids and drops the repeated keys
+        for layout in layouts:
+            runs = await self._grid_runs(layout)
+            panel_keys, overflow_keys = dashboard_grid.compute_grid(layout, {**items, **runs}, now)
+            grids.append({"id": layout["id"], "panel_keys": panel_keys, "overflow_keys": overflow_keys})
+            shown.update(dict.fromkeys((*panel_keys, *overflow_keys)))
+        run_rows = await self._run_rows(await self.store.full_runs([key for key in shown if key not in rows]))
+        return {
+            "rows": [*run_rows, *(rows[key] for key in shown if key in rows)], "grids": grids, "generated_at": now,
+        }
+
+    async def _conversations(self, layouts: list[dict]) -> tuple[dict[str, dashboard_grid.Item], dict[str, dict]]:
+        """The chats and manual terminals the grids may show, and the row of each one, by session key."""
+        ended_before = self.store.ended_conversations  # read before the list: see `terminal_dates`
+        # The terminals before the chats: a chat that goes to the terminal in between is then found as the chat it is.
+        live = {
+            process["session_key"]: process
+            for process in (await self._list_pty_processes() if self._list_pty_processes else [])
+        }
+        since = self._clock() - MONITOR_WINDOW_SECONDS
+        items, rows = {}, {}
+
+        def add_chat(session: dict, *, listed: bool) -> None:
+            key = session["session_key"]
+            # A terminal taken to the chat is as old as the terminal, whose chat session was only created then.
+            created_at = min(session["created_at"], imported.get(key, session["created_at"]))
+            manual = listed and session["origin"] != "automation" and not session.get("automation_run_id")
+            items[key] = dashboard_grid.Item(
+                key, "chat", {"chat_session_key": key}, created_at, origin="projects" if manual else None,
+                workspace_key=self._scope_of(session["project_ref"]),
+                is_open=session["live_status"] is not None or key in live,
+            )
+            rows[key] = self._chat_row(
+                session, recent=session["live_status"] is not None or session["updated_at"] >= since or key in live,
+            )
+
+        listed_chats = await self._list_chat_sessions()
+        hidden_chats = await self._list_hidden_chat_sessions() if self._list_hidden_chat_sessions else []
+        # Only the chats that came from a terminal. One born as a chat has its real date, and the 0 ("old") the
+        # migration gave to every known key would only lose it.
+        imported = await self.store.noted_terminals([
+            session["session_key"] for session in (*listed_chats, *hidden_chats)
+            if session["origin"] == "imported_from_pty"
+        ])
+        for session in listed_chats:
+            add_chat(session, listed=True)
+        for session in hidden_chats:
+            add_chat(session, listed=False)
+        terminals = [process for key, process in live.items() if key not in items]
+        dates = await self._terminal_dates([process["session_key"] for process in terminals], ended_before)
+        for process in terminals:
+            key = process["session_key"]
+            items[key] = dashboard_grid.Item(
+                key, "process", {"pty_session_key": key}, dates[key], origin="projects",
+                workspace_key=self._scope_of(process["project_ref"]), is_open=True,
+            )
+            rows[key] = {**self._process_row(process), "started_at": dates[key] or None}  # 0: older than the record
+        # A pinned terminal whose process is gone (a restart, the grace period) is still a conversation to reopen.
+        absent = {
+            panel_key(panel) for layout in layouts for panel in layout["panels"] if "run_id" not in panel["ref"]
+        } - items.keys()
+        if absent and self._list_known_terminals is not None:
+            for process in await self._list_known_terminals():
+                key = process["session_key"]
+                if key in absent:
+                    items[key] = dashboard_grid.Item(key, "process", {"pty_session_key": key}, 0.0)
+                    rows[key] = {**self._process_row(process), "status": "stopped"}
+        return items, rows
+
+    async def _terminal_dates(self, session_keys: list[str], ended_before: int) -> dict[str, float]:
+        """The dates of the live terminals. A failed write must not take the whole Dashboard down: a terminal without a
+        date counts as seen now, and the next read tries to store it again."""
+        try:
+            return await self.store.terminal_dates(session_keys, ended_before)
+        except sqlite3.Error as exc:
+            logger.warning("the date of a terminal could not be stored: %r", exc)
+            return {**dict.fromkeys(session_keys, self._clock()), **await self.store.noted_terminals(session_keys)}
+
+    async def _grid_runs(self, layout: dict) -> dict[str, dashboard_grid.Item]:
+        """The runs one grid may show; the date of its origin and its removed runs bound the query."""
+        config = layout["auto_config"] or {"origins": {}}
+        pinned = [panel["ref"]["run_id"] for panel in layout["panels"] if "run_id" in panel["ref"]]
+        return {run["id"]: _run_item(run) for run in await self.store.dashboard_runs(
+            config["origins"].get("automations"), layout["removed_keys"], pinned,
+        )}
 
     async def _schedule_rows(self) -> list[dict]:
         """Every time automation that is not deleted, on or off: its state, its next fire and the last run a time
@@ -1170,7 +1274,11 @@ class AutomationService:
         return rows
 
     async def _automation_rows(self) -> list[dict]:
-        runs = await self.store.recent_and_active_runs(self._clock() - MONITOR_WINDOW_SECONDS)
+        return await self._run_rows(
+            await self.store.recent_and_active_runs(self._clock() - MONITOR_WINDOW_SECONDS)
+        )
+
+    async def _run_rows(self, runs: list[dict]) -> list[dict]:
         attempts = await self.store.attempts_of_runs([run["id"] for run in runs])
         rows = []
         for run in runs:
@@ -1225,42 +1333,47 @@ class AutomationService:
             recent = session["live_status"] is not None or session["updated_at"] >= since
             if not recent and not include_all:
                 continue
-            refs = {"chat_session_key": session["session_key"]}
-            if session.get("automation_run_id"):
-                refs["run_id"] = session["automation_run_id"]
-            rows.append({
-                "kind": "chat", "id": session["session_key"],
-                "title": session.get("display_name") or session["agent_id"],
-                "status": session["live_status"] or session["status"],
-                "origin": "automation" if session["origin"] == "automation" else "manual",
-                "agent_kind": "claude", "panel": "chat", "refs": refs, "card": None,
-                "started_at": session["created_at"], "ended_at": None,
-                # A chat whose terminal is open stays in sight: its chat row takes the place of the process row.
-                "recent": recent or session["session_key"] in process_keys,
-            })
+            # A chat whose terminal is open stays in sight: its chat row takes the place of the process row.
+            rows.append(self._chat_row(session, recent=recent or session["session_key"] in process_keys))
         # A chat switched to the terminal keeps its chat row and its PTY reuses the same session key: the session is
         # listed once, as the chat (the pinnable row; its panel only reads the log, it never starts the engine).
         chat_keys = {row["id"] for row in rows}
         rows.extend(row for row in processes if row["id"] not in chat_keys)
         return rows
 
+    @staticmethod
+    def _chat_row(session: dict, *, recent: bool) -> dict:
+        refs = {"chat_session_key": session["session_key"]}
+        if session.get("automation_run_id"):
+            refs["run_id"] = session["automation_run_id"]
+        return {
+            "kind": "chat", "id": session["session_key"],
+            "title": session.get("display_name") or session["agent_id"],
+            "status": session["live_status"] or session["status"],
+            "origin": "automation" if session["origin"] == "automation" else "manual",
+            "agent_kind": "claude", "panel": "chat", "refs": refs, "card": None,
+            "started_at": session["created_at"], "ended_at": None, "recent": recent,
+        }
+
     async def _process_rows(self, workspace_key: str) -> list[dict]:
         """The live terminals (PTY) a person opened in this project, from memory. They are listed but not pinnable in
         phase 1 (`panel: null`, ADR-AUT-10): they open on their own screen."""
         if self._list_pty_processes is None:
             return []
-        rows = []
-        for process in await self._list_pty_processes():
-            if self._scope_of(process["project_ref"]) != workspace_key:
-                continue
-            rows.append({
-                "kind": "process", "id": process["session_key"],
-                "title": process.get("display_name") or process.get("agent_id") or process["session_key"],
-                "status": "running", "origin": "manual", "agent_kind": process.get("agent_kind") or "terminal",
-                "panel": None, "refs": {"pty_session_key": process["session_key"]}, "card": None,
-                "started_at": None, "ended_at": None,
-            })
-        return rows
+        return [
+            self._process_row(process) for process in await self._list_pty_processes()
+            if self._scope_of(process["project_ref"]) == workspace_key
+        ]
+
+    @staticmethod
+    def _process_row(process: dict) -> dict:
+        return {
+            "kind": "process", "id": process["session_key"],
+            "title": process.get("display_name") or process.get("agent_id") or process["session_key"],
+            "status": "running", "origin": "manual", "agent_kind": process.get("agent_kind") or "terminal",
+            "panel": None, "refs": {"pty_session_key": process["session_key"]}, "card": None,
+            "started_at": None, "ended_at": None,
+        }
 
     # -- the grids of the monitor (contract C24) -------------------------------------------------------------------
 
@@ -1276,6 +1389,8 @@ class AutomationService:
         }
 
     async def create_grid(self, raw: object) -> dict:
+        if isinstance(raw, dict) and raw.get("source") == "dashboard":
+            return await self._create_dashboard_grid(raw)
         body = parse(GridCreateInput, raw)
         source, workspace_key = _layout_scope(body.source, body.workspace_key)
         name = validate_grid_name(body.name)
@@ -1283,6 +1398,62 @@ class AutomationService:
             return _written(await self.store.create_layout(
                 source, workspace_key, name, _checked_panels(body.panels), body.index,
             ))
+
+    async def _create_dashboard_grid(self, raw: dict) -> dict:
+        body = parse(DashboardGridCreateInput, raw)
+        source, workspace_key = _layout_scope(body.source, body.workspace_key)
+        name = validate_grid_name(body.name)
+        panels = _checked_panels(body.panels, caps=False)
+        if not all(map(_is_panel_ref_value, body.removed_keys)):
+            raise AutomationError("panel_invalid", "removed_keys takes panel keys", field="removed_keys")
+        if body.kind == "waiting" and (body.auto or panels or body.removed_keys):
+            raise AutomationError("validation_error", "a waiting widget holds no panels and no automatic entry", field="kind")
+        pinned = {panel_key(panel) for panel in panels}
+        grid = {
+            "panels": panels, "auto_config": None,
+            "removed_keys": [key for key in dict.fromkeys(body.removed_keys) if key not in pinned],
+        }
+        if body.auto:
+            grid.update((await self._auto_change(grid, body.auto))(grid))
+        with _layout_refusals():
+            return _written(await self.store.create_layout(
+                source, workspace_key, name, grid["panels"], body.index, kind=body.kind,
+                auto_config=grid["auto_config"], removed_keys=grid["removed_keys"],
+            ))
+
+    async def _auto_change(self, layout: dict, auto: AutoInput | None) -> Callable[[dict], dict]:
+        """The change of the automatic entry, ready to be applied to the grid inside the transaction of the write."""
+        requested = auto.origins if auto else {}
+        origins = requested if isinstance(requested, dict) else dict.fromkeys(requested)
+        workspace_keys = auto.workspace_keys if auto else None
+        # Before the open chats are read: one created meanwhile is on this side of the date, so it enters by itself.
+        now = self._clock()
+        items: dict[str, dashboard_grid.Item] = {}
+        if any(since is None for since in origins.values()):
+            items, _rows = await self._conversations([layout])
+            active = await self.store.runs_with_status(*ACTIVE_RUN_STATUSES)
+            items.update({run["id"]: _run_item({
+                **run, "is_chat": run["automation_snapshot"].get("agent_kind") == "claude",
+            }) for run in active})
+            items.update(await self._grid_runs(layout))
+        return lambda current: dashboard_grid.turn_on(current, items, origins, workspace_keys, now)
+
+    async def update_grid(self, layout_id: str, raw: object) -> dict:
+        """PATCH: the name of any grid, and the automatic entry of a chat grid of the Dashboard."""
+        if not isinstance(raw, dict) or "auto" not in raw:
+            return await self.rename_grid(layout_id, raw)
+        _check_layout_id(layout_id)
+        with _layout_refusals():
+            layout = await self.store.get_layout(layout_id)
+        if layout["source"] != "dashboard":
+            parse(GridRenameInput, raw)  # `auto` is an unknown field there: always a refusal
+        body = parse(DashboardGridPatchInput, raw)
+        renamed = {"name": validate_grid_name(body.name)} if "name" in body.model_fields_set else {}
+        if layout["kind"] != "chat_grid":
+            raise AutomationError("validation_error", "a waiting widget has no automatic entry", field="auto")
+        change = await self._auto_change(layout, body.auto)
+        with _layout_refusals():
+            return _written(await self.store.update_layout(layout_id, lambda current: {**change(current), **renamed}))
 
     async def rename_grid(self, layout_id: str, raw: object) -> dict:
         _check_layout_id(layout_id)
@@ -1302,8 +1473,12 @@ class AutomationService:
         body = parse(GridPinInput, raw)
         if not body.panels:
             raise AutomationError("panel_invalid", "there is no panel to pin", field="panels")
+        try:
+            caps = (await self.store.get_layout(layout_id))["source"] != "dashboard"
+        except LayoutNotFound:
+            caps = True  # the body is refused first, then the grid by the write
         with _layout_refusals():
-            return _written(await self.store.pin_panels(layout_id, _checked_panels(body.panels)))
+            return _written(await self.store.pin_panels(layout_id, _checked_panels(body.panels, caps=caps)))
 
     async def unpin_grid(self, layout_id: str, raw: object) -> dict:
         _check_layout_id(layout_id)
@@ -1348,6 +1523,8 @@ def _layout_refusals():
         raise AutomationError("last_layout", "the last grid cannot be deleted") from None
     except TooManyLayouts:
         raise AutomationError("too_many_layouts", f"a source holds at most {MAX_LAYOUTS_PER_SCOPE} grids") from None
+    except LayoutPanelRefused:
+        raise AutomationError("panel_invalid", "this grid does not take these panels", field="panels") from None
     except LayoutPanelLimit as exc:
         detail = {
             "too_many_panels": f"a grid holds at most {MAX_LAYOUT_PANELS} panels",
@@ -1376,15 +1553,16 @@ def _has_surrogate(value: str) -> bool:
 
 def _layout_scope(source: object, workspace_key: object) -> tuple[str, str | None]:
     """The scope of a list or of a new grid, with the same keys the id of a default grid accepts."""
-    if source == "automations" and workspace_key is None:
-        return "automations", None
+    if source in ("automations", "dashboard") and workspace_key is None:
+        return source, None
     if source == "project" and isinstance(workspace_key, str) and not _has_surrogate(workspace_key):
         layout_id = f"project:{workspace_key}"
         if _is_default_layout_id(layout_id):
             return default_layout_scope(layout_id)
-    field = "workspace_key" if source in ("automations", "project") else "source"
+    field = "workspace_key" if source in ("automations", "project", "dashboard") else "source"
     raise AutomationError(
-        "layout_scope_invalid", "source is 'automations' alone or 'project' with its workspace_key", field=field,
+        "layout_scope_invalid", "source is 'automations' or 'dashboard' alone, or 'project' with its workspace_key",
+        field=field,
     )
 
 
@@ -1406,7 +1584,11 @@ def _is_panel_ref_value(value: object) -> bool:
     )
 
 
-def _check_panel_ref(ref: dict) -> None:
+def _check_panel_ref(kind: str, ref: dict) -> None:
+    if kind == "process":
+        if ref.keys() != {"pty_session_key"} or not _is_panel_ref_value(ref["pty_session_key"]):
+            raise AutomationError("panel_invalid", "a process panel names one pty_session_key", field="panels")
+        return
     if (not ref.keys() <= _PANEL_REF_KEYS or ("run_id" in ref) == ("chat_session_key" in ref)
             or not all(map(_is_panel_ref_value, ref.values()))):
         raise AutomationError(
@@ -1414,23 +1596,36 @@ def _check_panel_ref(ref: dict) -> None:
         )
 
 
-def _checked_panels(inputs: list[PanelInput]) -> list[dict]:
+def _checked_panels(inputs: list[PanelInput], *, caps: bool = True) -> list[dict]:
     """The panels of a body, in the order of contingency C123: the caps on what was sent, then the content of each
-    `ref` (the shape was already checked by `parse`)."""
+    `ref` (the shape was already checked by `parse`). `caps=False` is for the Dashboard, whose caps depend on which runs
+    have ended: the store checks them."""
     panels = [panel.model_dump() for panel in inputs]
-    check_panel_caps(panels)
+    if caps:
+        check_panel_caps(panels)
     for panel in panels:
-        _check_panel_ref(panel["ref"])
+        _check_panel_ref(panel["kind"], panel["ref"])
     return panels
 
 
 def _grid_out(row: dict) -> dict:
-    """The one public shape of a grid (C24.2)."""
+    """The one public shape of a grid (C24.2); a grid of the Dashboard adds its widget kind and its automatic entry."""
+    dashboard = {
+        "kind": row["kind"], "auto": row["auto_config"], "removed_keys": row["removed_keys"],
+    } if row["source"] == "dashboard" else {}
     return {
         "id": row["id"], "name": row["name"], "source": row["source"], "workspace_key": row["workspace_key"],
         "position": row["position"], "revision": row["revision"], "persisted": row["revision"] > 0,
-        "panels": row["panels"], "updated_at": row["updated_at"],
+        "panels": row["panels"], "updated_at": row["updated_at"], **dashboard,
     }
+
+
+def _run_item(run: dict) -> dashboard_grid.Item:
+    active = run["status"] in ACTIVE_RUN_STATUSES
+    return dashboard_grid.Item(
+        run["id"], "chat" if run["is_chat"] else "terminal", {"run_id": run["id"]}, run["created_at"],
+        ended_at=None if active else run["ended_at"], origin="automations", is_open=active,
+    )
 
 
 def _written(result: tuple[dict, list[dict]]) -> dict:

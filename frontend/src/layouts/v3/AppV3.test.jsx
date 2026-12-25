@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react'
 import { api } from '../../services/api.js'
+import { monitorApi } from '../../services/monitorApi.js'
 import { workspacesApi } from '../../services/workspacesApi.js'
 import AppV3 from './AppV3.jsx'
 
@@ -27,6 +28,8 @@ describe('AppV3', () => {
     vi.spyOn(api, 'fetchActiveSessions').mockResolvedValue({})
     vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
     vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue({ seeded: null, workspaces: [] })
+    // The Dashboard reads its widgets.
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue({ layouts: [], limits: {} })
   })
 
   afterEach(() => {
@@ -65,10 +68,10 @@ describe('AppV3', () => {
   })
 
   it('coming-soon modules render ComingSoon with their pet', () => {
-    startAt('/home')
+    startAt('/finance')
     render(<AppV3 initialTheme="light" />)
-    expect(screen.getByRole('heading', { level: 1, name: 'Início' })).toBeTruthy()
-    expect(screen.getByRole('main').querySelector('.v3-pet--bit.v3-pet--sleeping')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'Finanças' })).toBeTruthy()
+    expect(screen.getByRole('main').querySelector('.v3-pet--fin.v3-pet--sleeping')).toBeTruthy()
     expect(screen.getAllByText('Em breve').length).toBeGreaterThan(0)
   })
 
@@ -137,8 +140,8 @@ describe('AppV3', () => {
   it('back button restores the previous module', () => {
     startAt('/tasks')
     render(<AppV3 initialTheme="light" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Início, em breve' }))
-    expect(screen.getByRole('heading', { level: 1, name: 'Início' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy()
 
     act(() => {
       startAt('/tasks')
