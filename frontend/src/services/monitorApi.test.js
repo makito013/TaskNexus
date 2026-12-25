@@ -35,6 +35,7 @@ describe('monitorApi grid routes (C24.3)', () => {
     ['renameGrid', ['g_1', 'Dev'], 'PATCH', '/api/monitor/grids/g_1', { name: 'Dev' }],
     ['deleteGrid', ['g_1', 3], 'DELETE', '/api/monitor/grids/g_1?revision=3', undefined],
     ['pinGrid', ['automations', [{ kind: 'terminal', ref: { run_id: 'r1' } }]], 'POST', '/api/monitor/grids/automations/pin', { panels: [{ kind: 'terminal', ref: { run_id: 'r1' } }] }],
+    ['swapGrid', ['g1', 'a', 'b'], 'POST', '/api/monitor/grids/g1/swap', { in: 'a', out: 'b' }],
     ['unpinGrid', ['automations', ['r1']], 'POST', '/api/monitor/grids/automations/unpin', { keys: ['r1'] }],
     ['moveGrid', ['g_1', 'earlier'], 'POST', '/api/monitor/grids/g_1/move', { direction: 'earlier' }],
   ])('%s %j asks %s %s', async (method, args, verb, url, body) => {
@@ -77,7 +78,7 @@ describe('monitorApi grid routes (C24.3)', () => {
     expect(monitorApi.fetchLayout).toBeUndefined()
     expect(monitorApi.putLayout).toBeUndefined()
     expect(Object.keys(monitorApi).sort()).toEqual([
-      'createGrid', 'deleteGrid', 'fetchActivity', 'fetchGrids', 'moveGrid', 'pinGrid', 'renameGrid', 'unpinGrid', 'updateGrid',
+      'createGrid', 'deleteGrid', 'fetchActivity', 'fetchGrids', 'moveGrid', 'pinGrid', 'renameGrid', 'swapGrid', 'unpinGrid', 'updateGrid',
     ])
   })
 })

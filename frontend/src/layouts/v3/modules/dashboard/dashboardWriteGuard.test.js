@@ -12,7 +12,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const SRC = path.resolve(HERE, '../../../..')
 
 const LAYOUT_OWNER = 'useDashboardLayout.js'
-const ALLOWED_ROUTES = ['fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid', 'pinGrid', 'unpinGrid', 'updateGrid']
+const ALLOWED_ROUTES = ['fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid', 'pinGrid', 'unpinGrid', 'swapGrid', 'updateGrid']
 // Every file of the app that may import the client.
 const CLIENT_IMPORTERS = [
   'layouts/v3/modules/dashboard/useDashboardLayout.js',

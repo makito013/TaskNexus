@@ -1,5 +1,7 @@
 // What a chat grid of the Dashboard shows, from the activity read (`source=dashboard`) and the list of widgets. Pure.
-import { isEndedRun, panelKey, panelOf, rowKey } from '../monitor/activityModel.js'
+import {
+  MAX_PANELS, MAX_TERMINAL_PANELS, countTerminals, isEndedRun, panelKey, panelOf, rowKey,
+} from '../monitor/activityModel.js'
 
 export const isChatGrid = (layout) => (layout.kind ?? 'chat_grid') === 'chat_grid'
 
@@ -55,3 +57,22 @@ export function removalOf(key, rowsByKey, layout) {
 }
 
 export const endedKeys = (keys, rowsByKey) => keys.filter((key) => isEndedRun(rowsByKey.get(key)))
+
+// How many of `added` would find no seat in a grid showing `seated`. An ended run gives its seat up to them.
+export function overflowCount(seated, added, rowsByKey) {
+  const taken = seated.filter((panel) => !isEndedRun(rowsByKey.get(panelKey(panel))))
+  let waiting = 0
+  for (const panel of added) {
+    const fits = taken.length < MAX_PANELS && (panel.kind !== 'terminal' || countTerminals(taken) < MAX_TERMINAL_PANELS)
+    if (fits) taken.push(panel)
+    else waiting += 1
+  }
+  return waiting
+}
+
+// Which of the panels on screen may give their seat to `incoming`: at the terminal cap, a terminal only trades with a
+// terminal.
+export function swapTargets(incoming, seated) {
+  const terminalsFull = incoming.kind === 'terminal' && countTerminals(seated) >= MAX_TERMINAL_PANELS
+  return terminalsFull ? seated.filter((panel) => panel.kind === 'terminal') : seated
+}

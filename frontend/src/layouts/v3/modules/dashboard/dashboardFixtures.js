@@ -75,6 +75,13 @@ export function createDashboardServer(...rows) {
     row.revision += 1
     return written(row)
   }
+  server.swapGrid = async (id, incoming, outgoing) => {
+    const row = server.rows[indexOf(id)]
+    const chat = (key) => ({ kind: 'chat', ref: { chat_session_key: key } })
+    row.panels = [...row.panels.filter((panel) => keyOf(panel) !== outgoing && keyOf(panel) !== incoming), chat(incoming), chat(outgoing)]
+    row.revision += 1
+    return written(row)
+  }
   server.updateGrid = async (id, { name, auto }) => {
     const row = server.rows[indexOf(id)]
     if (name !== undefined) row.name = name
@@ -94,7 +101,7 @@ const keyOf = ({ ref }) => ref.run_id ?? ref.chat_session_key ?? ref.pty_session
 
 // Puts the server behind the client: `vi.spyOn` of each route. -> the spies by name.
 export function installServer(vi, client, server) {
-  return Object.fromEntries(['fetchActivity', 'fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid', 'pinGrid', 'unpinGrid', 'updateGrid'].map((route) => (
+  return Object.fromEntries(['fetchActivity', 'fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid', 'pinGrid', 'unpinGrid', 'swapGrid', 'updateGrid'].map((route) => (
     [route, vi.spyOn(client, route).mockImplementation((...args) => server[route](...args))]
   )))
 }

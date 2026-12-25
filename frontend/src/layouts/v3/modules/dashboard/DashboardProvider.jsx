@@ -23,6 +23,8 @@ const INERT = Object.freeze({
   remove: () => Promise.resolve(),
   removePanels: () => Promise.resolve(),
   configure: refuse,
+  addPanels: refuse,
+  swapPanels: () => Promise.resolve(),
   refresh: refuse,
   onGridWrite: () => () => {},
 })
@@ -35,6 +37,8 @@ const DashboardContext = createContext(INERT)
 // The value of useDashboardLayout, where move(id, direction), remove(id) and removePanels(id, items) also tell the person
 // how it went (a toast, an announcement, the focus) and a removal offers its "Desfazer".
 //   removePanels(id, [{ key, title, panel }]); configure(id, changes)
+//   addPanels(id, panels) -> the result (the dialog that asked says how it went)
+//   swapPanels(id, { key, title } in, { key, title } out)
 //   onGridWrite(listener) -> unsubscribe: listener(id, 'start' | 'end') around a write that changes what a grid shows
 //   (id null: a new grid, 'end' only)
 export const useDashboard = () => useContext(DashboardContext)
@@ -115,6 +119,17 @@ export default function DashboardProvider({ children }) {
 
   const configure = useCallback((id, changes) => writing(id, () => latestRef.current.update(id, changes)), [writing])
 
+  const addPanels = useCallback((id, panels) => writing(id, () => latestRef.current.pin(id, panels)), [writing])
+
+  const swapPanels = useCallback(async (id, incoming, outgoing) => {
+    const origin = document.activeElement
+    const result = await writing(id, () => latestRef.current.swap(id, incoming.key, outgoing.key))
+    if (result.ok) {
+      announce(dashboardText.swapped(incoming.title, outgoing.title))
+      setFocusRequest({ elementId: widgetTitleId(id), origin })
+    } else toast.push({ text: dashboardText.swapFailed, kind: 'error' })
+  }, [toast, announce, writing])
+
   const addGrid = useCallback(async (name, origins) => {
     const result = await latestRef.current.addGrid(name, origins)
     emit(null, 'end')
@@ -178,10 +193,10 @@ export default function DashboardProvider({ children }) {
   const value = useMemo(() => {
     const { status, retrying, layouts, limits, watch, retry, addWaiting, refresh } = dashboard
     return {
-      status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, removePanels, configure, refresh,
-      onGridWrite,
+      status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, removePanels, configure, addPanels,
+      swapPanels, refresh, onGridWrite,
     }
-  }, [dashboard, addGrid, move, remove, removePanels, configure, onGridWrite])
+  }, [dashboard, addGrid, move, remove, removePanels, configure, addPanels, swapPanels, onGridWrite])
 
   return <DashboardContext.Provider value={value}>{children}</DashboardContext.Provider>
 }

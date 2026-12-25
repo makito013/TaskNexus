@@ -290,6 +290,7 @@ describe('Dashboard: moving', () => {
     await press(button('Opções de Grade a'))
     const up = screen.getByRole('menuitem', { name: 'Mover para cima' })
     expect(up.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.keyDown(focused(), { key: 'ArrowDown' }) // past "Adicionar chats"
     fireEvent.keyDown(focused(), { key: 'ArrowDown' }) // past "Configurar"
     expect(focused()).toBe(up)
     await press(up)
@@ -309,11 +310,11 @@ describe('Dashboard: moving', () => {
     key('ArrowDown')
     expect(focused()).toBe(items[1])
     key('End')
-    expect(focused()).toBe(items[3])
+    expect(focused()).toBe(items[4])
     key('ArrowDown')
     expect(focused()).toBe(items[0])
     key('ArrowUp')
-    expect(focused()).toBe(items[3])
+    expect(focused()).toBe(items[4])
     key('Home')
     expect(focused()).toBe(items[0])
     key('Escape')

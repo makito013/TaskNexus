@@ -29,6 +29,9 @@ vi.mock('../chat/terminal/TerminalFrame.jsx', async () => {
   }
 })
 vi.mock('../../../../services/chatSocket.js', () => ({ connect: () => ({ close: () => {} }) }))
+vi.mock('../../../../services/workspacesApi.js', () => ({ workspacesApi: { fetchWorkspaces: async () => ({ workspaces: [] }) } }))
+const runsApi = vi.hoisted(() => ({ fetchRuns: vi.fn(), retryNow: vi.fn() }))
+vi.mock('../../../../services/automationsApi.js', () => ({ automationsApi: runsApi }))
 
 installDialogElementStub()
 
@@ -214,7 +217,7 @@ describe('Dashboard grids: taking out', () => {
     api.fetchActivity.mockImplementation(answer)
     await press(button('Desfazer'))
     await advance()
-    expect(api.pinGrid).toHaveBeenCalledWith('a', pinned)
+    expect(api.pinGrid).toHaveBeenCalledWith('a', pinned, { overflow: true })
     expect(panelTitles('Grade a')).toContain('Chat c1')
     await settle()
     expect(heard()).toContain('“Chat c1” voltou para a grade.')
@@ -374,5 +377,124 @@ describe('Dashboard grids: create and configure', () => {
     await press(button('Salvar'))
     expect(screen.getByRole('dialog', { name: 'Configurar grade' })).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toBe('Não consegui salvar a grade. Tente de novo.')
+  })
+})
+
+describe('Dashboard grids: adding by hand', () => {
+  // The read of the dialogs answers with everything open; the poll keeps answering `activity`.
+  const withCandidates = (rows) => api.fetchActivity.mockImplementation(async ({ includeAll }) => (
+    includeAll ? { rows: structuredClone(rows), grids: [], open_keys: rows.map((row) => row.refs.chat_session_key ?? row.id) } : answer()
+  ))
+  const openPicker = async () => {
+    await press(within(widgetOf('Grade m')).getByRole('button', { name: 'Adicionar chats' }))
+    await advance()
+  }
+
+  it('"Adicionar chats" searches, marks who is already there and pins what was chosen', async () => {
+    const rows = [chatRow('c1'), chatRow('c2'), processRow('t1')]
+    await open([widget('m')], { rows: [], grids: [grid('m', [])] })
+    withCandidates(rows)
+    await openPicker()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'nothing' } })
+    expect(screen.getByText('Nenhum chat com esse nome.')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: '' } })
+    await press(screen.getByRole('checkbox', { name: /Chat c1/ }))
+    await press(screen.getByRole('checkbox', { name: /Shell t1/ }))
+    await press(button('Adicionar (2)'))
+    expect(api.pinGrid).toHaveBeenCalledWith('m', [
+      { kind: 'chat', ref: { chat_session_key: 'c1' } }, { kind: 'process', ref: { pty_session_key: 't1' } },
+    ], { overflow: true })
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    await press(button('Opções de Grade m'))
+    await press(screen.getByRole('menuitem', { name: 'Adicionar chats' }))
+    await advance()
+    expect(screen.getByRole('checkbox', { name: /Chat c1/ }).disabled).toBe(true)
+    expect(screen.getByRole('checkbox', { name: /Chat c1/ }).closest('label').textContent).toContain('Já está na grade')
+  })
+
+  it('says before confirming who will find no seat', async () => {
+    const seated = Array.from({ length: 12 }, (_, index) => `c${index}`)
+    await open([widget('m', { panels: seated.map((key) => ({ kind: 'chat', ref: { chat_session_key: key } })) })], {
+      rows: seated.map((key) => chatRow(key)), grids: [grid('m', seated)],
+    })
+    withCandidates([chatRow('extra')])
+    await press(button('Opções de Grade m'))
+    await press(screen.getByRole('menuitem', { name: 'Adicionar chats' }))
+    await advance()
+    await press(screen.getByRole('checkbox', { name: /Chat extra/ }))
+    expect(screen.getByText('1 vai para Sem espaço.')).toBeTruthy()
+  })
+
+  it('a read that fails can be tried again, and nothing open says so', async () => {
+    await open([widget('m')], { rows: [], grids: [grid('m', [])] })
+    api.fetchActivity.mockImplementation(async () => { throw noAnswer() })
+    await openPicker()
+    const dialog = screen.getByRole('dialog', { name: 'Adicionar chats' })
+    expect(within(dialog).getByText('Não consegui carregar os chats.')).toBeTruthy()
+    withCandidates([])
+    await press(within(dialog).getByRole('button', { name: 'Tentar de novo' }))
+    await advance()
+    expect(within(dialog).getByText('Nenhum chat aberto agora.')).toBeTruthy()
+  })
+
+  it('"Configurar" lists who was taken out and brings one back', async () => {
+    await open([autoWidget('a', { removed_keys: ['c1', 'gone'] })], { rows: [], grids: [grid('a', [])] })
+    withCandidates([chatRow('c1')])
+    await press(button('Opções de Grade a'))
+    await press(screen.getByRole('menuitem', { name: 'Configurar' }))
+    await advance()
+    expect(screen.getByRole('heading', { name: 'Tirados desta grade (1)' })).toBeTruthy()
+    await press(button('Voltar Chat c1 para a grade'))
+    await advance()
+    expect(api.pinGrid).toHaveBeenCalledWith('a', [{ kind: 'chat', ref: { chat_session_key: 'c1' } }], { overflow: true })
+    expect(screen.queryByRole('button', { name: 'Voltar Chat c1 para a grade' })).toBeNull()
+    const dialog = screen.getByRole('dialog', { name: 'Configurar grade' })
+    expect(document.activeElement.textContent).toBe('“Chat c1” voltou para a grade.')
+    expect(dialog.contains(document.activeElement)).toBe(true)
+  })
+})
+
+describe('Dashboard grids: swapping and waiting', () => {
+  it('"Trocar por um painel" asks which one leaves and sends both keys', async () => {
+    await open([autoWidget('a')], { rows: [chatRow('c1'), chatRow('c2')], grids: [grid('a', ['c1'], ['c2'])] })
+    await press(button('Sem espaço (1)'))
+    await press(button('Trocar Chat c2 por um painel'))
+    await press(button('Tirar Chat c1 da tela e mostrar Chat c2'))
+    expect(api.swapGrid).toHaveBeenCalledWith('a', 'c2', 'c1')
+    await settle()
+    expect(heard()).toContain('“Chat c2” entrou no lugar de “Chat c1”, que foi para Sem espaço.')
+  })
+
+  it('"Cancelar" of the swap gives the focus back to the button that asked', async () => {
+    await open([autoWidget('a')], { rows: [chatRow('c1'), chatRow('c2')], grids: [grid('a', ['c1'], ['c2'])] })
+    await press(button('Sem espaço (1)'))
+    await press(button('Trocar Chat c2 por um painel'))
+    await press(button('Cancelar'))
+    expect(document.activeElement).toBe(button('Trocar Chat c2 por um painel'))
+  })
+
+  it('a terminal that finds the terminals full only trades with a terminal', async () => {
+    const runs = Array.from({ length: 7 }, (_, index) => terminalRun(`r${index}`))
+    await open([autoWidget('a')], {
+      rows: [chatRow('c1'), ...runs],
+      grids: [grid('a', ['c1', ...runs.slice(0, 6).map((row) => row.id)], ['r6'])],
+    })
+    await press(button('Sem espaço (1)'))
+    await press(button('Trocar Run r6 por um painel'))
+    expect(screen.queryByRole('button', { name: 'Tirar Chat c1 da tela e mostrar Run r6' })).toBeNull()
+    expect(button('Tirar Run r0 da tela e mostrar Run r6')).toBeTruthy()
+  })
+
+  it('a run waiting for a new attempt has "Retentar agora"', async () => {
+    runsApi.fetchRuns.mockResolvedValue({
+      runs: [{ id: 'r1', status: 'waiting_retry', automation_name: 'Nightly', attempt_count: 1, retry_max: 2 }], summary: null,
+    })
+    runsApi.retryNow.mockResolvedValue({})
+    await open([autoWidget('a')], { rows: [terminalRun('r1', { status: 'waiting_retry' })], grids: [grid('a', ['r1'])] })
+    await advance()
+    expect(within(widgetOf('Grade a')).getByText(/Tentativa 2 de 3/)).toBeTruthy()
+    await press(button('Retentar agora a execução de Nightly'))
+    expect(runsApi.retryNow).toHaveBeenCalledWith('r1')
   })
 })

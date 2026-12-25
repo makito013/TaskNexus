@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
+import AddChatsDialog from './AddChatsDialog.jsx'
 import { widgetTitleId } from './dashboardFocus.js'
 import { dashboardText, isWaitingWidget } from './dashboardText.js'
 import GridConfigDialog from './GridConfigDialog.jsx'
@@ -12,6 +13,7 @@ export default function DashboardWidget({ layout, board, names, isFirst, isLast,
   const titleRef = useRef(null)
   const waiting = isWaitingWidget(layout)
   const [configuring, setConfiguring] = useState(false)
+  const [picking, setPicking] = useState(false)
   const collapsed = !waiting && board.collapsed.has(layout.id)
 
   return (
@@ -36,11 +38,13 @@ export default function DashboardWidget({ layout, board, names, isFirst, isLast,
           onMove={onMove}
           onRemove={onRemove}
           onConfigure={waiting ? null : () => setConfiguring(true)}
+          onAddChats={waiting ? null : () => setPicking(true)}
         />
       </div>
       {waiting ? <WaitingWidget titleRef={titleRef} /> : null}
-      {waiting || collapsed ? null : <GridWidget layout={layout} board={board} names={names} titleRef={titleRef} />}
+      {waiting || collapsed ? null : <GridWidget layout={layout} board={board} names={names} titleRef={titleRef} onAddChats={() => setPicking(true)} />}
       {configuring ? <GridConfigDialog layout={layout} onClose={() => setConfiguring(false)} /> : null}
+      {picking ? <AddChatsDialog layout={layout} view={board.views.get(layout.id) ?? null} onClose={() => setPicking(false)} /> : null}
     </li>
   )
 }

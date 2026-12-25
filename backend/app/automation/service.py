@@ -22,12 +22,12 @@ from .clock import AutomationClock, ZoneState
 from .errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
     ACTIVE_RUN_STATUSES, CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, EVENT_DELAY_SECONDS, EVENT_QUEUE_MAX,
-    MAX_LAYOUT_NAME_CHARS, MAX_LAYOUT_PANELS, MAX_LAYOUTS_PER_SCOPE, MAX_ON_FINISH_CUSTOM_CHARS, MAX_PARAM_VALUE_CHARS,
+    MAX_LAYOUT_NAME_CHARS, MAX_LAYOUT_PANELS, MAX_LAYOUTS_PER_SCOPE, MAX_OVERFLOW_PANELS, MAX_ON_FINISH_CUSTOM_CHARS, MAX_PARAM_VALUE_CHARS,
     MAX_TERMINAL_PANELS, RETRY_MAX_LIMITS, RUN_VIEWS, SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT,
     SCHEDULE_INTERVAL_MINUTES, SCHEDULE_KINDS, SCHEDULE_MISSED_WINDOW_SECONDS, SCHEDULE_PASS_GAP_SECONDS,
     SCHEDULE_PENDING_MAX, SCHEDULE_PREVIEW_COUNT, SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, WALL_KINDS, AutoInput, AutomationInput,
-    DashboardGridCreateInput, DashboardGridPatchInput, EnabledInput, GridCreateInput,
-    GridMoveInput, GridPinInput, GridRenameInput, GridUnpinInput, LayoutInput, PanelInput, PreviewRequest, RunRequest,
+    DashboardGridCreateInput, DashboardGridPatchInput, DashboardGridPinInput, EnabledInput, GridCreateInput,
+    GridMoveInput, GridPinInput, GridRenameInput, GridSwapInput, GridUnpinInput, LayoutInput, PanelInput, PreviewRequest, RunRequest,
     ScheduleConfig, SchedulePreviewRequest, SwitchAgentInput, TimezoneInput, TriageInput, TriggerConfig, TriggerContext,
     parse,
 )
@@ -1150,12 +1150,13 @@ class AutomationService:
                 raise AutomationError("source_invalid", "workspace_key is required for source=project", field="workspace_key")
             return {"rows": await self._project_rows(workspace_key, include_all), "generated_at": self._clock()}
         if source == "dashboard":
-            return await self._dashboard_activity()
+            return await self._dashboard_activity(include_all)
         raise AutomationError("source_invalid", "source is 'automations', 'project' or 'dashboard'", field="source")
 
-    async def _dashboard_activity(self) -> dict:
+    async def _dashboard_activity(self, include_all: bool) -> dict:
         """What each chat grid of the Dashboard shows and what waits for a seat, with the rows they name. Reading never
-        writes a grid: its revision only moves with an edit of the user."""
+        writes a grid: its revision only moves with an edit of the user. `include_all` (the dialogs of a grid) adds
+        every open run, chat and terminal, named in `open_keys`, and what was taken out of a grid and still exists."""
         now = self._clock()
         layouts = [row for row in await self.store.list_layouts("dashboard", None) if row["kind"] == "chat_grid"]
         if not layouts:
@@ -1167,9 +1168,19 @@ class AutomationService:
             panel_keys, overflow_keys = dashboard_grid.compute_grid(layout, {**items, **runs}, now)
             grids.append({"id": layout["id"], "panel_keys": panel_keys, "overflow_keys": overflow_keys})
             shown.update(dict.fromkeys((*panel_keys, *overflow_keys)))
+        everything = {}
+        if include_all:
+            active = [run["id"] for run in await self.store.runs_with_status(*ACTIVE_RUN_STATUSES)]
+            # The chat of an active run is listed as that run.
+            everything["open_keys"] = [*active, *(
+                key for key, item in items.items() if item.is_open and rows[key]["refs"].get("run_id") not in active
+            )]
+            shown.update(dict.fromkeys(everything["open_keys"]))
+            shown.update(dict.fromkeys(key for layout in layouts for key in layout["removed_keys"]))
         run_rows = await self._run_rows(await self.store.full_runs([key for key in shown if key not in rows]))
         return {
             "rows": [*run_rows, *(rows[key] for key in shown if key in rows)], "grids": grids, "generated_at": now,
+            **everything,
         }
 
     async def _conversations(self, layouts: list[dict]) -> tuple[dict[str, dashboard_grid.Item], dict[str, dict]]:
@@ -1193,9 +1204,9 @@ class AutomationService:
                 workspace_key=self._scope_of(session["project_ref"]),
                 is_open=session["live_status"] is not None or key in live,
             )
-            rows[key] = self._chat_row(
+            rows[key] = {**self._chat_row(
                 session, recent=session["live_status"] is not None or session["updated_at"] >= since or key in live,
-            )
+            ), "project_ref": session["project_ref"]}
 
         listed_chats = await self._list_chat_sessions()
         hidden_chats = await self._list_hidden_chat_sessions() if self._list_hidden_chat_sessions else []
@@ -1217,7 +1228,10 @@ class AutomationService:
                 key, "process", {"pty_session_key": key}, dates[key], origin="projects",
                 workspace_key=self._scope_of(process["project_ref"]), is_open=True,
             )
-            rows[key] = {**self._process_row(process), "started_at": dates[key] or None}  # 0: older than the record
+            rows[key] = {
+                **self._process_row(process), "project_ref": process["project_ref"],
+                "started_at": dates[key] or None,  # 0: older than the record
+            }
         # A pinned terminal whose process is gone (a restart, the grace period) is still a conversation to reopen.
         absent = {
             panel_key(panel) for layout in layouts for panel in layout["panels"] if "run_id" not in panel["ref"]
@@ -1404,6 +1418,8 @@ class AutomationService:
         source, workspace_key = _layout_scope(body.source, body.workspace_key)
         name = validate_grid_name(body.name)
         panels = _checked_panels(body.panels, caps=False)
+        if body.overflow:
+            _check_overflow(len(panels))
         if not all(map(_is_panel_ref_value, body.removed_keys)):
             raise AutomationError("panel_invalid", "removed_keys takes panel keys", field="removed_keys")
         if body.kind == "waiting" and (body.auto or panels or body.removed_keys):
@@ -1418,7 +1434,7 @@ class AutomationService:
         with _layout_refusals():
             return _written(await self.store.create_layout(
                 source, workspace_key, name, grid["panels"], body.index, kind=body.kind,
-                auto_config=grid["auto_config"], removed_keys=grid["removed_keys"],
+                auto_config=grid["auto_config"], removed_keys=grid["removed_keys"], capped=not body.overflow,
             ))
 
     async def _auto_change(self, layout: dict, auto: AutoInput | None) -> Callable[[dict], dict]:
@@ -1470,15 +1486,62 @@ class AutomationService:
 
     async def pin_grid(self, layout_id: str, raw: object) -> dict:
         _check_layout_id(layout_id)
-        body = parse(GridPinInput, raw)
+        try:
+            layout = await self.store.get_layout(layout_id)
+        except LayoutNotFound:
+            layout = None  # the body is refused first, then the grid by the write
+        dashboard = layout is not None and layout["source"] == "dashboard"
+        # A grid that is gone may have been of the Dashboard: its body must get to the 404 of the write.
+        body = parse(DashboardGridPinInput if dashboard or layout is None else GridPinInput, raw)
         if not body.panels:
             raise AutomationError("panel_invalid", "there is no panel to pin", field="panels")
-        try:
-            caps = (await self.store.get_layout(layout_id))["source"] != "dashboard"
-        except LayoutNotFound:
-            caps = True  # the body is refused first, then the grid by the write
+        caps = not dashboard
+        if dashboard and body.overflow:
+            return await self._add_over_caps(layout, _checked_panels(body.panels, caps=False))
         with _layout_refusals():
             return _written(await self.store.pin_panels(layout_id, _checked_panels(body.panels, caps=caps)))
+
+    async def _add_over_caps(self, layout: dict, panels: list[dict]) -> dict:
+        items = await self._grid_items({**layout, "panels": [*layout["panels"], *panels]})
+        now = self._clock()
+
+        def change(current: dict) -> dict:
+            if current["kind"] == "waiting":
+                raise LayoutPanelRefused
+            changes = dashboard_grid.add_panels(current, items, panels, now)
+            _check_overflow(len(changes["panels"]))
+            return changes
+
+        with _layout_refusals():
+            return _written(await self.store.update_layout(layout["id"], change))
+
+    async def swap_grid(self, layout_id: str, raw: object) -> dict:
+        """A panel that waits for a seat trades places with one on the screen, in one write. Dashboard only."""
+        _check_layout_id(layout_id)
+        body = parse(GridSwapInput, raw)
+        if not (_is_panel_ref_value(body.incoming) and _is_panel_ref_value(body.outgoing)):
+            raise AutomationError("panel_invalid", "in and out take panel keys", field="in")
+        with _layout_refusals():
+            layout = await self.store.get_layout(layout_id)
+        if layout["source"] != "dashboard":
+            raise AutomationError("layout_not_found", "grid not found")
+        items = await self._grid_items(layout)
+        now = self._clock()
+
+        def change(current: dict) -> dict:
+            changes = dashboard_grid.swap(current, items, body.incoming, body.outgoing, now)
+            if changes is None:
+                raise AutomationError("swap_unavailable", "these panels can no longer trade places")
+            _check_overflow(len(changes["panels"]))
+            return changes
+
+        with _layout_refusals():
+            return _written(await self.store.update_layout(layout_id, change))
+
+    async def _grid_items(self, layout: dict) -> dict[str, dashboard_grid.Item]:
+        """What one grid of the Dashboard may show, by panel key."""
+        items, _rows = await self._conversations([layout])
+        return {**items, **await self._grid_runs(layout)}
 
     async def unpin_grid(self, layout_id: str, raw: object) -> dict:
         _check_layout_id(layout_id)
@@ -1606,6 +1669,12 @@ def _checked_panels(inputs: list[PanelInput], *, caps: bool = True) -> list[dict
     for panel in panels:
         _check_panel_ref(panel["kind"], panel["ref"])
     return panels
+
+
+def _check_overflow(count: int) -> None:
+    """The bound of the stored panels once the caps of the seats do not apply."""
+    if count > MAX_OVERFLOW_PANELS:
+        raise AutomationError("too_many_panels", f"a grid stores at most {MAX_OVERFLOW_PANELS} panels", field="panels")
 
 
 def _grid_out(row: dict) -> dict:

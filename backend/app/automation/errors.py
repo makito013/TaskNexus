@@ -11,7 +11,7 @@ HTTP_STATUS = {
     # Card 414: a run that cannot be triaged (still active, or skipped).
     "run_not_finished": 409, "run_not_triageable": 409,
     # Phase 4 (contract C24.8). Codes of a refused grid, never of a run: they stay out of the lists of run codes below.
-    "layout_conflict": 409, "last_layout": 409,
+    "layout_conflict": 409, "last_layout": 409, "swap_unavailable": 409,
 }
 
 # Why a run failed or could not start; the client keeps one text per code (`runReasons.js`) and tests that the

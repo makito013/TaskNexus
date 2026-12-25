@@ -83,3 +83,30 @@ export function useActivity({ source, workspaceKey = null, enabled = true }) {
 
   return useMemo(() => ({ ...state, refetch, reload }), [state, refetch, reload])
 }
+
+const OPEN_INITIAL = Object.freeze({ status: 'loading', rows: [], openKeys: [] })
+
+// One read of everything open (`include=all` of the Dashboard), for the dialogs of a grid: nothing is polled.
+//   enabled: false reads nothing   -> { status: 'loading' | 'ready' | 'failed', rows, openKeys, retry }
+export function useOpenActivity({ enabled = true } = {}) {
+  const [state, setState] = useState(OPEN_INITIAL)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (!enabled) return undefined
+    let current = true
+    setState(OPEN_INITIAL)
+    monitorApi.fetchActivity({ source: 'dashboard', includeAll: true }).then(
+      (body) => {
+        if (current) setState({ status: 'ready', rows: body?.rows ?? [], openKeys: body?.open_keys ?? [] })
+      },
+      () => {
+        if (current) setState({ ...OPEN_INITIAL, status: 'failed' })
+      },
+    )
+    return () => { current = false }
+  }, [enabled, attempt])
+
+  const retry = useCallback(() => setAttempt((value) => value + 1), [])
+  return useMemo(() => ({ ...state, retry }), [state, retry])
+}

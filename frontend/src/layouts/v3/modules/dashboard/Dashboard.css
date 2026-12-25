@@ -241,6 +241,42 @@
   margin: 0;
 }
 
+.v3-dash-tray__swap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--v3-space-2);
+  padding-bottom: var(--v3-space-2);
+}
+.v3-dash-tray__swap p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* ---- "Adicionar chats" and "Tirados desta grade" ---- */
+.v3-dash-picker {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.v3-dash-picker__item {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-3);
+  min-height: var(--v3-control);
+}
+.v3-dash-picker__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.v3-dash-picker__title,
+.v3-dash-picker__status {
+  margin: 0;
+}
+
 /* ---- "Esperando você" ---- */
 .v3-dash-waiting__failure {
   display: flex;

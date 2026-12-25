@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from .models import MAX_LAYOUT_PANELS, MAX_TERMINAL_PANELS
-from .store import panel_key
+from .store import LayoutPanelLimit, panel_key
 
 ORIGINS = ("automations", "projects")
 OVERFLOW_ENDED_SECONDS = 48 * 3600  # an ended run waits in "Sem espaço" this long
@@ -61,6 +61,46 @@ def turn_on(
     seeded = {origin for origin, since in origins.items() if since is None and origin not in current}
     seeds = _seeds(layout, config, items, seeded)
     return {"auto_config": config, "panels": [*layout["panels"], *seeds]}
+
+
+def add_panels(layout: dict, items: dict[str, Item], added: list[dict], now: float) -> dict:
+    """The columns of `layout` once the person adds `added`, over the caps too. Who is on the screen never leaves it
+    for that: when an added panel would take a seat, every seat is pinned first and the new ones wait in "Sem espaço"."""
+    stored = {panel_key(panel) for panel in layout["panels"]}
+    new = list({panel_key(panel): panel for panel in added if panel_key(panel) not in stored}.values())
+    removed = [key for key in layout["removed_keys"] if key not in {panel_key(panel) for panel in added}]
+    panels = [*layout["panels"], *new]
+    seated, _ = compute_grid(layout, items, now)
+    after, _ = compute_grid({**layout, "panels": panels, "removed_keys": removed}, items, now)
+    if set(seated) - set(after):
+        panels = [*_held(layout, items, seated), *new]
+    return {"panels": panels, "removed_keys": removed}
+
+
+def swap(layout: dict, items: dict[str, Item], incoming: str, outgoing: str, now: float) -> dict | None:
+    """The columns of `layout` once `incoming`, which waits for a seat, takes the one of `outgoing`, which goes to the
+    tray and is not removed. None when the grid no longer is what the person saw, or when no order of the panels keeps
+    the trade (an ended run gives its seat up to anything live). The seats are pinned: the order is what holds them."""
+    seated, waiting = compute_grid(layout, items, now)
+    if incoming not in waiting or outgoing not in seated:
+        return None
+    order = [incoming if key == outgoing else key for key in seated]
+    held = _held(layout, items, order)
+    if sum(panel["kind"] == "terminal" for panel in held[:len(order)]) > MAX_TERMINAL_PANELS:
+        raise LayoutPanelLimit("too_many_terminal_panels")
+    leaving = _held(layout, items, [outgoing])[0]
+    panels = [*(panel for panel in held if panel_key(panel) != outgoing), leaving]
+    now_seated, _ = compute_grid({**layout, "panels": panels}, items, now)
+    if incoming not in now_seated or outgoing in now_seated:
+        return None
+    return {"panels": panels}
+
+
+def _held(layout: dict, items: dict[str, Item], keys: list[str]) -> list[dict]:
+    """`keys` as panels in that order, then the pinned ones that are not among them."""
+    stored = {panel_key(panel): panel for panel in layout["panels"]}
+    first = [stored.get(key) or {"kind": items[key].kind, "ref": items[key].ref} for key in keys]
+    return [*first, *(panel for key, panel in stored.items() if key not in keys)]
 
 
 def _seeds(layout: dict, config: dict, items: dict[str, Item], origins: set[str]) -> list[dict]:

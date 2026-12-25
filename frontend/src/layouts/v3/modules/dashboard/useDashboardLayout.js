@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { monitorApi } from '../../../../services/monitorApi.js'
 import { createSessionsPoll } from '../../sessions/sessionsPoll.js'
-import { panelKey } from '../monitor/activityModel.js'
+import { MAX_PANELS, MAX_TERMINAL_PANELS, countTerminals, panelKey } from '../monitor/activityModel.js'
 import { WAITING_WIDGET_NAME } from './dashboardText.js'
 
 // The widgets of the Dashboard, in order: the ONE caller of the grid routes in this module (dashboardWriteGuard.test.js).
@@ -11,7 +11,8 @@ import { WAITING_WIDGET_NAME } from './dashboardText.js'
 //     watch(),    // starts reading (now, every 7 s, on focus and when the tab becomes visible); returns stop
 //     retry(),
 //     addGrid(name, origins?), addWaiting(), move(id, direction), remove(id), restore(layout),
-//     pin(id, panels), unpin(id, keys) (at most 12 keys), update(id, { name?, auto? }),
+//     pin(id, panels) (over the caps too: the new ones wait for a seat), unpin(id, keys) (at most 12 keys),
+//     swap(id, incoming, outgoing) (panel keys), update(id, { name?, auto? }),
 //     refresh(),  // reads the list in turn with the writes -> { ok: true, layouts } (layouts null: it could not)
 //   }
 //
@@ -252,7 +253,10 @@ export function useDashboardLayout({ onLateRemoval } = {}) {
     const existing = kind === 'waiting' ? waitingOf(listRef.current) : null
     if (existing) return { ok: true, layout: existing, existing: true }
     if (isFull()) return TOO_MANY
-    const body = { name: layout.name, kind, panels: layout.panels ?? [], removedKeys: layout.removed_keys ?? [] }
+    const panels = layout.panels ?? []
+    const body = { name: layout.name, kind, panels, removedKeys: layout.removed_keys ?? [] }
+    // A grid with a tray comes back with all of it.
+    if (panels.length > MAX_PANELS || countTerminals(panels) > MAX_TERMINAL_PANELS) body.overflow = true
     if (Number.isInteger(layout.position)) body.index = layout.position
     if (layout.auto) body.auto = layout.auto
     // Without an answer only an equal grid is this one: this copy is the only one left.
@@ -313,7 +317,7 @@ export function useDashboardLayout({ onLateRemoval } = {}) {
 
   const pin = useCallback((id, panels) => writeGrid(
     id,
-    () => monitorApi.pinGrid(id, panels),
+    () => monitorApi.pinGrid(id, panels, { overflow: true }),
     (layout) => panels.every((panel) => (layout.panels ?? []).some((stored) => panelKey(stored) === panelKey(panel))),
   ), [writeGrid])
 
@@ -322,6 +326,16 @@ export function useDashboardLayout({ onLateRemoval } = {}) {
     () => monitorApi.unpinGrid(id, keys),
     (layout) => !(layout.panels ?? []).some((stored) => keys.includes(panelKey(stored)))
       && (!layout.auto || keys.every((key) => (layout.removed_keys ?? []).includes(key))),
+  ), [writeGrid])
+
+  const swap = useCallback((id, incoming, outgoing) => writeGrid(
+    id,
+    () => monitorApi.swapGrid(id, incoming, outgoing),
+    // The one that left is out of the stored panels or the last of them.
+    (layout) => {
+      const keys = (layout.panels ?? []).map(panelKey)
+      return keys.includes(incoming) && (!keys.includes(outgoing) || keys.at(-1) === outgoing)
+    },
   ), [writeGrid])
 
   const update = useCallback((id, changes) => writeGrid(
@@ -335,7 +349,7 @@ export function useDashboardLayout({ onLateRemoval } = {}) {
 
   const { status, layouts, limits } = state
   return useMemo(
-    () => ({ status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore, pin, unpin, update, refresh }),
-    [status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore, pin, unpin, update, refresh],
+    () => ({ status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore, pin, unpin, swap, update, refresh }),
+    [status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore, pin, unpin, swap, update, refresh],
   )
 }

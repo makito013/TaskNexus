@@ -5,6 +5,7 @@ import { useToast } from '../../components/Toast/toastContext.js'
 import { useDashboard } from './DashboardProvider.jsx'
 import { dashboardText } from './dashboardText.js'
 import { GRID_ORIGINS, NameField, OriginFields, nameProblem } from './GridFields.jsx'
+import TakenOutList from './TakenOutList.jsx'
 
 const originsOf = (layout) => GRID_ORIGINS.filter((origin) => layout.auto?.origins?.[origin] !== undefined)
 
@@ -99,6 +100,7 @@ export default function GridConfigDialog({ layout, onClose }) {
           onSubmit={save}
         />
         <OriginFields origins={origins} onChange={setOrigins} />
+        <TakenOutList layout={layout} />
         {failure ? <p role="alert" className="v3-dash-problem v3-type-body-sm">{failure}</p> : null}
       </div>
     </Dialog>
