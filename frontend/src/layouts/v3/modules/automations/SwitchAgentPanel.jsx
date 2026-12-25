@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
+import { useScopedId } from '../../idScope.js'
 import { agentChoiceLabel, agentLabel } from './automationModel.js'
 import { describeRefusal, describeSaveRefusal } from './runErrors.js'
 import { useAgentOptions } from './useAgentOptions.js'
@@ -35,8 +36,10 @@ function refusalText(error) {
 // from the server with their compatibility; the choice is for this run only. Esc closes and hands the focus back.
 //   run: the waiting run; switchAgent(runId, agentId) -> Promise; onClose(): closes (the host restores the focus)
 //   onSwitched(agent): the switch worked; onGone(): the run is no longer waiting (409)
-export default function SwitchAgentPanel({ run, switchAgent, onClose, onSwitched, onGone }) {
+//   mayTakeFocus(): asked when the agents arrive, before the first choice takes the focus
+export default function SwitchAgentPanel({ run, switchAgent, onClose, onSwitched, onGone, mayTakeFocus = () => true }) {
   const options = useAgentOptions(run.id)
+  const groupName = useScopedId()(`switch-${run.id}`)
   const [chosen, setChosen] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -45,7 +48,7 @@ export default function SwitchAgentPanel({ run, switchAgent, onClose, onSwitched
   const target = options.agents.find((agent) => agent.id === chosen)
 
   useEffect(() => {
-    if (options.status === 'ready') panelRef.current?.querySelector('input:not([disabled])')?.focus()
+    if (options.status === 'ready' && mayTakeFocus()) panelRef.current?.querySelector('input:not([disabled])')?.focus()
   }, [options.status])
 
   const submit = async () => {
@@ -90,7 +93,7 @@ export default function SwitchAgentPanel({ run, switchAgent, onClose, onSwitched
               <label key={agent.id} className={`v3-auto-choice${disabled ? ' v3-auto-choice--disabled' : ''}`}>
                 <input
                   type="radio"
-                  name={`switch-${run.id}`}
+                  name={groupName}
                   checked={chosen === agent.id}
                   disabled={disabled || agent.current}
                   onChange={() => { setChosen(agent.id); setError(null) }}
