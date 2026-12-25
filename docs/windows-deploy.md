@@ -76,14 +76,15 @@ mesmo assim, sem o canal — nenhuma falha desse listener derruba o app.
 .\deploy.ps1 -V3 -Port 8010 -HookPort 8766   # Instância paralela de teste (ver abaixo)
 ```
 
-## V3 por padrão, V2 por aba
+## V3 por padrão, V2 como fallback
 
 O build é um só (`npm run build`, servido de `frontend\dist`): abre na V3 e
-contém a V2, cada uma num chunk carregado sob demanda. Na V3, o botão "Voltar
-para a V2" fica no rodapé da trilha de módulos; na V2, "Ir para a V3" fica no
-rodapé da barra lateral (desktop/tablet) e do menu (celular). A escolha da V2
-vale só para a aba (`sessionStorage`, chave `tasknexus.layout`): recarregar
-mantém, uma aba nova ou o PWA reaberto voltam para a V3. Nada é gravado no banco.
+contém a V2, cada uma num chunk carregado sob demanda. A V2 abre como fallback
+quando a V3 não carrega, ou numa aba que já tinha essa escolha; nela, "Ir para a
+V3" fica no rodapé da barra lateral (desktop/tablet) e do menu (celular). A
+escolha da V2 vale só para a aba (`sessionStorage`, chave `tasknexus.layout`):
+recarregar mantém, uma aba nova ou o PWA reaberto voltam para a V3. Nada é
+gravado no banco.
 
 ## Instância paralela de teste (`-V3`)
 
@@ -221,7 +222,6 @@ Nunca rode duas versões diferentes do backend no mesmo banco (a instância `-V3
 sempre usa uma cópia). Ao trocar uma conversa entre o chat e o terminal, feche a
 sessão num dos lados antes de abri-la no outro.
 
-Para desenvolver com hot reload: `npm run dev` no `frontend` (abre na V3; a V2
-pelo botão) e, se o
+Para desenvolver com hot reload: `npm run dev` no `frontend` (abre na V3) e, se o
 backend não estiver na 8000, `$env:API_PORT = "8010"` antes (variável do shell,
 não do `.env`).
