@@ -35,6 +35,12 @@ describe('monitorApi grid routes (C24.3)', () => {
     ['renameGrid', ['g_1', 'Dev'], 'PATCH', '/api/monitor/grids/g_1', { name: 'Dev' }],
     ['deleteGrid', ['g_1', 3], 'DELETE', '/api/monitor/grids/g_1?revision=3', undefined],
     ['pinGrid', ['automations', [{ kind: 'terminal', ref: { run_id: 'r1' } }]], 'POST', '/api/monitor/grids/automations/pin', { panels: [{ kind: 'terminal', ref: { run_id: 'r1' } }] }],
+    ['updateGrid', ['g_1', { name: 'Dev' }], 'PATCH', '/api/monitor/grids/g_1', { name: 'Dev' }],
+    ['updateGrid', ['g_1', { auto: null }], 'PATCH', '/api/monitor/grids/g_1', { auto: null }],
+    ['pinGrid', ['g_1', [], { overflow: true }], 'POST', '/api/monitor/grids/g_1/pin', { panels: [], overflow: true }],
+    ['createGrid', [{ source: 'dashboard', name: 'Back', overflow: true }], 'POST', '/api/monitor/grids', { source: 'dashboard', name: 'Back', overflow: true }],
+    ['fetchActivity', [{ source: 'dashboard', includeAll: true }], 'GET', '/api/monitor/activity?source=dashboard&include=all', undefined],
+    ['swapGrid', ['g1', 'a', 'b'], 'POST', '/api/monitor/grids/g1/swap', { in: 'a', out: 'b' }],
     ['unpinGrid', ['automations', ['r1']], 'POST', '/api/monitor/grids/automations/unpin', { keys: ['r1'] }],
     ['moveGrid', ['g_1', 'earlier'], 'POST', '/api/monitor/grids/g_1/move', { direction: 'earlier' }],
   ])('%s %j asks %s %s', async (method, args, verb, url, body) => {
@@ -77,7 +83,7 @@ describe('monitorApi grid routes (C24.3)', () => {
     expect(monitorApi.fetchLayout).toBeUndefined()
     expect(monitorApi.putLayout).toBeUndefined()
     expect(Object.keys(monitorApi).sort()).toEqual([
-      'createGrid', 'deleteGrid', 'fetchActivity', 'fetchGrids', 'moveGrid', 'pinGrid', 'renameGrid', 'unpinGrid',
+      'createGrid', 'deleteGrid', 'fetchActivity', 'fetchGrids', 'moveGrid', 'pinGrid', 'renameGrid', 'swapGrid', 'unpinGrid', 'updateGrid',
     ])
   })
 })

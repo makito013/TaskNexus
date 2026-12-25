@@ -43,10 +43,11 @@ const gridPath = (id, action = '') => `${GRIDS}/${encodeURIComponent(id)}${actio
 
 export const monitorApi = {
   // -> { rows, generated_at, ... }. A project also asks for its older chats (rows with `recent: false`): the queue
-  // decides what to show, and the grid can always resolve a pinned chat.
-  fetchActivity({ source, workspaceKey } = {}, options) {
+  // decides what to show, and the grid can always resolve a pinned chat. The dialogs of a Dashboard grid ask with
+  // `includeAll`: every open run, chat and terminal, named in `open_keys`, and what was taken out of a grid.
+  fetchActivity({ source, workspaceKey, includeAll = false } = {}, options) {
     const search = scopeSearch(source, workspaceKey)
-    if (source === 'project') search.set('include', 'all')
+    if (source === 'project' || includeAll) search.set('include', 'all')
     return request(`/api/monitor/activity?${search.toString()}`, {}, options)
   },
 
@@ -58,7 +59,7 @@ export const monitorApi = {
   // Every write below -> { layout, layouts } (the whole list of the scope, in order).
   // Everything after `name` only travels when given (the "Desfazer" of a deleted grid sends it). `kind`, `auto` and
   // `removedKeys` are of the dashboard only: the other sources refuse them.
-  createGrid({ source, workspaceKey, name, panels, index, kind, auto, removedKeys } = {}) {
+  createGrid({ source, workspaceKey, name, panels, index, kind, auto, removedKeys, overflow } = {}) {
     const body = { source, name }
     if (source === 'project') body.workspace_key = workspaceKey ?? ''
     if (panels !== undefined) body.panels = panels
@@ -66,11 +67,17 @@ export const monitorApi = {
     if (kind !== undefined) body.kind = kind
     if (auto !== undefined) body.auto = auto
     if (removedKeys !== undefined) body.removed_keys = removedKeys
+    if (overflow !== undefined) body.overflow = overflow
     return request(GRIDS, sendJson('POST', body))
   },
 
   renameGrid(id, name) {
     return request(gridPath(id), sendJson('PATCH', { name }))
+  },
+
+  // Dashboard only: the name and the automatic entry. A field left out is not changed; `auto: null` turns it off.
+  updateGrid(id, { name, auto } = {}) {
+    return request(gridPath(id), sendJson('PATCH', { name, auto }))
   },
 
   // `revision`: the one this device read; another one answers 409 `layout_conflict`. -> `layout` is the deleted grid as
@@ -80,8 +87,14 @@ export const monitorApi = {
   },
 
   // panels: [{ kind: 'chat' | 'terminal', ref }], merged at the end by the server.
-  pinGrid(id, panels) {
-    return request(gridPath(id, 'pin'), sendJson('POST', { panels }))
+  // `overflow` (dashboard only): over the caps too, the new ones then wait for a seat instead of being refused.
+  pinGrid(id, panels, { overflow } = {}) {
+    return request(gridPath(id, 'pin'), sendJson('POST', { panels, overflow }))
+  },
+
+  // Dashboard only: the panel `incoming`, which waits for a seat, trades places with `outgoing`.
+  swapGrid(id, incoming, outgoing) {
+    return request(gridPath(id, 'swap'), sendJson('POST', { in: incoming, out: outgoing }))
   },
 
   // keys: the panel keys (`ref.run_id` or `ref.chat_session_key`) to let go of.

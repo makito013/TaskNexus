@@ -1367,13 +1367,15 @@ class AutomationStore:
     async def create_layout(
         self, source: str, workspace_key: str | None, name: str, panels: list[dict], index: int | None = None,
         *, kind: str = "chat_grid", auto_config: dict | None = None, removed_keys: list[str] | None = None,
+        capped: bool = True,
     ) -> tuple[dict, list[dict]]:
         """Add a grid at `index` (at the end without it). In an empty scope the virtual default grid the user was
         seeing is stored first, so it does not vanish. The keyword fields are of the Dashboard only."""
         _check_panels_fit({"source": source}, panels)
         merged = _merge_panels([], panels)
         async with self._write():
-            await self._check_caps_locked(source, merged)
+            if capped:
+                await self._check_caps_locked(source, merged)
             now = self._clock()
             rows = await self._layout_rows_locked(self._SCOPE_QUERY, (source, workspace_key))
             if not rows and source != "dashboard":
@@ -1426,8 +1428,9 @@ class AutomationStore:
             return await self._layout_result_locked(layout)
 
     async def unpin_panels(self, layout_id: str, keys: list[str]) -> tuple[dict, list[dict]]:
-        """Remove the panels with these identities; an unknown key is ignored. An automatic grid also remembers every
-        key, stored or not: its panels are computed, and one taken out never comes back by itself."""
+        """Remove the panels with these identities; an unknown key is ignored. A chat grid of the Dashboard also
+        remembers every key, stored or not: one taken out never comes back by itself, even if an origin is turned on
+        later."""
         async with self._write():
             layout = await self._target_layout_locked(layout_id)
             _check_panels_fit(layout, [])
@@ -1435,7 +1438,7 @@ class AutomationStore:
             kept = [panel for panel in layout["panels"] if panel_key(panel) not in keys]
             if len(kept) < len(layout["panels"]):
                 changes["panels"] = kept
-            if layout.get("auto_config"):
+            if layout["source"] == "dashboard" and layout["kind"] == "chat_grid":
                 removed = list(dict.fromkeys([*layout["removed_keys"], *keys]))
                 if len(removed) > len(layout["removed_keys"]):
                     changes["removed_keys"] = removed

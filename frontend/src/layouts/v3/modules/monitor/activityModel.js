@@ -25,11 +25,13 @@ const CHAT_STATES = {
   switched_to_pty: { label: 'No terminal', accent: null, glyph: null },
 }
 const PROCESS_STATE = { label: 'Aberto', accent: 'kan', glyph: null }
+// A pinned terminal of the Dashboard whose process is gone.
+const STOPPED_PROCESS_STATE = { label: 'Parado', accent: null, glyph: null }
 
 // -> { label, accent, glyph } of a row (text first; the accent only helps).
 export function rowState(row) {
   if (row.kind === 'run') return runStateOf(row.status)
-  if (row.kind === 'process') return PROCESS_STATE
+  if (row.kind === 'process') return row.status === 'stopped' ? STOPPED_PROCESS_STATE : PROCESS_STATE
   return CHAT_STATES[row.status] ?? { label: 'Parado', accent: null, glyph: null }
 }
 
@@ -137,7 +139,7 @@ export function oneRowPerKey(rows) {
 }
 
 export function panelKey(panel) {
-  return panel?.ref?.run_id ?? panel?.ref?.chat_session_key ?? null
+  return panel?.ref?.run_id ?? panel?.ref?.chat_session_key ?? panel?.ref?.pty_session_key ?? null
 }
 
 // A row can go to the grid when it has a panel (a manual terminal opens on its own screen in phase 1).
@@ -145,6 +147,8 @@ export const isPinnable = (row) => row.panel === 'chat' || row.panel === 'termin
 
 // The panel a row becomes when pinned.
 export function panelOf(row) {
+  // The compact card of a manual terminal, only in the grids of the Dashboard.
+  if (row.kind === 'process') return { kind: 'process', ref: { pty_session_key: row.refs?.pty_session_key ?? row.id } }
   const ref = row.kind === 'run' ? { run_id: row.id } : { chat_session_key: row.refs?.chat_session_key ?? row.id }
   return { kind: row.panel, ref }
 }
