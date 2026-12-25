@@ -71,7 +71,7 @@ export function createDashboardServer(...rows) {
   server.unpinGrid = async (id, keys) => {
     const row = server.rows[indexOf(id)]
     row.panels = row.panels.filter((panel) => !keys.includes(keyOf(panel)))
-    if (row.auto) row.removed_keys = [...new Set([...row.removed_keys, ...keys])]
+    row.removed_keys = [...new Set([...row.removed_keys, ...keys])]
     row.revision += 1
     return written(row)
   }

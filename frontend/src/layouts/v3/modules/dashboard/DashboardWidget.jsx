@@ -18,7 +18,7 @@ export default function DashboardWidget({ layout, board, names, isFirst, isLast,
 
   return (
     <li className="v3-dash-widget" data-focus-unit data-widget-id={layout.id}>
-      <div className="v3-dash-widget__head">
+      <div className={waiting ? 'v3-dash-widget__head' : 'v3-dash-widget__head v3-dash-widget__head--grid'}>
         <h2 ref={titleRef} id={widgetTitleId(layout.id)} tabIndex={-1} className="v3-dash-widget__title v3-type-title-sm">{layout.name}</h2>
         {waiting ? <WaitingCount /> : null}
         {waiting ? null : (

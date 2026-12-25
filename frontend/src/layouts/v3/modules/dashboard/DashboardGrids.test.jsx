@@ -1,6 +1,9 @@
 // The "Grade de chats" widgets on the screen, with the provider, the toasts and the announcer of the shell. The client of
 // the monitor is a stub over an in-memory server; the terminal and the chat socket are fakes.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { installDialogElementStub, resetDialogElementStubState } from '../../../../test/dialogElementStub.js'
@@ -9,10 +12,11 @@ import ScreenReportAnnouncer from '../../components/StatusAnnouncer/ScreenReport
 import StatusAnnouncer from '../../components/StatusAnnouncer/StatusAnnouncer.jsx'
 import ToastHost from '../../components/Toast/ToastHost.jsx'
 import { IslandProvider } from '../../IslandContext.jsx'
+import { AttentionContext, INERT_ATTENTION } from '../../sessions/useAttention.js'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import DashboardProvider from './DashboardProvider.jsx'
 import DashboardScreen from './DashboardScreen.jsx'
-import { createDashboardServer, installServer, noAnswer, widget } from './dashboardFixtures.js'
+import { createDashboardServer, installServer, noAnswer, refusal, widget } from './dashboardFixtures.js'
 
 const frames = vi.hoisted(() => ({ open: [] }))
 vi.mock('../chat/terminal/TerminalFrame.jsx', async () => {
@@ -57,11 +61,13 @@ let activity
 let said
 let observer
 let goTo
+let requests
 
 function Shell() {
   const [report, setReport] = useState(null)
   return (
     <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, goTo }}>
+      <AttentionContext.Provider value={{ ...INERT_ATTENTION, items: requests }}>
       <IslandProvider value={setReport}>
         <StatusAnnouncer>
           <ScreenReportAnnouncer report={report} />
@@ -72,6 +78,7 @@ function Shell() {
           </ToastHost>
         </StatusAnnouncer>
       </IslandProvider>
+      </AttentionContext.Provider>
     </ProjectsSessionsContext.Provider>
   )
 }
@@ -107,6 +114,7 @@ beforeEach(() => {
   resetDialogElementStubState()
   frames.open.length = 0
   goTo = vi.fn()
+  requests = []
 })
 afterEach(() => {
   observer?.disconnect()
@@ -496,5 +504,177 @@ describe('Dashboard grids: swapping and waiting', () => {
     expect(within(widgetOf('Grade a')).getByText(/Tentativa 2 de 3/)).toBeTruthy()
     await press(button('Retentar agora a execução de Nightly'))
     expect(runsApi.retryNow).toHaveBeenCalledWith('r1')
+  })
+})
+
+const fullReadOf = (rows) => api.fetchActivity.mockImplementation(async ({ includeAll }) => (
+  includeAll ? { rows: structuredClone(rows), grids: [], open_keys: rows.map((row) => row.id) } : answer()
+))
+const openMenuItem = async (grid, item) => {
+  await press(button(`Opções de ${grid}`))
+  await press(screen.getByRole('menuitem', { name: item }))
+  await advance()
+}
+// The answer of an add that stored nothing (`gone`) or left the new ones waiting.
+const pinAnswer = ({ waiting = [], gone = false } = {}) => api.pinGrid.mockImplementationOnce(async (id, panels) => {
+  const row = server.rows.find((item) => item.id === id)
+  const written = gone ? { layout: row, layouts: server.rows } : await server.pinGrid(id, panels)
+  return structuredClone({ ...written, waiting_keys: waiting })
+})
+
+describe('Dashboard grids: what the screen says about a write', () => {
+  const oneChat = { rows: [chatRow('c1')], grids: [grid('a', ['c1'])] }
+
+  it('two presses on "Tirar" take the panel out once, with one "Desfazer"', async () => {
+    await open([autoWidget('a')], oneChat)
+    const remove = button('Tirar Chat c1 da grade')
+    await act(async () => { fireEvent.click(remove); fireEvent.click(remove) })
+    await advance()
+    expect(api.unpinGrid).toHaveBeenCalledTimes(1)
+    expect(toasts()).toEqual(['“Chat c1” saiu da grade.'])
+  })
+
+  it.each([
+    ['found no seat', { waiting: ['c1'] }, '“Chat c1” voltou para Sem espaço: a grade está cheia.'],
+    ['had ended', { gone: true }, '“Chat c1” já foi encerrado e não voltou para a grade.'],
+  ])('"Desfazer" of a chat that %s says it, never that it is back', async (_label, outcome, text) => {
+    await open([autoWidget('a')], oneChat)
+    await press(button('Tirar Chat c1 da grade'))
+    pinAnswer(outcome)
+    await press(button('Desfazer'))
+    await settle()
+    expect(toasts()).toContain(text)
+    expect(heard()).not.toContain('voltou para a grade')
+  })
+
+  it.each([
+    ['found no seat', { waiting: ['c1'] }, '1 chat adicionado à grade. 1 foi para Sem espaço: a grade está cheia.'],
+    ['had ended', { gone: true }, 'Esse chat já foi encerrado e não foi adicionado.'],
+  ])('adding a chat that %s says it', async (_label, outcome, text) => {
+    await open([widget('m')], { rows: [], grids: [grid('m', [])] })
+    fullReadOf([chatRow('c1')])
+    await openMenuItem('Grade m', 'Adicionar chats')
+    await press(screen.getByRole('checkbox', { name: /Chat c1/ }))
+    pinAnswer(outcome)
+    await press(button('Adicionar (1)'))
+    await settle()
+    expect(`${heard()} ${toasts().join(' ')}`).toContain(text)
+  })
+
+  it('"Voltar para a grade" takes the old "Desfazer" away, and keeps the one of what is still out', async () => {
+    const ids = ['c1', 'c2']
+    await open([autoWidget('a')], {
+      rows: ids.map((id) => chatRow(id, { status: 'idle' })), grids: [grid('a', ids)],
+    })
+    await press(button('Tirar Chat c1 da grade'))
+    await press(button('Tirar Chat c2 da grade'))
+    fullReadOf(ids.map((id) => chatRow(id)))
+    await openMenuItem('Grade a', 'Configurar')
+    await press(button('Voltar Chat c1 para a grade'))
+    await advance()
+    expect(toasts()).toEqual(['“Chat c2” saiu da grade.'])
+  })
+
+  it('a refused "Tirar" says it and offers no "Desfazer"', async () => {
+    await open([autoWidget('a')], oneChat)
+    api.unpinGrid.mockRejectedValueOnce(refusal(409, 'x'))
+    await press(button('Tirar Chat c1 da grade'))
+    expect(toasts()).toEqual(['Não consegui tirar. Tente de novo.'])
+    expect(screen.queryByRole('button', { name: 'Desfazer' })).toBeNull()
+  })
+
+  it('a second batch refused offers back only what left', async () => {
+    const ids = Array.from({ length: 14 }, (_, index) => `r${index}`)
+    await open([autoWidget('a')], {
+      rows: ids.map((id) => terminalRun(id, { status: 'succeeded', panel: 'chat', refs: { run_id: id } })),
+      grids: [grid('a', ids.slice(0, 12), ids.slice(12))],
+    })
+    api.unpinGrid.mockImplementationOnce((...args) => server.unpinGrid(...args)).mockRejectedValueOnce(refusal(409, 'x'))
+    await press(button('Tirar encerrados (14)'))
+    expect(toasts()).toEqual(['12 chats saíram da grade.', 'Não consegui tirar. Tente de novo.'])
+  })
+
+  it('a refused swap says it, and nothing about a trade', async () => {
+    await open([autoWidget('a')], { rows: [chatRow('c1'), chatRow('c2')], grids: [grid('a', ['c1'], ['c2'])] })
+    await press(button('Sem espaço (1)'))
+    await press(button('Trocar Chat c2 por um painel'))
+    api.swapGrid.mockRejectedValueOnce(refusal(409, 'swap_unavailable'))
+    await press(button('Tirar Chat c1 da tela e mostrar Chat c2'))
+    await settle()
+    expect(toasts()).toContain('Não consegui trocar. Tente de novo.')
+    expect(heard()).not.toContain('entrou no lugar')
+  })
+
+  const addOne = async () => {
+    await open([widget('m')], { rows: [], grids: [grid('m', [])] })
+    fullReadOf([chatRow('c1')])
+    await openMenuItem('Grade m', 'Adicionar chats')
+    await press(screen.getByRole('checkbox', { name: /Chat c1/ }))
+  }
+
+  it('a refused add stays in the dialog with the reason', async () => {
+    await addOne()
+    api.pinGrid.mockRejectedValueOnce(refusal(409, 'too_many_panels'))
+    await press(button('Adicionar (1)'))
+    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toBe('Não consegui adicionar. Tente de novo.')
+  })
+
+  it('adding to a grid deleted elsewhere is said, although the dialog leaves with it', async () => {
+    await addOne()
+    server.rows = []
+    await press(button('Adicionar (1)'))
+    await advance()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(toasts()).toContain('Esta grade não está mais no Dashboard.')
+  })
+})
+
+describe('Dashboard grids: "Tirados desta grade"', () => {
+  const configureA = async () => open([autoWidget('a', { removed_keys: ['c1'] })], { rows: [], grids: [grid('a', [])] })
+
+  it('a read that fails says so and can be tried again', async () => {
+    await configureA()
+    api.fetchActivity.mockImplementation(async () => { throw noAnswer() })
+    await openMenuItem('Grade a', 'Configurar')
+    const dialog = screen.getByRole('dialog', { name: 'Configurar grade' })
+    expect(within(dialog).getByText('Não consegui carregar os tirados desta grade.')).toBeTruthy()
+    fullReadOf([chatRow('c1')])
+    await press(within(dialog).getByRole('button', { name: 'Tentar de novo' }))
+    await advance()
+    expect(screen.getByRole('heading', { name: 'Tirados desta grade (1)' })).toBeTruthy()
+  })
+
+  it('a restore that fails after the dialog closed is still said', async () => {
+    await configureA()
+    fullReadOf([chatRow('c1')])
+    await openMenuItem('Grade a', 'Configurar')
+    let fail
+    api.pinGrid.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject }))
+    await press(button('Voltar Chat c1 para a grade'))
+    await press(button('Cancelar'))
+    await act(async () => fail(refusal(409, 'too_many_panels')))
+    await advance()
+    expect(toasts()).toContain('Não consegui trazer “Chat c1” de volta. Tente de novo.')
+  })
+})
+
+describe('Dashboard grids: who waits in "Sem espaço"', () => {
+  it('counts what "Esperando você" lists: a manual terminal, a question and the terminal of a run', async () => {
+    requests = ['t1', 'c2', 'automation:att-r1'].map((key) => ({ id: `chat:${key}`, type: 'request' }))
+    requests.push({ id: 'chat:c3', type: 'done' })
+    await open([autoWidget('a')], {
+      rows: [processRow('t1'), chatRow('c2'), terminalRun('r1'), chatRow('c3'), chatRow('c4')],
+      grids: [grid('a', [], ['t1', 'c2', 'r1', 'c3', 'c4'])],
+    })
+    expect(within(widgetOf('Grade a')).getByText('3 esperando você')).toBeTruthy()
+  })
+})
+
+describe('Dashboard grids: phone', () => {
+  it('the name of a grid takes its own line, so it never breaks letter by letter', async () => {
+    await open([autoWidget('a')])
+    expect(widgetOf('Grade a').querySelector('.v3-dash-widget__head--grid .v3-dash-widget__title')).toBeTruthy()
+    const css = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'Dashboard.css'), 'utf8')
+    expect(css).toMatch(/@media \(max-width: 767px\) \{\s*\.v3-dash-widget__head--grid \{\s*flex-wrap: wrap;\s*\}\s*\.v3-dash-widget__head--grid \.v3-dash-widget__title \{\s*flex-basis: 100%;/)
   })
 })

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Dialog from '../../components/Dialog/Dialog.jsx'
 import { useAnnounce } from '../../components/StatusAnnouncer/StatusAnnouncer.jsx'
@@ -10,7 +10,7 @@ import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
 import { widgetMenuId } from './dashboardFocus.js'
 import { useDashboard } from './DashboardProvider.jsx'
 import { dashboardText } from './dashboardText.js'
-import { overflowCount, rowsByKeyOf } from './gridModel.js'
+import { overflowCount, pinOutcome, rowsByKeyOf } from './gridModel.js'
 
 // "Adicionar chats": every open run, chat and terminal, searched by title, several at a time. Mounted only while open.
 //   view: what the grid shows ({ panels, tray }), or null while it is not known
@@ -26,6 +26,12 @@ export default function AddChatsDialog({ layout, view, onClose }) {
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const openRef = useRef(true)
+
+  // The grid may leave under the dialog, which then goes without close().
+  useEffect(() => {
+    openRef.current = true
+    return () => { openRef.current = false }
+  }, [])
 
   const rowsByKey = rowsByKeyOf(open.rows)
   const candidates = open.openKeys.map((key) => rowsByKey.get(key)).filter((row) => row && panelOf(row).kind)
@@ -54,8 +60,14 @@ export default function AddChatsDialog({ layout, view, onClose }) {
     setFailed(false)
     const result = await addPanels(layout.id, added)
     if (result.ok) {
-      announce(dashboardText.chatsAdded(added.length))
+      const outcome = pinOutcome(added, result)
+      const message = dashboardText.panelsAdded(added.length, outcome)
+      // What was left out has to stay on screen; the rest is only said.
+      if (outcome.gone) toast.push({ text: message })
+      else announce(message)
       if (openRef.current) close()
+    } else if (result.code === 'gone' || result.code === 'layout_not_found') {
+      toast.push({ text: dashboardText.panelsUndoGone, kind: 'error' })
     } else if (!openRef.current) toast.push({ text: dashboardText.addFailed, kind: 'error' })
     else {
       setSaving(false)

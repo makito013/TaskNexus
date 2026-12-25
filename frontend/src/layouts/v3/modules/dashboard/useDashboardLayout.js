@@ -199,7 +199,8 @@ export function useDashboardLayout({ onLateRemoval } = {}) {
       return FAILED
     }
     receive(answer.layouts)
-    return { ok: true, layout: answer.layout }
+    // Only an "add" says who found no seat.
+    return { ok: true, layout: answer.layout, ...(answer.waiting_keys && { waitingKeys: answer.waiting_keys }) }
   }, [receive, reread])
 
   const create = useCallback((body, matches) => {
@@ -325,7 +326,7 @@ export function useDashboardLayout({ onLateRemoval } = {}) {
     id,
     () => monitorApi.unpinGrid(id, keys),
     (layout) => !(layout.panels ?? []).some((stored) => keys.includes(panelKey(stored)))
-      && (!layout.auto || keys.every((key) => (layout.removed_keys ?? []).includes(key))),
+      && keys.every((key) => (layout.removed_keys ?? []).includes(key)),
   ), [writeGrid])
 
   const swap = useCallback((id, incoming, outgoing) => writeGrid(

@@ -157,6 +157,15 @@
 .v3-dash-widget__fold + .v3-dash-menu {
   margin-left: 0;
 }
+/* On a phone the name of a grid takes its own line: beside the buttons it would break letter by letter. */
+@media (max-width: 767px) {
+  .v3-dash-widget__head--grid {
+    flex-wrap: wrap;
+  }
+  .v3-dash-widget__head--grid .v3-dash-widget__title {
+    flex-basis: 100%;
+  }
+}
 .v3-dash-grid {
   display: flex;
   flex-direction: column;

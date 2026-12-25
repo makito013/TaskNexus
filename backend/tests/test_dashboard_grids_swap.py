@@ -6,7 +6,7 @@ import time
 
 from tests.test_chat_endpoints import env  # noqa: F401  (env is a fixture)
 from tests.test_dashboard_grids import (
-    GRIDS, activity, add_run, new_grid, pin, stored, terminals, unpin,  # noqa: F401  (terminals is a fixture)
+    PROJECT, FakePty, GRIDS, activity, add_run, create_live, new_grid, pin, stored, terminals, unpin, write,  # noqa: F401  (terminals is a fixture)
 )
 
 AUTOMATIONS = {"origins": ["automations"]}
@@ -158,3 +158,53 @@ def test_adding_to_a_grid_that_is_gone_answers_not_found(env):
     response = add(env, "g_" + "0" * 32, chat(1))
 
     assert (response.status_code, response.json()["code"]) == (404, "layout_not_found")
+
+
+def test_adding_a_removed_key_again_over_the_caps_brings_it_back(env):
+    grid = full_auto_grid(env, count=2)
+    unpin(env, grid["id"], "r00")
+    assert grid_of(env, grid["id"])["panel_keys"] == ["r01"]
+
+    response = add(env, grid["id"], chat(0))
+
+    assert response.json()["layout"]["removed_keys"] == []
+    assert response.json()["waiting_keys"] == []
+    assert sorted(grid_of(env, grid["id"])["panel_keys"]) == ["r00", "r01"]
+
+
+def test_adding_back_to_a_full_grid_says_who_waits_for_a_seat(env):
+    grid = full_auto_grid(env)
+    unpin(env, grid["id"], "r03")
+
+    response = add(env, grid["id"], chat(3))
+
+    assert response.json()["waiting_keys"] == ["r03"]
+    assert response.json()["layout"]["removed_keys"] == []
+
+
+def test_adding_a_conversation_that_is_gone_stores_no_panel(env, terminals):
+    alive = create_live(env)
+    grid = new_grid(env)
+
+    response = add(
+        env, grid["id"], {"kind": "chat", "ref": {"chat_session_key": "p::gone"}},
+        {"kind": "chat", "ref": {"chat_session_key": alive}},
+    )
+
+    assert response.status_code == 200, response.text
+    assert [panel["ref"]["chat_session_key"] for panel in response.json()["layout"]["panels"]] == [alive]
+    assert response.json()["waiting_keys"] == []
+
+
+def test_the_full_read_lists_the_open_chats_and_terminals_once_with_their_project(env, terminals):
+    new_grid(env)
+    plain_chat, run_chat = create_live(env), create_live(env)
+    add_run(env, "live")
+    write(env, "UPDATE chat_sessions SET automation_run_id = 'live' WHERE session_key = ?", (run_chat,))
+    terminals[f"{PROJECT}::codex"] = FakePty()
+
+    full = env.client.get("/api/monitor/activity", params={"source": "dashboard", "include": "all"}).json()
+
+    assert sorted(full["open_keys"]) == sorted(["live", plain_chat, f"{PROJECT}::codex"])
+    rows = {row["id"]: row for row in full["rows"]}
+    assert rows[plain_chat]["project_ref"] and rows[f"{PROJECT}::codex"]["project_ref"] == PROJECT

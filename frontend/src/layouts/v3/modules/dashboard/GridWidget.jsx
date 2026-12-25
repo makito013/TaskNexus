@@ -14,6 +14,7 @@ import '../automations/Automations.css'
 import '../monitor/Monitor.css'
 import { useDashboard } from './DashboardProvider.jsx'
 import { dashboardText } from './dashboardText.js'
+import { useWaitingRequests } from './WaitingWidget.jsx'
 import { endedKeys, removalOf, rowsByKeyOf, swapTargets } from './gridModel.js'
 
 // The compact card of a manual terminal: it has no panel here, "Abrir" goes to its screen.
@@ -77,14 +78,22 @@ function SwapChoice({ incoming, seated, rowsByKey, onSwap, onCancel }) {
   )
 }
 
+// Whether "Esperando você" lists this item: its conversation asks for something, under any of the keys it goes by.
+function isRequested(key, row, requests) {
+  const refs = row.refs ?? {}
+  const conversations = [key, refs.chat_session_key, refs.pty_session_key, refs.attempt_id && `automation:${refs.attempt_id}`]
+  return row.status === 'awaiting_permission' || conversations.some((conversation) => requests.has(`chat:${conversation}`))
+}
+
 // "Sem espaço (n)": who waits for a seat, at the foot of the grid.
 function Tray({ keys, seated, rowsByKey, onRemove, onSwap }) {
   const [open, setOpen] = useState(false)
   const [swapping, setSwapping] = useState(null)
   const id = useId()
+  const requests = new Set(useWaitingRequests().map((item) => item.id))
   const rows = keys.map((key) => [key, rowsByKey.get(key)]).filter(([, row]) => row)
   if (rows.length === 0) return null
-  const waiting = rows.filter(([, row]) => row.status === 'awaiting_permission').length
+  const waiting = rows.filter(([key, row]) => isRequested(key, row, requests)).length
   // The choice leaves with its buttons: the focus goes back to the one that opened it.
   const closeSwap = (index) => {
     document.getElementById(`${id}-swap-${index}`)?.focus()

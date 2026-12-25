@@ -4,6 +4,8 @@ import { useAnnounce } from '../../components/StatusAnnouncer/StatusAnnouncer.js
 import { useToast } from '../../components/Toast/toastContext.js'
 import { focusAwayFromToast, isFocusLost, widgetMenuId, widgetTitleId } from './dashboardFocus.js'
 import { dashboardText } from './dashboardText.js'
+import { pinOutcome } from './gridModel.js'
+import { panelKey } from '../monitor/activityModel.js'
 import { DEFAULT_DASHBOARD_LIMITS, useDashboardLayout } from './useDashboardLayout.js'
 
 const REFUSED = Object.freeze({ ok: false, code: 'request_failed' })
@@ -77,13 +79,36 @@ export default function DashboardProvider({ children }) {
     }
   }, [emit])
 
+  // The "Desfazer" toasts of panels on screen: toast id -> { gridId, items }.
+  const panelUndosRef = useRef(new Map())
+  const offerPanelUndoRef = useRef(null)
+
+  // A toast offers back only what is still out: what returned by another way leaves it.
+  const settlePanelUndos = useCallback((gridId, panels) => {
+    const back = new Set(panels.map(panelKey))
+    for (const [toastId, offer] of [...panelUndosRef.current]) {
+      const left = offer.items.filter((item) => !back.has(item.key))
+      if (offer.gridId !== gridId || left.length === offer.items.length) continue
+      panelUndosRef.current.delete(toastId)
+      toast.dismiss(toastId)
+      if (left.length > 0) offerPanelUndoRef.current(gridId, left, { text: dashboardText.panelsRemoved(left), quiet: true })
+    }
+  }, [toast])
+
   // The panels come back pinned, with the {kind, ref} read before they were removed.
   const offerPanelUndo = useCallback((id, items, message) => {
+    let toastId = null
     const undo = async () => {
+      panelUndosRef.current.delete(toastId)
       const origin = focusAwayFromToast()
-      const result = await writing(id, () => latestRef.current.pin(id, items.map((item) => item.panel)))
+      const panels = items.map((item) => item.panel)
+      const result = await writing(id, () => latestRef.current.pin(id, panels))
       if (result.ok) {
-        announce(dashboardText.panelsRestored(items))
+        settlePanelUndos(id, panels)
+        const outcome = pinOutcome(panels, result)
+        // Back on screen needs no words on it; anything else does.
+        if (outcome.waiting || outcome.gone) toast.push({ text: dashboardText.panelsBack(items, outcome) })
+        else announce(dashboardText.panelsRestored(items))
         setFocusRequest({ elementId: widgetTitleId(id), origin })
       } else if (result.code === 'gone' || result.code === 'layout_not_found') {
         toast.push({ text: dashboardText.panelsUndoGone, kind: 'error' })
@@ -91,22 +116,35 @@ export default function DashboardProvider({ children }) {
         offerPanelUndo(id, items, { text: dashboardText.panelsUndoFailed(items), kind: 'error' })
       }
     }
-    toast.push({
-      ...message, durationMs: null, action: { label: dashboardText.undo, onSelect: undo }, onClose: focusAwayFromToast,
-    })
-  }, [toast, announce, writing])
+    const onClose = () => {
+      panelUndosRef.current.delete(toastId)
+      focusAwayFromToast()
+    }
+    toastId = toast.push({ ...message, durationMs: null, action: { label: dashboardText.undo, onSelect: undo }, onClose })
+    panelUndosRef.current.set(toastId, { gridId: id, items })
+  }, [toast, announce, writing, settlePanelUndos])
+  offerPanelUndoRef.current = offerPanelUndo
 
-  const removePanels = useCallback(async (id, items) => {
+  // `grid key` of each panel being taken out: a second press on its button changes nothing.
+  const removingRef = useRef(new Set())
+  const removePanels = useCallback(async (id, asked) => {
+    const items = asked.filter((item) => !removingRef.current.has(`${id} ${item.key}`))
+    if (items.length === 0) return
+    for (const item of items) removingRef.current.add(`${id} ${item.key}`)
     const origin = document.activeElement
     const removed = []
-    await writing(id, async () => {
-      for (let start = 0; start < items.length; start += UNPIN_BATCH) {
-        const batch = items.slice(start, start + UNPIN_BATCH)
-        const result = await latestRef.current.unpin(id, batch.map((item) => item.key))
-        if (!result.ok) break
-        removed.push(...batch)
-      }
-    })
+    try {
+      await writing(id, async () => {
+        for (let start = 0; start < items.length; start += UNPIN_BATCH) {
+          const batch = items.slice(start, start + UNPIN_BATCH)
+          const result = await latestRef.current.unpin(id, batch.map((item) => item.key))
+          if (!result.ok) break
+          removed.push(...batch)
+        }
+      })
+    } finally {
+      for (const item of items) removingRef.current.delete(`${id} ${item.key}`)
+    }
     if (removed.length > 0) {
       setFocusRequest({ elementId: widgetTitleId(id), origin })
       // An item that left the read has nothing to be pinned from.
@@ -119,7 +157,11 @@ export default function DashboardProvider({ children }) {
 
   const configure = useCallback((id, changes) => writing(id, () => latestRef.current.update(id, changes)), [writing])
 
-  const addPanels = useCallback((id, panels) => writing(id, () => latestRef.current.pin(id, panels)), [writing])
+  const addPanels = useCallback(async (id, panels) => {
+    const result = await writing(id, () => latestRef.current.pin(id, panels))
+    if (result.ok) settlePanelUndos(id, panels)
+    return result
+  }, [writing, settlePanelUndos])
 
   const swapPanels = useCallback(async (id, incoming, outgoing) => {
     const origin = document.activeElement

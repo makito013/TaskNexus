@@ -65,7 +65,9 @@ def turn_on(
 
 def add_panels(layout: dict, items: dict[str, Item], added: list[dict], now: float) -> dict:
     """The columns of `layout` once the person adds `added`, over the caps too. Who is on the screen never leaves it
-    for that: when an added panel would take a seat, every seat is pinned first and the new ones wait in "Sem espaço"."""
+    for that: when an added panel would take a seat, every seat is pinned first and the new ones wait in "Sem espaço".
+    A conversation that no longer exists is not stored: it would show nowhere and still count for the bound."""
+    added = [panel for panel in added if "run_id" in panel["ref"] or panel_key(panel) in items]
     stored = {panel_key(panel) for panel in layout["panels"]}
     new = list({panel_key(panel): panel for panel in added if panel_key(panel) not in stored}.values())
     removed = [key for key in layout["removed_keys"] if key not in {panel_key(panel) for panel in added}]

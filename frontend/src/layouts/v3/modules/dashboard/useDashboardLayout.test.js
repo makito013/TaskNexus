@@ -516,6 +516,29 @@ describe('useDashboardLayout: panels and rule of a grid', () => {
     expect(await run(() => write(now()))).toMatchObject({ ok: true })
   })
 
+  it.each([
+    ['pinGrid', (value) => value.pin('a', [panel])],
+    ['unpinGrid', (value) => value.unpin('a', ['c1'])],
+    ['updateGrid', (value) => value.update('a', { name: 'Dev' })],
+  ])('%s with no answer and no effect is a failure', async (route, write) => {
+    await open(widget('a', { auto, panels: route === 'unpinGrid' ? [{ kind: 'chat', ref: { chat_session_key: 'c1' } }] : [] }))
+    api[route].mockRejectedValueOnce(noAnswer())
+    expect(await run(() => write(now()))).toEqual({ ok: false, code: 'request_failed' })
+  })
+
+  it.each([
+    ['landed', true],
+    ['did not land', false],
+  ])('a swap with no answer that %s', async (_label, landed) => {
+    const chat = (key) => ({ kind: 'chat', ref: { chat_session_key: key } })
+    await open(widget('a', { auto, panels: [chat('out'), chat('in')] }))
+    api.swapGrid.mockImplementationOnce(async (...args) => {
+      if (landed) await server.swapGrid(...args)
+      throw noAnswer()
+    })
+    expect((await run(() => now().swap('a', 'in', 'out'))).ok).toBe(landed)
+  })
+
   it('a grid that left on another device answers "gone" and leaves the list', async () => {
     await open(widget('a'))
     server.rows = []

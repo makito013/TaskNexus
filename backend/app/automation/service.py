@@ -1504,16 +1504,20 @@ class AutomationService:
     async def _add_over_caps(self, layout: dict, panels: list[dict]) -> dict:
         items = await self._grid_items({**layout, "panels": [*layout["panels"], *panels]})
         now = self._clock()
+        waiting: list[str] = []
 
         def change(current: dict) -> dict:
             if current["kind"] == "waiting":
                 raise LayoutPanelRefused
             changes = dashboard_grid.add_panels(current, items, panels, now)
             _check_overflow(len(changes["panels"]))
+            _, overflow = dashboard_grid.compute_grid({**current, **changes}, items, now)
+            waiting.extend(key for key in dict.fromkeys(map(panel_key, panels)) if key in overflow)
             return changes
 
         with _layout_refusals():
-            return _written(await self.store.update_layout(layout["id"], change))
+            written = _written(await self.store.update_layout(layout["id"], change))
+        return {**written, "waiting_keys": waiting}  # who was added and found no seat
 
     async def swap_grid(self, layout_id: str, raw: object) -> dict:
         """A panel that waits for a seat trades places with one on the screen, in one write. Dashboard only."""

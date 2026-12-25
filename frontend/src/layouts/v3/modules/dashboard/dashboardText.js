@@ -66,6 +66,31 @@ export const dashboardText = {
   panelsRemoved: (items) => (items.length === 1 ? `“${items[0].title}” saiu da grade.` : `${items.length} chats saíram da grade.`),
   panelsRemovedSpeech: (items) => `${dashboardText.panelsRemoved(items)} Para trazer de volta, use o botão Desfazer no fim da página.`,
   panelsRestored: (items) => (items.length === 1 ? `“${items[0].title}” voltou para a grade.` : `${items.length} chats voltaram para a grade.`),
+  // What came back of `items`: `waiting` of them found no seat and `gone` had already ended.
+  panelsBack: (items, { waiting, gone }) => {
+    if (items.length === 1) {
+      if (gone) return `“${items[0].title}” já foi encerrado e não voltou para a grade.`
+      if (waiting) return `“${items[0].title}” voltou para Sem espaço: a grade está cheia.`
+      return dashboardText.panelsRestored(items)
+    }
+    const back = items.length - gone
+    if (back === 0) return 'Os chats já foram encerrados e não voltaram para a grade.'
+    return [
+      back === 1 ? '1 chat voltou para a grade.' : `${back} chats voltaram para a grade.`,
+      dashboardText.wentToTray(waiting),
+      gone === 0 ? null : `${gone} já ${gone === 1 ? 'encerrado não voltou' : 'encerrados não voltaram'}.`,
+    ].filter(Boolean).join(' ')
+  },
+  wentToTray: (count) => (count === 0 ? null : `${count} ${count === 1 ? 'foi' : 'foram'} para Sem espaço: a grade está cheia.`),
+  panelsAdded: (asked, { waiting, gone }) => {
+    const added = asked - gone
+    if (added === 0) return asked === 1 ? 'Esse chat já foi encerrado e não foi adicionado.' : 'Os chats já foram encerrados e nada foi adicionado.'
+    return [
+      dashboardText.chatsAdded(added),
+      dashboardText.wentToTray(waiting),
+      gone === 0 ? null : `${gone} já ${gone === 1 ? 'encerrado ficou de fora' : 'encerrados ficaram de fora'}.`,
+    ].filter(Boolean).join(' ')
+  },
   panelsRemoveFailed: 'Não consegui tirar. Tente de novo.',
   panelsUndoFailed: (items) => (items.length === 1 ? `Não consegui trazer “${items[0].title}” de volta. Tente de novo.` : 'Não consegui trazer os chats de volta. Tente de novo.'),
   panelsUndoGone: 'Esta grade não está mais no Dashboard.',
@@ -81,6 +106,7 @@ export const dashboardText = {
   adding: 'Adicionando…',
   chatsAdded: (count) => (count === 1 ? '1 chat adicionado à grade.' : `${count} chats adicionados à grade.`),
   takenOut: (count) => `Tirados desta grade (${count})`,
+  takenOutFailed: 'Não consegui carregar os tirados desta grade.',
   bringBack: 'Voltar para a grade',
   bringBackLabel: (title) => `Voltar ${title} para a grade`,
   broughtBack: (title) => `“${title}” voltou para a grade.`,

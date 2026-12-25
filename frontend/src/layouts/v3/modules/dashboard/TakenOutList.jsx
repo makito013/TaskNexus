@@ -1,10 +1,11 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
+import { useToast } from '../../components/Toast/toastContext.js'
 import { panelOf } from '../monitor/activityModel.js'
 import { useOpenActivity } from '../monitor/useActivity.js'
 import { useDashboard } from './DashboardProvider.jsx'
 import { dashboardText } from './dashboardText.js'
-import { rowsByKeyOf } from './gridModel.js'
+import { pinOutcome, rowsByKeyOf } from './gridModel.js'
 
 // "Tirados desta grade (n)" of "Configurar": each one comes back at once, without "Salvar". A key with no row left is not
 // listed.
@@ -12,7 +13,13 @@ export default function TakenOutList({ layout }) {
   const { addPanels } = useDashboard()
   const id = useId()
   const removed = layout.removed_keys ?? []
-  const { rows } = useOpenActivity({ enabled: removed.length > 0 })
+  const { status, rows, retry } = useOpenActivity({ enabled: removed.length > 0 })
+  const toast = useToast()
+  const openRef = useRef(true)
+  useEffect(() => {
+    openRef.current = true
+    return () => { openRef.current = false }
+  }, [])
   const statusRef = useRef(null)
   const [done, setDone] = useState(null)
   const rowsByKey = rowsByKeyOf(rows)
@@ -22,18 +29,35 @@ export default function TakenOutList({ layout }) {
   const bringBack = async (row) => {
     setFailure(null)
     setDone(null)
-    const result = await addPanels(layout.id, [panelOf(row)])
+    const panel = panelOf(row)
+    const result = await addPanels(layout.id, [panel])
     if (!result.ok) {
-      setFailure(dashboardText.panelsUndoFailed([row]))
+      const gridGone = result.code === 'gone' || result.code === 'layout_not_found'
+      const text = gridGone ? dashboardText.panelsUndoGone : dashboardText.panelsUndoFailed([row])
+      // Closed, or about to with its grid: only a toast is still read.
+      if (gridGone || !openRef.current) toast.push({ text, kind: 'error' })
+      else setFailure(text)
       return
     }
-    setDone(dashboardText.broughtBack(row.title))
+    const outcome = pinOutcome([panel], result)
+    const back = outcome.waiting || outcome.gone ? dashboardText.panelsBack([row], outcome) : dashboardText.broughtBack(row.title)
+    if (!openRef.current) {
+      toast.push({ text: back })
+      return
+    }
+    setDone(back)
     // The button leaves with its row, and the last one takes the list with it.
     statusRef.current?.focus()
   }
 
   return (
     <>
+      {removed.length > 0 && status === 'failed' ? (
+        <div className="v3-dash-name">
+          <p role="alert" className="v3-dash-problem v3-type-body-sm">{dashboardText.takenOutFailed}</p>
+          <Button size="sm" onClick={retry}>{dashboardText.retry}</Button>
+        </div>
+      ) : null}
       {listed.length > 0 ? (
         <section aria-labelledby={`${id}-title`}>
           <h3 id={`${id}-title`} className="v3-dash-picker__title v3-type-body-sm">

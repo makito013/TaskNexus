@@ -70,6 +70,13 @@ export function overflowCount(seated, added, rowsByKey) {
   return waiting
 }
 
+// How a "pin" of `panels` that was answered ended: how many wait for a seat, and how many the server did not store
+// because their conversation no longer exists.
+export function pinOutcome(panels, { layout, waitingKeys = [] }) {
+  const stored = new Set((layout.panels ?? []).map(panelKey))
+  return { waiting: waitingKeys.length, gone: panels.filter((panel) => !stored.has(panelKey(panel))).length }
+}
+
 // Which of the panels on screen may give their seat to `incoming`: at the terminal cap, a terminal only trades with a
 // terminal.
 export function swapTargets(incoming, seated) {
