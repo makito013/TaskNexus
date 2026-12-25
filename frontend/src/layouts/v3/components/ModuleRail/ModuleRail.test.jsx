@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ModuleRail from './ModuleRail.jsx'
+import { railStatusOf } from './railStatus.js'
 import { MODULES } from '../../modules.js'
 
 function renderRail(props = {}) {
@@ -105,6 +106,54 @@ describe('ModuleRail', () => {
     expect(item.querySelector('.v3-pet--volt')).toBeTruthy()
     expect(item.querySelector('.v3-rail__glyph')).toBeNull()
     expect(item.querySelector('.v3-rail__label').textContent).toBe('Automações')
+  })
+
+  const badgeOf = (item) => item.querySelector('.v3-rail__badge')
+  const STATUS = {
+    projects: railStatusOf({ requests: 1 }),
+    automations: railStatusOf({ errors: 1, requests: 2 }),
+    artifacts: railStatusOf({ news: 1 }),
+    finance: railStatusOf({ errors: 1 }),
+  }
+
+  it.each(['robots', 'plain'])('shows one badge per item and speaks every state (%s)', (railStyle) => {
+    renderRail({ statusById: STATUS, railStyle })
+    const projects = screen.getByRole('button', { name: 'Projetos e agentes, 1 pergunta' })
+    const automations = screen.getByRole('button', { name: 'Automações, 1 erro, 2 perguntas' })
+    const artifacts = screen.getByRole('button', { name: 'Artefatos, 1 novidade' })
+    expect([projects, automations, artifacts].map((item) => badgeOf(item).textContent)).toEqual(['?', '!', '1'])
+    expect(badgeOf(automations).className).toContain('v3-rail__badge--error')
+    for (const item of [projects, automations, artifacts]) {
+      expect(badgeOf(item).getAttribute('aria-hidden')).toBe('true')
+      expect(item.querySelector('.v3-rail__figure').getAttribute('aria-hidden')).toBe('true')
+    }
+    expect(document.querySelectorAll('.v3-rail__badge')).toHaveLength(3)
+    expect(document.querySelectorAll('.v3-rail [role="status"], .v3-rail [aria-live]')).toHaveLength(0)
+  })
+
+  it('gives each robot the face of its state', () => {
+    renderRail({ statusById: STATUS })
+    expect(document.querySelector('.v3-pet--kan').getAttribute('class')).toContain('v3-pet--doubt')
+    expect(document.querySelector('.v3-pet--volt').getAttribute('class')).toContain('v3-pet--error')
+    expect(document.querySelector('.v3-pet--arti').getAttribute('class')).toContain('v3-pet--happy')
+    expect(document.querySelector('.v3-pet--tiq').getAttribute('class')).toContain('v3-pet--idle')
+  })
+
+  it('leaves a module without a screen asleep and unmarked', () => {
+    renderRail({ statusById: STATUS })
+    const finance = screen.getByRole('button', { name: 'Finanças, em breve' })
+    expect(badgeOf(finance)).toBeNull()
+    expect(finance.querySelector('.v3-pet--sleeping')).toBeTruthy()
+  })
+
+  it('draws an icon and the name of every module in the plain menu, with no robot', () => {
+    renderRail({ railStyle: 'plain' })
+    expect(document.querySelectorAll('.v3-rail .v3-pet')).toHaveLength(0)
+    const items = [...document.querySelectorAll('.v3-rail__item')]
+    const drawings = items.map((item) => item.querySelector('.v3-rail__glyph svg').innerHTML)
+    expect(new Set(drawings).size).toBe(8)
+    expect(items.every((item) => item.querySelector('.v3-rail__label').textContent !== '')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Finanças, em breve' }).textContent).toContain('Em breve')
   })
 
   it('offers no switch to the V2, even when a callback is passed', () => {

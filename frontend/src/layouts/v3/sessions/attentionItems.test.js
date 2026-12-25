@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { run } from '../modules/automations/automationsFixtures.js'
-import { buildAttentionItems } from './attentionItems.js'
+import { buildAttentionItems, pendingOf } from './attentionItems.js'
 
 const KEY = 'acme/site::claude::a1'
 const PTY_KEY = 'acme/site::codex::p1'
@@ -213,5 +213,27 @@ describe('buildAttentionItems: order', () => {
       runs: [failedRun()],
     })
     expect(items.map((item) => item.id)).toEqual(['chat:c', 'chat:b', 'chat:a', 'chat:z', 'run:r1', 'chat:d'])
+  })
+})
+
+describe('pendingOf', () => {
+  const pending = (input) => pendingOf(build(input), input.runs ?? [])
+
+  it('counts the requests by product, and nothing of a finished turn', () => {
+    const chats = [chat(), finishedChat({ session_key: 'acme/site::claude::b2' })]
+    expect(pending({ chats })).toEqual({ requests: { projects: 1, automations: 0 }, problems: [] })
+  })
+
+  it('counts a run that asks as a request only', () => {
+    const runs = [failedRun({ attempts: [attemptOn('chat_session_key', KEY)] })]
+    expect(pending({ chats: [chat()], runs })).toEqual({ requests: { projects: 0, automations: 1 }, problems: [] })
+  })
+
+  it('takes the end of a failed run as its instant, and the attention mark only without one', () => {
+    const runs = [
+      failedRun({ ended_at: 50, attention_at: 900 }),
+      failedRun({ id: 'r2', status: 'succeeded', ended_at: null, attention_at: 70 }),
+    ]
+    expect(pending({ runs }).problems).toEqual(expect.arrayContaining([{ runId: 'r1', at: 50 }, { runId: 'r2', at: 70 }]))
   })
 })

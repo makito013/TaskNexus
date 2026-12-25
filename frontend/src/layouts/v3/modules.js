@@ -7,6 +7,7 @@ export { PET_NAMES }
 //   ready:           the module has a real screen (the others render ComingSoon)
 //   islandMessage:   what the pet says while the screen of the module reports nothing
 //   comingSoonCopy:  text of the ComingSoon panel (pet voice), only for !ready modules
+//   menuIcon:        the glyph of a module with a pet, for the plain menu (no robots)
 //   pet:             the module's own pet, or null (Ajustes). `icon` is then the rail glyph and `islandPet`
 //                    the pet that speaks for it; use petOf(module) for "the pet to draw".
 export const AUTOMATIONS_PATH = '/automations'
@@ -15,6 +16,7 @@ export const MODULES = [
   {
     id: 'home',
     pet: 'bit',
+    menuIcon: 'grid',
     path: '/home',
     label: 'Início',
     ariaLabel: 'Início, em breve',
@@ -26,6 +28,7 @@ export const MODULES = [
   {
     id: 'tasks',
     pet: 'tiq',
+    menuIcon: 'tasks',
     path: '/tasks',
     label: 'Tarefas',
     ariaLabel: 'Tarefas',
@@ -36,6 +39,7 @@ export const MODULES = [
   {
     id: 'finance',
     pet: 'fin',
+    menuIcon: 'wallet',
     path: '/finance',
     label: 'Finanças',
     ariaLabel: 'Finanças, em breve',
@@ -47,6 +51,7 @@ export const MODULES = [
   {
     id: 'projects',
     pet: 'kan',
+    menuIcon: 'folder',
     path: '/projects',
     label: 'Projetos',
     ariaLabel: 'Projetos e agentes',
@@ -57,6 +62,7 @@ export const MODULES = [
   {
     id: 'board',
     pet: 'navi',
+    menuIcon: 'columns',
     path: '/board',
     label: 'Board',
     ariaLabel: 'Board',
@@ -67,6 +73,7 @@ export const MODULES = [
   {
     id: 'automations',
     pet: 'volt',
+    menuIcon: 'bolt',
     path: AUTOMATIONS_PATH,
     label: 'Automações',
     ariaLabel: 'Automações',
@@ -77,6 +84,7 @@ export const MODULES = [
   {
     id: 'artifacts',
     pet: 'arti',
+    menuIcon: 'file',
     path: '/artifacts',
     label: 'Artefatos',
     ariaLabel: 'Artefatos',

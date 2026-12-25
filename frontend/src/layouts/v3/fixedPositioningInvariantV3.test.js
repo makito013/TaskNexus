@@ -40,6 +40,7 @@ const V3_CHAIN_SOURCES = [
   './components/StatusAnnouncer/StatusAnnouncer.jsx',
   './components/ModuleRail/ModuleRail.css',
   './components/ModuleRail/ModuleRail.jsx',
+  './components/ModuleRail/ShellRail.jsx',
   './components/ComingSoon/ComingSoon.css',
   './components/ComingSoon/ComingSoon.jsx',
   './IslandContext.jsx',

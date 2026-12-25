@@ -4,7 +4,7 @@ import { useRoute } from '../../hooks/useRoute.js'
 import Assistant from './components/Assistant/Assistant.jsx'
 import { AssistantPrefsProvider } from './components/Assistant/AssistantPrefsContext.jsx'
 import ComingSoon from './components/ComingSoon/ComingSoon.jsx'
-import ModuleRail from './components/ModuleRail/ModuleRail.jsx'
+import ShellRail from './components/ModuleRail/ShellRail.jsx'
 import { NoticesProvider } from './components/NoticesButton/NoticesContext.jsx'
 import ScreenReportAnnouncer from './components/StatusAnnouncer/ScreenReportAnnouncer.jsx'
 import StatusAnnouncer from './components/StatusAnnouncer/StatusAnnouncer.jsx'
@@ -309,7 +309,7 @@ export default function AppV3({ initialTheme }) {
                 <ViewerShell activeSessionKey={isChat ? route.sessionKey : null}>
                   {/* Anchors the shell root to the visual viewport (soft keyboard) only on the chat route, <= 1279. */}
                   {isChat && narrowShell ? <ChatViewportShell /> : null}
-                  <ModuleRail
+                  <ShellRail
                     modules={MODULES}
                     activeId={activeId}
                     onSelect={openModule}

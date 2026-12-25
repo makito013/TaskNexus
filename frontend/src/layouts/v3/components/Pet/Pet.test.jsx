@@ -28,6 +28,20 @@ describe('Pet', () => {
     expect(svg.getAttribute('viewBox')).toBe('0 0 48 48')
   })
 
+  it.each(['doubt', 'error', 'happy'])('draws its own static face in %s on the rail', (state) => {
+    const face = (petState) => render(<Pet pet="volt" state={petState} size="nav" decorative />).container
+    const drawn = face(state)
+    expect(drawn.querySelector('.v3-pet__led').innerHTML).not.toBe(face('idle').querySelector('.v3-pet__led').innerHTML)
+    expect(drawn.querySelector('.v3-pet__led').childElementCount).toBe(2)
+    expect(smilElements(drawn)).toHaveLength(0)
+  })
+
+  it('tilts the body only in doubt', () => {
+    const tilt = (state) => render(<Pet pet="kan" state={state} size="nav" decorative />).container.querySelector('.v3-pet__tilt')
+    expect(tilt('doubt').getAttribute('transform')).toBe('rotate(-7 24 30)')
+    expect(tilt('happy').hasAttribute('transform')).toBe(false)
+  })
+
   it('names the example states in pt-BR', () => {
     render(<Pet pet="tiq" state="alert" />)
     expect(screen.getByRole('img', { name: 'Tiq em alerta' })).toBeTruthy()

@@ -6,7 +6,7 @@ import { useRunsSeen } from '../modules/automations/useRunsSeen.js'
 import { resolveProjectName } from '../modules/chat/useProjectName.js'
 import { resolveKey } from '../modules/projects/registryIndex.js'
 import { useWorkspaceRegistry } from '../modules/projects/useWorkspaceRegistry.js'
-import { buildAttentionItems, compareAttentionItems } from './attentionItems.js'
+import { buildAttentionItems, compareAttentionItems, pendingOf } from './attentionItems.js'
 import { POLL_INTERVAL_MS } from './sessionsPoll.js'
 import { AttentionContext } from './useAttention.js'
 import { useProjectsSessions } from './useProjectsSessions.js'
@@ -92,7 +92,8 @@ export default function AttentionProvider({ openKey = null, children }) {
     const previous = sinceRef.current
     const since = new Map()
     let openType = null
-    for (const item of buildAttentionItems(input)) {
+    const everything = buildAttentionItems(input)
+    for (const item of everything) {
       if (openKey !== null && item.id === `chat:${openKey}`) openType = item.type
       const key = `${item.id}|${item.type}`
       const first = previous.get(key) ?? item.since
@@ -102,7 +103,8 @@ export default function AttentionProvider({ openKey = null, children }) {
     const items = buildAttentionItems({ ...input, openKey: lookingAt })
       .map((item) => ({ ...item, since: since.get(`${item.id}|${item.type}`) ?? item.since }))
       .sort(compareAttentionItems)
-    return { signature: JSON.stringify(items), openType, projectRefs: [...projectRefs] }
+    const pendingSignature = JSON.stringify(pendingOf(everything, runs))
+    return { signature: JSON.stringify(items), pendingSignature, openType, projectRefs: [...projectRefs] }
   }, [chats, hiddenChats, ptyPersisted, runs, seen, agents, index, lookingAt, openKey])
 
   // A project created after the registry was read: one more read for each unknown key.
@@ -121,11 +123,12 @@ export default function AttentionProvider({ openKey = null, children }) {
 
   // The same array while the content does not change, so the consumers are not redrawn on every tick.
   const items = useMemo(() => JSON.parse(built.signature), [built.signature])
+  const pending = useMemo(() => JSON.parse(built.pendingSignature), [built.pendingSignature])
   const chatsStatus = sourceStatus(loaded, liveAvailable)
   const terminalsStatus = sourceStatus(loaded, ptyAvailable)
   const value = useMemo(
-    () => ({ items, openType: built.openType, sources: { chats: chatsStatus, terminals: terminalsStatus, runs: runsStatus } }),
-    [items, built.openType, chatsStatus, terminalsStatus, runsStatus],
+    () => ({ items, pending, openType: built.openType, sources: { chats: chatsStatus, terminals: terminalsStatus, runs: runsStatus } }),
+    [items, pending, built.openType, chatsStatus, terminalsStatus, runsStatus],
   )
 
   return <AttentionContext.Provider value={value}>{children}</AttentionContext.Provider>

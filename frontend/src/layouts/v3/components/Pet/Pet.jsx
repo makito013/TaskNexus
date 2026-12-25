@@ -64,8 +64,14 @@ function Led({ state, animated }) {
     )
   }
 
-  if (state === 'alert') {
+  if (state === 'alert' || state === 'doubt') {
     return shapes.bars.map((bar) => <rect key={bar.x} {...bar} fill={LED_FILL} />)
+  }
+
+  if (state === 'error' || state === 'happy') {
+    return shapes.strokes.map((d) => (
+      <path key={d} d={d} fill="none" stroke={LED_FILL} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    ))
   }
 
   return <rect {...shapes.bar} fill={LED_FILL} />
@@ -84,7 +90,7 @@ function Zzz({ pet, shapes }) {
 // off from CSS, so with prefers-reduced-motion NO <animate*> element is rendered).
 // size="nav" (the module rail) is always static and has no floor shadow.
 //   pet:   bit | tiq | fin | kan | navi | arti | volt
-//   state: idle | listening | talking | thinking | alert | sleeping
+//   state: idle | listening | talking | thinking | alert | sleeping | doubt | error | happy
 //   size:  front | side | nav | <number of px>
 //   still: no movement, whatever the state (an alert that was already noticed)
 export default function Pet({ pet, state = 'idle', size = 'front', decorative = false, still = false }) {
@@ -145,7 +151,7 @@ export default function Pet({ pet, state = 'idle', size = 'front', decorative = 
             repeatCount={REPEAT}
           />
         )}
-        <g className="v3-pet__tilt">
+        <g className="v3-pet__tilt" transform={LED_SHAPES[state].tilt}>
           {animated && state === 'thinking' && (
             <animateTransform
               attributeName="transform"
