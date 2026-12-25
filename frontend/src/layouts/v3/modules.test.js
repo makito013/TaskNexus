@@ -43,8 +43,8 @@ describe('modules', () => {
     expect(moduleForPath('/dev/gallery')).toBeNull()
   })
 
-  it('only tasks, projects, board, automations, artifacts and settings are ready, and tasks is the default module', () => {
-    expect(MODULES.filter((module) => module.ready).map((module) => module.id)).toEqual(['tasks', 'projects', 'board', 'automations', 'artifacts', 'settings'])
+  it('only home, tasks, projects, board, automations, artifacts and settings are ready, and tasks is the default module', () => {
+    expect(MODULES.filter((module) => module.ready).map((module) => module.id)).toEqual(['home', 'tasks', 'projects', 'board', 'automations', 'artifacts', 'settings'])
     expect(DEFAULT_MODULE_ID).toBe('tasks')
     expect(moduleById(DEFAULT_MODULE_ID).ready).toBe(true)
   })

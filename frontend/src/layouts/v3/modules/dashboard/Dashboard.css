@@ -1,0 +1,239 @@
+/*
+ * The Dashboard (/home): one column of widgets at any width. Only --v3-* tokens. Nothing here moves, clips or creates a
+ * containing block: the widgets will hold live terminals, and a clipped widget would cut its own menu.
+ */
+.v3-dash__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--v3-space-3);
+  min-height: var(--v3-control);
+}
+
+/* On the line of "Adicionar", not at its top. */
+.v3-dash__header .v3-screen__title {
+  align-self: center;
+}
+
+.v3-dash__widgets,
+.v3-dash-waiting__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.v3-dash__widgets {
+  gap: var(--v3-space-5);
+}
+
+.v3-dash-muted {
+  margin: 0;
+  color: var(--v3-ink-muted);
+}
+.v3-dash-problem {
+  margin: 0;
+  color: var(--v3-danger-ink);
+}
+
+/* ---- loading, failed and empty ---- */
+.v3-dash-skeleton {
+  height: 120px;
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-xl);
+  background-color: var(--v3-surface);
+}
+.v3-dash-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--v3-space-3);
+  padding: var(--v3-space-7) var(--v3-space-4);
+  border: 1px solid var(--v3-line-strong);
+  border-radius: var(--v3-radius-xl);
+  background-color: var(--v3-surface);
+  text-align: center;
+}
+.v3-dash-block p,
+.v3-dash-block__title {
+  margin: 0;
+}
+
+/* ---- a widget ---- */
+.v3-dash-widget {
+  min-width: 0;
+  padding: var(--v3-space-4);
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-xl);
+  background-color: var(--v3-surface);
+}
+/* The box the popup of the menu is placed over, so it never gets wider than the widget. */
+.v3-dash-widget__head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  min-height: var(--v3-control);
+  margin-bottom: var(--v3-space-2);
+}
+.v3-dash-widget__title {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.v3-dash-widget__count {
+  flex: none;
+  min-width: 24px;
+  padding: 2px var(--v3-space-2);
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-fin-tint);
+  color: var(--v3-fin-ink);
+  text-align: center;
+}
+
+/* ---- the menu of a widget ---- */
+.v3-dash-menu {
+  flex: none;
+  margin-left: auto;
+}
+.v3-dash-menu__button {
+  display: grid;
+  place-items: center;
+  width: var(--v3-control);
+  height: var(--v3-control);
+  border: 0;
+  border-radius: var(--v3-radius-lg);
+  background: none;
+  color: var(--v3-ink-muted);
+  cursor: pointer;
+}
+.v3-dash-menu__button:hover {
+  background-color: var(--v3-surface-2);
+}
+.v3-dash-menu__popup {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  width: 240px;
+  max-width: 100%;
+  padding: var(--v3-space-1);
+  border: 1px solid var(--v3-line-strong);
+  border-radius: var(--v3-radius-xl);
+  background-color: var(--v3-surface);
+  box-shadow: var(--v3-shadow-float);
+}
+.v3-dash-menu__item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--v3-control);
+  padding: var(--v3-space-1) var(--v3-space-3);
+  border: 0;
+  border-radius: var(--v3-radius-md);
+  background: none;
+  color: var(--v3-ink);
+  font: inherit;
+  font-size: var(--v3-type-body-sm-size);
+  text-align: left;
+  cursor: pointer;
+}
+.v3-dash-menu__item:hover {
+  background-color: var(--v3-surface-2);
+}
+.v3-dash-menu__item[aria-disabled="true"] {
+  background: none;
+  color: var(--v3-ink-muted);
+  cursor: default;
+}
+
+/* ---- "Esperando você" ---- */
+.v3-dash-waiting__failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--v3-space-2) var(--v3-space-3);
+}
+.v3-dash-waiting__failure p,
+.v3-dash-waiting__name {
+  margin: 0;
+}
+.v3-dash-waiting__row {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-3);
+  padding: var(--v3-space-2) 0;
+}
+.v3-dash-waiting__row + .v3-dash-waiting__row {
+  border-top: 1px solid var(--v3-line);
+}
+.v3-dash-waiting__row .v3-button {
+  flex: none;
+}
+.v3-dash-waiting__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.v3-dash-waiting__name {
+  font-weight: 500;
+}
+
+/* ---- the "Adicionar" dialog ---- */
+.v3-dash-catalog,
+.v3-dash-name {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-3);
+}
+.v3-dash-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--v3-space-1);
+  width: 100%;
+  min-height: var(--v3-control);
+  padding: var(--v3-space-3) var(--v3-space-4);
+  border: 1px solid var(--v3-placeholder);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface);
+  color: var(--v3-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.v3-dash-option:hover {
+  background-color: var(--v3-surface-2);
+}
+.v3-dash-option[aria-disabled="true"]:not([aria-busy="true"]) {
+  border: 1px dashed var(--v3-line-strong);
+  background-color: var(--v3-surface-2);
+  color: var(--v3-ink-muted);
+  cursor: not-allowed;
+}
+.v3-dash-option[aria-busy="true"] {
+  cursor: progress;
+}
+.v3-dash-name__row {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+}
+/* The border has 3:1 against the surface; --v3-line-strong, the usual one, does not. */
+.v3-dash-name__input {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--v3-control);
+  padding: 0 var(--v3-space-3);
+  border: 1px solid var(--v3-placeholder);
+  border-radius: var(--v3-radius-md);
+  background-color: var(--v3-surface);
+  color: var(--v3-ink);
+}
+.v3-dash-name__input[aria-invalid="true"] {
+  border-color: var(--v3-danger-ink);
+}
