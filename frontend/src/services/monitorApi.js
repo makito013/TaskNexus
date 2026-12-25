@@ -73,6 +73,11 @@ export const monitorApi = {
     return request(gridPath(id), sendJson('PATCH', { name }))
   },
 
+  // Dashboard only: the name and the automatic entry. A field left out is not changed; `auto: null` turns it off.
+  updateGrid(id, { name, auto } = {}) {
+    return request(gridPath(id), sendJson('PATCH', { name, auto }))
+  },
+
   // `revision`: the one this device read; another one answers 409 `layout_conflict`. -> `layout` is the deleted grid as
   // the server held it.
   deleteGrid(id, revision) {

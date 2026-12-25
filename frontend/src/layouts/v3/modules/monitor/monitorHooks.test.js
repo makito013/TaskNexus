@@ -4,6 +4,7 @@ import { monitorApi } from '../../../../services/monitorApi.js'
 import { ACTIVITY_POLL_MS, useActivity } from './useActivity.js'
 import { resetMonitorPrefsMemoryForTests } from './monitorPrefs.js'
 import { useMonitorLayout } from './useMonitorLayout.js'
+import { isPinnable, panelKey, panelOf, rowKey, rowState } from './activityModel.js'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -242,5 +243,51 @@ describe('useActivity (read only)', () => {
     vi.spyOn(monitorApi, 'fetchActivity').mockRejectedValue(new Error('down'))
     const { result } = renderHook(() => useActivity({ source: 'automations' }))
     await waitFor(() => expect(result.current.status).toBe('failed'))
+  })
+})
+
+describe('useActivity of the Dashboard', () => {
+  const body = (rows) => ({ rows, grids: [{ id: 'a', panel_keys: rows.map((row) => row.id), overflow_keys: [] }], generated_at: 1 })
+
+  it('hands the grids of the read with its rows', async () => {
+    vi.spyOn(monitorApi, 'fetchActivity').mockResolvedValue(body([{ id: 'c1' }]))
+    const { result } = renderHook(() => useActivity({ source: 'dashboard' }))
+    await waitFor(() => expect(result.current.status).toBe('ready'))
+    expect(result.current.grids).toEqual([{ id: 'a', panel_keys: ['c1'], overflow_keys: [] }])
+  })
+
+  it('reload() starts a new read while one is in flight and drops the old answer', async () => {
+    const answers = []
+    const read = vi.spyOn(monitorApi, 'fetchActivity').mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    const { result } = renderHook(() => useActivity({ source: 'dashboard' }))
+    act(() => { result.current.refetch() })
+    expect(read).toHaveBeenCalledTimes(1)
+    act(() => { result.current.reload() })
+    expect(read).toHaveBeenCalledTimes(2)
+    await act(async () => answers[1](body([{ id: 'new' }])))
+    await act(async () => answers[0](body([{ id: 'old' }])))
+    expect(result.current.rows).toEqual([{ id: 'new' }])
+  })
+
+  it('reads nothing while disabled', () => {
+    const read = vi.spyOn(monitorApi, 'fetchActivity')
+    renderHook(() => useActivity({ source: 'dashboard', enabled: false }))
+    expect(read).not.toHaveBeenCalled()
+  })
+})
+
+describe('activityModel: manual terminals of the Dashboard', () => {
+  const process = { kind: 'process', id: 't1', status: 'running', panel: null, refs: { pty_session_key: 't1' } }
+
+  it('pins a process row as a process panel, whose key is its terminal', () => {
+    expect(panelOf(process)).toEqual({ kind: 'process', ref: { pty_session_key: 't1' } })
+    expect(panelKey(panelOf(process))).toBe('t1')
+    expect(rowKey(process)).toBe('t1')
+    expect(isPinnable(process)).toBe(false)
+  })
+
+  it('does not call a stopped process open', () => {
+    expect(rowState(process).label).toBe('Aberto')
+    expect(rowState({ ...process, status: 'stopped' }).label).toBe('Parado')
   })
 })

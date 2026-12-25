@@ -77,7 +77,7 @@ describe('monitorApi grid routes (C24.3)', () => {
     expect(monitorApi.fetchLayout).toBeUndefined()
     expect(monitorApi.putLayout).toBeUndefined()
     expect(Object.keys(monitorApi).sort()).toEqual([
-      'createGrid', 'deleteGrid', 'fetchActivity', 'fetchGrids', 'moveGrid', 'pinGrid', 'renameGrid', 'unpinGrid',
+      'createGrid', 'deleteGrid', 'fetchActivity', 'fetchGrids', 'moveGrid', 'pinGrid', 'renameGrid', 'unpinGrid', 'updateGrid',
     ])
   })
 })

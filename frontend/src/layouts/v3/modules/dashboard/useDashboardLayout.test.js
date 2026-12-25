@@ -489,3 +489,38 @@ describe('useDashboardLayout: undoing', () => {
     expect(await run(() => now().restore(layout))).toMatchObject({ ok: true, layout: { id: 'new1' } })
   })
 })
+
+describe('useDashboardLayout: panels and rule of a grid', () => {
+  const panel = { kind: 'chat', ref: { chat_session_key: 'c1' } }
+  const auto = { origins: { projects: 1 }, workspace_keys: null }
+
+  it('pins, unpins and updates, showing the list of each answer', async () => {
+    await open(widget('a', { auto }))
+    expect(await run(() => now().pin('a', [panel]))).toMatchObject({ ok: true })
+    expect(now().layouts[0].panels).toEqual([panel])
+    expect(await run(() => now().unpin('a', ['c1']))).toMatchObject({ ok: true })
+    expect(now().layouts[0]).toMatchObject({ panels: [], removed_keys: ['c1'] })
+    expect(await run(() => now().update('a', { auto: null }))).toMatchObject({ ok: true })
+    expect(api.updateGrid).toHaveBeenCalledWith('a', { auto: null })
+    expect(now().layouts[0].auto).toBeNull()
+  })
+
+  it.each([
+    ['pinGrid', (value) => value.pin('a', [panel])],
+    ['unpinGrid', (value) => value.unpin('a', ['c1'])],
+    ['updateGrid', (value) => value.update('a', { name: 'Dev', auto: { origins: ['automations'], workspace_keys: null } })],
+  ])('%s with no answer that landed is a success', async (route, write) => {
+    await open(widget('a', { auto }))
+    const stored = server[route]
+    api[route].mockImplementationOnce(async (...args) => { await stored(...args); throw noAnswer() })
+    expect(await run(() => write(now()))).toMatchObject({ ok: true })
+  })
+
+  it('a grid that left on another device answers "gone" and leaves the list', async () => {
+    await open(widget('a'))
+    server.rows = []
+    expect(await run(() => now().pin('a', [panel]))).toEqual({ ok: false, code: 'layout_not_found' })
+    expect(ids()).toEqual([])
+    expect(await run(() => now().unpin('a', ['c1']))).toEqual({ ok: false, code: 'gone' })
+  })
+})

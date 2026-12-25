@@ -8,13 +8,18 @@ const tabVisible = () => typeof document === 'undefined' || document.visibilityS
 
 // The rows of the activity queue (GET /api/monitor/activity), read again every 3 s while the tab is visible, paused while
 // it is hidden and read once when it comes back. Read only (monitorWriteGuard.test.js).
-//   source: 'automations' | 'project'; workspaceKey: the project of the source 'project'
-//   -> { status: 'loading' | 'ready' | 'failed', rows, schedules, generatedAt, error, refetch }
+//   source: 'automations' | 'project' | 'dashboard'; workspaceKey: the project of the source 'project'
+//   enabled: false reads nothing (a Dashboard with no chat grid)
+//   -> { status: 'loading' | 'ready' | 'failed', rows, grids, schedules, generatedAt, error, refetch, reload }
+// `grids` (source 'dashboard'): what each chat grid shows and what waits for a seat, [{ id, panel_keys, overflow_keys }].
+// `refetch` does nothing while a read is in flight; `reload` (after a write) starts a new one and drops the old answer.
 // `schedules` (the automations of time, source 'automations') and `generated_at` (the server's own clock: it moves the clock of
 // the screen, see serverClock.js) come with the rows.
 // A failed poll after a good one keeps the rows on screen (`error` says the last read failed).
-export function useActivity({ source, workspaceKey = null }) {
-  const [state, setState] = useState({ status: 'loading', rows: [], schedules: null, generatedAt: null, error: null })
+const INITIAL = Object.freeze({ status: 'loading', rows: [], grids: [], schedules: null, generatedAt: null, error: null })
+
+export function useActivity({ source, workspaceKey = null, enabled = true }) {
+  const [state, setState] = useState(INITIAL)
   const latestRef = useRef(0)
   const inFlightRef = useRef(false)
 
@@ -30,6 +35,7 @@ export function useActivity({ source, workspaceKey = null }) {
         setState({
           status: 'ready',
           rows: Array.isArray(body?.rows) ? body.rows : [],
+          grids: Array.isArray(body?.grids) ? body.grids : [],
           // `null` when the server sent none (an older server, or the source 'project'): the block of schedules is then absent.
           schedules: Array.isArray(body?.schedules) ? body.schedules : null,
           generatedAt: typeof body?.generated_at === 'number' ? body.generated_at : null,
@@ -38,16 +44,18 @@ export function useActivity({ source, workspaceKey = null }) {
       },
       (error) => {
         if (ticket !== latestRef.current) return
-        setState((current) => (current.status === 'ready' ? { ...current, error } : { status: 'failed', rows: [], schedules: null, generatedAt: null, error }))
+        setState((current) => (current.status === 'ready' ? { ...current, error } : { ...INITIAL, status: 'failed', error }))
       },
     ).finally(() => {
-      inFlightRef.current = false
+      // A read that was dropped does not free the place of the one that replaced it.
+      if (ticket === latestRef.current) inFlightRef.current = false
     })
   }, [source, workspaceKey])
 
   useEffect(() => {
-    setState({ status: 'loading', rows: [], schedules: null, generatedAt: null, error: null })
+    setState(INITIAL)
     inFlightRef.current = false
+    if (!enabled) return undefined
     read()
     const timer = window.setInterval(() => {
       if (tabVisible()) read()
@@ -61,12 +69,17 @@ export function useActivity({ source, workspaceKey = null }) {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [read])
+  }, [read, enabled])
 
   const refetch = useCallback(() => {
     setState((current) => (current.status === 'failed' ? { ...current, status: 'loading', error: null } : current))
     return read()
   }, [read])
 
-  return useMemo(() => ({ ...state, refetch }), [state, refetch])
+  const reload = useCallback(() => {
+    inFlightRef.current = false
+    return read()
+  }, [read])
+
+  return useMemo(() => ({ ...state, refetch, reload }), [state, refetch, reload])
 }

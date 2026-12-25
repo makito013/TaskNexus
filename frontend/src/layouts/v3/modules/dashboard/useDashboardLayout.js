@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { monitorApi } from '../../../../services/monitorApi.js'
 import { createSessionsPoll } from '../../sessions/sessionsPoll.js'
+import { panelKey } from '../monitor/activityModel.js'
 import { WAITING_WIDGET_NAME } from './dashboardText.js'
 
 // The widgets of the Dashboard, in order: the ONE caller of the grid routes in this module (dashboardWriteGuard.test.js).
@@ -9,7 +10,9 @@ import { WAITING_WIDGET_NAME } from './dashboardText.js'
 //     status: 'loading' | 'ready' | 'failed', retrying, layouts, limits,
 //     watch(),    // starts reading (now, every 7 s, on focus and when the tab becomes visible); returns stop
 //     retry(),
-//     addGrid(name), addWaiting(), move(id, direction), remove(id), restore(layout),
+//     addGrid(name, origins?), addWaiting(), move(id, direction), remove(id), restore(layout),
+//     pin(id, panels), unpin(id, keys) (at most 12 keys), update(id, { name?, auto? }),
+//     refresh(),  // reads the list in turn with the writes -> { ok: true, layouts } (layouts null: it could not)
 //   }
 //
 // The writes resolve { ok: true, layout } or { ok: false, code } and never reject. A move adds { position, total } (from
@@ -54,6 +57,9 @@ const canonical = (value) => JSON.stringify(value ?? null, (_key, entry) => (
 const kindOf = (layout) => layout.kind ?? 'chat_grid'
 const contentOf = (layout) => canonical([layout.name, kindOf(layout), layout.panels ?? [], layout.auto, layout.removed_keys ?? []])
 const waitingOf = (layouts) => layouts.find((layout) => kindOf(layout) === 'waiting')
+
+// `stored` is `{ origins: { origin: since } }`, `sent` is `{ origins: [origin] }`; both null when off.
+const sameOrigins = (stored, sent) => canonical(Object.keys(stored?.origins ?? {}).sort()) === canonical([...(sent?.origins ?? [])].sort())
 
 async function sendWrite(call) {
   const answer = await call()
@@ -219,12 +225,14 @@ export function useDashboardLayout({ onLateRemoval } = {}) {
     wasUnconfirmed && !listRef.current.some((layout) => layout.id === id) ? GONE : result
   )
 
-  const addGrid = useCallback((name) => enqueue(async () => {
+  const addGrid = useCallback((name, origins = []) => enqueue(async () => {
     // The place may have been opened by another device.
     if (isFull()) await reread()
     if (isFull()) return TOO_MANY
     const trimmed = name.trim()
-    return create({ name: trimmed, kind: 'chat_grid' }, (layout) => layout.name === trimmed && kindOf(layout) === 'chat_grid')
+    const body = { name: trimmed, kind: 'chat_grid' }
+    if (origins.length > 0) body.auto = { origins }
+    return create(body, (layout) => layout.name === trimmed && kindOf(layout) === 'chat_grid')
   }), [enqueue, reread, create])
 
   // The server does not keep the "waiting" widget unique: the list is read right before.
@@ -293,9 +301,41 @@ export function useDashboardLayout({ onLateRemoval } = {}) {
     return settled(wasUnconfirmed, id, result)
   }), [enqueue, send, dropGone, commit])
 
+  // One write on the panels or the rule of a grid. `done(layout)`: its effect is already there.
+  const writeGrid = useCallback((id, call, done) => enqueue(async () => {
+    if (!listRef.current.some((layout) => layout.id === id)) return GONE
+    return send({
+      call,
+      landed: (layouts) => layouts.find((layout) => layout.id === id && done(layout)),
+      refused: (error) => (error.status === 404 ? dropGone(id) : null),
+    })
+  }), [enqueue, send, dropGone])
+
+  const pin = useCallback((id, panels) => writeGrid(
+    id,
+    () => monitorApi.pinGrid(id, panels),
+    (layout) => panels.every((panel) => (layout.panels ?? []).some((stored) => panelKey(stored) === panelKey(panel))),
+  ), [writeGrid])
+
+  const unpin = useCallback((id, keys) => writeGrid(
+    id,
+    () => monitorApi.unpinGrid(id, keys),
+    (layout) => !(layout.panels ?? []).some((stored) => keys.includes(panelKey(stored)))
+      && (!layout.auto || keys.every((key) => (layout.removed_keys ?? []).includes(key))),
+  ), [writeGrid])
+
+  const update = useCallback((id, changes) => writeGrid(
+    id,
+    () => monitorApi.updateGrid(id, changes),
+    (layout) => (changes.name === undefined || layout.name === changes.name)
+      && (changes.auto === undefined || sameOrigins(layout.auto, changes.auto)),
+  ), [writeGrid])
+
+  const refresh = useCallback(() => enqueue(async () => ({ ok: true, layouts: await reread() })), [enqueue, reread])
+
   const { status, layouts, limits } = state
   return useMemo(
-    () => ({ status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore }),
-    [status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore],
+    () => ({ status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore, pin, unpin, update, refresh }),
+    [status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore, pin, unpin, update, refresh],
   )
 }

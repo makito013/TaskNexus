@@ -74,12 +74,12 @@ function GridSelector({ active, ready, onOpen }) {
 
 // A pinned item the queue no longer lists (it left the 48 h window): nothing connects, nothing is deleted on its own, the
 // person decides with "Soltar".
-function DeadPanel({ panelId, title, onUnpin }) {
+export function DeadPanel({ panelId, title, onUnpin, hint = 'Solte o painel para limpar a grade.' }) {
   return (
     <article className="v3-mon-panel v3-mon-panel--dead" aria-labelledby={`${panelId}-title`}>
       <PanelHeader id={`${panelId}-title`} row={null} title={title} caption={null} chip={<Chip tone="neutral">Fora da fila</Chip>} onUnpin={onUnpin} />
       <div className="v3-mon-panel__body">
-        <p className="v3-mon-panel__empty v3-type-body-sm">Este item saiu da janela de 48 horas da fila. Solte o painel para limpar a grade.</p>
+        <p className="v3-mon-panel__empty v3-type-body-sm">Este item saiu da janela de 48 horas da fila. {hint}</p>
       </div>
     </article>
   )
@@ -103,6 +103,9 @@ function DeadPanel({ panelId, title, onUnpin }) {
 //   gridId: the grid (null: the active one); onUnpin(key, gridId) then says which one the panel leaves
 //   idScope: what sets the ids of this copy apart, unique on the page (by default made here); only with `gridId`
 //   gate: the useTerminalGate of the host, the same for every grid (the phone connects ONE terminal on the whole page)
+//   embedded: the grid is the body of a host frame that already names it: no head of its own and no "fixados" line
+//   emptyContent: what an empty bound grid shows instead of "Nenhum painel nesta grade."
+//   renderPanel(panel, row, { panelId, title, caption, onUnpin }): the host's own panel, or null for the default one
 //
 // The gate of every terminal panel is useTerminalGate, and only it (C26.5, ADR-AUT-41): desktop and tablet connect them all;
 // the phone connects ONE, by touch, lets it go 3 s after it leaves the screen, and none while the grid is hidden.
@@ -111,6 +114,7 @@ function DeadPanel({ panelId, title, onUnpin }) {
 export default function LiveGrid({
   grids, announce, rowsByKey, queueReady = true, panelsPerRow, onPanelsPerRowChange, onUnpin, onOpenChat, onSeeDenied, waiting = null,
   phone = false, inView = true, onOpenSheet = null, onGoToQueue = null, gridId = null, idScope = null, gate = null,
+  embedded = false, emptyContent = null, renderPanel = null,
 }) {
   const { status, layouts, limits, activeId, busy } = grids
   const bound = gridId !== null
@@ -214,11 +218,17 @@ export default function LiveGrid({
 
   return (
     <IdScopeProvider value={scope}>
-      <section className={`v3-mon-grid${phone ? ' v3-mon-grid--phone' : ''}`} aria-labelledby={titleId}>
-        <div className="v3-mon-grid__head">
-          <h2 id={titleId} tabIndex={-1} className="v3-mon-grid__title v3-type-title-sm">{(bound && active?.name) || 'Grade ao vivo'}</h2>
-          {phone || !onPanelsPerRowChange ? null : <PanelsPerRowControl value={panelsPerRow} onChange={onPanelsPerRowChange} />}
-        </div>
+      <section
+        className={`v3-mon-grid${phone ? ' v3-mon-grid--phone' : ''}`}
+        aria-labelledby={embedded ? undefined : titleId}
+        aria-label={embedded ? active?.name : undefined}
+      >
+        {embedded ? null : (
+          <div className="v3-mon-grid__head">
+            <h2 id={titleId} tabIndex={-1} className="v3-mon-grid__title v3-type-title-sm">{(bound && active?.name) || 'Grade ao vivo'}</h2>
+            {phone || !onPanelsPerRowChange ? null : <PanelsPerRowControl value={panelsPerRow} onChange={onPanelsPerRowChange} />}
+          </div>
+        )}
         <GridNotice
           notice={notice}
           undo={undo}
@@ -255,7 +265,7 @@ export default function LiveGrid({
           aria-labelledby={activeId && tabbed ? gridTabId(activeId) : undefined}
           className="v3-mon-gpanel"
         >
-          {unread ? null : (
+          {unread || embedded ? null : (
             <p className="v3-mon-grid__info v3-type-caption">
               {panels.length} {panels.length === 1 ? 'fixado' : 'fixados'} · {terminals} {terminals === 1 ? 'terminal' : 'terminais'} (máx. {MAX_TERMINAL_PANELS})
               {deadCount > 0 ? (
@@ -273,7 +283,7 @@ export default function LiveGrid({
                 <button type="button" className="v3-mon-link v3-mon-touch" onClick={grids.retry}>Tentar de novo</button>
               </div>
             ) : panels.length === 0 ? (
-              bound ? (
+              emptyContent ?? (bound ? (
                 <div className="v3-mon-grid__empty">
                   <p className="v3-type-body-sm"><b>Nenhum painel nesta grade.</b></p>
                 </div>
@@ -288,7 +298,7 @@ export default function LiveGrid({
                   <p className="v3-type-body-sm"><b>Nenhum painel fixado.</b></p>
                   <p className="v3-type-caption v3-mon-muted">Marque linhas na fila e toque em Fixar.</p>
                 </div>
-              )
+              ))
             ) : (
               <ul className="v3-mon-grid__list" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} data-columns={columns}>
                 {panels.map((panel) => {
@@ -299,8 +309,10 @@ export default function LiveGrid({
                   const id = scopedId(scope, domId(key))
                   const slot = slotOf(gridId, key)
                   const unpin = () => (bound ? onUnpin(key, gridId) : onUnpin(key))
-                  let content
-                  if (!row && queueReady) {
+                  let content = renderPanel?.(panel, row, { panelId: id, title, caption, onUnpin: unpin }) ?? null
+                  if (content) {
+                    // the host's own panel
+                  } else if (!row && queueReady) {
                     content = <DeadPanel panelId={id} title={title} onUnpin={unpin} />
                   } else if (panel.kind === 'terminal') {
                     content = (

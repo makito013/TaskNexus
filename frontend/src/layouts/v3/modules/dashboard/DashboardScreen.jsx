@@ -9,6 +9,7 @@ import { ADD_BUTTON_ID, widgetTitleId } from './dashboardFocus.js'
 import { useDashboard } from './DashboardProvider.jsx'
 import { dashboardText } from './dashboardText.js'
 import DashboardWidget from './DashboardWidget.jsx'
+import { useDashboardGrids } from './useDashboardGrids.js'
 import './Dashboard.css'
 
 // When the widget with the focus leaves the list (taken out here or on another device), the focus goes to the heading of
@@ -39,7 +40,9 @@ function useNeighbourFocus(listRef, layouts) {
 // The Dashboard: the widgets the person chose, in one column, the same on every device. The list and its writes live in
 // DashboardProvider; this screen starts and stops the reading. Focus on the heading is moved by the shell.
 export default function DashboardScreen() {
-  const { status, retrying, layouts, watch, retry, move, remove } = useDashboard()
+  const { status, retrying, layouts, watch, retry, move, remove, refresh, onGridWrite } = useDashboard()
+  const board = useDashboardGrids({ layouts, refresh, onGridWrite })
+  const names = useMemo(() => new Map(layouts.map((layout) => [layout.id, layout.name])), [layouts])
   const announce = useAnnounce()
   const [adding, setAdding] = useState(false)
   const screenRef = useRef(null)
@@ -137,6 +140,8 @@ export default function DashboardScreen() {
             <DashboardWidget
               key={layout.id}
               layout={layout}
+              board={board}
+              names={names}
               isFirst={index === 0}
               isLast={index === layouts.length - 1}
               onMove={move}
