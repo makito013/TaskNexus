@@ -96,6 +96,20 @@ describe('chatSocket dedupe (CA39)', () => {
     expect(socket.lastSeq).toBe(5)
   })
 
+  it('takes the end of the log a replay covered as the cursor, never going back', () => {
+    const socket = start()
+    current().open()
+    current().receive(frame('message.user', 3))
+    current().receive(frame('replay.complete', null, { last_seq: 9 }))
+    expect(socket.lastSeq).toBe(9)
+    current().receive(frame('replay.complete', null, { last_seq: 4 }))
+    current().receive(frame('replay.complete', null))
+    expect(socket.lastSeq).toBe(9)
+    current().drop()
+    vi.advanceTimersByTime(1000)
+    expect(current().url).toMatch(/\?since=9$/)
+  })
+
   it('ignores frames that are not JSON objects', () => {
     start()
     current().open()
@@ -327,5 +341,22 @@ describe('chatSocket close', () => {
     first.close()
     start()
     expect(FakeWebSocket.instances.filter((socket) => socket.closedWith === null)).toHaveLength(1)
+  })
+})
+
+describe('chatSocket subagentDetail (card 423)', () => {
+  it('asks for it in every connection of the opening, and no more once a replay ended', () => {
+    start({ subagentDetail: 'active' })
+    expect(current().url).toMatch(/\?since=0&subagent_detail=active$/)
+    current().open()
+    current().receive(frame('message.user', 4))
+    current().drop()
+    vi.advanceTimersByTime(1000)
+    expect(current().url).toMatch(/\?since=4&subagent_detail=active$/)
+    current().open()
+    current().receive(frame('replay.complete', null, { last_seq: 7 }))
+    current().drop()
+    vi.advanceTimersByTime(1000)
+    expect(current().url).toMatch(/\?since=7$/)
   })
 })

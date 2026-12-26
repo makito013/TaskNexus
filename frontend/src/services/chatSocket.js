@@ -1,6 +1,6 @@
 // WebSocket client of one chat conversation (/ws/chat/{session_key}, contract 4). No React.
 //
-//   const socket = connect(sessionKey, { since, onEvent, onStatus })
+//   const socket = connect(sessionKey, { since, subagentDetail, onEvent, onStatus })
 //   socket.send(frame)   -> request_id (queued while the socket is not open)
 //   socket.pendingRequestIds() -> request ids still queued (not yet handed to a socket)
 //   socket.cancel(requestId) -> takes a still-queued frame out of the queue (true), or false when it already left
@@ -10,7 +10,11 @@
 // onEvent receives every server frame once: a frame with an integer `seq` is dropped when
 // `seq <= last seen` (the replay and the live queue can overlap, and a reconnect replays from
 // `since`). Frames with `seq: null` (ephemeral: deltas, session.state, replay.complete,
-// commands.changed...) always pass and never move the last seen `seq`.
+// commands.changed...) always pass and never move the last seen `seq`, but for `replay.complete`: its
+// `last_seq` is the end of the log that replay covered, sent or not.
+//
+// subagentDetail: 'active' asks the server to leave out of the replay what the ended sub-agents did. It holds
+// for the opening only, drops included: once a replay ended, a reconnect asks for everything it missed.
 //
 // onStatus receives the connection state (never a server event):
 //   { state: 'connecting' | 'open' | 'closed' }
@@ -50,9 +54,10 @@ export function backoffDelay(failures) {
   return failures <= BACKOFF_MS.length ? BACKOFF_MS[failures - 1] : MAX_BACKOFF_MS
 }
 
-function socketUrl(sessionKey, since) {
+function socketUrl(sessionKey, since, subagentDetail) {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${protocol}//${window.location.host}/ws/chat/${encodeSessionKey(sessionKey)}?since=${since}`
+  const detail = subagentDetail ? `&subagent_detail=${encodeURIComponent(subagentDetail)}` : ''
+  return `${protocol}//${window.location.host}/ws/chat/${encodeSessionKey(sessionKey)}?since=${since}${detail}`
 }
 
 let requestCounter = 0
@@ -63,6 +68,7 @@ function nextRequestId() {
 
 export function connect(sessionKey, {
   since = 0,
+  subagentDetail = null,
   onEvent = () => {},
   onStatus = () => {},
   WebSocketImpl = WebSocket,
@@ -73,6 +79,7 @@ export function connect(sessionKey, {
   let failures = 0
   let retryTimer = null
   let terminalStatus = false
+  let opened = false // a replay of this conversation reached its end
   const outbox = []
 
   function clearRetry() {
@@ -92,6 +99,10 @@ export function connect(sessionKey, {
     if (frame.seq !== null && frame.seq !== undefined) {
       if (frame.seq <= lastSeq) return
       lastSeq = frame.seq
+    }
+    if (frame.type === 'replay.complete') {
+      opened = true
+      lastSeq = Math.max(lastSeq, frame.last_seq ?? 0)
     }
     if (frame.type === 'status') terminalStatus = TERMINAL_STATUS_CODES.has(frame.code)
     else if (frame.type === 'session.started' || frame.type === 'session.resumed' || frame.type === 'session.reset') terminalStatus = false
@@ -135,7 +146,7 @@ export function connect(sessionKey, {
   function open() {
     if (closedByCaller || socket) return
     onStatus({ state: 'connecting' })
-    const current = new WebSocketImpl(socketUrl(sessionKey, lastSeq))
+    const current = new WebSocketImpl(socketUrl(sessionKey, lastSeq, opened ? null : subagentDetail))
     socket = current
     current.onopen = () => {
       if (current !== socket) return
