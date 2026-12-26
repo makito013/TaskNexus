@@ -16,6 +16,7 @@ import pytest
 from app.chat import permissions
 from app.chat.engine import ALLOWED_PERMISSION_MODES, CLI_PERMISSION_MODES, ConnectorPolicy, UnattendedPolicy
 from app.chat.permissions import (
+    REASON_BROWSER_UNATTENDED,
     REASON_CONNECTOR_NOT_ALLOWED,
     REASON_NO_USER,
     REASON_NOT_IN_ALLOWLIST,
@@ -76,6 +77,30 @@ ALLOW = ("allow", None)
 @pytest.mark.parametrize("tool", ["AskUserQuestion", "ExitPlanMode"])
 def test_row1_a_question_or_a_plan_is_always_denied_even_when_listed(folders, mode, tool):
     assert verdict(folders, mode, tool, allowed=[tool]) == ("deny", REASON_NO_USER)
+
+
+# -- the browser of the user (card 349): never in an automation, whatever the mode or the list --------------
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("name", ["list_connected_browsers", "select_browser", "navigate", "computer", "browser_batch",
+                                  "some_tool_a_new_cli_adds"])
+def test_a_browser_tool_is_always_denied_even_when_listed(folders, mode, name):
+    tool = f"mcp__claude-in-chrome__{name}"
+    expected = ("deny", REASON_BROWSER_UNATTENDED)
+    assert verdict(folders, mode, tool, allowed=[tool]) == expected
+    assert verdict(folders, mode, tool) == expected
+    policy = UnattendedPolicy(mode=mode, allowed_tools=(tool,), run_id="run-1")
+    # Not even a product server of the same name opens it.
+    assert asyncio.run(unattended_verdict_off_loop(
+        policy, tool, {}, folders[0], folders[1], CONNECTORS, ("mcp__claude-in-chrome__",))) == expected
+
+
+def test_the_browser_denial_has_its_own_code_and_another_browser_server_is_not_touched(folders):
+    assert REASON_BROWSER_UNATTENDED == "browser_not_allowed"
+    assert REASON_BROWSER_UNATTENDED in permissions.UNATTENDED_REASONS
+    assert "browser_not_allowed" in unattended_deny_message(REASON_BROWSER_UNATTENDED)
+    assert verdict(folders, "approve_all", "mcp__playwright__browser_navigate") == ALLOW
 
 
 # -- row 2: the tools that always ask in a supervised chat -------------------------------------------------

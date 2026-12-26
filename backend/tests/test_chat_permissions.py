@@ -389,7 +389,8 @@ def test_a_notebook_edit_is_gated_by_its_notebook_path_not_by_file_path(tmp_path
 def test_the_session_list_does_not_grow_with_the_gate_list():
     assert permissions.SESSION_ALLOWED_TOOLS == frozenset({"Write", "Edit", "MultiEdit"})
     assert permissions.SESSION_ALLOWED_TOOLS < permissions.EDIT_GATED_TOOLS
-    assert permissions.GATE_REASONS == {"outside_folders", "protected_path", "shell_in_accept_edits", "protected_tool"}
+    assert permissions.GATE_REASONS == {
+        "outside_folders", "protected_path", "shell_in_accept_edits", "protected_tool", "browser_action"}
 
 
 # -- protected paths (P1): .claude/**, .git (folder or file) and .mcp.json, inside the folders --------------
