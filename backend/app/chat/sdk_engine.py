@@ -120,7 +120,10 @@ def _task_message(event: str, message: Any, **fields: Any) -> EngineMessage:
 
 
 class SdkTranslator:
-    """Stateful only for the id of the assistant message a stream of deltas belongs to."""
+    """Stateful only for the id of the main agent's message its stream of deltas belongs to.
+
+    The CLI sends one `AssistantMessage` per content block of the same API message, so the id
+    lasts until the main agent's next `message_start`."""
 
     def __init__(self) -> None:
         self._stream_message_id: str | None = None
@@ -154,14 +157,16 @@ class SdkTranslator:
 
     def _StreamEvent(self, message: Any) -> list[EngineMessage]:
         event = message.event if isinstance(message.event, dict) else {}
+        parent = message.parent_tool_use_id
         if event.get("type") == "message_start":
-            self._stream_message_id = (event.get("message") or {}).get("id")
+            if parent is None:
+                self._stream_message_id = (event.get("message") or {}).get("id")
             return []
         delta = event.get("delta") or {}
         if event.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
             return [EngineMessage(
-                kind="text_delta", message_id=self._stream_message_id, text=delta.get("text", ""),
-                parent_tool_use_id=message.parent_tool_use_id,
+                kind="text_delta", message_id=self._stream_message_id if parent is None else None,
+                text=delta.get("text", ""), parent_tool_use_id=parent,
             )]
         return []
 
@@ -176,7 +181,6 @@ class SdkTranslator:
                                "input": block.input})
             elif name == "ThinkingBlock":
                 blocks.append({"type": "thinking"})
-        self._stream_message_id = None
         # `error` is the SDK's code for a turn the API refused (`rate_limit`, `billing_error`...): a code, no content.
         error = getattr(message, "error", None)
         return [EngineMessage(
