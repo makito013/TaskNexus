@@ -58,7 +58,7 @@ describe('a replay without the interior of the ended sub-agents', () => {
     const state = filtered()
     expect(mapValues(state.subagents.byId, (entry) => entry.status)).toEqual({
       toolu_a: 'completed', toolu_nested: 'running', toolu_b: 'completed', toolu_c: 'running', toolu_d: 'completed',
-      send_d: 'completed', toolu_e: 'unresponsive',
+      send_d: 'completed', toolu_e: 'unresponsive', toolu_f: 'stopped',
     })
     expect(state.cards.filter((card) => card.status === 'pending').map((card) => card.id)).toEqual(['perm_c', 'perm_e', 'perm_main'])
     expect(state.pendingCount).toBe(3)

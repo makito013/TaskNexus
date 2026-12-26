@@ -86,6 +86,22 @@ describe('ChatPanel', () => {
     expect(screen.getByText('Execução de automação: só acompanhamento.')).toBeTruthy()
   })
 
+  it('shows the tail and what comes live after the replay that covered the end of the log (card 423)', async () => {
+    vi.spyOn(chatApi, 'fetchEvents').mockResolvedValue({ events: [], last_seq: 950 })
+    renderPanel()
+    await waitFor(() => expect(sockets).toHaveLength(1))
+    const { onEvent, subagentDetail } = sockets[0].options
+    expect(subagentDetail).toBeUndefined()
+    act(() => {
+      onEvent({ type: 'message.user', seq: 949, text: 'Do trecho final', client_msg_id: 'c1' })
+      onEvent({ type: 'replay.complete', seq: null, last_seq: 950 })
+      onEvent({ type: 'message.user', seq: 951, text: 'Ao vivo', client_msg_id: 'c2' })
+    })
+    const log = screen.getByRole('log', { name: 'Conversa de Revisar PR' })
+    expect(log.textContent).toContain('Do trecho final')
+    expect(log.textContent).toContain('Ao vivo')
+  })
+
   it('closes the socket off screen and opens it again on the way back', async () => {
     vi.spyOn(chatApi, 'fetchEvents').mockResolvedValue({ events: [], last_seq: 0 })
     renderPanel()

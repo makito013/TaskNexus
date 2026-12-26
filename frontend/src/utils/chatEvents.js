@@ -396,19 +396,24 @@ function readInterior(rows) {
 // What the server read of one sub-agent joins what this screen already has of it. It is older than what came live, so
 // a result that is here stays; and it is the whole log, so its order comes first. Not an event of the conversation:
 // `lastSeq` does not move.
+//
+// The status of a tool gives way to a result only the log had: an open one always, and a cancelled one when it was
+// cancelled here for having no result (its turn was interrupted). A cancelled approval stays: that tool never ran.
 function onSubagentInterior(state, event) {
   const parent = event.parent_tool_use_id
   const entry = state.subagents.byId[parent]
   if (!entry) return state
   const fetched = readInterior(event.events ?? [])
   const items = [...fetched.keys(), ...entry.items.filter((id) => !fetched.has(id))]
+  const refused = new Set(state.cards.filter((card) => card.status === 'cancelled' || card.status === 'expired').map((card) => card.toolUseId))
   const toolsById = { ...state.toolsById }
   for (const id of items) {
     const known = toolsById[id]
     const read = fetched.get(id)
     const result = known?.result ?? read?.result ?? null
     let status = known?.status ?? 'running'
-    if (result && OPEN_TOOL_STATUSES.has(status)) status = result.isError ? 'failed' : 'done'
+    const assumedOver = status === 'cancelled' && !known.result && !refused.has(id)
+    if (result && (OPEN_TOOL_STATUSES.has(status) || assumedOver)) status = result.isError ? 'failed' : 'done'
     const tool = {
       permissionId: null,
       ...known,
