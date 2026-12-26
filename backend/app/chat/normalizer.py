@@ -112,6 +112,9 @@ class NormalizerState:
     # Background tasks the runtime gave up on (`give_up_task`): their end is in the log, but a real
     # end that still comes is logged after it.
     unresponsive_tasks: set = field(default_factory=set)
+    # Foreground tasks still open when their turn ended in error (an interrupt): the screen shows them stopped and
+    # the CLI may never send their end, so a new start of one is a new run, not a repeated start.
+    interrupted_tasks: set = field(default_factory=set)
     # A terminal `task_updated` waits here for the notification that follows it with the summary
     # and the usage (observed order on the real CLI); any other message releases it as is.
     pending_ends: dict = field(default_factory=dict)  # task_id -> subagent.ended payload
@@ -341,6 +344,11 @@ class Normalizer:
     def _on_result(self, message: EngineMessage) -> list[ChatEvent]:
         data = message.data
         assistant_error, self.state.assistant_error = self.state.assistant_error, None
+        if data.get("is_error"):
+            self.state.interrupted_tasks.update(
+                task_id for task_id, task in self.state.tasks.items()
+                if not task.background and task_id not in self.state.ended_tasks
+            )
         return [ChatEvent("turn.ended", {
             "subtype": data.get("subtype"),
             "is_error": bool(data.get("is_error")),
@@ -407,7 +415,8 @@ class Normalizer:
         if data.get("task_type") not in SUBAGENT_TASK_TYPES or not task_id:
             return []
         known = self.state.tasks.get(task_id)
-        if known is not None and task_id not in self.state.ended_tasks and task_id not in self.state.unresponsive_tasks:
+        over = (self.state.ended_tasks, self.state.unresponsive_tasks, self.state.interrupted_tasks)
+        if known is not None and not any(task_id in tasks for tasks in over):
             return []  # the same start twice
         if known is not None:
             parent = known.parent_tool_use_id
@@ -417,6 +426,7 @@ class Normalizer:
             return []
         self.state.ended_tasks.discard(task_id)
         self.state.unresponsive_tasks.discard(task_id)
+        self.state.interrupted_tasks.discard(task_id)
         background = self.starts_in_background(data)
         self.state.tasks[task_id] = SubagentTask(parent_tool_use_id=parent, background=background)
         self._counter(parent)

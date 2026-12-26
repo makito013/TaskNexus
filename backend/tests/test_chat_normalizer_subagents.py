@@ -1,6 +1,8 @@
 """Sub-agent events (fatia 4, S2/S3): pure, no SDK. Shapes from probe H-C (03b-provas-fase4.md)."""
 from __future__ import annotations
 
+import pytest
+
 from app.chat.engine import EngineMessage
 from app.chat.normalizer import (
     SUBAGENT_MAX_EVENTS,
@@ -309,3 +311,25 @@ def test_closing_the_process_stops_a_resumed_task_that_is_still_running():
 
     assert [(e.kind, e.payload["parent_tool_use_id"], e.payload["status"]) for e in n.close_open_tasks()] == [
         ("subagent.ended", P, "stopped")]
+
+
+@pytest.mark.parametrize("terminal_message_first", [False, True])
+def test_a_foreground_task_of_an_interrupted_turn_can_start_again(terminal_message_first):
+    n = Normalizer()
+    _started(n)
+    n.feed(EngineMessage(kind="result", data={"is_error": True, "subtype": "error_during_execution"}))
+    if terminal_message_first:
+        assert _kinds(_finish(n)) == ["subagent.ended"]
+
+    again = _started(n, parent=RESUME)
+
+    assert [(e.kind, e.payload["parent_tool_use_id"]) for e in again] == [("subagent.started", P)]
+    assert _started(n, parent=RESUME) == []
+
+
+def test_a_turn_that_ends_in_error_does_not_reopen_a_background_task():
+    n = Normalizer()
+    _started(n, is_backgrounded=True)
+    n.feed(EngineMessage(kind="result", data={"is_error": True}))
+
+    assert _started(n, parent=RESUME, is_backgrounded=True) == []
