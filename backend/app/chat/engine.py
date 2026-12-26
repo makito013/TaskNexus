@@ -203,6 +203,10 @@ class ChatSpec:
     connect_timeout: float = DEFAULT_CONNECT_TIMEOUT
     # Set only for an automation chat (ADR-AUT-01): one catch-all gate decides, nothing ever asks the user.
     unattended: UnattendedPolicy | None = None
+    # Browser access (card 349): ask the CLI for Claude in Chrome. The CLI decides whether it exists for the agent.
+    chrome: bool = False
+    # Why `chrome` is off in a chat with a person ("disabled" | "start_failed"); None when it is on.
+    chrome_off_reason: str | None = None
 
     def validate(self) -> None:
         """Raise ArgvValueError for anything that must not reach the command line."""
@@ -215,6 +219,8 @@ class ChatSpec:
         if self.permission_mode not in ALLOWED_PERMISSION_MODES:
             raise ArgvValueError("permission_mode", "not an allowed mode")
         if self.unattended is not None:
+            if self.chrome:
+                raise ArgvValueError("chrome", "an unattended chat never has browser access")
             try:
                 self.unattended.validate()
             except ValueError as exc:
@@ -305,6 +311,10 @@ class PermissionDecision:
 CanUseTool = Callable[[str, dict, PermissionContext], Awaitable[PermissionDecision]]
 
 
+def _deny_browser(tool_name: str, tool_input: object, agent_id: str | None) -> tuple[str, str | None]:
+    return "deny", "Browser access is not available in this chat."
+
+
 @dataclass
 class EngineCallbacks:
     can_use_tool: CanUseTool
@@ -320,6 +330,13 @@ class EngineCallbacks:
     # Automation chat only (ADR-AUT-01): the verdict of the one catch-all PreToolUse gate, (tool_name, tool_input,
     # agent_id) -> ("allow" | "deny", reason). The runtime owns it (it logs every denial); None everywhere else.
     unattended_gate: Callable[[str, dict, str | None], Awaitable[tuple[str, str | None]]] | None = None
+    # Browser access (card 349), chat with a person only. The verdict of every browser tool, (tool_name, tool_input,
+    # agent_id) -> ("pass" | "ask" | "deny", reason); denied unless the runtime says otherwise.
+    browser_gate: Callable[[str, object, str | None], tuple[str, str | None]] = _deny_browser
+    # (tool_name, tool_input, tool_response) of a listing or a selection that ran; the text goes to the model.
+    browser_result: Callable[[str, object, object], str | None] = lambda tool_name, tool_input, response: None
+    # A browser tool failed.
+    browser_failure: Callable[[str], None] = lambda tool_name: None
 
 
 class ChatProcess(Protocol):

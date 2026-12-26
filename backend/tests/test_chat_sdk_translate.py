@@ -124,7 +124,7 @@ def test_the_options_register_the_pretooluse_hooks_for_connectors_edits_and_shel
     options = _hook_options(connector_gate=lambda tool_name: "deny")
 
     matchers = {m.matcher: m for m in options.hooks["PreToolUse"]}
-    assert set(matchers) == {"mcp__claude_ai_.*", "Edit|MultiEdit|NotebookEdit|Write", "Bash|CronCreate|DesignSync|EnterWorktree|ExitWorktree|Monitor|PowerShell|ScheduleWakeup|SendMessage"}
+    assert set(matchers) == {"mcp__claude_ai_.*", "Edit|MultiEdit|NotebookEdit|Write", "Bash|CronCreate|DesignSync|EnterWorktree|ExitWorktree|Monitor|PowerShell|ScheduleWakeup|SendMessage", "mcp__claude-in-chrome__.*"}
     assert "Stop" in options.hooks
     connector = _run_hook(options, "mcp__claude_ai_.*", "mcp__claude_ai_Drive__read", {})
     assert connector["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -138,6 +138,7 @@ def test_the_gates_of_the_product_fail_closed_and_the_connector_gate_keeps_its_d
     on_failure = {m.matcher: m.on_failure for m in options.hooks["PreToolUse"]}
     assert on_failure["Edit|MultiEdit|NotebookEdit|Write"] == "block"
     assert on_failure["Bash|CronCreate|DesignSync|EnterWorktree|ExitWorktree|Monitor|PowerShell|ScheduleWakeup|SendMessage"] == "block"
+    assert on_failure["mcp__claude-in-chrome__.*"] == "block"
     assert on_failure["mcp__claude_ai_.*"] is None
 
 
@@ -572,3 +573,107 @@ def test_a_plain_system_message_is_still_system_other_next_to_the_task_handlers(
     out, = _translate(sdk.SystemMessage(subtype="background_tasks_changed", data={"tasks": []}))
 
     assert (out.kind, out.subtype) == ("system_other", "background_tasks_changed")
+
+
+# -- browser access (card 349) --------------------------------------------------------------------------------
+
+BROWSER_GATE = "mcp__claude-in-chrome__.*"
+LIST_TOOL = "mcp__claude-in-chrome__list_connected_browsers"
+SELECT_TOOL = "mcp__claude-in-chrome__select_browser"
+READ_PAGE = "mcp__claude-in-chrome__read_page"
+
+
+def _run_event_hook(options, event: str, matcher: str, **input_data) -> dict:
+    (entry,) = [m for m in options.hooks[event] if m.matcher == matcher]
+    (hook,) = entry.hooks
+    return asyncio.run(hook(input_data, None, None))
+
+
+def test_the_browser_gate_denies_until_the_runtime_provides_its_verdict():
+    answer = _run_hook(_hook_options(), BROWSER_GATE, READ_PAGE, {})
+
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("verdict,expected", [
+    (("pass", None), None), (("ask", "browser_action"), "ask"), (("deny", "list first"), "deny"),
+    (("allow", None), "deny"), ((None, None), "deny"), (("", None), "deny"),
+])
+def test_the_browser_gate_lets_through_only_an_exact_pass_and_never_says_allow(verdict, expected):
+    seen = []
+    options = _hook_options(browser_gate=lambda *args: seen.append(args) or verdict)
+
+    answer = _run_hook(options, BROWSER_GATE, READ_PAGE, {"tabId": 1}, agent_id="sub-1")
+
+    assert seen == [(READ_PAGE, {"tabId": 1}, "sub-1")]
+    if expected is None:
+        assert answer == {}
+    else:
+        assert answer["hookSpecificOutput"]["permissionDecision"] == expected
+        assert answer["hookSpecificOutput"]["permissionDecisionReason"]
+        if verdict[1]:
+            assert answer["hookSpecificOutput"]["permissionDecisionReason"] == verdict[1]
+
+
+def test_a_browser_gate_that_raises_never_answers_no_opinion():
+    """The failure reaches the SDK, and `on_failure="block"` makes it a refusal of the tool."""
+    def broken(*args):
+        raise RuntimeError("boom")
+
+    options = _hook_options(browser_gate=broken)
+    (entry,) = [m for m in options.hooks["PreToolUse"] if m.matcher == BROWSER_GATE]
+
+    assert entry.on_failure == "block"
+    with pytest.raises(RuntimeError):
+        _run_hook(options, BROWSER_GATE, READ_PAGE, {})
+
+
+def test_the_answer_of_a_listing_reaches_the_runtime_raw_and_its_text_goes_to_the_model():
+    seen, blocks = [], [{"type": "text", "text": "[]"}]
+    options = _hook_options(browser_result=lambda *args: seen.append(args) or "ask the user first")
+
+    answer = _run_event_hook(options, "PostToolUse", LIST_TOOL, tool_name=LIST_TOOL, tool_input={}, tool_response=blocks)
+
+    assert seen == [(LIST_TOOL, {}, blocks)] and seen[0][2] is blocks
+    assert answer == {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "ask the user first"}}
+
+
+def test_a_selection_answer_with_nothing_to_add_is_an_empty_dict():
+    seen = []
+    options = _hook_options(browser_result=lambda *args: seen.append(args))
+    tool_input = {"deviceId": "device-0001"}
+
+    answer = _run_event_hook(options, "PostToolUse", SELECT_TOOL, tool_name=SELECT_TOOL, tool_input=tool_input,
+                             tool_response="x")
+
+    assert answer == {} and seen == [(SELECT_TOOL, tool_input, "x")]
+
+
+def test_a_failure_of_any_browser_tool_reaches_the_runtime():
+    seen = []
+    options = _hook_options(browser_failure=seen.append)
+
+    answer = _run_event_hook(options, "PostToolUseFailure", BROWSER_GATE, tool_name=READ_PAGE, tool_input={}, error="x")
+
+    assert answer == {} and seen == [READ_PAGE]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("backend,agent", [("1", {}), (None, {"CLAUDE_CODE_ENABLE_CFC": "1"}), ("", {})])
+def test_without_browser_access_the_variable_that_loads_it_is_answered_with_no_chrome(monkeypatch, backend, agent, strict):
+    monkeypatch.delenv("CLAUDE_CODE_ENABLE_CFC", raising=False)
+    if backend is not None:
+        monkeypatch.setenv("CLAUDE_CODE_ENABLE_CFC", backend)
+
+    argv = _argv(_spec(env=agent, strict_mcp=strict))
+
+    assert "--no-chrome" in argv and "--chrome" not in argv
+    assert ("--strict-mcp-config" in argv) is strict
+
+
+def test_without_browser_access_nor_that_variable_no_browser_flag_is_passed(monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_ENABLE_CFC", raising=False)
+
+    argv = _argv(_spec())
+
+    assert "--no-chrome" not in argv and "--chrome" not in argv

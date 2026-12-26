@@ -1,5 +1,5 @@
 """The SDK options of an automation chat (ADR-AUT-01, B3): exactly one catch-all PreToolUse gate (`matcher=None`,
-fails closed), none of the three gates of a supervised chat; and the SDK signals the runner reads (assistant
+fails closed), none of the gates of a supervised chat; and the SDK signals the runner reads (assistant
 error, API error status, rate limit) reach `EngineMessage`."""
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def test_an_unattended_spawn_registers_exactly_one_catch_all_gate_that_fails_clo
     (matcher,) = options.hooks["PreToolUse"]
 
     assert matcher.matcher is None and matcher.on_failure == "block"
-    assert "Stop" in options.hooks
+    assert set(options.hooks) == {"Stop", "PreToolUse"}  # none of the browser hooks: the one gate denies those tools
     assert options.can_use_tool is not None  # AskUserQuestion/ExitPlanMode only reach the hook with it (phase A)
     denied = _run(matcher, "Bash", {"command": "x"}, agent_id="sub-1")
     assert denied == {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
@@ -46,13 +46,18 @@ def test_an_unattended_spawn_registers_exactly_one_catch_all_gate_that_fails_clo
     assert calls == [("Bash", {"command": "x"}, "sub-1"), ("Read", {"file_path": "C:/work/proj/a.txt"}, None)]
 
 
-def test_a_supervised_spawn_keeps_its_three_gates():
+def test_a_supervised_spawn_keeps_its_four_gates():
     options = _options(_spec())
     matchers = [m.matcher for m in options.hooks["PreToolUse"]]
     assert matchers == [
         "mcp__claude_ai_.*", "Edit|MultiEdit|NotebookEdit|Write",
         "Bash|CronCreate|DesignSync|EnterWorktree|ExitWorktree|Monitor|PowerShell|ScheduleWakeup|SendMessage",
+        "mcp__claude-in-chrome__.*",
     ]
+    assert [m.matcher for m in options.hooks["PostToolUse"]] == [
+        "mcp__claude-in-chrome__list_connected_browsers", "mcp__claude-in-chrome__select_browser",
+    ]
+    assert [m.matcher for m in options.hooks["PostToolUseFailure"]] == ["mcp__claude-in-chrome__.*"]
 
 
 def test_an_unattended_spawn_without_its_gate_never_starts():
@@ -77,6 +82,13 @@ def test_an_unattended_spec_refuses_plan_and_full_access(mode):
 
     with pytest.raises(ArgvValueError):
         _spec(unattended=POLICY, permission_mode=mode).validate()
+
+
+def test_an_unattended_spec_refuses_browser_access():
+    from app.chat.engine import ArgvValueError
+
+    with pytest.raises(ArgvValueError):
+        _spec(unattended=POLICY, chrome=True).validate()
 
 
 def test_a_deny_decision_never_interrupts():
