@@ -1,0 +1,85 @@
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createChatState, reduceChatEvents } from './chatEvents.js'
+
+// Card 423: a replay without what the ended sub-agents did gives the same screen as the whole log. The backend suite
+// (tests/test_chat_ws.py) reads the same file and proves that the server leaves out exactly `omitted_seqs` and that
+// the sub-agent route brings exactly `interior_seqs`, so the filter is not written a second time here.
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const FIXTURE = JSON.parse(readFileSync(path.join(HERE, '../../../backend/tests/fixtures/chat_replay_equivalence.json'), 'utf8'))
+const KEY = 'example::claude::abc123'
+const NESTED = 'toolu_nested'
+const omitted = new Set(FIXTURE.omitted_seqs)
+const LAST_SEQ = FIXTURE.events.at(-1).seq
+
+const live = (type, payload) => ({ type, session_key: KEY, seq: null, ts: 1750000000, ...payload })
+const replay = (rows) => reduceChatEvents(createChatState(), [
+  live('session.state', FIXTURE.session_state),
+  ...rows.map(({ seq, ts, kind, payload }) => ({ type: kind, session_key: KEY, seq, ts, ...payload })),
+  live('replay.complete', { last_seq: LAST_SEQ }),
+])
+const whole = () => replay(FIXTURE.events)
+const filtered = () => replay(FIXTURE.events.filter((row) => !omitted.has(row.seq)))
+
+const mapValues = (object, map) => Object.fromEntries(Object.entries(object).map(([key, value]) => [key, map(value)]))
+
+// `type` of the nested sub-agent: its start does not say it, and the call that does is one of the omitted (accepted, C23).
+function withoutNestedType(state) {
+  const byId = mapValues(state.subagents.byId, (entry) => (entry.id === NESTED ? { ...entry, type: null } : entry))
+  return { ...state, subagents: { ...state.subagents, byId } }
+}
+
+// What the replay may leave out: the tools of the sub-agents and the lists that name them.
+function withoutInterior(state) {
+  const plain = withoutNestedType(state)
+  return {
+    ...plain,
+    toolsById: Object.fromEntries(Object.entries(plain.toolsById).filter(([, tool]) => !tool.parentToolUseId)),
+    subagents: { ...plain.subagents, byId: mapValues(plain.subagents.byId, ({ items: _items, lastTool: _lastTool, ...entry }) => entry) },
+  }
+}
+
+function withInteriors(state) {
+  return reduceChatEvents(state, Object.entries(FIXTURE.interior_seqs).map(([parent, seqs]) => ({
+    type: 'local.subagent_interior',
+    parent_tool_use_id: parent,
+    events: FIXTURE.events.filter((row) => seqs.includes(row.seq)),
+  })))
+}
+
+describe('a replay without the interior of the ended sub-agents', () => {
+  it('gives the state of the whole log but for that interior', () => {
+    expect(withoutInterior(filtered())).toEqual(withoutInterior(whole()))
+  })
+
+  it('keeps what the screen reads: status, approvals, queue, shells and the turn', () => {
+    const state = filtered()
+    expect(mapValues(state.subagents.byId, (entry) => entry.status)).toEqual({
+      toolu_a: 'completed', toolu_nested: 'running', toolu_b: 'completed', toolu_c: 'running', toolu_d: 'completed',
+      send_d: 'completed', toolu_e: 'unresponsive',
+    })
+    expect(state.cards.filter((card) => card.status === 'pending').map((card) => card.id)).toEqual(['perm_c', 'perm_e', 'perm_main'])
+    expect(state.pendingCount).toBe(3)
+    expect(state.queue.map((item) => item.text)).toEqual(['And translate it'])
+    expect(state.shells).toEqual({ shell_1: 'running', shell_2: 'ended' })
+    expect(state.turn).toMatchObject({ running: true, tool: 'Write' })
+    expect(state.lastSeq).toBe(LAST_SEQ)
+  })
+
+  it('names the same sub-agent as the origin of every approval', () => {
+    const origins = (state) => state.cards.map((card) => [card.id, card.parentToolUseId ?? state.toolsById[card.toolUseId]?.parentToolUseId ?? null])
+    expect(origins(filtered())).toEqual(origins(whole()))
+    expect(Object.fromEntries(origins(filtered()))).toMatchObject({ perm_a: 'toolu_a', perm_d: 'toolu_d', perm_main: null })
+  })
+
+  it('is the whole log again once the interiors were read', () => {
+    const joined = withInteriors(filtered())
+    expect(withoutNestedType(joined)).toEqual(withoutNestedType(withInteriors(whole())))
+    // Against the plain log: the same tools, but for the open one of a sub-agent that is over.
+    const log = whole()
+    expect(joined.toolsById).toEqual({ ...log.toolsById, a3: { ...log.toolsById.a3, status: 'cancelled' } })
+    expect(joined.subagents.byId.toolu_d.items).toEqual(['d1', 'd2', 'd3'])
+  })
+})

@@ -5,6 +5,7 @@ import asyncio
 import json
 import sqlite3
 import threading
+from pathlib import Path
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -715,3 +716,22 @@ def test_the_sub_agent_route_says_when_there_is_more(env, monkeypatch):
     page = env.client.get(f"/api/chat/sessions/{key}/subagent-events", params={"parent_tool_use_id": "p"}).json()
 
     assert [e["seq"] for e in page["events"]] == [3, 5, 8] and page["has_more"] is True
+
+
+def test_the_equivalence_fixture_is_what_the_server_leaves_out_and_brings_back(env):
+    """The frontend reads the same file (chatEvents.replayEquivalence.test.js) to prove that the screen state of this
+    filtered replay is the one of the whole log."""
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "chat_replay_equivalence.json").read_text("utf-8"))
+    key = seed_log(env, fixture["events"])
+    every_seq = [e["seq"] for e in fixture["events"]]
+
+    whole, _ = replayed(env, key, "since=0")
+    filtered, complete = replayed(env, key, "since=0&subagent_detail=active")
+
+    assert [f["seq"] for f in whole] == every_seq
+    assert filtered == [f for f in whole if f["seq"] not in fixture["omitted_seqs"]]
+    assert [f["seq"] for f in filtered] == [seq for seq in every_seq if seq not in fixture["omitted_seqs"]]
+    assert complete["last_seq"] == every_seq[-1]
+    for parent, seqs in fixture["interior_seqs"].items():
+        page = env.client.get(f"/api/chat/sessions/{key}/subagent-events", params={"parent_tool_use_id": parent}).json()
+        assert page["events"] == [e for e in fixture["events"] if e["seq"] in seqs], parent
