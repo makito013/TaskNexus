@@ -10,6 +10,7 @@ cwd under `C:/tmp/tn-v3-t2/folders/contract` (never a folder of the user).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import os
 import uuid
@@ -692,3 +693,84 @@ async def test_a_sub_agent_is_logged_with_its_lifecycle_and_its_tools_tied_to_th
     assert sub_calls and sub_results
     assert len(ended) == 1 and ended[0]["parent_tool_use_id"] == parent and ended[0]["status"] == "completed"
     assert ended[0]["summary"] and "output_file" not in ended[0]
+
+
+# -- browser access (card 349): the gate and the listing the browser rules are built on -----------------------
+
+BROWSER_PREFIX = "mcp__claude-in-chrome__"
+LIST_BROWSERS = BROWSER_PREFIX + "list_connected_browsers"
+
+
+async def test_the_browser_hooks_fire_and_the_listing_arrives_as_text_blocks_with_json(tmp_path, cli):
+    """The PreToolUse matcher of the prefix fires, and the PostToolUse gets the listing in the form the reader expects.
+
+    Read only: a catch-all gate denies everything but the listing (and `ToolSearch`, which loads it), so
+    `select_browser` can never run here: it would change the last choice of the profile. The flag always runs with the
+    current profile, never with a temporary `CLAUDE_CONFIG_DIR` (the CLI registers the profile that started last).
+    The assertions never carry the listing itself: it holds device ids and names."""
+    if os.getenv("CLAUDE_CONFIG_DIR"):
+        pytest.skip("runs only with the default profile")
+    gated: list[str] = []
+    responses: list = []
+
+    def denied(reason: str) -> dict:
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                       "permissionDecisionReason": reason}}
+
+    async def only_the_listing(input_data, tool_use_id, context):
+        return {} if input_data.get("tool_name") in (LIST_BROWSERS, "ToolSearch") else denied("not part of this test")
+
+    async def browser_gate(input_data, tool_use_id, context):
+        gated.append(input_data.get("tool_name"))
+        return {}
+
+    async def browser_result(input_data, tool_use_id, context):
+        responses.append(input_data.get("tool_response"))
+        return {}
+
+    options = dataclasses.replace(
+        AgentSdkEngine._build_options(
+            sdk, ChatSpec(cli_path=cli.path, cwd=str(tmp_path), model="haiku", session_id=str(uuid.uuid4())),
+            EngineCallbacks(can_use_tool=_no_tool, on_stop=_no_stop), lambda line: None),
+        extra_args={"chrome": None, "strict-mcp-config": None},
+        setting_sources=[],
+        hooks={
+            "PreToolUse": [
+                sdk.HookMatcher(matcher=None, hooks=[only_the_listing], on_failure="block"),
+                sdk.HookMatcher(matcher=BROWSER_PREFIX + ".*", hooks=[browser_gate], on_failure="block"),
+            ],
+            "PostToolUse": [sdk.HookMatcher(matcher=LIST_BROWSERS, hooks=[browser_result])],
+        },
+    )
+    client = sdk.ClaudeSDKClient(options)
+    try:
+        await asyncio.wait_for(client.connect(), 60)
+        deadline = asyncio.get_running_loop().time() + 20
+        while True:
+            servers = (await client.get_mcp_status()).get("mcpServers") or []
+            status = next((s.get("status") for s in servers if s.get("name") == "claude-in-chrome"), None)
+            if status not in (None, "pending") or asyncio.get_running_loop().time() > deadline:
+                break
+            await asyncio.sleep(0.5)
+        if status != "connected":
+            pytest.skip(f"this profile has no browser access (status: {status})")
+        await client.query(f"Call the tool {LIST_BROWSERS} exactly once, with no arguments, then reply with only DONE. "
+                           "Use no other tool, except ToolSearch if you need it to load that one.")
+
+        async def until_the_result():
+            async for _ in client.receive_response():
+                pass
+
+        await asyncio.wait_for(until_the_result(), 120)
+    finally:
+        await asyncio.wait_for(client.disconnect(), 15)
+
+    assert gated and set(gated) == {LIST_BROWSERS}
+    assert responses, "the PostToolUse of the listing did not fire"
+    blocks = responses[0]
+    is_block_list = isinstance(blocks, list) and all(
+        isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) for b in blocks)
+    assert is_block_list, f"unexpected container: {type(blocks).__name__}"
+    has_devices = any('"deviceId"' in b["text"] for b in blocks)
+    if not has_devices:
+        pytest.skip("no browser is connected to the account of this profile")
