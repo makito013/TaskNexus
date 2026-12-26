@@ -324,10 +324,6 @@ async def _second_browser_appears(rig, runtime):
     list_browsers(rig, listing(WORK, HOME, in_use=HOME))
 
 
-async def _a_tool_fails(rig, runtime):
-    callbacks(rig).browser_failure(CLICK)
-
-
 async def _clear(rig, runtime):
     before = len(rig.id_changes)
     rig.engine.last.push(init_message("22222222-2222-4222-8222-222222222222"))
@@ -338,7 +334,7 @@ async def _dropped_then_settled_again(rig, runtime):
     list_browsers(rig, listing(HOME))
 
 
-@pytest.mark.parametrize("change", [_second_browser_appears, _a_tool_fails, _clear, _dropped_then_settled_again])
+@pytest.mark.parametrize("change", [_second_browser_appears, _clear, _dropped_then_settled_again])
 @pytest.mark.parametrize("scope", ["once", "session"])
 async def test_an_action_approved_after_the_browser_changed_does_not_run_and_grants_nothing(db, change, scope):
     async with Rig(db) as rig:
@@ -353,7 +349,24 @@ async def test_an_action_approved_after_the_browser_changed_does_not_run_and_gra
         after = callbacks(rig).browser_gate(READ, {}, None)[0]
 
     assert decision.behavior == "deny" and decision.message and not decision.interrupt
-    assert after != "pass"
+    assert after != "pass" and runtime.browser.granted is False
+
+
+@pytest.mark.parametrize("scope,after_listing", [("once", "ask"), ("session", "pass")])
+async def test_an_action_approved_after_a_failure_waits_for_a_listing_that_keeps_the_browser(db, scope, after_listing):
+    """The browser is the same, so the grant stands; it covers nothing until a listing confirms that browser."""
+    async with Rig(db) as rig:
+        runtime = await start(rig)
+        list_browsers(rig, listing(WORK))
+        permission_id, waiting, _ = await card(rig, runtime, READ, {})
+        callbacks(rig).browser_failure(CLICK)
+        await runtime.decide(permission_id, behavior="allow", scope=scope)
+        decision = await answer(waiting)
+        before_listing = callbacks(rig).browser_gate(READ, {}, None)[0]
+        list_browsers(rig, listing(WORK))
+        gate = callbacks(rig).browser_gate(READ, {}, None)[0]
+
+    assert decision.behavior == before_listing == "deny" and gate == after_listing
 
 
 async def test_the_browser_that_changes_while_the_card_is_being_written_is_noticed(db):
