@@ -25,7 +25,7 @@ pytestmark = [
 ]
 sdk = pytest.importorskip("claude_agent_sdk")
 
-from app.chat import connectors  # noqa: E402
+from app.chat import browser, connectors  # noqa: E402
 from app.chat.availability import CliResolver  # noqa: E402
 from app.chat.engine import ChatSpec, ConnectorPolicy, EngineCallbacks, ResumeFailed, SpawnFailed  # noqa: E402
 from app.chat.sdk_engine import AgentSdkEngine, SdkTranslator  # noqa: E402
@@ -697,9 +697,6 @@ async def test_a_sub_agent_is_logged_with_its_lifecycle_and_its_tools_tied_to_th
 
 # -- browser access (card 349): the gate and the listing the browser rules are built on -----------------------
 
-BROWSER_PREFIX = "mcp__claude-in-chrome__"
-LIST_BROWSERS = BROWSER_PREFIX + "list_connected_browsers"
-
 
 async def test_the_browser_hooks_fire_and_the_listing_arrives_as_text_blocks_with_json(tmp_path, cli):
     """The PreToolUse matcher of the prefix fires, and the PostToolUse gets the listing in the form the reader expects.
@@ -718,7 +715,7 @@ async def test_the_browser_hooks_fire_and_the_listing_arrives_as_text_blocks_wit
                                        "permissionDecisionReason": reason}}
 
     async def only_the_listing(input_data, tool_use_id, context):
-        return {} if input_data.get("tool_name") in (LIST_BROWSERS, "ToolSearch") else denied("not part of this test")
+        return {} if input_data.get("tool_name") in (browser.LIST_TOOL, "ToolSearch") else denied("not part of this test")
 
     async def browser_gate(input_data, tool_use_id, context):
         gated.append(input_data.get("tool_name"))
@@ -737,9 +734,9 @@ async def test_the_browser_hooks_fire_and_the_listing_arrives_as_text_blocks_wit
         hooks={
             "PreToolUse": [
                 sdk.HookMatcher(matcher=None, hooks=[only_the_listing], on_failure="block"),
-                sdk.HookMatcher(matcher=BROWSER_PREFIX + ".*", hooks=[browser_gate], on_failure="block"),
+                sdk.HookMatcher(matcher=browser.HOOK_MATCHER, hooks=[browser_gate], on_failure="block"),
             ],
-            "PostToolUse": [sdk.HookMatcher(matcher=LIST_BROWSERS, hooks=[browser_result])],
+            "PostToolUse": [sdk.HookMatcher(matcher=browser.LIST_TOOL, hooks=[browser_result])],
         },
     )
     client = sdk.ClaudeSDKClient(options)
@@ -754,7 +751,7 @@ async def test_the_browser_hooks_fire_and_the_listing_arrives_as_text_blocks_wit
             await asyncio.sleep(0.5)
         if status != "connected":
             pytest.skip(f"this profile has no browser access (status: {status})")
-        await client.query(f"Call the tool {LIST_BROWSERS} exactly once, with no arguments, then reply with only DONE. "
+        await client.query(f"Call the tool {browser.LIST_TOOL} exactly once, with no arguments, then reply with only DONE. "
                            "Use no other tool, except ToolSearch if you need it to load that one.")
 
         async def until_the_result():
@@ -765,8 +762,9 @@ async def test_the_browser_hooks_fire_and_the_listing_arrives_as_text_blocks_wit
     finally:
         await asyncio.wait_for(client.disconnect(), 15)
 
-    assert gated and set(gated) == {LIST_BROWSERS}
+    assert gated and set(gated) == {browser.LIST_TOOL}
     assert responses, "the PostToolUse of the listing did not fire"
+    assert browser.parse_listing(responses[0]) is not None, "the reader does not understand the listing of this CLI"
     blocks = responses[0]
     is_block_list = isinstance(blocks, list) and all(
         isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) for b in blocks)
