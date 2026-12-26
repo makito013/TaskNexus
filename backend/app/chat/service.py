@@ -59,6 +59,15 @@ def _automation_fields(row: dict) -> dict:
     }
 
 
+def is_subagent_detail(event: dict, parents: set[str]) -> bool:
+    """Whether a logged event is a tool call or a tool result of one of these sub-agents. Closed list (card 423):
+    its lifecycle, its approvals and everything else always go in a replay."""
+    return (
+        event["kind"] in ("message.assistant", "tool.result")
+        and event["payload"].get("parent_tool_use_id") in parents
+    )
+
+
 class UnattendedObserver(Protocol):
     """Who listens to an automation chat (the runner's executor). Called from the runtime's owner task: each
     method only queues, never waits (contract C2)."""
@@ -857,6 +866,20 @@ class ChatService:
             raise ChatError("session_not_found")
         events, last_seq, has_more = await self.chat_store.events_since(key, since, limit)
         return {"events": events, "last_seq": last_seq, "has_more": has_more}
+
+    async def subagent_events(self, key: str, parent_tool_use_id: str, since: int) -> dict:
+        """What one sub-agent did, for its detail (card 423). An unknown sub-agent has an empty list."""
+        if await self.chat_store.get_chat_session(key) is None:
+            raise ChatError("session_not_found")
+        events, last_seq, has_more = await self.chat_store.subagent_events_since(key, parent_tool_use_id, since)
+        return {"events": events, "last_seq": last_seq, "has_more": has_more}
+
+    async def subagents_left_out(self, key: str, cutoff: int, subagent_detail: str | None) -> set[str]:
+        """The sub-agents whose tool calls and results a replay up to `cutoff` leaves out: the ended ones when the
+        client asks for `active` only, none for any other value (card 423)."""
+        if subagent_detail != "active":
+            return set()
+        return await self.chat_store.ended_subagent_parents(key, cutoff)
 
     async def health(self) -> dict:
         sdk = self.sdk_status()

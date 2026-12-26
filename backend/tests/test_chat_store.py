@@ -838,3 +838,82 @@ async def test_first_task_parents_keeps_the_first_parent_of_each_task_of_that_co
     await store.append_event(KEY, "subagent.ended", {"parent_tool_use_id": "toolu_x", "task_id": "a5"})
 
     assert await store.first_task_parents(KEY) == {"a1": "toolu_agent", "a2": "toolu_two"}
+
+
+async def _log(store, *events, key=KEY):
+    for kind, payload in events:
+        await store.append_event(key, kind, payload)
+
+
+def _started(parent, task_id="a1"):
+    return "subagent.started", {"parent_tool_use_id": parent, "task_id": task_id}
+
+
+def _ended(parent, status="completed"):
+    return "subagent.ended", {"parent_tool_use_id": parent, "status": status}
+
+
+def _call(parent, tool_use_id):
+    return "message.assistant", {"parent_tool_use_id": parent, "blocks": [{"type": "tool_use", "id": tool_use_id}]}
+
+
+def _result(parent, tool_use_id):
+    return "tool.result", {"parent_tool_use_id": parent, "tool_use_id": tool_use_id}
+
+
+@pytest.mark.asyncio
+async def test_ended_subagent_parents_reads_the_last_lifecycle_event_up_to_the_cutoff(store):
+    await store.create_chat_session(_session_row("other"))
+    await _log(
+        store,
+        _started("done"), _ended("done"),
+        _started("again"), _ended("again"), _started("again"),
+        _started("twice"), _ended("twice"), _started("twice"), _ended("twice"),
+        _started("silent"), _ended("silent", "unresponsive"),
+        _started("open"),
+        _ended("no_start"), _call("no_lifecycle", "t1"), _ended(None),
+        _ended("open"),  # after the cutoff below
+    )
+    await _log(store, _started("elsewhere"), _ended("elsewhere"), key="other")
+
+    assert await store.ended_subagent_parents(KEY, 15) == {"done", "twice", "silent", "no_start"}
+    assert await store.ended_subagent_parents(KEY, 16) == {"done", "twice", "silent", "no_start", "open"}
+    assert await store.ended_subagent_parents(KEY, 1) == set()
+
+
+@pytest.mark.asyncio
+async def test_subagent_events_since_brings_only_the_calls_and_results_of_that_sub_agent(store):
+    await _log(
+        store,
+        _started("p"), _call("p", "t1"), _call("other", "x1"), _result("p", "t1"),
+        ("permission.request", {"parent_tool_use_id": "p", "id": "perm"}), ("tool.result", {"tool_use_id": "p"}),
+        _ended("p"), _call("p", "t2"),
+    )
+
+    events, last_seq, has_more = await store.subagent_events_since(KEY, "p", 0)
+
+    assert [(e["seq"], e["kind"]) for e in events] == [
+        (2, "message.assistant"), (4, "tool.result"), (8, "message.assistant")]
+    assert events[1]["payload"] == {"parent_tool_use_id": "p", "tool_use_id": "t1"} and events[1]["ts"] > 0
+    assert (last_seq, has_more) == (8, False)
+    assert [e["seq"] for e in (await store.subagent_events_since(KEY, "p", 4))[0]] == [8]
+    assert await store.subagent_events_since(KEY, "ghost", 0) == ([], 8, False)
+
+
+@pytest.mark.asyncio
+async def test_subagent_events_since_reads_a_sub_agent_with_no_start_from_the_beginning(store):
+    await _log(store, _call("p", "t1"), _ended("p"))
+
+    assert [e["seq"] for e in (await store.subagent_events_since(KEY, "p", 0))[0]] == [1]
+
+
+@pytest.mark.asyncio
+async def test_subagent_events_since_pages_with_the_seq_of_the_last_event_received(store, monkeypatch):
+    monkeypatch.setattr(store_module, "MAX_EVENTS_PAGE", 2)
+    await _log(store, _started("p"), _call("p", "t1"), _result("p", "t1"), _call("p", "t2"), ("message.user", {}))
+
+    first, last_seq, more = await store.subagent_events_since(KEY, "p", 0)
+    second, _, more2 = await store.subagent_events_since(KEY, "p", first[-1]["seq"])
+
+    assert ([e["seq"] for e in first], more, last_seq) == ([2, 3], True, 5)
+    assert ([e["seq"] for e in second], more2) == ([4], False)
