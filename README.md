@@ -49,6 +49,9 @@ Três telas:
 - Opcionalmente, `agy` (Gemini/Antigravity) no `PATH`, para projetos com
   `.gemini/` — suporte ainda parcial, em evolução.
 - Opcionalmente, `codex` (OpenAI CLI) no `PATH`, para projetos com `.codex/`.
+- Opcionalmente, para o chat usar o seu Chrome: agente com login claude.ai e a
+  extensão Claude no navegador, na mesma conta. Requisitos e primeira instalação
+  em [`docs/windows-deploy.md`](docs/windows-deploy.md#chrome-no-chat-claude-in-chrome).
 - Node.js (frontend) e Python 3 (backend).
 
 ## Como rodar localmente
@@ -287,6 +290,18 @@ mais legítima. Se este host pegar IP público ou o roteador abrir essas portas,
 o resultado é um shell remoto sem senha exposto à internet. Para eliminar essa
 classe de risco, troque `--host 0.0.0.0` pelo IP do Tailscale
 (`tailscale ip -4`) no script de deploy: aí só a tailnet alcança.
+
+**Chrome no chat:** os chats do Claude com uma pessoa podem agir no seu Chrome,
+com as contas que estão logadas nele. As ações pedem aprovação, exceto em
+"permitir tudo" ou depois de "Permitir o navegador nesta conversa", e um clique
+pode enviar, comprar ou excluir. Como não há login, **quem alcança a porta também
+pode aprovar essas ações**. Em um agente com endpoint próprio
+(`ANTHROPIC_BASE_URL`), o conteúdo das páginas vai para esse endpoint. Para
+desligar, use `CHAT_CHROME_ENABLED=0` no `backend/.env` (e reinicie o backend) ou
+nas variáveis de ambiente de um agente (vale no próximo início do processo do
+chat). Automações executadas pelo chat não usam o navegador; as executadas por
+terminal não foram verificadas. Detalhes em
+[`docs/windows-deploy.md`](docs/windows-deploy.md#chrome-no-chat-claude-in-chrome).
 
 **Variáveis de ambiente dos agentes:** o campo "Variáveis de ambiente" do
 cadastro de agente (tela de Configuração) é gravado **em texto puro** no
