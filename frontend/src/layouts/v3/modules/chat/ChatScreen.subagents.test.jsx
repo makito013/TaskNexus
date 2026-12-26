@@ -81,23 +81,27 @@ const running = [userMessage(1), spawn(2), started(3), subCall(4), subResult(5)]
 
 const agentsButton = () => screen.queryByRole('button', { name: /^Subagentes: / })
 const thread = () => screen.getByRole('log', { hidden: true })
+const startedAs = (parent, description, seq) => f('subagent.started', seq, {
+  parent_tool_use_id: parent, task_id: `task-${parent}`, description, task_type: 'local_agent', subagent_type: 'Explore', background: true, ts: 1000 + seq,
+})
+const rows = () => [...document.querySelectorAll('[data-agent-id]')].map((row) => row.getAttribute('data-agent-id'))
 const strip = () => screen.queryByRole('region', { name: 'Subagentes' })
 const composer = () => screen.getByRole('combobox', { name: 'Mensagem para o agente' })
 
 describe('the entry of the header', () => {
-  it('is not rendered in a conversation without sub-agents, and the menu still opens the empty strip', async () => {
+  it('is not rendered with no sub-agent running, and the menu still opens the empty strip', async () => {
     await ready(userMessage(1))
     expect(agentsButton()).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Mais ações do chat' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Subagentes' }))
-    expect(within(strip()).getByText('Nenhum subagente nesta conversa.')).toBeTruthy()
-    expect(within(strip()).getByText('Quando o agente abrir um, ele aparece aqui.')).toBeTruthy()
+    expect(within(strip()).getByText('Nenhum subagente rodando agora.')).toBeTruthy()
+    expect(within(strip()).getByText('Quando houver um rodando, ele aparece aqui. Os encerrados ficam em “Ver subagente”, na conversa.')).toBeTruthy()
   })
 
-  it('names the count and how many run, and toggles the strip', async () => {
+  it('names how many run, and toggles the strip', async () => {
     await ready(...running)
     const button = agentsButton()
-    expect(button.getAttribute('aria-label')).toBe('Subagentes: 1, 1 rodando')
+    expect(button.getAttribute('aria-label')).toBe('Subagentes: 1 rodando')
     expect(button.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(button)
     expect(button.getAttribute('aria-expanded')).toBe('true')
@@ -106,9 +110,36 @@ describe('the entry of the header', () => {
     expect(strip()).toBeNull()
   })
 
-  it('drops "rodando" once the last sub-agent ended', async () => {
+  it('goes away once the last sub-agent ended', async () => {
     await ready(...running, ended(6))
-    expect(agentsButton().getAttribute('aria-label')).toBe('Subagentes: 1')
+    expect(agentsButton()).toBeNull()
+  })
+
+  it('counts and lists only the ones running among many that ended', async () => {
+    const pair = (index) => [
+      startedAs(`toolu_old_${index}`, `Antigo ${index}`, 2 * index + 2),
+      ended(2 * index + 3, { parent_tool_use_id: `toolu_old_${index}`, task_id: `task-toolu_old_${index}` }),
+    ]
+    await ready(userMessage(1), ...Array.from({ length: 40 }, (_, index) => pair(index)).flat(), startedAs('toolu_x', 'Varrer logs', 82), startedAs('toolu_y', 'Ler testes', 83))
+    expect(agentsButton().getAttribute('aria-label')).toBe('Subagentes: 2 rodando')
+    fireEvent.click(agentsButton())
+    expect(rows()).toEqual(['toolu_y', 'toolu_x'])
+    expect(within(strip()).getByText('2 rodando')).toBeTruthy()
+
+    play(ended(84, { parent_tool_use_id: 'toolu_y', task_id: 'task-toolu_y' }))
+    expect(rows()).toEqual(['toolu_x'])
+    expect(agentsButton().getAttribute('aria-label')).toBe('Subagentes: 1 rodando')
+  })
+
+  it('counts a resumed sub-agent again, and announces its new end', async () => {
+    await ready(...running, ended(6))
+    const announced = () => screen.getAllByRole('status').filter((node) => node.textContent.includes('concluído')).length
+    play(started(7))
+    expect(agentsButton().getAttribute('aria-label')).toBe('Subagentes: 1 rodando')
+    expect(announced()).toBe(0)
+    play(ended(8))
+    expect(agentsButton()).toBeNull()
+    expect(announced()).toBe(1)
   })
 })
 
@@ -119,13 +150,14 @@ describe('the thread and the detail', () => {
     expect(within(thread()).getByRole('button', { name: 'Ver subagente' })).toBeTruthy()
   })
 
-  it('a sub-agent the server gave up on reads "sem resposta" in its thread chip and its row, never as running or done', async () => {
+  it('a sub-agent the server gave up on reads "sem resposta" in its thread chip and its detail, never as running or done', async () => {
     await ready(...running, ended(6, { status: 'unresponsive', summary: '', usage: null }))
     const chip = thread().querySelector(`[data-tool-id="${P}"] .v3-chat-chip__state`)
     expect(chip.textContent).toContain('sem resposta')
     expect(chip.textContent).not.toMatch(/em execução|feito/)
-    fireEvent.click(agentsButton())
-    expect(within(strip()).getByRole('button', { name: /Explorar o módulo de autenticação/ }).textContent).toContain('Sem resposta')
+    expect(agentsButton()).toBeNull()
+    fireEvent.click(within(thread()).getByRole('button', { name: 'Ver subagente' }))
+    expect(within(screen.getByRole('region', { name: /^Subagente / })).getByText(/^Sem resposta/)).toBeTruthy()
   })
 
   it('a row opens the detail in place of the strip and the thread, and "Subagentes" goes back to the row', async () => {
@@ -190,6 +222,112 @@ describe('the thread and the detail', () => {
     expect(regions()).not.toContain('Subagente "Explorar o módulo de autenticação" concluído.')
     play(ended(6))
     expect(regions()).toContain('Subagente "Explorar o módulo de autenticação" concluído.')
+  })
+})
+
+describe('the process stopped with a sub-agent the log left running', () => {
+  const processStopped = { type: 'session.state', session_key: KEY, process: 'stopped', turn: 'idle', queued: 0, background_tasks: 0 }
+
+  it('counts and lists nobody, and the chip and the detail read "parado" with no clock and no announced end', async () => {
+    await ready(...running)
+    fireEvent.click(agentsButton())
+    play(processStopped)
+    expect(agentsButton()).toBeNull()
+    expect(within(strip()).getByText('Nenhum subagente rodando agora.')).toBeTruthy()
+    expect(thread().querySelector(`[data-tool-id="${P}"] .v3-chat-chip__state`).textContent).toContain('parado')
+    expect(screen.getAllByRole('status').map((node) => node.textContent).join('')).not.toContain('parado')
+
+    fireEvent.click(within(thread()).getByRole('button', { name: 'Ver subagente' }))
+    expect(within(screen.getByRole('region', { name: /^Subagente / })).getByText('Parado')).toBeTruthy()
+  })
+})
+
+describe('the focus when a sub-agent ends (card 423)', () => {
+  const two = [userMessage(1), startedAs('toolu_a', 'Varrer A', 2), startedAs('toolu_b', 'Varrer B', 3), startedAs('toolu_c', 'Varrer C', 4)]
+  const end = (id, seq) => ended(seq, { parent_tool_use_id: id, task_id: `task-${id}` })
+  const row = (id) => document.querySelector(`[data-agent-id="${id}"]`)
+  const focusedRow = () => document.activeElement.getAttribute('data-agent-id')
+  const title = () => within(strip()).getByRole('heading', { name: 'Subagentes' })
+  const menuButton = () => screen.getByRole('button', { name: 'Mais ações do chat' })
+  const focus = (element) => act(() => element.focus())
+
+  it('goes from the row that left to the next one, then the one before, then the title of the empty list', async () => {
+    await ready(...two)
+    fireEvent.click(agentsButton())
+    expect(rows()).toEqual(['toolu_c', 'toolu_b', 'toolu_a'])
+    focus(row('toolu_b'))
+    play(end('toolu_b', 5))
+    expect(focusedRow()).toBe('toolu_a')
+    play(end('toolu_a', 6))
+    expect(focusedRow()).toBe('toolu_c')
+    play(end('toolu_c', 7))
+    expect(within(strip()).getByText('Nenhum subagente rodando agora.')).toBeTruthy()
+    expect(document.activeElement).toBe(title())
+  })
+
+  it('stays in the composer when it is there', async () => {
+    await ready(...two)
+    fireEvent.click(agentsButton())
+    focus(row('toolu_b'))
+    focus(composer())
+    play(end('toolu_b', 5), end('toolu_a', 6), end('toolu_c', 7))
+    expect(document.activeElement).toBe(composer())
+  })
+
+  it('is not taken by a row that had already lost it to nothing', async () => {
+    await ready(...two)
+    fireEvent.click(agentsButton())
+    focus(row('toolu_b'))
+    act(() => row('toolu_b').blur())
+    play(end('toolu_b', 5))
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('goes from the header button that left to the title of the open list, or to the menu when it is closed', async () => {
+    await ready(...running)
+    focus(agentsButton())
+    play(ended(6))
+    expect(document.activeElement).toBe(menuButton())
+
+    play(started(7))
+    fireEvent.click(agentsButton())
+    focus(agentsButton())
+    play(ended(8))
+    expect(document.activeElement).toBe(title())
+  })
+
+  it('goes from the "working" line that left to the menu, also when a shell keeps the line as plain text', async () => {
+    await ready(...running, f('shell.started', 6, { task_id: 'b1', tool_use_id: 'toolu_bash', description: 'Sleep' }))
+    focus(document.querySelector('.v3-chat-working__open'))
+    play(ended(7))
+    expect(document.querySelector('.v3-chat-working').textContent).toBe('1 shell rodando…')
+    expect(document.activeElement).toBe(menuButton())
+  })
+
+  it('the detail stays open when its sub-agent ends, and the way back lands on the first row or the title', async () => {
+    await ready(...two)
+    const detail = () => screen.queryByRole('region', { name: /^Subagente / })
+    const back = () => fireEvent.click(within(detail()).getByRole('button', { name: 'Subagentes' }))
+    fireEvent.click(agentsButton())
+    fireEvent.click(row('toolu_b'))
+    play(end('toolu_b', 5))
+    expect(within(detail()).getByText(/^Concluído/)).toBeTruthy()
+    back()
+    expect(focusedRow()).toBe('toolu_c')
+
+    fireEvent.click(row('toolu_a'))
+    play(end('toolu_a', 6), end('toolu_c', 7))
+    back()
+    expect(detail()).toBeNull()
+    expect(document.activeElement).toBe(title())
+  })
+
+  it('"Recolher" with no sub-agent running gives the focus to the menu of the header', async () => {
+    await ready(userMessage(1))
+    fireEvent.click(menuButton())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Subagentes' }))
+    fireEvent.click(within(strip()).getByRole('button', { name: 'Recolher' }))
+    expect(document.activeElement).toBe(menuButton())
   })
 })
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import uuid
 from pathlib import Path
@@ -27,6 +28,7 @@ sdk = pytest.importorskip("claude_agent_sdk")
 from app.chat import connectors  # noqa: E402
 from app.chat.availability import CliResolver  # noqa: E402
 from app.chat.engine import ChatSpec, ConnectorPolicy, EngineCallbacks, ResumeFailed, SpawnFailed  # noqa: E402
+from app.chat.normalizer import TERMINAL_TASK_STATUSES  # noqa: E402
 from app.chat.sdk_engine import AgentSdkEngine, SdkTranslator  # noqa: E402
 from tests.chat_fakes import KEY, Rig  # noqa: E402
 
@@ -692,3 +694,71 @@ async def test_a_sub_agent_is_logged_with_its_lifecycle_and_its_tools_tied_to_th
     assert sub_calls and sub_results
     assert len(ended) == 1 and ended[0]["parent_tool_use_id"] == parent and ended[0]["status"] == "completed"
     assert ended[0]["summary"] and "output_file" not in ended[0]
+
+
+async def test_a_sub_agent_resumed_by_send_message_announces_its_new_run_under_the_same_task(tmp_path, cli):
+    """Card 423: a finished sub-agent that the main agent writes to again (`SendMessage`) works in the same
+    process under the same `task_id`. The raw task messages are read before the normalizer, which decides what of
+    them reaches the log; every message goes to a scratch file, so a failure still leaves the sequence."""
+    (CWD / "contract-resume-1.txt").write_text("first contract line\n", encoding="utf-8")
+    (CWD / "contract-resume-2.txt").write_text("second contract line\n", encoding="utf-8")
+    raw: list[dict] = []
+
+    def task_events(event: str, since: int = 0) -> list[dict]:
+        return [m["data"] for m in raw[since:] if m["kind"] == "task" and m["data"]["event"] == event
+                and (event != "started" or m["data"]["task_type"] == "local_agent")]
+
+    def has_ended(since: int = 0) -> bool:
+        return any(m["kind"] == "task" and m["data"]["status"] in TERMINAL_TASK_STATUSES for m in raw[since:])
+
+    cards: list = []
+    stop = asyncio.Event()
+    try:
+        async with _rig(tmp_path, cli) as rig:
+            runtime = await rig.start()
+            feed = runtime.normalizer.feed
+
+            def spy(message):
+                raw.append({"kind": message.kind, "parent": message.parent_tool_use_id, "data": dict(message.data or {}),
+                            "blocks": message.blocks, "results": message.results})
+                return feed(message)
+
+            runtime.normalizer.feed = spy
+            decider = asyncio.ensure_future(_decide_cards(
+                rig, runtime, lambda p: ("allow" if p["tool_name"] == "SendMessage" else "deny", "once"), cards, stop))
+            await _send_and_wait(rig, runtime, (
+                "Use the Agent tool exactly once, subagent_type general-purpose, with this prompt: 'Use the Read tool to "
+                "read contract-resume-1.txt in the current folder and reply with its line.' Wait for its answer, then "
+                "reply with only DONE. Use no other tool yourself."), timeout=180.0)
+            await rig.wait_for(has_ended, 120.0)
+            first = task_events("started")[0]
+            second_run = len(raw)
+            await _send_and_wait(rig, runtime, (
+                f"Now use the SendMessage tool exactly once, with to set to \"{first['task_id']}\", to ask that same agent: "
+                "'Use the Read tool to read contract-resume-2.txt in the current folder and reply with its line.' Do not "
+                "start a new agent. Then wait for its answer and reply with only DONE."), timeout=180.0)
+            await rig.wait_for(lambda: has_ended(second_run), 120.0)
+            await asyncio.sleep(3.0)  # the notification of the second run comes after its `task_updated`
+            stop.set()
+            await decider
+            events = await rig.events()
+            _note((await rig.events("session.started"))[0]["payload"]["claude_session_id"])
+    finally:
+        stop.set()
+        (OUT_DIR / "subagent-resume.jsonl").write_text(
+            "\n".join(json.dumps(m, ensure_ascii=False, default=str) for m in raw), encoding="utf-8")
+
+    assert [card[0] for card in cards] == ["SendMessage"]
+    resumed = task_events("started", second_run)
+    assert [data["task_id"] for data in resumed] == [first["task_id"]]
+    # No end of the first run comes after the start of the second one: it would end the new run.
+    restart = next(i for i, m in enumerate(raw) if i >= second_run and m["kind"] == "task" and m["data"]["event"] == "started")
+    notifications = [i for i, m in enumerate(raw) if m["kind"] == "task" and m["data"]["event"] == "notification"]
+    assert len(notifications) == 2 and notifications[0] < restart < notifications[1]
+    # What the resumed sub-agent does still comes under the tool use that spawned it, never under the SendMessage.
+    interior = {m["parent"] for m in raw[second_run:] if m["parent"]}
+    assert interior == {first["tool_use_id"]}
+    # The log holds both runs of the one sub-agent.
+    lifecycle = [(e["kind"], e["payload"]["parent_tool_use_id"]) for e in events
+                 if e["kind"] in ("subagent.started", "subagent.ended")]
+    assert lifecycle == [("subagent.started", first["tool_use_id"]), ("subagent.ended", first["tool_use_id"])] * 2

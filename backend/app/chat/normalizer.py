@@ -104,11 +104,17 @@ class NormalizerState:
     started: bool = False
     # Sub-agent tasks of this process by `task_id`: `task_updated` carries only the task id.
     tasks: dict = field(default_factory=dict)
+    # `task_id` -> the tool use that first spawned that sub-agent, from the log of the earlier processes (seeded by the
+    # runtime, card 423). Not in `tasks`: those are the tasks this process saw start.
+    original_parents: dict = field(default_factory=dict)
     subagents: dict = field(default_factory=dict)  # parent_tool_use_id -> SubagentCounter
     ended_tasks: set = field(default_factory=set)
     # Background tasks the runtime gave up on (`give_up_task`): their end is in the log, but a real
     # end that still comes is logged after it.
     unresponsive_tasks: set = field(default_factory=set)
+    # Foreground tasks still open when their turn ended in error (an interrupt): the screen shows them stopped and
+    # the CLI may never send their end, so a new start of one is a new run, not a repeated start.
+    interrupted_tasks: set = field(default_factory=set)
     # A terminal `task_updated` waits here for the notification that follows it with the summary
     # and the usage (observed order on the real CLI); any other message releases it as is.
     pending_ends: dict = field(default_factory=dict)  # task_id -> subagent.ended payload
@@ -338,6 +344,11 @@ class Normalizer:
     def _on_result(self, message: EngineMessage) -> list[ChatEvent]:
         data = message.data
         assistant_error, self.state.assistant_error = self.state.assistant_error, None
+        if data.get("is_error"):
+            self.state.interrupted_tasks.update(
+                task_id for task_id, task in self.state.tasks.items()
+                if not task.background and task_id not in self.state.ended_tasks
+            )
         return [ChatEvent("turn.ended", {
             "subtype": data.get("subtype"),
             "is_error": bool(data.get("is_error")),
@@ -395,14 +406,28 @@ class Normalizer:
         return handler(data) if handler else []
 
     def _task_started(self, data: dict) -> list[ChatEvent]:
-        task_id, parent = data.get("task_id"), data.get("tool_use_id")
+        """A sub-agent starts, or starts again: a finished one that the main agent writes to (`SendMessage`) comes with
+        the same `task_id` and the id of the SendMessage as its tool use, while its tools keep coming under the tool
+        use that first spawned it (proved on the real CLI, card 423). Every run is logged under that first one."""
         if data.get("task_type") == SHELL_TASK_TYPE:
             return self._shell_started(data)
-        if data.get("task_type") not in SUBAGENT_TASK_TYPES or not task_id or not parent:
+        task_id = data.get("task_id")
+        if data.get("task_type") not in SUBAGENT_TASK_TYPES or not task_id:
             return []
-        if task_id in self.state.tasks:
+        known = self.state.tasks.get(task_id)
+        over = (self.state.ended_tasks, self.state.unresponsive_tasks, self.state.interrupted_tasks)
+        if known is not None and not any(task_id in tasks for tasks in over):
+            return []  # the same start twice
+        if known is not None:
+            parent = known.parent_tool_use_id
+        else:
+            parent = self.state.original_parents.get(task_id) or data.get("tool_use_id")
+        if not parent:
             return []
-        background = bool(data.get("is_backgrounded"))
+        self.state.ended_tasks.discard(task_id)
+        self.state.unresponsive_tasks.discard(task_id)
+        self.state.interrupted_tasks.discard(task_id)
+        background = self.starts_in_background(data)
         self.state.tasks[task_id] = SubagentTask(parent_tool_use_id=parent, background=background)
         self._counter(parent)
         return [ChatEvent("subagent.started", {
@@ -413,6 +438,14 @@ class Normalizer:
             "subagent_type": data.get("subagent_type"),
             "background": background,
         })]
+
+    def starts_in_background(self, data: dict) -> bool:
+        """Whether a start is of a background task. One that does not say it keeps what the task's first start said."""
+        backgrounded = data.get("is_backgrounded")
+        if backgrounded is None:
+            known = self.state.tasks.get(data.get("task_id"))
+            return known is not None and known.background
+        return bool(backgrounded)
 
     def _live_task(self, data: dict) -> SubagentTask | None:
         """The sub-agent task a progress or end refers to; None for another kind of task, one this
