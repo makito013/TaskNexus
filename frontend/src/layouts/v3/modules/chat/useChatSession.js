@@ -41,6 +41,18 @@ function isDocumentVisible() {
   return typeof document === 'undefined' || document.visibilityState !== 'hidden'
 }
 
+// Everything one sub-agent did, page by page. It joins the state at once: half of it would show a call whose result is
+// on the next page as one that never had any.
+async function fetchInterior(sessionKey, parent) {
+  const events = []
+  let page
+  do {
+    page = await chatApi.fetchSubagentEvents(sessionKey, parent, { since: events.at(-1)?.seq ?? 0 })
+    events.push(...page.events)
+  } while (page.has_more && page.events.length > 0)
+  return events
+}
+
 function decisionKind({ behavior, scope, interrupt }) {
   if (behavior === 'allow') return scope === 'session' ? 'allowSession' : 'allow'
   return interrupt ? 'denyStop' : 'deny'
@@ -50,21 +62,30 @@ function decisionKind({ behavior, scope, interrupt }) {
 // this key, and a chat reader left open behind it would be a second motor on the conversation.
 // `terminal: true` says the screen shows this key as the terminal: its `ack` then goes over REST
 // (`api.ackSession`), since the chat socket is closed.
+//
+// `interior`: { [parent tool use]: 'loading' | 'loaded' | 'error' }, what was asked of the log of each sub-agent since
+// the conversation was loaded; `loadInterior(parent)` asks for it once, and again only after an error (card 423).
 export function useChatSession(sessionKey, { enabled = true, terminal = false } = {}) {
   const [state, dispatch] = useReducer(sessionReducer, undefined, createChatState)
   const [connection, setConnection] = useState(IDLE_CONNECTION)
   // { [permissionId]: { phase: 'sending' | 'sent' | 'error', kind } } for the decisions this client made.
   const [decisions, setDecisions] = useState({})
   const [actionError, setActionError] = useState(null)
+  const [interior, setInterior] = useState({})
   const [draft, setDraftState] = useState('')
   const socketRef = useRef(null)
   const draftsRef = useRef(new Map())
   const handedBackRef = useRef(null)
+  // The sub-agents asked for since the state was last cleared: a new set each time, so an answer that comes after the
+  // conversation changed finds another one and is dropped.
+  const interiorAskedRef = useRef(new Set())
 
   useEffect(() => {
     dispatch(RESET_VIEW)
     setDecisions({})
     setActionError(null)
+    interiorAskedRef.current = new Set()
+    setInterior({})
     setDraftState(sessionKey ? draftsRef.current.get(sessionKey) ?? '' : '')
     if (!sessionKey || !enabled) {
       setConnection(IDLE_CONNECTION)
@@ -179,6 +200,24 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
     }
   }, [])
 
+  const loadInterior = useCallback(async (parent) => {
+    const asked = interiorAskedRef.current
+    if (asked.has(parent)) return
+    asked.add(parent)
+    const settle = (phase) => setInterior((current) => ({ ...current, [parent]: phase }))
+    settle('loading')
+    try {
+      const events = await fetchInterior(sessionKey, parent)
+      if (interiorAskedRef.current !== asked) return
+      dispatch({ type: 'local.subagent_interior', parent_tool_use_id: parent, events })
+      settle('loaded')
+    } catch {
+      if (interiorAskedRef.current !== asked) return
+      asked.delete(parent)
+      settle('error')
+    }
+  }, [sessionKey])
+
   // "Tentar de novo" / "Abrir de novo": reconnect the socket if it is down and ask the server to
   // start the conversation again. The outcome arrives as events (session.started or status).
   const open = useCallback(async () => {
@@ -263,7 +302,9 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
       reset,
       retryNow,
       dismissBanner,
+      interior,
+      loadInterior,
     }),
-    [sessionKey, state, connection, decisions, actionError, draft, setDraft, queueDraft, send, interrupt, setModel, setPermissionMode, cancelRequest, decide, open, reset, retryNow, dismissBanner],
+    [sessionKey, state, connection, decisions, actionError, draft, setDraft, queueDraft, send, interrupt, setModel, setPermissionMode, cancelRequest, decide, open, reset, retryNow, dismissBanner, interior, loadInterior],
   )
 }

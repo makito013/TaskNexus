@@ -410,3 +410,78 @@ describe('useChatSession draft', () => {
     expect(result.current.draft).toBe('')
   })
 })
+
+describe('useChatSession loadInterior (card 423)', () => {
+  const P = 'toolu_agent'
+  const started = frame('subagent.started', 1, { parent_tool_use_id: P, task_id: 'a1', description: 'Explorar' })
+  const call = (seq, id) => ({ seq, ts: 1, kind: 'message.assistant', payload: { parent_tool_use_id: P, blocks: [{ type: 'tool_use', id, name: 'Read', input: {} }] } })
+  const result = (seq, id) => ({ seq, ts: 1, kind: 'tool.result', payload: { parent_tool_use_id: P, tool_use_id: id, content: 'ok' } })
+  const page = (events, hasMore = false) => ({ events, last_seq: 500, has_more: hasMore })
+  let fetchInterior
+  beforeEach(() => {
+    fetchInterior = vi.spyOn(chatApi, 'fetchSubagentEvents')
+  })
+
+  const mount = () => renderHook(({ sessionKey, enabled }) => useChatSession(sessionKey, { enabled }), { initialProps: { sessionKey: KEY, enabled: true } })
+  function deferred() {
+    let resolve
+    let reject
+    const promise = new Promise((yes, no) => { resolve = yes; reject = no })
+    fetchInterior.mockReturnValueOnce(promise)
+    return { resolve: (value) => act(async () => resolve(value)), reject: () => act(async () => reject(new Error('x'))) }
+  }
+
+  it('follows the pages from the last event received, not from last_seq, and joins them together', async () => {
+    fetchInterior.mockResolvedValueOnce(page([call(2, 't1')], true)).mockResolvedValueOnce(page([result(3, 't1')], true)).mockResolvedValueOnce(page([], true))
+    const { result: hook } = mount()
+    connected()
+    serve(started, frame('subagent.ended', 9, { parent_tool_use_id: P, status: 'completed' }))
+    await act(() => hook.current.loadInterior(P))
+
+    expect(fetchInterior.mock.calls).toEqual([[KEY, P, { since: 0 }], [KEY, P, { since: 2 }], [KEY, P, { since: 3 }]])
+    expect(hook.current.interior).toEqual({ [P]: 'loaded' })
+    expect(hook.current.state.toolsById.t1.status).toBe('done')
+    expect(hook.current.state.lastSeq).toBe(9)
+  })
+
+  it('asks once while it loads and after it loaded, and again only after an error', async () => {
+    const first = deferred()
+    const { result: hook } = mount()
+    connected()
+    serve(started)
+    act(() => { hook.current.loadInterior(P); hook.current.loadInterior(P) })
+    expect(hook.current.interior).toEqual({ [P]: 'loading' })
+    expect(fetchInterior).toHaveBeenCalledTimes(1)
+    await first.reject()
+    expect(hook.current.interior).toEqual({ [P]: 'error' })
+
+    fetchInterior.mockResolvedValue(page([]))
+    await act(() => hook.current.loadInterior(P))
+    await act(() => hook.current.loadInterior(P))
+    expect(hook.current.interior).toEqual({ [P]: 'loaded' })
+    expect(fetchInterior).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['another conversation', { sessionKey: OTHER, enabled: true }],
+    ['the terminal', { sessionKey: KEY, enabled: false }],
+  ])('drops an answer that comes after a change to %s', async (_label, next) => {
+    const late = deferred()
+    const { result: hook, rerender } = mount()
+    connected()
+    serve(started)
+    act(() => { hook.current.loadInterior(P) })
+    rerender(next)
+    expect(hook.current.interior).toEqual({})
+    if (next.enabled) serve(started)
+    await late.resolve(page([call(2, 't1')]))
+
+    expect(hook.current.interior).toEqual({})
+    expect(hook.current.state.toolsById).toEqual({})
+  })
+
+  it('does not ask the server for active sub-agents only: the filter is not on yet', () => {
+    mount()
+    expect(lastSocket().url).not.toContain('subagent_detail')
+  })
+})

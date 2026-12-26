@@ -1732,7 +1732,8 @@
   .v3-chat-header__chips .v3-chat-model-chip {
     height: var(--v3-control);
   }
-  .v3-chat-msg__meta .v3-chat-link-button {
+  .v3-chat-msg__meta .v3-chat-link-button,
+  .v3-chat-agent-detail__error .v3-chat-link-button {
     min-height: var(--v3-control);
   }
   .v3-chat-chip .v3-chat-chip__summary {
@@ -2813,6 +2814,13 @@
 .v3-chat-agent-detail__more {
   margin: 0;
   color: var(--v3-ink-muted);
+}
+
+.v3-chat-agent-detail__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--v3-space-2);
 }
 
 /* "Ver subagente" sits beside the chip of the Agent tool, never inside its summary. */

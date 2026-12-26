@@ -439,6 +439,14 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const active = running || subagentsWorking > 0 || shellsWorking > 0
   const detailEntry = agentsView.level === 'detail' ? shownSubagents[agentsView.id] ?? null : null
   const agentsLevel = agentsView.level === 'detail' && !detailEntry ? 'closed' : agentsView.level
+  // What a sub-agent did is read when its detail is on screen, never on the click: the detail comes back by itself after
+  // a visit to the terminal, with the state read again. Not before the replay ends, when its status is the real one.
+  const detailId = state.replayComplete ? detailEntry?.id ?? null : null
+  const { loadInterior } = session
+  const detailInterior = detailId ? session.interior[detailId] : undefined
+  useEffect(() => {
+    if (detailId && detailInterior === undefined) loadInterior(detailId)
+  }, [detailId, detailInterior, loadInterior])
   const openSubagent = useCallback((id, from) => {
     agentsFocusRef.current = 'detail'
     setAgentsView((current) => (current.level === 'list'
@@ -1006,7 +1014,15 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               <FileLinkScope sessionKey={sessionKey}>
                 <UsageAutoOpenContext.Provider value={usageAutoOpen}>
                 {detailEntry ? (
-                  <SubagentDetail ref={agentsHeadingRef} entry={detailEntry} toolsById={state.toolsById} onBack={closeSubagentDetail} />
+                  <SubagentDetail
+                    key={detailEntry.id}
+                    ref={agentsHeadingRef}
+                    entry={detailEntry}
+                    toolsById={state.toolsById}
+                    interior={detailInterior}
+                    onRetry={() => loadInterior(detailEntry.id)}
+                    onBack={closeSubagentDetail}
+                  />
                 ) : null}
                 <MessageList
                   logRef={threadRef}
