@@ -423,3 +423,15 @@ describe('the "Liberar tudo" mode (card 316)', () => {
     expect(state.mode).toBe('fullAccess')
   })
 })
+
+describe('replay.complete covers the log up to its last_seq (card 423)', () => {
+  const complete = (extra) => ({ type: 'replay.complete', session_key: 'k', seq: null, ts: 1, ...extra })
+
+  it('moves lastSeq forward only, and a frame without last_seq leaves it', () => {
+    let state = reduceChat(createChatState(), complete({ last_seq: 8 }))
+    expect(state.lastSeq).toBe(8)
+    state = reduceChat(state, complete({ last_seq: 3 }))
+    state = reduceChat(state, complete({}))
+    expect(state.lastSeq).toBe(8)
+  })
+})
