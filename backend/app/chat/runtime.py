@@ -34,6 +34,7 @@ from .engine import (
     PermissionDecision,
     ResumeFailed,
     SpawnFailed,
+    StartCancelled,
     validate_model,
 )
 from .errors import ChatCommandError
@@ -593,7 +594,7 @@ class ChatRuntime:
         except asyncio.CancelledError:
             await self._finish()
             if not self._ready.done():
-                self._ready.set_exception(SpawnFailed("process_error", "start cancelled"))
+                self._ready.set_exception(StartCancelled())
             raise
         except BaseException as exc:  # noqa: BLE001 - reported to the starter, after the cleanup
             await self._finish()

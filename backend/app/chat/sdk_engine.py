@@ -40,7 +40,7 @@ _STDERR_KEEP = 20
 # carrying an image (base64) or a long file is several MB, and past the limit the reader dies with
 # "JSON message exceeded maximum buffer size", ending the conversation.
 MAX_MESSAGE_BYTES = 64 * 1024 * 1024
-_RESUME_REFUSED_MARK = "No conversation found"
+RESUME_REFUSED_MARK = "No conversation found"
 EDIT_HOOK_MATCHER = "|".join(sorted(permissions.EDIT_GATED_TOOLS))
 MODE_GATE_HOOK_MATCHER = "|".join(sorted(permissions.ACCEPT_EDITS_ASK_TOOLS | permissions.ALWAYS_ASK_TOOLS))
 ACCEPT_EDITS = "acceptEdits"
@@ -344,8 +344,8 @@ class AgentSdkEngine:
         if spec.resume:
             # The refused `resume` only shows in stderr (G0.6); any failed connect that was
             # asked to pick a conversation up is a failed resume.
-            if _RESUME_REFUSED_MARK in tail:
-                detail = f"{_RESUME_REFUSED_MARK} with session ID {spec.resume}"
+            if any(RESUME_REFUSED_MARK in line for line in stderr):
+                detail = f"{RESUME_REFUSED_MARK} with session ID {spec.resume}"
             return ResumeFailed(detail)
         if isinstance(exc, asyncio.TimeoutError):
             return SpawnFailed("process_error", f"connect timed out after {spec.connect_timeout:g}s")
@@ -523,7 +523,9 @@ class AgentSdkEngine:
         extra_args: dict[str, str | None] = {}
         if spec.strict_mcp:
             extra_args["strict-mcp-config"] = None
-        if not spec.chrome and CHROME_ENV in {**os.environ, **env}:
+        if spec.chrome:
+            extra_args["chrome"] = None
+        elif CHROME_ENV in {**os.environ, **env}:
             extra_args["no-chrome"] = None
         if extra_args:
             kwargs["extra_args"] = extra_args

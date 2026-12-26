@@ -117,6 +117,13 @@ class SpawnFailed(Exception):
         self.detail = detail
 
 
+class StartCancelled(SpawnFailed):
+    """The start was cancelled from outside: nothing is wrong with the process, so it is never tried another way."""
+
+    def __init__(self):
+        super().__init__("process_error", "start cancelled")
+
+
 class ResumeFailed(Exception):
     """`resume` was asked for and the conversation could not be picked up."""
 

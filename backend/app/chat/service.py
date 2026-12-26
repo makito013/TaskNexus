@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
 from ..background_notice import with_keep_running_instruction
-from . import availability, commands, naming, permissions, sdk_engine
+from . import availability, browser, commands, naming, permissions, sdk_engine
 from .agents import NOT_CHAT_CAPABLE_MESSAGE, expanded_env, require_chat_capable
 from .config import ChatConfig
 from .connector_admin import ConnectorAdmin
@@ -28,6 +28,7 @@ from .engine import (
     EngineUnavailable,
     ResumeFailed,
     SpawnFailed,
+    StartCancelled,
     UnattendedPolicy,
     is_valid_session_id,
 )
@@ -586,22 +587,27 @@ class ChatService:
             # never saw neither stays off nor ends the run as `connector_exposed`. The known names stay in `allowed`
             # so the start still waits for them to load.
             policy = replace(policy, allowed=tuple(entry["name"] for entry in policy.known), probe=True)
+        chrome = browser.chrome_requested(agent, unattended, self.config.chrome_enabled)
         spec = ChatSpec(
             cli_path=cli.path, cwd=cwd, add_dirs=list(add_dirs), env=expanded_env(agent), session_id=session_id, resume=resume,
             model=row["model"], permission_mode=permission_mode, unattended=unattended,
-            # An automation chat notifies nothing, so it is not taught the keep-running marker (card 95).
-            system_prompt_append=agent.system_prompt if unattended else with_keep_running_instruction(agent.system_prompt),
+            # An automation chat notifies nothing, so it is not taught the keep-running marker (card 95); nor does it
+            # have a browser to be told about.
+            system_prompt_append=agent.system_prompt if unattended else self._prompt_with_a_person(agent, chrome),
             mcp_servers=self.escritorio_mcp_servers(resume or session_id),
             connector_policy=policy, connect_timeout=self.config.connect_timeout,
+            chrome=chrome, chrome_off_reason=None if chrome or unattended else browser.DISABLED,
         )
-        try:
-            runtime = await self._start(key, spec, resumed=resume is not None)
-        except SpawnFailed as exc:
-            if exc.reason != "connector_exposed" or policy.allowed or spec.strict_mcp:
-                raise
-            # The safety net: only the servers we pass explicitly (G0.1, alternative E).
-            spec = replace(spec, strict_mcp=True)
-            runtime = await self._start(key, spec, resumed=resume is not None)
+        spec.validate_for_spawn()
+        while True:
+            try:
+                runtime = await self._start(key, spec, resumed=resume is not None)
+                break
+            except (SpawnFailed, ResumeFailed) as exc:
+                fallback = self._fallback_spec(key, spec, exc, agent)
+                if fallback is None:
+                    raise
+                spec = fallback
         await self.chat_store.update_chat_session(
             key, cli_path=cli.path, cli_version=cli.version, cwd=cwd, add_dirs=list(add_dirs),
             last_error=None,
@@ -613,8 +619,35 @@ class ChatService:
             })
         return runtime
 
+    @staticmethod
+    def _prompt_with_a_person(agent, chrome: bool) -> str:
+        browser_prompt = browser.SYSTEM_PROMPT if chrome else browser.SYSTEM_PROMPT_OFF
+        return f"{with_keep_running_instruction(agent.system_prompt)} {browser_prompt}"
+
+    def _fallback_spec(self, key: str, spec: ChatSpec, exc: SpawnFailed | ResumeFailed, agent) -> ChatSpec | None:
+        """What to try after a start of `spec` that failed, or None to report the failure. Each step only takes
+        something away, so each happens at most once, in whichever order the failures come."""
+        reason = exc.reason if isinstance(exc, SpawnFailed) else "resume_failed"
+        if reason == "connector_exposed" and not spec.connector_policy.allowed and not spec.strict_mcp:
+            # The safety net: only the servers we pass explicitly (G0.1, alternative E).
+            return replace(spec, strict_mcp=True)
+        # Only a failure the browser may have caused: never a cancelled start nor a conversation the CLI does not have.
+        may_be_the_browser = (
+            reason == "process_error" and not isinstance(exc, StartCancelled)
+            or reason == "resume_failed" and sdk_engine.RESUME_REFUSED_MARK not in exc.detail
+        )
+        if not spec.chrome or not may_be_the_browser:
+            return None
+        logger.warning(
+            "chat %s: the start with browser access failed (%s: %s); trying without it. If it always fails for agent %s, "
+            "set %s=0 in its environment", key, reason, public_detail(exc.detail), agent.id, browser.SWITCH_ENV,
+        )
+        return replace(
+            spec, chrome=False, chrome_off_reason=browser.START_FAILED,
+            system_prompt_append=self._prompt_with_a_person(agent, chrome=False),
+        )
+
     async def _start(self, key: str, spec: ChatSpec, *, resumed: bool) -> ChatRuntime:
-        spec.validate_for_spawn()
         runtime = ChatRuntime(
             session_key=key, hub=self.hub(key), engine=self.engine_factory(), spec=spec,
             hooks=self._hooks, resumed=resumed, command_timeout=self.config.command_timeout,

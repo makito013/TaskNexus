@@ -677,3 +677,23 @@ def test_without_browser_access_nor_that_variable_no_browser_flag_is_passed(monk
     argv = _argv(_spec())
 
     assert "--no-chrome" not in argv and "--chrome" not in argv
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_browser_access_is_one_flag_next_to_the_strict_net_whatever_the_variable_says(monkeypatch, strict):
+    monkeypatch.setenv("CLAUDE_CODE_ENABLE_CFC", "1")
+
+    argv = _argv(_spec(chrome=True, strict_mcp=strict))
+
+    assert argv.count("--chrome") == 1 and "--no-chrome" not in argv
+    assert ("--strict-mcp-config" in argv) is strict
+
+
+def test_a_refused_resume_is_recognised_wherever_it_shows_in_the_error_output():
+    """The start is not tried again for it, so other lines of the CLI must not hide it."""
+    from app.chat.sdk_engine import RESUME_REFUSED_MARK
+
+    stderr = [f"{RESUME_REFUSED_MARK} with session ID: x", "noise " * 100]
+    error = AgentSdkEngine._connect_error(sdk, _spec(session_id=None, resume=GOOD_UUID), RuntimeError("x"), stderr)
+
+    assert isinstance(error, engine_module.ResumeFailed) and RESUME_REFUSED_MARK in error.detail

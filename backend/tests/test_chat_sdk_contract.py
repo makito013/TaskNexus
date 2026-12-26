@@ -727,9 +727,9 @@ async def test_the_browser_hooks_fire_and_the_listing_arrives_as_text_blocks_wit
 
     options = dataclasses.replace(
         AgentSdkEngine._build_options(
-            sdk, ChatSpec(cli_path=cli.path, cwd=str(tmp_path), model="haiku", session_id=str(uuid.uuid4())),
+            sdk, ChatSpec(cli_path=cli.path, cwd=str(tmp_path), model="haiku", session_id=str(uuid.uuid4()),
+                          chrome=True, strict_mcp=True),
             EngineCallbacks(can_use_tool=_no_tool, on_stop=_no_stop), lambda line: None),
-        extra_args={"chrome": None, "strict-mcp-config": None},
         setting_sources=[],
         hooks={
             "PreToolUse": [
