@@ -1209,18 +1209,16 @@ class AutomationStore:
         return found
 
     async def list_card_runs(self, card_id: int, limit: int) -> list[dict]:
-        """The runs of one card, newest first; a `skipped` run never ran anything and is left out (card 415)."""
+        """The runs of one card, newest first, the skipped ones included: the card says why a run did not go on."""
         return await self._fetch(
             "automation_runs",
-            "SELECT * FROM automation_runs WHERE card_id = ? AND status != 'skipped' "
+            "SELECT * FROM automation_runs WHERE card_id = ? "
             "ORDER BY created_at DESC, rowid DESC LIMIT ?",
             (card_id, limit),
         )
 
     async def count_card_runs(self, card_id: int) -> int:
-        rows = await self._query(
-            "SELECT COUNT(*) FROM automation_runs WHERE card_id = ? AND status != 'skipped'", (card_id,),
-        )
+        rows = await self._query("SELECT COUNT(*) FROM automation_runs WHERE card_id = ?", (card_id,))
         return rows[0][0]
 
     async def runs_with_status(self, *statuses: str) -> list[dict]:

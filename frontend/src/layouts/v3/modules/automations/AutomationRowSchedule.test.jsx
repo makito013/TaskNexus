@@ -125,6 +125,16 @@ describe('AutomationRow of a time trigger', () => {
     expect(line).toContain('Mais 2 ocorrências perdidas foram reunidas nesta execução.')
   })
 
+  it('does not say a run that already tried never opened', () => {
+    setup(scheduleAutomation('before_due', {
+      enabled: true, fire_count: 1, last_fired_at: SERVER_NOW - 7200,
+      last_run: { id: 'r', status: 'skipped', failure_kind: 'card_gone', attempt_count: 1, ended_at: SERVER_NOW - 7200, trigger_detail: {} },
+    }))
+    const line = screen.getByText(/Último disparo:/).textContent
+    expect(line).toContain('antes da nova tentativa')
+    expect(line).not.toContain('antes de a execução abrir')
+  })
+
   it('counts the cards a schedule discarded with the wording of a card, not of an event', () => {
     setup(scheduleAutomation('before_due', { enabled: true, fire_count: 1, dedup_discarded_count: 2 }))
     expect(screen.getByText(/2 cards descartados porque já havia execução ativa para o mesmo card/)).toBeTruthy()

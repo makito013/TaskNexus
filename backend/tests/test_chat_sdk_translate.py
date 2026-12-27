@@ -479,6 +479,39 @@ def test_stream_events_give_text_deltas_tied_to_the_message_id():
     assert translator.translate(other) == []
 
 
+def _message_start(message_id, parent=None):
+    return sdk.StreamEvent(uuid="u", session_id="s", parent_tool_use_id=parent,
+                           event={"type": "message_start", "message": {"id": message_id}})
+
+
+def _text_delta(text):
+    return sdk.StreamEvent(uuid="u", session_id="s", event={
+        "type": "content_block_delta", "delta": {"type": "text_delta", "text": text}})
+
+
+def test_the_stream_id_survives_the_assistant_message_sent_for_each_content_block():
+    translator = SdkTranslator()
+    translator.translate(_message_start("msg_1"))
+    translator.translate(sdk.AssistantMessage(
+        content=[sdk.ThinkingBlock(thinking="", signature="s")], model="haiku", message_id="msg_1"))
+
+    out, = translator.translate(_text_delta("he"))
+
+    assert out.message_id == "msg_1"
+
+
+def test_a_sub_agent_streaming_in_between_does_not_change_the_id_of_the_main_message():
+    translator = SdkTranslator()
+    translator.translate(_message_start("msg_main"))
+    translator.translate(_message_start("msg_sub", parent="toolu_a"))
+    translator.translate(sdk.AssistantMessage(
+        content=[sdk.TextBlock(text="sub")], model="haiku", message_id="msg_sub", parent_tool_use_id="toolu_a"))
+
+    out, = translator.translate(_text_delta("he"))
+
+    assert out.message_id == "msg_main"
+
+
 def test_unknown_message_types_are_reported_as_system_other():
     class Mystery: pass
 
@@ -533,6 +566,12 @@ def test_task_started_becomes_a_task_message_with_the_spawning_tool_use_and_the_
     assert out.data["is_backgrounded"] is False and background.data["is_backgrounded"] is True
     assert out.data["subagent_type"] is None and _translate(_task_started(subagent_type="Explore"))[0].data["subagent_type"] == "Explore"
     assert "secret prompt" not in repr(out)
+
+
+def test_a_task_started_that_does_not_say_whether_it_is_in_the_background_says_neither():
+    out, = _translate(_task_started(is_backgrounded=None))
+
+    assert out.data["is_backgrounded"] is None
 
 
 def test_task_progress_carries_the_last_tool_and_the_usage():

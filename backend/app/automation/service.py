@@ -752,6 +752,7 @@ class AutomationService:
             "last_run": {
                 "id": last_run["id"], "status": last_run["status"], "started_at": last_run["started_at"],
                 "ended_at": last_run["ended_at"], "failure_kind": last_run["failure_kind"],
+                "attempt_count": last_run["attempt_count"],
                 # Phase 3 (contract C17): what fired it, and the occurrence of a time trigger.
                 "trigger_source": last_run["trigger_source"], "trigger_detail": last_run["trigger_detail"] or {},
             } if last_run else None,
@@ -949,7 +950,7 @@ class AutomationService:
             "failure_detail": run["failure_detail"],
             "warnings": [w["code"] for w in run["warnings"] or [] if isinstance(w, dict) and w.get("code")],
             "attempt_count": run["attempt_count"], "queued_at": run["queued_at"], "started_at": run["started_at"],
-            "ended_at": run["ended_at"],
+            "ended_at": run["ended_at"], "repeat_count": run["repeat_count"],
         }
 
     @staticmethod
@@ -1281,6 +1282,7 @@ class AutomationService:
                 "pending_count": schedule["pending_count"], "last_fired_at": automation["last_fired_at"],
                 "last_run": {
                     "status": run["status"], "failure_kind": run["failure_kind"],
+                    "attempt_count": run["attempt_count"],
                     "occurrence_at": detail.get("occurrence_at"), "ended_at": run["ended_at"],
                     "missed_count": detail.get("missed_count", 0),
                 } if run else None,
