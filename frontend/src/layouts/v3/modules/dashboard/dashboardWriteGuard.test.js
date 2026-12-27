@@ -1,5 +1,5 @@
 // Guard of the writes of the Dashboard. useDashboardLayout.js is the one file of this module that touches the client of
-// the grids, and only the four routes of the Dashboard. No other file fetches, opens a connection, builds an API address,
+// the grids, and only the routes of the Dashboard (ALLOWED_ROUTES). No other file fetches, opens a connection, builds an API address,
 // touches web storage or renders HTML from a string (the name of a widget is text, never markup).
 //
 // The scanner has a battery of cases that prove it goes red. Comments are read out first.
@@ -12,7 +12,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const SRC = path.resolve(HERE, '../../../..')
 
 const LAYOUT_OWNER = 'useDashboardLayout.js'
-const ALLOWED_ROUTES = ['fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid']
+const ALLOWED_ROUTES = ['fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid', 'pinGrid', 'unpinGrid', 'swapGrid', 'updateGrid']
 // Every file of the app that may import the client.
 const CLIENT_IMPORTERS = [
   'layouts/v3/modules/dashboard/useDashboardLayout.js',
@@ -101,7 +101,7 @@ describe('write guard of modules/dashboard', () => {
     expect(scanDashboardSource(file, readFileSync(file, 'utf8')), file).toEqual([])
   })
 
-  it('the owner really calls the four routes (the rule has something to guard)', () => {
+  it('the owner really calls its routes (the rule has something to guard)', () => {
     const owner = readFileSync(path.join(HERE, LAYOUT_OWNER), 'utf8')
     for (const route of ALLOWED_ROUTES) expect(owner).toContain(`monitorApi.${route}(`)
   })
@@ -137,7 +137,7 @@ describe('scanDashboardSource (the cases prove it goes red)', () => {
   })
 
   it.each([
-    ['a route of the monitor', 'monitorApi.pinGrid(id, [])'],
+    ['a route of the monitor', 'monitorApi.renameGrid(id, name)'],
     ['the activity', 'monitorApi.fetchActivity({})'],
     ['a computed member', "monitorApi['createGrid']({})"],
     ['an optional call', 'monitorApi?.createGrid({})'],

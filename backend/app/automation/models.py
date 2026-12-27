@@ -50,6 +50,7 @@ RETRY_MAX_LIMITS = (0, 20, 6)  # (min, max, default)
 MAX_LAYOUTS_PER_SCOPE = 8
 MAX_LAYOUT_PANELS = 12
 MAX_TERMINAL_PANELS = 6
+MAX_OVERFLOW_PANELS = 48  # stored panels of a grid of the Dashboard, the tray included
 MAX_LAYOUT_NAME_CHARS = 24  # code points
 DEFAULT_LAYOUT_NAME = "Grade 1"  # product text: the name of the default grid until the user renames it
 
@@ -283,6 +284,7 @@ class DashboardGridCreateInput(GridCreateInput):
     kind: Literal["chat_grid", "waiting"] = "chat_grid"
     auto: AutoInput | None = None
     removed_keys: list[Any] = Field(default_factory=list)
+    overflow: bool = False  # the panels may be more than the seats: who does not fit waits in "Sem espaço"
 
 
 class GridRenameInput(BaseModel):
@@ -301,6 +303,19 @@ class GridPinInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     panels: list[PanelInput]
+
+
+class DashboardGridPinInput(GridPinInput):
+    overflow: bool = False
+
+
+class GridSwapInput(BaseModel):
+    """The panel keys that trade places: `in` waits for a seat, `out` holds one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    incoming: Any = Field(default=None, alias="in")
+    outgoing: Any = Field(default=None, alias="out")
 
 
 class GridUnpinInput(BaseModel):

@@ -32,6 +32,7 @@ export function createDashboardServer(...rows) {
     return index
   }
 
+  server.fetchActivity = async () => ({ rows: [], grids: [], generated_at: 1 })
   server.fetchGrids = async () => copy({ source: 'dashboard', workspace_key: null, layouts: server.rows, limits: DASHBOARD_LIMITS })
   server.createGrid = async ({ name, kind = 'chat_grid', panels = [], index, auto = null, removedKeys = [] }) => {
     if (server.rows.length >= DASHBOARD_LIMITS.max_layouts) throw refusal(409, 'too_many_layouts')
@@ -59,12 +60,48 @@ export function createDashboardServer(...rows) {
     }
     return written(server.rows[indexOf(id)])
   }
+  server.pinGrid = async (id, panels) => {
+    const row = server.rows[indexOf(id)]
+    const keys = panels.map(keyOf)
+    row.panels = [...row.panels, ...copy(panels).filter((panel) => !row.panels.some((stored) => keyOf(stored) === keyOf(panel)))]
+    row.removed_keys = row.removed_keys.filter((key) => !keys.includes(key))
+    row.revision += 1
+    return written(row)
+  }
+  server.unpinGrid = async (id, keys) => {
+    const row = server.rows[indexOf(id)]
+    row.panels = row.panels.filter((panel) => !keys.includes(keyOf(panel)))
+    row.removed_keys = [...new Set([...row.removed_keys, ...keys])]
+    row.revision += 1
+    return written(row)
+  }
+  server.swapGrid = async (id, incoming, outgoing) => {
+    const row = server.rows[indexOf(id)]
+    const chat = (key) => ({ kind: 'chat', ref: { chat_session_key: key } })
+    row.panels = [...row.panels.filter((panel) => keyOf(panel) !== outgoing && keyOf(panel) !== incoming), chat(incoming), chat(outgoing)]
+    row.revision += 1
+    return written(row)
+  }
+  server.updateGrid = async (id, { name, auto }) => {
+    const row = server.rows[indexOf(id)]
+    if (name !== undefined) row.name = name
+    if (auto !== undefined) {
+      row.auto = auto && {
+        origins: Object.fromEntries(auto.origins.map((origin) => [origin, row.auto?.origins[origin] ?? 100])),
+        workspace_keys: auto.workspace_keys ?? null,
+      }
+    }
+    row.revision += 1
+    return written(row)
+  }
   return server
 }
 
+const keyOf = ({ ref }) => ref.run_id ?? ref.chat_session_key ?? ref.pty_session_key
+
 // Puts the server behind the client: `vi.spyOn` of each route. -> the spies by name.
 export function installServer(vi, client, server) {
-  return Object.fromEntries(['fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid'].map((route) => (
+  return Object.fromEntries(['fetchActivity', 'fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid', 'pinGrid', 'unpinGrid', 'swapGrid', 'updateGrid'].map((route) => (
     [route, vi.spyOn(client, route).mockImplementation((...args) => server[route](...args))]
   )))
 }

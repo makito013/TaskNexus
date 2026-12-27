@@ -6,7 +6,7 @@ const ITEM_SELECTOR = '[role="menuitem"]'
 
 // The "⋯" menu of a widget. The popup is absolute, over the head of the widget. "Mover" at the edge of the list stays
 // reachable and does nothing.
-export default function WidgetMenu({ layout, isFirst, isLast, onMove, onRemove }) {
+export default function WidgetMenu({ layout, isFirst, isLast, onMove, onRemove, onConfigure = null, onAddChats = null }) {
   const [open, setOpen] = useState(false)
   const wrapperRef = useRef(null)
   const buttonRef = useRef(null)
@@ -93,6 +93,8 @@ export default function WidgetMenu({ layout, isFirst, isLast, onMove, onRemove }
       </button>
       {open && (
         <div id={popupId} ref={menuRef} role="menu" aria-label={label} className="v3-dash-menu__popup" onKeyDown={onMenuKeyDown}>
+          {onAddChats ? item(dashboardText.addChats, onAddChats) : null}
+          {onConfigure ? item(dashboardText.configure, onConfigure) : null}
           {item(dashboardText.moveUp, () => onMove(layout.id, 'earlier'), isFirst)}
           {item(dashboardText.moveDown, () => onMove(layout.id, 'later'), isLast)}
           {item(dashboardText.take, () => onRemove(layout.id))}

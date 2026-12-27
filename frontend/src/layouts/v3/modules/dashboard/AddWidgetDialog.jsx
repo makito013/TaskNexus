@@ -4,6 +4,7 @@ import Dialog from '../../components/Dialog/Dialog.jsx'
 import { useAnnounce } from '../../components/StatusAnnouncer/StatusAnnouncer.jsx'
 import { useToast } from '../../components/Toast/toastContext.js'
 import { useDashboard } from './DashboardProvider.jsx'
+import { NameField, OriginFields, nameProblem } from './GridFields.jsx'
 import { WAITING_WIDGET_NAME, dashboardText, isWaitingWidget } from './dashboardText.js'
 
 // "Grade N" with the smallest N no widget is named after.
@@ -12,15 +13,6 @@ export function nextGridName(layouts) {
   let number = 1
   while (names.has(`Grade ${number}`)) number += 1
   return `Grade ${number}`
-}
-
-// As the server counts it: code points of the trimmed name (an emoji is one).
-const nameLength = (value) => [...value.trim()].length
-
-function nameProblem(value, max) {
-  const length = nameLength(value)
-  if (length === 0) return dashboardText.nameEmpty
-  return length > max ? dashboardText.nameTooLong(max, length) : null
 }
 
 // An option that cannot be chosen stays reachable and says why (`reasonId`, or its own help).
@@ -53,6 +45,7 @@ export default function AddWidgetDialog({ onAdded, onClose, returnFocusTo }) {
   const id = useId()
   const [step, setStep] = useState('catalog')
   const [name, setName] = useState('')
+  const [origins, setOrigins] = useState([])
   const [checked, setChecked] = useState(false) // the name was sent once: from then on its problem follows the typing
   const [refusedName, setRefusedName] = useState(null)
   const [failure, setFailure] = useState(null)
@@ -109,13 +102,7 @@ export default function AddWidgetDialog({ onAdded, onClose, returnFocusTo }) {
   const createGrid = () => {
     setChecked(true)
     if (nameProblem(name, maxName)) inputRef.current?.focus()
-    else save(() => addGrid(name), dashboardText.saveFailed)
-  }
-
-  const onNameKeyDown = (event) => {
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-    event.preventDefault()
-    createGrid()
+    else save(() => addGrid(name, origins), dashboardText.saveFailed)
   }
 
   const alert = failure ? <p role="alert" className="v3-dash-problem v3-type-body-sm">{failure}</p> : null
@@ -149,7 +136,6 @@ export default function AddWidgetDialog({ onAdded, onClose, returnFocusTo }) {
     )
   }
 
-  const length = nameLength(name)
   return (
     <Dialog
       {...dialog}
@@ -164,26 +150,18 @@ export default function AddWidgetDialog({ onAdded, onClose, returnFocusTo }) {
       )}
     >
       <div className="v3-dash-name">
-        <label htmlFor={`${id}-name`} className="v3-type-body-sm">{dashboardText.nameLabel}</label>
-        <div className="v3-dash-name__row">
-          <input
-            ref={inputRef}
-            id={`${id}-name`}
-            type="text"
-            className="v3-dash-name__input v3-type-body-sm"
-            value={name}
-            autoComplete="off"
-            aria-invalid={problem ? 'true' : undefined}
-            aria-describedby={[`${id}-count`, problem ? `${id}-problem` : null].filter(Boolean).join(' ')}
-            onChange={(event) => {
-              setName(event.target.value)
-              setFailure(null)
-            }}
-            onKeyDown={onNameKeyDown}
-          />
-          <span id={`${id}-count`} className={`v3-type-caption ${length > maxName ? 'v3-dash-problem' : 'v3-dash-muted'}`}>{length}/{maxName}</span>
-        </div>
-        {problem ? <p id={`${id}-problem`} role="alert" className="v3-dash-problem v3-type-caption">{problem}</p> : null}
+        <NameField
+          inputRef={inputRef}
+          value={name}
+          max={maxName}
+          problem={problem}
+          onChange={(value) => {
+            setName(value)
+            setFailure(null)
+          }}
+          onSubmit={createGrid}
+        />
+        <OriginFields origins={origins} onChange={setOrigins} />
         {alert}
       </div>
     </Dialog>

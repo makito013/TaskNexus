@@ -186,6 +186,10 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
     async def unpin_grid(layout_id: str, request: Request):
         return await respond(lambda: _with_body(request, lambda raw: service.unpin_grid(layout_id, raw)))
 
+    @router.post("/api/monitor/grids/{layout_id}/swap")
+    async def swap_grid(layout_id: str, request: Request):
+        return await respond(lambda: _with_body(request, lambda raw: service.swap_grid(layout_id, raw)))
+
     @router.post("/api/monitor/grids/{layout_id}/move")
     async def move_grid(layout_id: str, request: Request):
         return await respond(lambda: _with_body(request, lambda raw: service.move_grid(layout_id, raw)))

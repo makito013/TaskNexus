@@ -575,13 +575,23 @@ def test_unpin_and_pin_work_with_a_key_that_is_not_stored(env, terminals):
     assert back["removed_keys"] == [] and shown(env, layout["id"]) == [key]
 
 
-def test_a_manual_grid_forgets_what_is_unpinned_and_keeps_the_removed_of_before(env):
+def test_a_manual_grid_remembers_what_is_unpinned(env):
     layout = new_grid(env, auto=RESTART_AUTO, removed_keys=["x"], panels=[{"kind": "chat", "ref": {"run_id": "r"}}])
     patch_grid(env, layout["id"], auto={"origins": []})
 
     after = unpin(env, layout["id"], "r", "y").json()["layout"]
 
-    assert after["auto"] is None and after["panels"] == [] and after["removed_keys"] == ["x"]
+    assert after["auto"] is None and after["panels"] == [] and after["removed_keys"] == ["x", "r", "y"]
+
+
+def test_what_was_taken_out_of_a_manual_grid_stays_out_once_an_origin_is_turned_on(env, terminals):
+    key = create_live(env)
+    layout = new_grid(env, panels=[{"kind": "chat", "ref": {"chat_session_key": key}}])
+    unpin(env, layout["id"], key)
+
+    patch_grid(env, layout["id"], auto={"origins": ["projects"]})
+
+    assert shown(env, layout["id"]) == []
 
 
 def test_a_pinned_terminal_shows_while_its_conversation_exists(env, terminals):
