@@ -1,5 +1,6 @@
-// Guard of the writes of the monitor (phase F, allow list of phase 4, C26.3). The monitor REST client is imported ONLY by
-// its two hooks: useActivity.js reads the activity (monitorApi.fetchActivity, the one member any other file may call), and
+// Guard of the writes of the monitor (phase F, allow list of phase 4, C26.3). Inside this module the monitor REST client
+// is imported ONLY by its two hooks (the Dashboard has a guard of its own, dashboardWriteGuard.test.js):
+// useActivity.js reads the activity (monitorApi.fetchActivity, the one member any other file may call), and
 // useMonitorLayout.js is the one caller of the grid routes. The panels of a chat read through useChatPanelFeed.js
 // (guarded by chatWriteGuard.test.js: it reads the chat socket and never sends on it); a terminal panel reaches its
 // socket through TerminalFrame with the address TerminalPanel.jsx builds. No other file fetches, opens a connection,

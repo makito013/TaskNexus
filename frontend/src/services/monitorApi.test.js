@@ -25,6 +25,13 @@ describe('monitorApi grid routes (C24.3)', () => {
       'POST', '/api/monitor/grids',
       { source: 'project', workspace_key: '.w3', name: 'Grade 1', panels: [{ kind: 'chat', ref: { run_id: 'r1' } }], index: 0 },
     ],
+    ['fetchGrids', [{ source: 'dashboard' }], 'GET', '/api/monitor/grids?source=dashboard', undefined],
+    [
+      'createGrid',
+      [{ source: 'dashboard', name: 'Grade 1', panels: [], index: 2, kind: 'chat_grid', auto: { origins: { projects: 12.5 }, workspace_keys: null }, removedKeys: ['r1'] }],
+      'POST', '/api/monitor/grids',
+      { source: 'dashboard', name: 'Grade 1', panels: [], index: 2, kind: 'chat_grid', auto: { origins: { projects: 12.5 }, workspace_keys: null }, removed_keys: ['r1'] },
+    ],
     ['renameGrid', ['g_1', 'Dev'], 'PATCH', '/api/monitor/grids/g_1', { name: 'Dev' }],
     ['deleteGrid', ['g_1', 3], 'DELETE', '/api/monitor/grids/g_1?revision=3', undefined],
     ['pinGrid', ['automations', [{ kind: 'terminal', ref: { run_id: 'r1' } }]], 'POST', '/api/monitor/grids/automations/pin', { panels: [{ kind: 'terminal', ref: { run_id: 'r1' } }] }],
@@ -42,7 +49,7 @@ describe('monitorApi grid routes (C24.3)', () => {
     expect(spy.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'application/json' })
   })
 
-  it('never sends a workspace_key for the automations, nor panels or index it was not given', async () => {
+  it('never sends a workspace_key for the automations, nor any field it was not given', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
     await monitorApi.createGrid({ source: 'automations', workspaceKey: 'ignored', name: 'Grade 3' })
     expect(Object.keys(JSON.parse(spy.mock.calls[0][1].body)).sort()).toEqual(['name', 'source'])

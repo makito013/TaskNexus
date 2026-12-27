@@ -49,7 +49,7 @@ describe('ModuleRail', () => {
     expect(screen.getByRole('navigation', { name: 'Módulos' })).toBeTruthy()
     const names = screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))
     expect(names).toEqual([
-      'Início, em breve',
+      'Dashboard',
       'Tarefas',
       'Finanças, em breve',
       'Projetos e agentes',
@@ -87,8 +87,8 @@ describe('ModuleRail', () => {
   it('uses decorative pets, with the sleeping state for modules without a screen', () => {
     renderRail()
     expect(document.querySelectorAll('.v3-rail svg[role="img"]')).toHaveLength(0)
-    expect(document.querySelectorAll('.v3-rail__item .v3-pet--sleeping')).toHaveLength(2)
-    expect(document.querySelectorAll('.v3-rail__item .v3-pet--idle')).toHaveLength(5)
+    expect(document.querySelectorAll('.v3-rail__item .v3-pet--sleeping')).toHaveLength(1)
+    expect(document.querySelectorAll('.v3-rail__item .v3-pet--idle')).toHaveLength(6)
   })
 
   it('shows the glyph of a module with no pet, and no pet for it', () => {

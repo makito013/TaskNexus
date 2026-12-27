@@ -18,12 +18,11 @@ export const MODULES = [
     pet: 'bit',
     menuIcon: 'grid',
     path: '/home',
-    label: 'Início',
-    ariaLabel: 'Início, em breve',
-    ready: false,
-    islandMessage: 'Ainda não abri o Início. Volto logo.',
-    comingSoonCopy:
-      'Ainda estou me arrumando. Quando eu acordar, resumo o seu dia e chamo o colega certo.',
+    label: 'Dashboard',
+    ariaLabel: 'Dashboard',
+    ready: true,
+    islandMessage: 'Fico de olho no que você escolher acompanhar.',
+    comingSoonCopy: null,
   },
   {
     id: 'tasks',

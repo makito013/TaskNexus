@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { api } from '../../services/api.js'
+import { monitorApi } from '../../services/monitorApi.js'
 import { workspacesApi } from '../../services/workspacesApi.js'
 import AppV3 from './AppV3.jsx'
 
@@ -13,10 +14,6 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const readCss = (relative) => fs.readFileSync(path.join(here, relative), 'utf8')
 
 const SPEC_COPY = {
-  '/home': {
-    panel: 'Ainda estou me arrumando. Quando eu acordar, resumo o seu dia e chamo o colega certo.',
-    pet: 'bit',
-  },
   '/finance': {
     panel: 'Ainda não cheguei. Quando eu acordar, falo de dinheiro com calma e peço sua aprovação antes de mexer em algo.',
     pet: 'fin',
@@ -36,6 +33,8 @@ describe('v3 shell QA', () => {
     vi.spyOn(api, 'fetchActiveSessions').mockResolvedValue({})
     vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
     vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue({ seeded: null, workspaces: [] })
+    // The Dashboard reads its widgets.
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue({ layouts: [], limits: {} })
   })
   afterEach(() => {
     vi.restoreAllMocks()
@@ -60,12 +59,12 @@ describe('v3 shell QA', () => {
     }
   })
 
-  it('the two modules without a screen say "Em breve" as text in the rail', () => {
+  it('the module without a screen says "Em breve" as text in the rail', () => {
     window.history.replaceState({}, '', '/tasks')
     render(<AppV3 initialTheme="light" />)
     const rail = screen.getByRole('navigation', { name: 'Módulos' })
     const soon = rail.querySelectorAll('.v3-rail__soon')
-    expect(soon).toHaveLength(2)
+    expect(soon).toHaveLength(1)
     soon.forEach((node) => expect(node.textContent).toBe('Em breve'))
     expect(screen.getByRole('button', { name: 'Tarefas' }).querySelector('.v3-rail__soon')).toBeNull()
   })
@@ -78,7 +77,7 @@ describe('v3 shell QA', () => {
     expect(focusables.map((el) => el.tagName)).toEqual(Array(8).fill('BUTTON'))
     expect(focusables.every((el) => !(el.tabIndex > 0))).toBe(true)
     expect(focusables.map((el) => el.getAttribute('aria-label'))).toEqual([
-      'Início, em breve',
+      'Dashboard',
       'Tarefas',
       'Finanças, em breve',
       'Projetos e agentes',

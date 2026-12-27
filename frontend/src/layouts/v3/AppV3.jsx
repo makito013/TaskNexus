@@ -31,6 +31,8 @@ import ChatScreen from './modules/chat/ChatScreen.jsx'
 import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
 import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
 import { NARROW_SHELL_QUERY, PHONE_QUERY } from './modules/chat/viewport.js'
+import DashboardProvider from './modules/dashboard/DashboardProvider.jsx'
+import DashboardScreen from './modules/dashboard/DashboardScreen.jsx'
 import ProjectsScreen from './modules/projects/ProjectsScreen.jsx'
 import ProjectsMonitorScreen from './modules/projects/ProjectsMonitorScreen.jsx'
 import SettingsScreen from './modules/settings/SettingsScreen.jsx'
@@ -44,7 +46,7 @@ import { useV3Theme } from './theme/useV3Theme.js'
 import './AppV3.css'
 
 // Projetos is one screen scoped by the route (view 'workspace': "Todos" at /projects, or one project).
-const SCREENS = { tasks: TasksScreen, settings: SettingsScreen }
+const SCREENS = { home: DashboardScreen, tasks: TasksScreen, settings: SettingsScreen }
 
 // A push notification opens `/?session=<key>`. Once the first poll answered, a key that is a chat goes
 // to its conversation and any other key goes to Projects (the V2 terminal keys have no screen here).
@@ -302,6 +304,8 @@ export default function AppV3({ initialTheme }) {
             <BoardViewProvider>
             <ArtifactsViewProvider>
             <ToastHost>
+            {/* The undo of a widget that left the Dashboard works from any screen. It reads nothing until that screen opens. */}
+            <DashboardProvider>
               {pendingPushKey ? <PushLinkRedirect sessionKey={pendingPushKey} replace={replace} /> : null}
               {/* Above <main>: the open conversation's socket outlives the screen (CA38). Inert until a chat is opened. */}
               <ChatSessionHost activeKey={isChat ? route.sessionKey : null}>
@@ -330,6 +334,7 @@ export default function AppV3({ initialTheme }) {
                 location={path + search}
                 navigate={navigate}
               />
+            </DashboardProvider>
             </ToastHost>
             </ArtifactsViewProvider>
             </BoardViewProvider>
