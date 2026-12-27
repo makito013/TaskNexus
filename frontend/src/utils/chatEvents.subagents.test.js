@@ -197,3 +197,36 @@ describe('a new process ends what an earlier one left running (QA phase 4, bug 4
     expect(state.subagents.byId[Q].status).toBe('running')
   })
 })
+
+describe('a sub-agent resumed by the main agent (card 423)', () => {
+  it('runs again as the same entry, with the clock of this run and the description it had', () => {
+    const firstRun = fold([userSent(), spawn(), started(), subCall('t1'), subResult('t1'), ended()])
+    const restart = started(P, { description: 'Another text', background: true })
+    const state = fold([restart], firstRun)
+
+    expect(state.subagents.order).toEqual([P])
+    expect(state.subagents.byId[P]).toMatchObject({
+      status: 'running', endedAt: null, lastTool: null, startedAt: restart.ts * 1000, description: 'Explore the auth module', items: ['t1'],
+    })
+  })
+
+  it('takes what the new start says about the background, both ways', () => {
+    const intoBackground = fold([started(), ended(), started(P, { background: true })])
+    const intoForeground = fold([started(P, { background: true }), ended(), started(P, { background: false })])
+
+    expect(intoBackground.subagents.byId[P].background).toBe(true)
+    expect(intoForeground.subagents.byId[P].background).toBe(false)
+  })
+
+  it('keeps the actions of both runs and takes the end of the last one', () => {
+    const state = fold([started(), subCall('t1'), ended(), started(), subCall('t2'), ended(P, { status: 'failed', summary: 'second' })])
+
+    expect(state.subagents.byId[P]).toMatchObject({ status: 'failed', summary: 'second', items: ['t1', 't2'] })
+  })
+
+  it('comes back from "unresponsive" too', () => {
+    const state = fold([started(), ended(P, { status: 'unresponsive' }), started()])
+
+    expect(state.subagents.byId[P].status).toBe('running')
+  })
+})

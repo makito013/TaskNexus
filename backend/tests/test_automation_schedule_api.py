@@ -433,6 +433,7 @@ def test_run_now_on_schedule_automation_keeps_schedule_fields(sched, enabled):
     assert after == before and after[0][2:] == (None, 0)
     automation = get(sched, body["id"])
     assert automation["last_run"]["trigger_source"] == "manual" and automation["last_run"]["trigger_detail"] == {}
+    assert automation["last_run"]["attempt_count"] == 1
 
 
 # -- derived states ---------------------------------------------------------------------------------------------------
@@ -653,7 +654,7 @@ def test_activity_has_schedules_with_last_run_and_occurrence_at(sched):
     assert activity["schedules"] == [{
         "automation_id": timed["id"], "name": "Daily report", "kind": "daily", "state": "armed",
         "next_fire_at": local(SP, 2026, 12, 14, 9, 0), "pending_count": 0, "last_fired_at": None,
-        "last_run": {"status": "skipped", "failure_kind": "schedule_missed", "occurrence_at": occurrence,
+        "last_run": {"status": "skipped", "failure_kind": "schedule_missed", "attempt_count": 0, "occurrence_at": occurrence,
                      "ended_at": NOW, "missed_count": 2},
     }]
     rows = {row["id"]: row for row in activity["rows"]}
