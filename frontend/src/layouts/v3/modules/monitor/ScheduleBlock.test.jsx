@@ -53,3 +53,11 @@ describe('ScheduleBlock', () => {
     expect(onCreate).toHaveBeenCalled()
   })
 })
+
+describe('ScheduleBlock: a run skipped after it already tried', () => {
+  it('does not say the run never opened', () => {
+    const line = lastRunLine(item({ last_run: { status: 'skipped', failure_kind: 'card_left_column', attempt_count: 1 } }))
+    expect(line).toContain('antes da nova tentativa')
+    expect(line).not.toContain('antes de a execução abrir')
+  })
+})

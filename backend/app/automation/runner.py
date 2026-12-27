@@ -58,7 +58,7 @@ _SNAPSHOT_KEYS = (
     "use_card_folder", "card_filter", "permission_mode", "allowed_tools", "max_duration_seconds", "idle_end_seconds",
     "trigger_config", "on_finish", "retry_max",
 )
-# The column triggers whose card must still be in the column it entered when the run opens (contract C10).
+# The column triggers whose card must still be in the column it entered when the run first opens (contract C10).
 _STAYS_IN_COLUMN = ("entered_column", "moved")
 
 
@@ -848,14 +848,17 @@ class AutomationRunner:
         self.wake()
 
     async def _revalidate(self, run: dict) -> str | None:
-        """Decision T10 (contract C10), before every attempt opens: the reason to skip it, or None. Any run of a card
-        needs the card alive (`card_gone`); an event run of a column trigger needs the card still where the event left
-        it (`card_left_column`): the 5 s wait lets a burst A->B->A settle and only the state at the end counts (CA09)."""
+        """Decision T10 (contract C10), before an attempt opens: the reason to skip the run, or None. Any run of a card
+        needs the card alive (`card_gone`). Before its first try, an event run of a column trigger needs the card still
+        where the event left it (`card_left_column`): the 5 s wait lets a burst A->B->A settle and only the state at the
+        end counts (CA09). A run that already used a try is under way and follows `_revalidate_resumed`."""
         if run["card_id"] is None:
             return None
         card = await self.deps.get_card(run["card_id"])
         if card is None or card.get("deleted_at") is not None:
             return "card_gone"
+        if _count(run["attempt_count"]) > 0:
+            return await self._revalidate_resumed(run, card)
         if run["trigger_source"] == "schedule":
             return await self._revalidate_due_card(run, card)
         if run["trigger_source"] != "card_event":
@@ -870,8 +873,25 @@ class AutomationRunner:
             return "card_left_column"
         return None
 
+    async def _revalidate_resumed(self, run: dict, card: dict) -> str | None:
+        """A retry: moving the card never stops a run under way (the agent itself moves it; to stop it there is cancel).
+        Only a run of a column trigger or of a due date is skipped, when its card reached a done column after it fired
+        (`card_done`); a run fired with the card already in a done column goes on while the card stays there."""
+        if run["trigger_source"] == "card_event":
+            config = run["automation_snapshot"].get("trigger_config") or {}
+            event = config.get("event")
+            checks_column = event in (*_STAYS_IN_COLUMN, "left_column") or (event == "created" and config.get("column"))
+            if not checks_column or card["status"] == (run["trigger_detail"] or {}).get("to_column"):
+                return None
+        elif run["trigger_source"] != "schedule":
+            return None
+        return "card_done" if card["status"] in await self._done_columns() else None
+
+    async def _done_columns(self) -> set[str]:
+        return {str(column["slug"]) for column in await self.deps.list_columns() if column.get("is_done")}
+
     async def _revalidate_due_card(self, run: dict, card: dict) -> str | None:
-        """A "N days before the due date" run, when it opens (contract C16): the card must still be the one that fired
+        """A "N days before the due date" run, when it first opens (contract C16): the card must still be the one that fired
         it. Its due date removed or malformed, changed since the occurrence, the card in the done column or out of the
         column filter, or out of the saved folder's workspace (`card_outside_filter`, only when a folder is saved: an
         automation without one watches every project, C19.5): skipped with that reason. The rule is the frozen one of
@@ -883,7 +903,7 @@ class AutomationRunner:
             return "due_date_changed"
         snapshot = run["automation_snapshot"]
         config = snapshot.get("trigger_config") or {}
-        done = {str(column["slug"]) for column in await self.deps.list_columns() if column.get("is_done")}
+        done = await self._done_columns()
         if card["status"] in done or (config.get("columns") and card["status"] not in config["columns"]):
             return "card_left_column"
         folder = snapshot.get("folder_ref")

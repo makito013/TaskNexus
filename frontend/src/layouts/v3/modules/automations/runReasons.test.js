@@ -174,3 +174,31 @@ describe('runReasons, the short warning of a monitor row', () => {
     }
   })
 })
+
+describe('runReasons: a run skipped after it already tried', () => {
+  const STALE = /antes de a execução abrir|Nada foi feito/
+
+  it.each([
+    ['card_gone', /card foi removido antes da nova tentativa/],
+    ['card_left_column', /card saiu da coluna antes da nova tentativa/],
+    ['card_done', /card foi concluído antes da nova tentativa/],
+    ['due_date_changed', /prazo do card mudou antes da nova tentativa/],
+    ['due_date_removed', /prazo do card foi removido antes da nova tentativa/],
+  ])('does not say it never opened: %s', (code, expected) => {
+    const run = { status: 'skipped', failure_kind: code, attempt_count: 1 }
+    const reason = reasonFor(run)
+
+    expect(reason.text).toMatch(expected)
+    expect(reason.text).toContain('não foi retomada')
+    expect(`${reason.text} ${reason.hint ?? ''}`).not.toMatch(STALE)
+    expect(reasonText(code, { attemptCount: 1 })).toBe(reason.text)
+  })
+
+  it.each(['card_gone', 'card_left_column', 'due_date_changed', 'due_date_removed'])('keeps the text of a run that never tried: %s', (code) => {
+    const reason = reasonFor({ status: 'skipped', failure_kind: code, attempt_count: 0 })
+
+    expect(reason.text).toContain('antes de a execução abrir')
+    expect(reason.hint).toContain('Nada foi feito')
+    expect(reasonText(code)).toBe(reason.text)
+  })
+})

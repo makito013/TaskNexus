@@ -103,3 +103,12 @@ describe('useRunAnnouncer (C76: fresh follows the server clock)', () => {
     expect(() => { unmount(); vi.advanceTimersByTime(5000) }).not.toThrow()
   })
 })
+
+describe('useRunAnnouncer: a run skipped after it already tried', () => {
+  it('announces that it was not resumed', () => {
+    const { result, rerender } = mount([running('a')])
+    rerender({ runs: [skipped('a', { failure_kind: 'card_left_column', attempt_count: 1 })], ready: true })
+    expect(result.current).toContain('antes da nova tentativa')
+    expect(result.current).not.toContain('antes de a execução abrir')
+  })
+})
