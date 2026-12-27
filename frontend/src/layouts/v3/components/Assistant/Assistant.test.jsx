@@ -125,7 +125,7 @@ describe('the robot', () => {
     expect(robot().getAttribute('aria-label')).toBe('Assistente Tiq, ocioso. 0 avisos. Abrir')
     change({ moduleId: 'automations' })
     expect(robot()).toBe(node)
-    expect(robot().getAttribute('aria-label')).toMatch(/^Assistente Kan/)
+    expect(robot().getAttribute('aria-label')).toMatch(/^Assistente Volt/)
     expect(place()).toEqual(before)
   })
 

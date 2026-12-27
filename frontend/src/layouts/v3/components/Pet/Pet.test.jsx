@@ -41,13 +41,45 @@ describe('Pet', () => {
     expect(svg.hasAttribute('aria-label')).toBe(false)
   })
 
-  it('draws the Arti with its sheet and ears from the arti tokens only, in the six-pet set', () => {
-    expect(PET_IDS).toEqual(['bit', 'tiq', 'fin', 'kan', 'navi', 'arti'])
+  it('draws the Arti with its sheet and ears from the arti tokens only', () => {
     expect(PET_NAMES.arti).toBe('Arti')
     const { container } = render(<Pet pet="arti" decorative />)
     const fills = [...container.querySelectorAll('svg > g path, svg > g rect, svg path, svg rect')].map((node) => node.getAttribute('fill'))
     expect(fills).toEqual(expect.arrayContaining(['var(--v3-arti-deep)', 'var(--v3-arti)']))
     expect(container.querySelectorAll('rect[fill="var(--v3-arti-deep)"]')).toHaveLength(2)
+  })
+
+  it('draws the Volt hexagon with its bolt antenna behind the body, in the seven-pet set', () => {
+    expect(PET_IDS).toEqual(['bit', 'tiq', 'fin', 'kan', 'navi', 'arti', 'volt'])
+    expect(PET_NAMES.volt).toBe('Volt')
+    const { container } = render(<Pet pet="volt" decorative />)
+    const paths = [...container.querySelectorAll('path')]
+    const bolt = paths.findIndex((node) => node.getAttribute('d') === 'M28 2 18 11h5l-2 7 11-11h-6z')
+    const body = paths.findIndex((node) => node.getAttribute('d').startsWith('M14 13h20'))
+    expect(bolt).toBeGreaterThanOrEqual(0)
+    expect(body).toBeGreaterThan(bolt)
+    expect(paths[bolt].getAttribute('fill')).toBe('var(--v3-volt)')
+    expect(paths[body].getAttribute('fill')).toBe('var(--v3-volt)')
+  })
+
+  it('draws the full Volt body and visor', () => {
+    const { container } = render(<Pet pet="volt" decorative />)
+    const body = [...container.querySelectorAll('path')].find((node) => node.getAttribute('d').startsWith('M14 13h20'))
+    expect(body.getAttribute('d')).toBe(
+      'M14 13h20a4 4 0 0 1 3.5 2l6 11a4 4 0 0 1 0 4l-6 11a4 4 0 0 1-3.5 2H14a4 4 0 0 1-3.5-2l-6-11a4 4 0 0 1 0-4l6-11a4 4 0 0 1 3.5-2z',
+    )
+    const visor = container.querySelector('rect[fill="var(--v3-pet-visor)"]')
+    const geometry = ['x', 'y', 'width', 'height', 'rx'].map((name) => visor.getAttribute(name))
+    expect(geometry).toEqual(['12', '20', '24', '11', '5.5'])
+  })
+
+  it('bobs the idle side Volt every 2.9s and blinks it every 4.4s', () => {
+    const { container } = render(<Pet pet="volt" size="side" />)
+    const durationOf = (selector) => container.querySelector(selector).getAttribute('dur')
+    expect(durationOf('animateTransform[type="translate"]')).toBe('2.9s')
+    expect(durationOf('ellipse animate[attributeName="rx"]')).toBe('2.9s')
+    expect(durationOf('.v3-pet__led animate[attributeName="height"]')).toBe('4.4s')
+    expect(durationOf('.v3-pet__led animate[attributeName="y"]')).toBe('4.4s')
   })
 
   it('maps front, side and nav sizes to 60, 40 and 34', () => {

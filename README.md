@@ -60,10 +60,10 @@ cd backend && uvicorn app.main:app --reload   # porta 8000
 cd frontend && npm run dev                     # porta 5173, com proxy /api e /ws pro backend
 ```
 
-O app abre na V3 por padrão; a V2 continua disponível por aba, pelo botão
-"Voltar para a V2" no rodapé da trilha de módulos (e "Ir para a V3", no rodapé
-da barra lateral ou do menu da V2, para voltar). A escolha vale só para a aba
-(`sessionStorage`): recarregar mantém, uma aba nova abre na V3. Para apontar
+O app abre na V3 por padrão. A V2 continua no build e abre como fallback quando
+a V3 não carrega, ou numa aba que já tinha essa escolha; nela, "Ir para a V3",
+no rodapé da barra lateral ou do menu, continua disponível. A escolha vale só
+para a aba (`sessionStorage`): recarregar mantém, uma aba nova abre na V3. Para apontar
 o proxy do Vite para um backend fora da 8000 (por exemplo a instância paralela
 na 8010), use a variável de ambiente do shell `API_PORT` (não vale no `.env`):
 `API_PORT=8010 npm run dev`.
@@ -82,7 +82,7 @@ na 8010), use a variável de ambiente do shell `API_PORT` (não vale no `.env`):
 .\deploy.ps1 -V3 -Port 8010 -HookPort 8766   # Windows — instância paralela de teste (ver abaixo)
 ```
 
-O build é um só, com a V3 por padrão e a V2 por aba, com ou sem flag. `-V3`
+O build é um só, com a V3 por padrão e a V2 como fallback, com ou sem flag. `-V3`
 (`./deploy.sh --v3` no macOS/Linux; o nome é histórico) sobe uma **instância
 paralela de teste**: builda em `frontend/dist-v3`, sem tocar no `frontend/dist`
 que a produção serve. A flag exige `SESSIONS_DB` apontando para uma cópia do

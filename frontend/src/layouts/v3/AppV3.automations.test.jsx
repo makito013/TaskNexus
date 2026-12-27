@@ -35,12 +35,12 @@ describe('AppV3 with Automações', () => {
     startAt('/')
   })
 
-  it('lists Automações in the rail with an icon and no pet, between Board and Artefatos', () => {
+  it('lists Automações in the rail with Volt, between Board and Artefatos', () => {
     startAt('/tasks')
     render(<AppV3 initialTheme="light" />)
     const button = screen.getByRole('button', { name: 'Automações' })
-    expect(button.querySelector('svg')).toBeTruthy()
-    expect(button.querySelector('[class*="v3-pet"]')).toBeNull()
+    expect(button.querySelector('.v3-pet--volt')).toBeTruthy()
+    expect(button.querySelector('.v3-rail__glyph')).toBeNull()
     const labels = [...document.querySelectorAll('.v3-rail__item, nav button')].map((node) => node.getAttribute('aria-label')).filter(Boolean)
     expect(labels.indexOf('Automações')).toBeGreaterThan(labels.findIndex((label) => label?.startsWith('Board')))
     expect(labels.indexOf('Automações')).toBeLessThan(labels.findIndex((label) => label?.startsWith('Artefatos')))
@@ -118,9 +118,9 @@ describe('AppV3: leaving the automation editor (card 412)', () => {
     startAt('/')
   })
 
-  async function openEditorFromList(props = {}) {
+  async function openEditorFromList() {
     startAt('/automations')
-    render(<AppV3 initialTheme="light" {...props} />)
+    render(<AppV3 initialTheme="light" />)
     fireEvent.click(await screen.findByRole('button', { name: 'Editar Revisar card' }))
     await screen.findByLabelText('Nome da automação')
     expect(window.location.pathname).toBe('/automations/7')
@@ -171,33 +171,31 @@ describe('AppV3: leaving the automation editor (card 412)', () => {
     expect(draftOf(7)).toBeNull()
   })
 
-  it('the switch to the V2 asks first and only switches after the person leaves', async () => {
-    const onSwitchToV2 = vi.fn()
-    await openEditorFromList({ onSwitchToV2 })
+  it('after leaving by the browser back with the draft, closing the tab does not ask again', async () => {
+    const unloadPrevented = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    await openEditorFromList()
     editName('Changed')
     // Before any choice, closing or reloading the tab asks (CA05).
-    const before = new Event('beforeunload', { cancelable: true })
-    window.dispatchEvent(before)
-    expect(before.defaultPrevented).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: /Voltar para a V2/ }))
-    expect(onSwitchToV2).not.toHaveBeenCalled()
+    expect(unloadPrevented()).toBe(true)
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeTruthy())
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Continuar editando' }))
-    expect(onSwitchToV2).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: /Voltar para a V2/ }))
+    await waitFor(() => {
+      expect(dialog()).toBeNull()
+      expect(window.location.pathname).toBe('/automations/7')
+    })
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeTruthy())
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Sair e guardar rascunho' }))
-    expect(onSwitchToV2).toHaveBeenCalledTimes(1)
+    // No await up to here: the history travels later, so the editor and its listener are still mounted.
+    expect(screen.getByLabelText('Nome da automação')).toBeTruthy()
+    expect(unloadPrevented()).toBe(false)
+    await waitFor(() => expect(window.location.pathname).toBe('/automations'))
     expect(draftOf(7).form.name).toBe('Changed')
-    // The page reloads next: the browser's own "leave the page?" must not ask again.
-    const event = new Event('beforeunload', { cancelable: true })
-    window.dispatchEvent(event)
-    expect(event.defaultPrevented).toBe(false)
-  })
-
-  it('without changes the switch to the V2 goes at once', async () => {
-    const onSwitchToV2 = vi.fn()
-    await openEditorFromList({ onSwitchToV2 })
-    fireEvent.click(screen.getByRole('button', { name: /Voltar para a V2/ }))
-    expect(onSwitchToV2).toHaveBeenCalledTimes(1)
   })
 
   it('saving goes back to the list with the saved row focused, and asks nothing on the way', async () => {

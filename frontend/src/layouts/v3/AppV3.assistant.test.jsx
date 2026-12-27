@@ -108,7 +108,7 @@ describe('the assistant in the v3 shell', () => {
     expect(container.contains(node)).toBe(false)
     expect(node.getAttribute('aria-label')).toMatch(/^Assistente Tiq/)
     const before = node.getAttribute('style')
-    for (const [name, pet] of [['Board', 'Navi'], ['Artefatos', 'Arti'], ['Automações', 'Kan']]) {
+    for (const [name, pet] of [['Board', 'Navi'], ['Artefatos', 'Arti'], ['Automações', 'Volt']]) {
       await press(inRail(name))
       expect(robot()).toBe(node)
       expect(node.getAttribute('aria-label')).toContain(`Assistente ${pet}`)
