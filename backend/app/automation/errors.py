@@ -24,7 +24,7 @@ REASON_CODES = (
     "codex_cmd_not_configured", "terminal_shell_unsupported", "prompt_too_long", "run_already_active",
     "model_not_allowed", "agent_unavailable", "turn_failed", "agent_kind_unsupported",
     # Phase 2: why an event run was skipped (ADR-AUT-14) or never reached its card again (revalidation).
-    "card_gone", "card_left_column", "chain_depth_exceeded", "chain_rate_limited", "automation_rate_limited", "queue_full",
+    "card_gone", "card_left_column", "card_done", "chain_depth_exceeded", "chain_rate_limited", "automation_rate_limited", "queue_full",
     # Phase 3: why a run of a time trigger was skipped (ADR-AUT-21/24/25), and the zone a wall-clock schedule lacks.
     "schedule_missed", "schedule_skipped_missed", "previous_run_active", "due_date_changed", "due_date_removed",
     "timezone_unavailable",

@@ -562,6 +562,7 @@ class ChatRuntime:
         reader_task: asyncio.Task | None = None
         try:
             await self._end_subagents_of_gone_processes()
+            await self._load_original_parents()
             try:
                 self.process = await asyncio.wait_for(
                     self.engine.spawn(self.spec, self._callbacks()), self.spec.connect_timeout + 5
@@ -629,6 +630,14 @@ class ChatRuntime:
                 await self.hub.publish(end.kind, end.payload)
         except Exception:  # noqa: BLE001 - a log that cannot be tidied is not a conversation that cannot start
             logger.exception("chat %s: could not end the sub-agents of an earlier process", self.session_key)
+
+    async def _load_original_parents(self) -> None:
+        """A sub-agent of an earlier process can be resumed in this one: its new run is logged under the tool use that
+        first spawned it (card 423). Never stops the start: without the map it is logged as a new sub-agent."""
+        try:
+            self.normalizer.state.original_parents = await self.store.first_task_parents(self.session_key)
+        except Exception:  # noqa: BLE001
+            logger.exception("chat %s: could not read the sub-agents of the earlier processes", self.session_key)
 
     async def _settle_connectors(self) -> None:
         loop = asyncio.get_running_loop()
@@ -761,8 +770,8 @@ class ChatRuntime:
         `task_updated` and `task_notification` comes first. True when the set changed."""
         task_id, tasks = data.get("task_id"), self.turn.background_tasks
         if (
-            data.get("event") == "started" and data.get("is_backgrounded")
-            and data.get("task_type") in SUBAGENT_TASK_TYPES and task_id not in tasks
+            data.get("event") == "started" and data.get("task_type") in SUBAGENT_TASK_TYPES
+            and task_id not in tasks and self.normalizer.starts_in_background(data)
         ):
             tasks.add(task_id)
             self._task_signal_at[task_id] = self.clock()
