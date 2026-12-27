@@ -18,7 +18,7 @@ function sentenceOf(run) {
     const at = formatClock(run.next_attempt_at)
     return `${subject} entrou em espera.${at ? ` Nova tentativa às ${at}.` : ''}`
   }
-  return `${subject} foi pulada: ${reasonText(run.failure_kind).replace(/\.$/, '').toLocaleLowerCase('pt-BR')}.`
+  return `${subject} foi pulada: ${reasonText(run.failure_kind, { attemptCount: run.attempt_count }).replace(/\.$/, '').toLocaleLowerCase('pt-BR')}.`
 }
 
 // What the ONE status region says when a run enters the wait or is skipped: at most one sentence every 2 s, the newest

@@ -27,6 +27,12 @@ function warningsText(codes) {
   return texts.length ? `Avisos: ${texts.join(', ')}` : ''
 }
 
+// A skipped run is no error, and a grouped one stands for every time it was skipped.
+function reasonLine(run) {
+  const reason = reasonText(run.failure_kind, { attemptCount: run.attempt_count })
+  return `${run.status === 'skipped' ? 'Motivo' : 'Erro'}: ${reason}`
+}
+
 function RunItem({ run }) {
   const when = formatDateTime(run.started_at ?? run.queued_at)
   const outcome = outcomeText(run)
@@ -40,8 +46,9 @@ function RunItem({ run }) {
       <p className="v3-card-run__meta v3-type-caption">
         <span className="v3-type-mono-sm">{when}</span> · {TRIGGERS[run.trigger_source] ?? run.trigger_source}
         {run.attempt_count > 1 ? ` · ${run.attempt_count} tentativas` : ''}
+        {run.status === 'skipped' && run.repeat_count > 0 ? ` · ${run.repeat_count + 1} vezes` : ''}
       </p>
-      {run.failure_kind ? <p className="v3-card-run__reason v3-type-body-sm">Erro: {reasonText(run.failure_kind)}</p> : null}
+      {run.failure_kind ? <p className="v3-card-run__reason v3-type-body-sm">{reasonLine(run)}</p> : null}
       {warnings ? <p className="v3-card-run__reason v3-type-body-sm">{warnings}</p> : null}
       {outcome ? <p className="v3-card-run__meta v3-type-caption">{outcome}</p> : null}
     </li>
