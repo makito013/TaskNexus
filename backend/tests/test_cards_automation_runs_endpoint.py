@@ -1,5 +1,5 @@
-"""Card 415: `GET /api/cards/{id}/automation-runs`, the "Runs" section of the card. Newest first, never the skipped
-runs, the total, 404 for a card that does not exist or was deleted, and the history stays after the chat of a run is
+"""Card 415: `GET /api/cards/{id}/automation-runs`, the "Runs" section of the card. Newest first, the skipped
+runs included, the total, 404 for a card that does not exist or was deleted, and the history stays after the chat of a run is
 erased by the retention."""
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def insert_run(db_path: str, card_id: int | None, *, status: str = "succeeded", 
     return run_id
 
 
-def test_the_runs_of_a_card_come_newest_first_without_the_skipped_and_with_the_total(client, tmp_path):
+def test_the_runs_of_a_card_come_newest_first_with_the_skipped_and_the_total(client, tmp_path):
     db = str(tmp_path / "sessions.db")
     card_id = _insert_card_direct(db, titulo="Com automação", projeto_id="meu-projeto")
     other = _insert_card_direct(db, titulo="Outro", projeto_id="meu-projeto")
@@ -42,23 +42,26 @@ def test_the_runs_of_a_card_come_newest_first_without_the_skipped_and_with_the_t
     new = insert_run(db, card_id, status="succeeded_with_warnings", created_at=now - 100,
                      warnings=[{"code": "tools_denied", "tools": ["Bash"]}], main_outcome="succeeded",
                      on_finish_state="done")
-    insert_run(db, card_id, status="skipped", created_at=now - 50, failure_kind="rate_limit_event")
+    skipped = insert_run(db, card_id, status="skipped", created_at=now - 50, failure_kind="chain_rate_limited",
+                         repeat_count=2)
     insert_run(db, other, created_at=now - 10)
 
     response = client.get(f"/api/cards/{card_id}/automation-runs")
 
     assert response.status_code == 200
     body = response.json()
-    assert body["total"] == 2
-    assert [run["id"] for run in body["runs"]] == [new, old]
-    first = body["runs"][0]
+    assert body["total"] == 3
+    assert [run["id"] for run in body["runs"]] == [skipped, new, old]
+    assert (body["runs"][0]["status"], body["runs"][0]["failure_kind"], body["runs"][0]["repeat_count"]) == (
+        "skipped", "chain_rate_limited", 2)
+    first = body["runs"][1]
     assert first == {
         "id": new, "automation_id": 7, "automation_name": "Revisar card", "trigger_source": "card_event",
         "status": "succeeded_with_warnings", "main_outcome": "succeeded", "on_finish_state": "done",
         "failure_kind": None, "failure_detail": None, "warnings": ["tools_denied"], "attempt_count": 0,
-        "queued_at": now - 100, "started_at": now - 99, "ended_at": now - 40,
+        "queued_at": now - 100, "started_at": now - 99, "ended_at": now - 40, "repeat_count": 0,
     }
-    assert body["runs"][1]["failure_kind"] == "timeout"
+    assert body["runs"][2]["failure_kind"] == "timeout"
 
 
 def test_the_section_shows_at_most_20_runs_and_counts_them_all(client, tmp_path):
@@ -66,7 +69,7 @@ def test_the_section_shows_at_most_20_runs_and_counts_them_all(client, tmp_path)
     card_id = _insert_card_direct(db, titulo="Muitas", projeto_id="meu-projeto")
     now = time.time()
     for index in range(23):
-        insert_run(db, card_id, created_at=now - index)
+        insert_run(db, card_id, created_at=now - index, status="skipped" if index % 4 == 0 else "succeeded")
 
     body = client.get(f"/api/cards/{card_id}/automation-runs").json()
 

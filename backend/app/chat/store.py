@@ -536,6 +536,23 @@ class ChatStore:
                 running.pop(row["parent"], None)
         return [{"parent_tool_use_id": parent, "task_id": task_id} for parent, task_id in running.items()]
 
+    async def first_task_parents(self, session_key: str) -> dict[str, str]:
+        """`task_id` -> the parent tool use of its first `subagent.started`: the one identity of a sub-agent, also
+        when a later run of it was logged under another tool use (card 423)."""
+        async with self._tx_lock:
+            async with self._conn.execute(
+                "SELECT json_extract(payload, '$.task_id') AS task_id, "
+                "json_extract(payload, '$.parent_tool_use_id') AS parent FROM chat_events "
+                "WHERE session_key = ? AND kind = 'subagent.started' ORDER BY seq",
+                (session_key,),
+            ) as cursor:
+                rows = await cursor.fetchall()
+        parents: dict[str, str] = {}
+        for row in rows:
+            if row["task_id"] and row["parent"]:
+                parents.setdefault(row["task_id"], row["parent"])
+        return parents
+
     async def open_shells(self, session_key: str) -> list[str]:
         """The background shells the log still has running (card 339): a `shell.started` with no `shell.ended` for
         the same task after it. Their task ids, in start order."""

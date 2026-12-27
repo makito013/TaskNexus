@@ -38,7 +38,7 @@ export function lastRunLine(item) {
       const hours = typeof last.occurrence_at === 'number' && typeof last.ended_at === 'number' ? Math.round((last.ended_at - last.occurrence_at) / 3600) : null
       return `Último: disparo perdido (servidor desligado${hours ? `, ${hours} h` : ''})`
     }
-    const reason = last.failure_kind ? reasonText(last.failure_kind).replace(/\.$/, '') : 'sem motivo registrado'
+    const reason = last.failure_kind ? reasonText(last.failure_kind, { attemptCount: last.attempt_count }).replace(/\.$/, '') : 'sem motivo registrado'
     return `Último: pulado, ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`
   }
   const at = last.ended_at ?? last.occurrence_at

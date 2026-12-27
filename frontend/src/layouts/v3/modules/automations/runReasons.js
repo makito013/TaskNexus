@@ -10,6 +10,12 @@ export function formatClock(epochSeconds, options = {}) {
   return formatServerClock(epochSeconds, options)
 }
 
+// A skip of a run that had already tried (`attempt_count > 0`) never says it did not open nor that nothing was done.
+const notResumed = (what) => ({ text: `${what} antes da nova tentativa, e a execução não foi retomada.`, hint: 'O que ela já tinha feito não é desfeito.' })
+const skippedOnOpen = (run, what, hint = 'Nada foi feito.') => (run?.attempt_count > 0
+  ? notResumed(what)
+  : { text: `${what} antes de a execução abrir.`, hint })
+
 const minutesOf = (seconds) => (typeof seconds === 'number' && seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : null)
 
 // Each entry: (context) => { text, hint?, action? }.
@@ -107,9 +113,10 @@ const REASONS = {
     hint: 'Escolha outro agente na automação.',
     action: 'edit_automation',
   }),
-  // Phase 2: why a run an event fired was skipped (it never opened a chat).
-  card_gone: () => ({ text: 'O card foi removido antes de a execução abrir.', hint: 'Nada foi feito.' }),
-  card_left_column: () => ({ text: 'O card saiu da coluna antes de a execução abrir.', hint: 'Nada foi feito.' }),
+  // Why a run of a card was skipped: before its first try, or (`attempt_count > 0`) instead of a new one.
+  card_gone: ({ run }) => skippedOnOpen(run, 'O card foi removido'),
+  card_left_column: ({ run }) => skippedOnOpen(run, 'O card saiu da coluna'),
+  card_done: () => notResumed('O card foi concluído'),
   chain_depth_exceeded: () => ({
     text: 'Cadeia parada: esta seria a 4ª automação seguida.',
     hint: 'O limite de 3 evita laços entre automações.',
@@ -152,8 +159,8 @@ const REASONS = {
     action: 'view_run',
     tone: 'limit',
   }),
-  due_date_changed: () => ({ text: 'O prazo do card mudou antes de a execução abrir.', hint: 'Nada foi feito. Vale o prazo novo, se ainda estiver no futuro.' }),
-  due_date_removed: () => ({ text: 'O prazo do card foi removido antes de a execução abrir.', hint: 'Nada foi feito.' }),
+  due_date_changed: ({ run }) => skippedOnOpen(run, 'O prazo do card mudou', 'Nada foi feito. Vale o prazo novo, se ainda estiver no futuro.'),
+  due_date_removed: ({ run }) => skippedOnOpen(run, 'O prazo do card foi removido'),
   timezone_unavailable: () => ({
     text: 'O servidor está sem fuso horário. A automação não dispara.',
     hint: 'Corrija o fuso do servidor na própria automação.',
@@ -221,8 +228,8 @@ export function reasonFor(run, { attempt = null, automation = null, projectName 
 }
 
 // The motive of a text for a code the list of capabilities knows nothing about is the `unknown` one.
-export function reasonText(code, { project = null } = {}) {
-  return (REASONS[code] ?? (() => UNKNOWN))({ project }).text
+export function reasonText(code, { project = null, attemptCount = 0 } = {}) {
+  return (REASONS[code] ?? (() => UNKNOWN))({ project, run: { attempt_count: attemptCount } }).text
 }
 
 // -- the warnings of a run (contract C12 `warnings`) ---------------------------------------------------------------
