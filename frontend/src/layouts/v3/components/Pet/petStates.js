@@ -2,7 +2,7 @@
 // custom properties: <animate> cannot read var()). The durations mirror the
 // movement tokens (pet-bob 3000ms, pet-talk 600ms, pet-alert 1200ms).
 
-export const PET_STATES = ['idle', 'listening', 'talking', 'thinking', 'alert', 'sleeping']
+export const PET_STATES = ['idle', 'listening', 'talking', 'thinking', 'alert', 'sleeping', 'doubt', 'error', 'happy']
 
 export const STATE_LABELS = {
   idle: 'ocioso',
@@ -11,16 +11,25 @@ export const STATE_LABELS = {
   thinking: 'pensando',
   alert: 'em alerta',
   sleeping: 'dormindo',
+  doubt: 'com dúvida',
+  error: 'com erro',
+  happy: 'feliz',
 }
 
 const BOB_KEY_TIMES = '0;0.5;1'
 
+// Also the movement of the faces of the module rail, where they are always static.
+const IDLE_MOTION = {
+  bob: { values: '0 0;0 -2;0 0', keyTimes: BOB_KEY_TIMES, dur: 3 },
+  shadow: { values: '11;10;11', dur: 3 },
+}
+
 // Body bob (translate), floor shadow radius (rx) and the shadow key times.
 export const STATE_MOTION = {
-  idle: {
-    bob: { values: '0 0;0 -2;0 0', keyTimes: BOB_KEY_TIMES, dur: 3 },
-    shadow: { values: '11;10;11', dur: 3 },
-  },
+  idle: IDLE_MOTION,
+  doubt: IDLE_MOTION,
+  error: IDLE_MOTION,
+  happy: IDLE_MOTION,
   listening: {
     bob: { values: '0 0;0 -1;0 0', keyTimes: BOB_KEY_TIMES, dur: 1.4 },
     shadow: { values: '11;10.5;11', dur: 1.4 },
@@ -93,4 +102,16 @@ export const LED_SHAPES = {
     ],
     dur: 2.4,
   },
+  // One eye squinting and one open; the body tilts too (Pet.jsx).
+  doubt: {
+    bars: [
+      { x: 16.5, y: 24.6, width: 5, height: 2.6, rx: 1.3 },
+      { x: 26.5, y: 21.4, width: 4, height: 8, rx: 2 },
+    ],
+    tilt: 'rotate(-7 24 30)',
+  },
+  // Two crosses.
+  error: { strokes: ['m17 23 4.6 5M21.6 23 17 28', 'm26.4 23 4.6 5M31 23l-4.6 5'] },
+  // Two arched eyes.
+  happy: { strokes: ['M16.5 27.5q2.75-5.5 5.5 0', 'M26 27.5q2.75-5.5 5.5 0'] },
 }

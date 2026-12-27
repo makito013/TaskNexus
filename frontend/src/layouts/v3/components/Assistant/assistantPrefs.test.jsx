@@ -16,19 +16,19 @@ afterEach(() => {
 
 describe('the stored preferences', () => {
   it('an empty storage is an assistant that is on, with the robot of the open module', () => {
-    expect(readPrefs()).toEqual({ enabled: true, pet: 'auto' })
+    expect(readPrefs()).toEqual({ enabled: true, pet: 'auto', railStyle: 'robots' })
   })
 
   it.each(PET_IDS)('come back as they were written: %s', (pet) => {
-    expect(writePrefs({ enabled: false, pet })).toBe(true)
-    expect(readPrefs()).toEqual({ enabled: false, pet })
+    expect(writePrefs({ enabled: false, pet, railStyle: 'plain' })).toBe(true)
+    expect(readPrefs()).toEqual({ enabled: false, pet, railStyle: 'plain' })
   })
 
   it.each([
-    ['nope', { enabled: true, pet: 'auto' }],
-    ['null', { enabled: true, pet: 'auto' }],
-    ['{"enabled":"no","pet":"kan"}', { enabled: true, pet: 'kan' }],
-    ['{"enabled":false,"pet":"gone"}', { enabled: false, pet: 'auto' }],
+    ['nope', { enabled: true, pet: 'auto', railStyle: 'robots' }],
+    ['null', { enabled: true, pet: 'auto', railStyle: 'robots' }],
+    ['{"enabled":"no","pet":"kan","railStyle":"plain"}', { enabled: true, pet: 'kan', railStyle: 'plain' }],
+    ['{"enabled":false,"pet":"gone","railStyle":"tiles"}', { enabled: false, pet: 'auto', railStyle: 'robots' }],
   ])('fall back one by one when a value is not valid: %s', (raw, expected) => {
     window.localStorage.setItem(PREFS_KEY, raw)
     expect(readPrefs()).toEqual(expected)
@@ -37,8 +37,8 @@ describe('the stored preferences', () => {
   it('a refused storage reads as the defaults and says that it kept nothing', () => {
     refuse('getItem')
     refuse('setItem')
-    expect(readPrefs()).toEqual({ enabled: true, pet: 'auto' })
-    expect(writePrefs({ enabled: false, pet: 'auto' })).toBe(false)
+    expect(readPrefs()).toEqual({ enabled: true, pet: 'auto', railStyle: 'robots' })
+    expect(writePrefs({ enabled: false, pet: 'auto', railStyle: 'robots' })).toBe(false)
   })
 })
 
@@ -50,6 +50,15 @@ describe('the provider', () => {
     act(() => first.result.current.setPlace({ x: 0.1, y: 0.2 }))
     first.unmount()
     expect(mount().result.current).toMatchObject({ enabled: false, pet: 'navi', place: { x: 0.1, y: 0.2 }, unsaved: false })
+  })
+
+  it('keeps the plain menu when another choice changes, across a remount', () => {
+    const first = mount()
+    act(() => first.result.current.setRailStyle('plain'))
+    act(() => first.result.current.setPet('navi'))
+    act(() => first.result.current.setEnabled(false))
+    first.unmount()
+    expect(mount().result.current).toMatchObject({ enabled: false, pet: 'navi', railStyle: 'plain' })
   })
 
   it('goes back to the default place and forgets the saved one', () => {
@@ -78,10 +87,10 @@ describe('the provider', () => {
     writePrefs({ enabled: false, pet: 'auto' })
     act(() => result.current.setPet('kan'))
     expect(result.current).toMatchObject({ enabled: false, pet: 'kan' })
-    expect(readPrefs()).toEqual({ enabled: false, pet: 'kan' })
+    expect(readPrefs()).toEqual({ enabled: false, pet: 'kan', railStyle: 'robots' })
     writePrefs({ enabled: true, pet: 'fin' })
     act(() => result.current.setEnabled(false))
-    expect(readPrefs()).toEqual({ enabled: false, pet: 'fin' })
+    expect(readPrefs()).toEqual({ enabled: false, pet: 'fin', railStyle: 'robots' })
   })
 
   it('follows what another tab saves, and a cleared storage', () => {

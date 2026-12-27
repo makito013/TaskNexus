@@ -5,10 +5,11 @@ import { DEFAULT_PREFS, PREFS_KEY, readPrefs, writePrefs } from './assistantPref
 const noop = () => {}
 // Outside the provider: the defaults, and nothing can be changed.
 const AssistantPrefsContext = createContext({
-  ...DEFAULT_PREFS, place: null, unsaved: false, setEnabled: noop, setPet: noop, setPlace: noop, resetPlace: noop,
+  ...DEFAULT_PREFS, place: null, unsaved: false, setEnabled: noop, setPet: noop, setRailStyle: noop, setPlace: noop, resetPlace: noop,
 })
 
-// { enabled, pet: 'auto' | pet id, place: { x, y } | null (the default place), unsaved, setEnabled, setPet, setPlace, resetPlace }
+// { enabled, pet: 'auto' | pet id, railStyle: 'robots' | 'plain', place: { x, y } | null (the default place), unsaved,
+//   setEnabled, setPet, setRailStyle, setPlace, resetPlace }
 //   unsaved: the browser refused to keep a choice, which holds until the page is reloaded
 export const useAssistantPrefs = () => useContext(AssistantPrefsContext)
 
@@ -50,6 +51,7 @@ export function AssistantPrefsProvider({ children }) {
       unsaved: refusedPrefs !== NOTHING_REFUSED || placeRefused,
       setEnabled: (enabled) => changePrefs({ enabled }),
       setPet: (pet) => changePrefs({ pet }),
+      setRailStyle: (railStyle) => changePrefs({ railStyle }),
       setPlace: changePlace,
       resetPlace: () => changePlace(null),
     }

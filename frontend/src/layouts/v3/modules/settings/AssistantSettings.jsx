@@ -7,12 +7,14 @@ import { useAnnounce } from '../../components/StatusAnnouncer/StatusAnnouncer.js
 import { useToast } from '../../components/Toast/toastContext.js'
 import { Choice, UnsavedNotice } from './SettingsParts.jsx'
 
+const RAIL_CHOICES = [['robots', 'Robôs'], ['plain', 'Menu normal (ícones e nomes)']]
+
 // The robots by name only: which module each one belongs to is not a promise of this choice.
 const PET_CHOICES = [[AUTO_PET, 'Automático (robô do produto aberto)'], ...PET_IDS.map((id) => [id, PET_NAMES[id]])]
 
-// The floating assistant, on this device: whether it shows, which robot it is and where it stands.
+// On this device: how the module rail looks, and whether the floating assistant shows, which robot it is and where it stands.
 export default function AssistantSettings() {
-  const { enabled, pet, place, unsaved, setEnabled, setPet, resetPlace } = useAssistantPrefs()
+  const { enabled, pet, railStyle, place, unsaved, setEnabled, setPet, setRailStyle, resetPlace } = useAssistantPrefs()
   const announce = useAnnounce()
   const toast = useToast()
   const atDefaultPlace = place === null
@@ -31,7 +33,16 @@ export default function AssistantSettings() {
 
   return (
     <Panel as="section" className="v3-settings__panel" aria-labelledby="v3-settings-assistant">
-      <h2 id="v3-settings-assistant" className="v3-type-title-sm v3-settings__title">Assistente</h2>
+      <h2 id="v3-settings-assistant" className="v3-type-title-sm v3-settings__title">Menu e assistente</h2>
+      <fieldset className="v3-settings__choices" aria-describedby="v3-settings-rail-help">
+        <legend className="v3-type-label">Menu lateral</legend>
+        {RAIL_CHOICES.map(([value, label]) => (
+          <Choice key={value} name="v3-settings-rail" label={label} checked={railStyle === value} onSelect={() => setRailStyle(value)} />
+        ))}
+      </fieldset>
+      <p id="v3-settings-rail-help" className="v3-type-body-sm v3-settings__help">
+        Os selos de pergunta, erro e novidade aparecem nos dois.
+      </p>
       <label className="v3-settings__switch v3-type-body">
         <input type="checkbox" role="switch" checked={enabled} onChange={toggle} aria-describedby="v3-settings-assistant-help" />
         <span>Mostrar o assistente</span>

@@ -92,7 +92,50 @@
   margin-top: auto;
 }
 
-/* The glyph of a module that has no pet (Ajustes): same footprint as the nav pet so the labels line up. */
+/* The robot or the glyph of an item, with its badge. No animation: the rail is always still. */
+.v3-rail__figure {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--v3-pet-nav);
+  height: var(--v3-pet-nav);
+}
+
+/* Anchored on the right, so a long one ("!99+") grows inwards and never changes the width of the rail. */
+.v3-rail__badge {
+  position: absolute;
+  top: -5px;
+  right: -11px;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border: 2px solid var(--v3-surface);
+  border-radius: var(--v3-radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* The symbol or the number carries the meaning; the colour only helps. */
+.v3-rail__badge--question {
+  background-color: var(--v3-fin);
+  color: var(--v3-fin-on);
+}
+
+.v3-rail__badge--error {
+  background-color: var(--v3-danger-ink);
+  color: var(--v3-surface);
+}
+
+.v3-rail__badge--news {
+  background-color: var(--v3-navi);
+  color: var(--v3-navi-on);
+}
+
+/* The glyph of a module without a robot (Ajustes, or every one in the plain menu): same footprint as the nav pet. */
 .v3-rail__glyph {
   display: grid;
   place-items: center;

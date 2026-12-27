@@ -68,6 +68,23 @@ function conversationsOf({ chats, hiddenChats, ptyPersisted, openKey }) {
   return [...found.values()].filter((entry) => entry.type !== null)
 }
 
+// What is still pending, for the module rail: how many requests wait in each product, and the failed or flagged runs with
+// the instant of each. `items` must come from a build WITHOUT `openKey`: a request is pending until it is answered,
+// whether or not its conversation is on the screen.
+export function pendingOf(items, runs) {
+  const runsByItemId = new Map(runs.map((run) => [`run:${run.id}`, run]))
+  const requests = { projects: 0, automations: 0 }
+  const problems = []
+  for (const item of items) {
+    if (item.type === 'request') requests[item.product] += 1
+    if (item.type !== 'problem') continue
+    const run = runsByItemId.get(item.id)
+    // A repeated failure only moves `ended_at`, and an `attention_at` written later is not a new failure.
+    problems.push({ runId: run.id, at: run.ended_at ?? run.attention_at ?? 0 })
+  }
+  return { requests, problems }
+}
+
 export function buildAttentionItems({
   chats = [], hiddenChats = [], ptyPersisted = {}, runs = [], seen = { at: 0, byId: {} }, openKey = null, agents = [], projectName = () => '',
 }) {

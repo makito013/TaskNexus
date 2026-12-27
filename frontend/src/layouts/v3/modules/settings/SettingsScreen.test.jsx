@@ -64,7 +64,7 @@ describe('SettingsScreen', () => {
   it('has the three sections in order', async () => {
     render(<SettingsScreen theme="light" />)
     await loaded()
-    expect(screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent)).toEqual(['Geral', 'Assistente', 'Notificações'])
+    expect(screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent)).toEqual(['Geral', 'Menu e assistente', 'Notificações'])
   })
 
   it('offers the two themes and hands the choice to the shell', async () => {
@@ -87,6 +87,17 @@ describe('SettingsScreen', () => {
     fireEvent.click(show)
     expect(show.checked).toBe(false)
     expect(help()).toBe('Vale só para este aparelho. Os avisos continuam no menu lateral.')
+  })
+
+  it('offers the robots and the plain menu, and says the badges show in both', async () => {
+    render(<AssistantPrefsProvider><SettingsScreen theme="light" /></AssistantPrefsProvider>)
+    await loaded()
+    const group = screen.getByRole('group', { name: 'Menu lateral' })
+    expect(document.getElementById(group.getAttribute('aria-describedby')).textContent).toBe('Os selos de pergunta, erro e novidade aparecem nos dois.')
+    const radios = () => within(group).getAllByRole('radio').map((node) => node.checked)
+    expect(radios()).toEqual([true, false])
+    fireEvent.click(within(group).getByRole('radio', { name: 'Menu normal (ícones e nomes)' }))
+    expect(radios()).toEqual([false, true])
   })
 
   it('says when the browser did not keep a choice, which still holds', async () => {
