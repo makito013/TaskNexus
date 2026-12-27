@@ -105,13 +105,28 @@ describe('buildAttentionItems: runs', () => {
     ['seen but asking for attention', failedRun({ ended_at: 10, attention_at: 60 }), ['problem']],
     ['ended with warnings', failedRun({ status: 'succeeded_with_warnings', ended_at: 10 }), ['problem']],
   ])('reads a run %s', (_label, value, expected) => {
-    expect(types({ runs: [value], seenAt: 20 })).toEqual(expected)
+    expect(types({ runs: [value], seen: { at: 20, byId: {} } })).toEqual(expected)
   })
 
   it('drops a successful run once its notice was acknowledged', () => {
     const notice = failedRun({ status: 'succeeded', attention_at: 60 })
     expect(types({ runs: [notice] })).toEqual(['problem'])
     expect(types({ runs: [{ ...notice, attention_at: null }] })).toEqual([])
+  })
+
+  it.each(['failed', 'interrupted'])('drops a %s run marked as seen, even while it still asks for attention', (status) => {
+    const marked = failedRun({ status, attention_at: 60 })
+    expect(types({ runs: [marked], seen: { at: 0, byId: { r1: 50 } } })).toEqual([])
+  })
+
+  it('keeps the older and the newer failures of a marked one', () => {
+    const runs = [failedRun({ id: 'older', ended_at: 40 }), failedRun(), failedRun({ id: 'newer', ended_at: 60 })]
+    const items = build({ runs, seen: { at: 0, byId: { r1: 50 } } })
+    expect(items.map((item) => item.id)).toEqual(['run:older', 'run:newer'])
+  })
+
+  it('tells again of a marked run that failed once more', () => {
+    expect(types({ runs: [failedRun({ ended_at: 70 })], seen: { at: 0, byId: { r1: 50 } } })).toEqual(['problem'])
   })
 
   it('keeps one item for a run that repeats in the list', () => {
@@ -131,6 +146,32 @@ describe('buildAttentionItems: a run and its conversation', () => {
 
   it('lets the problem win over a finished turn', () => {
     expect(build({ chats: [finishedChat()], runs: [linked()] })).toEqual([expect.objectContaining({ id: 'run:r1', type: 'problem' })])
+  })
+
+  it.each([
+    ['marked as seen', {}, { at: 0, byId: { r1: 50 } }],
+    ['seen with the errors', {}, { at: 60, byId: {} }],
+    ['triaged', { triage: 'error' }, undefined],
+    ['interrupted and marked', { status: 'interrupted' }, { at: 0, byId: { r1: 50 } }],
+  ])('does not bring back the finished turn of a failed run %s', (_label, extra, seen) => {
+    expect(build({ chats: [finishedChat()], runs: [linked(extra)], seen })).toEqual([])
+  })
+
+  it('still lets a request of the chat of a marked run through', () => {
+    const items = build({ chats: [chat()], runs: [linked()], seen: { at: 0, byId: { r1: 50 } } })
+    expect(items).toEqual([expect.objectContaining({ id: `chat:${KEY}`, type: 'request' })])
+  })
+
+  it('knows the chat of a marked run that is no longer listed', () => {
+    const seen = { at: 0, byId: { r1: 50 } }
+    expect(types({ chats: [finishedChat({ automation_run_id: 'r1' })], seen })).toEqual([])
+    expect(types({ chats: [chat({ automation_run_id: 'r1' })], seen })).toEqual(['request'])
+    expect(types({ chats: [finishedChat({ automation_run_id: 'r2' })], seen })).toEqual(['done'])
+  })
+
+  it('tells the finished turn of a marked run that later succeeded', () => {
+    const input = { chats: [finishedChat()], runs: [linked({ status: 'succeeded' })], seen: { at: 0, byId: { r1: 50 } } }
+    expect(types(input)).toEqual(['done'])
   })
 
   it('leaves the finished turn of a run that needs nothing', () => {

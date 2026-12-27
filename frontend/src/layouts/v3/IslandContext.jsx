@@ -1,11 +1,21 @@
 import { createContext, useContext, useEffect } from 'react'
 
-// Lets the screen of a module drive the shell's island (phrase, pet state and
+// Lets the screen of a module tell the shell how it is (phrase, pet state and
 // actions) without the shell knowing the screen's data. The shell provides
 // `report`; a screen calls useIslandReport(moduleId, content) with a MEMOIZED
-// content object { message, state, actions } and the island follows it. The
-// report is tagged with the module id, so a stale report of another module is
-// never shown, and it is cleared when the screen unmounts.
+// content object. The report is tagged with the module id, so a stale report of
+// another module is never used, and it is cleared when the screen unmounts.
+//
+//   { message, state, actions?,  the phrase, the pet state and [{ label, onClick }]
+//     bubble?,    'sticky' (stays until handled) | 'brief' (goes away by itself)
+//     announce?,  true: the shell reads the message out (ScreenReportAnnouncer)
+//     turnKey?,   the turn a "working" report is about: it is told once per turn
+//     scope?,     what tells apart two reports of one module (the chat's key)
+//     waiting?,   only the chat: whether it is asking something of the person (absent: not known yet)
+//     loading? }  true while the source is being read: this report settles nothing
+//
+// The optional fields are the screen's decision, never deduced from `state`.
+// Without `bubble` and `announce` a report is silent and only waits to be looked at.
 const IslandReportContext = createContext(null)
 
 export const IslandProvider = IslandReportContext.Provider

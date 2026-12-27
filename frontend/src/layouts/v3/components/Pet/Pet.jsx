@@ -86,13 +86,14 @@ function Zzz({ pet, shapes }) {
 //   pet:   bit | tiq | fin | kan | navi | arti
 //   state: idle | listening | talking | thinking | alert | sleeping
 //   size:  front | side | nav | <number of px>
-export default function Pet({ pet, state = 'idle', size = 'front', decorative = false }) {
+//   still: no movement, whatever the state (an alert that was already noticed)
+export default function Pet({ pet, state = 'idle', size = 'front', decorative = false, still = false }) {
   const reducedMotion = usePrefersReducedMotion()
   const shape = PET_SHAPES[pet]
   const motion = STATE_MOTION[state]
   const pixels = typeof size === 'number' ? size : SIZE_PIXELS[size]
   const isNav = size === 'nav'
-  const animated = !reducedMotion && !isNav
+  const animated = !reducedMotion && !isNav && !still
 
   const idleTiming = size === 'side' ? SIDE_IDLE_TIMING[pet] : DEFAULT_IDLE_TIMING
   const bobDur = state === 'idle' ? idleTiming.bob : motion.bob.dur

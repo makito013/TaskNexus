@@ -1,13 +1,14 @@
 /*
- * The shared toast region. One of the three named exceptions of the V3 that use
- * position: fixed (with the viewer drawer and the artifact menu): it is a leaf
+ * The shared toast region. One of the four named exceptions of the V3 that use
+ * position: fixed (with the viewer drawer, the artifact menu and the assistant): it is a leaf
  * rendered through a portal, so no ancestor of it creates a containing block.
  * Only --v3-* tokens; nothing animates (reduced motion needs no special case).
  */
 .v3-toast-region {
   position: fixed;
   right: var(--v3-space-5);
-  bottom: var(--v3-space-5);
+  /* The assistant writes the lift while it stands in this corner, so neither covers the other. */
+  bottom: calc(var(--v3-space-5) + var(--v3-toast-lift, 0px));
   z-index: 100;
   display: flex;
   flex-direction: column;

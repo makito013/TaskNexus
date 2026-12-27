@@ -33,7 +33,7 @@ describe('bootV3', () => {
     expect(document.documentElement.dataset.theme).toBe('dark')
     const root = document.getElementById('root')
     expect(root.querySelector('nav[aria-label="Módulos"]')).toBeTruthy()
-    expect(root.querySelector('.v3-island')).toBeTruthy()
+    expect(root.querySelector('.v3-status-announcer[role="status"]')).toBeTruthy()
   })
 
   it('prefers the stored v3 theme over the server appearance', async () => {

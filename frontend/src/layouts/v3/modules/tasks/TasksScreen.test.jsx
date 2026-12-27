@@ -129,10 +129,25 @@ describe('TasksScreen', () => {
       state: 'alert',
     })
     expect(lastReport(report).actions.map((action) => action.label)).toEqual(['Tentar de novo'])
+    // the alert above is already read: the report opens a bubble and is not announced
+    expect(lastReport(report)).toMatchObject({ bubble: 'sticky' })
+    expect(lastReport(report)).not.toHaveProperty('announce')
 
     const callsBefore = api.fetchCards.mock.calls.length
     fireEvent.click(within(alert).getByRole('button', { name: 'Tentar de novo' }))
     await waitFor(() => expect(api.fetchCards.mock.calls.length).toBe(callsBefore + 1))
+  })
+
+  it('reports a retry that is on, so that a second failure is told again', async () => {
+    mockApi({ tasks: new Error('down'), cards: new Error('down') })
+    const report = renderScreen()
+    await screen.findByRole('alert')
+    const before = report.mock.calls.length
+    await act(async () => { lastReport(report).actions[0].onClick() })
+    await waitFor(() => expect(lastReport(report)).toMatchObject({ bubble: 'sticky' }))
+    const during = report.mock.calls.slice(before).map(([content]) => content).filter((content) => content?.loading)
+    expect(during).toHaveLength(1)
+    expect(during[0]).not.toHaveProperty('bubble')
   })
 
   it('renders one partial notice per failed source', async () => {
@@ -378,12 +393,16 @@ describe('TasksScreen', () => {
       state: 'alert',
     })
     expect(content.actions.map((action) => action.label)).toEqual(['Ver atrasadas'])
+    expect(content).toMatchObject({ bubble: 'sticky', announce: true })
 
     await act(async () => { content.actions[0].onClick() })
     expect(filter('Atrasadas').getAttribute('aria-pressed')).toBe('true')
     expect(rowTitles()).toEqual(['Corrigir cadastro'])
     // opening Atrasadas acknowledges the alert: the pet calms down, the phrase stays
     expect(lastReport(report).state).toBe('idle')
+    expect(lastReport(report).actions.map((action) => action.label)).toEqual(['Ver atrasadas'])
+    expect(lastReport(report)).not.toHaveProperty('bubble')
+    expect(lastReport(report)).not.toHaveProperty('announce')
   })
 
   it('clears the island report when the screen unmounts', async () => {

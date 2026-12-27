@@ -1,20 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMediaQuery } from '../../hooks/useMediaQuery.js'
 import { useRoute } from '../../hooks/useRoute.js'
+import Assistant from './components/Assistant/Assistant.jsx'
 import ComingSoon from './components/ComingSoon/ComingSoon.jsx'
-import Island from './components/Island/Island.jsx'
 import ModuleRail from './components/ModuleRail/ModuleRail.jsx'
+import ScreenReportAnnouncer from './components/StatusAnnouncer/ScreenReportAnnouncer.jsx'
+import StatusAnnouncer from './components/StatusAnnouncer/StatusAnnouncer.jsx'
 import ToastHost from './components/Toast/ToastHost.jsx'
-import { useTalkingPulse } from './hooks/useTalkingPulse.js'
 import { focusScreenHeadingWhenReady } from './focusScreenHeading.js'
 import { IslandProvider } from './IslandContext.jsx'
 import {
   DEFAULT_MODULE_ID,
   MODULES,
-  colleaguesOf,
   legacyRedirectFor,
   moduleById,
-  petOf,
   pushSessionKey,
   routeForPath,
   workspacePath,
@@ -59,13 +58,13 @@ function PushLinkRedirect({ sessionKey, replace }) {
   return null
 }
 
-// The v3 shell (desktop): module rail | content column with the sticky island on
-// top and the screen of the open module below. The route table is modules.js;
-// "/" and unknown paths are replaced (not pushed) by the default module.
+// The v3 shell: module rail | content column with the screen of the open module.
+// The route table is modules.js; "/" and unknown paths are replaced (not pushed)
+// by the default module.
 //
-// The island is ONE element for the whole session (never keyed by module), so
-// its role="status" phrase is announced when it changes. Modules with live data
-// drive it through IslandContext; the others show their static phrase.
+// The screens tell the shell how they are through IslandContext; the one status
+// region of the shell (StatusAnnouncer) says the reports that ask for it, and the
+// floating assistant shows them with their actions.
 export default function AppV3({ initialTheme, onSwitchToV2 }) {
   const { theme, toggleTheme } = useV3Theme({ initialTheme })
 
@@ -92,7 +91,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     return true
   }, [])
   const [path, navigateNow, replace, search] = useRoute({ blockPop })
-  // Every navigation the shell hands out (rail, island, screens, chats, links) passes the guard. `replace` does not:
+  // Every navigation the shell hands out (rail, screens, chats, links) passes the guard. `replace` does not:
   // it only serves redirects.
   const navigate = useCallback((to) => runGuarded(() => navigateNow(to)), [runGuarded, navigateNow])
   const switchToV2 = useMemo(() => (onSwitchToV2 ? () => runGuarded(onSwitchToV2) : undefined), [onSwitchToV2, runGuarded])
@@ -238,9 +237,6 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
 
   // A report of another module (or from before a module switch) is ignored.
   const liveReport = islandReport && islandReport.moduleId === activeId ? islandReport : null
-  const message = liveReport?.message ?? activeModule.islandMessage
-  const baseState = liveReport?.state ?? (activeModule.ready ? 'idle' : 'sleeping')
-  const petState = useTalkingPulse(baseState, message)
 
   // Where the open chat came from, for the header's "‹" arrow: the last routed screen that is not a chat (path and
   // query; the filters, "Só quem espera você" and the folds live in ProjectsViewProvider, which outlives the screen, so
@@ -288,6 +284,8 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
 
   return (
     <IslandProvider value={setIslandReport}>
+      <StatusAnnouncer>
+      <ScreenReportAnnouncer report={liveReport} />
       <ProjectsSessionsProvider navigate={navigate}>
         {/* The one list of what waits for the person (useAttention), for any screen. */}
         <AttentionProvider openKey={isChat ? route.sessionKey : null}>
@@ -313,26 +311,27 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
                     onSwitchToV2={switchToV2}
                   />
                   <div className="v3-main-column v3-shell__column">
-                    <Island
-                      pet={petOf(activeModule)}
-                      state={petState}
-                      message={message}
-                      actions={liveReport?.actions}
-                      colleagues={colleaguesOf(activeModule.id)}
-                      onColleagueSelect={openModule}
-                    />
                     <main className="v3-shell__screen">
                       {Screen ? <Screen key={screenKey} {...screenProps} /> : <ComingSoon key={activeModule.id} module={activeModule} />}
                     </main>
                   </div>
                 </ViewerShell>
               </ChatSessionHost>
+              {/* A sibling of the chat, so its keys never pass by the Escape of the conversation. It floats: no layout. */}
+              <Assistant
+                module={activeModule}
+                report={liveReport}
+                openKey={isChat ? route.sessionKey : null}
+                location={path + search}
+                navigate={navigate}
+              />
             </ToastHost>
             </ArtifactsViewProvider>
             </BoardViewProvider>
           </ProjectsViewProvider>
         </AttentionProvider>
       </ProjectsSessionsProvider>
+      </StatusAnnouncer>
     </IslandProvider>
   )
 }

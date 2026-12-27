@@ -14,10 +14,11 @@ import RunNowDialog from './RunNowDialog.jsx'
 import RunsTab from './RunsTab.jsx'
 import { isActive, isWaiting } from './runStates.js'
 import { clearOrphanDrafts } from './editorDraft.js'
-import { countUnseenErrors, readSeenAt, writeSeenAt } from './runsSeen.js'
+import { countUnseenErrors, writeSeenAt } from './runsSeen.js'
 import { useAutomations } from './useAutomations.js'
 import { useCapabilities } from './useCapabilities.js'
 import { useRuns } from './useRuns.js'
+import { useRunsSeen } from './useRunsSeen.js'
 import { useScheduleInfo } from './useScheduleInfo.js'
 import { useClockSkewNote } from './useServerClock.js'
 import './Automations.css'
@@ -114,7 +115,7 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
   const scheduleInfo = useScheduleInfo()
   const skewNote = useClockSkewNote()
   const [runNowTarget, setRunNowTarget] = useState(null)
-  const [seenAt, setSeenAt] = useState(readSeenAt)
+  const seen = useRunsSeen()
   // The automation the editor just saved: its row is shown, marked and focused when the list comes back (CA10).
   const [savedId, setSavedId] = useState(null)
   const tab = route?.tab ?? 'list'
@@ -139,16 +140,15 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
 
   // "Erros" was shown: its failures, up to that instant, are seen on this device.
   const markErrorsSeen = useCallback((newest) => {
-    if (newest <= seenAt) return
+    if (newest <= seen.at) return
     writeSeenAt(newest)
-    setSeenAt(newest)
-  }, [seenAt])
+  }, [seen.at])
 
   // What waits for a decision is counted by the server (the same number on every device; only deciding lowers it). The
   // failures not seen yet are counted here, among the newest runs.
   const attention = runs.summary?.attention ?? 0
   const attentionText = `${attention}${runs.summary?.attention_capped ? '+' : ''}`
-  const unseenErrors = useMemo(() => countUnseenErrors(runs.runs, seenAt), [runs.runs, seenAt])
+  const unseenErrors = useMemo(() => countUnseenErrors(runs.runs, seen), [runs.runs, seen])
   const activeCount = useMemo(() => runs.runs.filter(isActive).length, [runs.runs])
   const waitingCount = useMemo(() => runs.runs.filter(isWaiting).length, [runs.runs])
   const counters = {
@@ -164,15 +164,25 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
   }
 
   const failed = automations.status === 'failed'
+  const loading = automations.status === 'loading'
   const island = useMemo(() => {
     if (failed) {
-      return { message: 'Não consegui carregar as automações.', state: 'alert', actions: [{ label: 'Tentar de novo', onClick: automations.refetch }] }
+      return {
+        message: 'Não consegui carregar as automações.',
+        state: 'alert',
+        actions: [{ label: 'Tentar de novo', onClick: automations.refetch }],
+        bubble: 'sticky',
+        // The panel of the failure is only on the tab of the list; the other tabs do not show it.
+        ...(tab !== 'list' ? { announce: true } : null),
+      }
     }
+    const reading = loading ? { loading: true } : null
     if (attention > 0 && tab !== 'runs') {
       return {
         message: `${attentionText} ${attention === 1 ? 'execução pede' : 'execuções pedem'} sua atenção.`,
         state: 'alert',
         actions: [{ label: 'Ver execuções', onClick: () => go(`${TABS[1].path}?view=attention`) }],
+        ...reading,
       }
     }
     if (unseenErrors > 0 && tab !== 'runs') {
@@ -180,6 +190,7 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
         message: `${unseenErrors} ${unseenErrors === 1 ? 'execução com erro ainda não vista' : 'execuções com erro ainda não vistas'}.`,
         state: 'alert',
         actions: [{ label: 'Ver execuções', onClick: () => go(`${TABS[1].path}?view=errors`) }],
+        ...reading,
       }
     }
     if (waitingCount > 0 && tab !== 'runs') {
@@ -187,10 +198,11 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
         message: `${waitingCount} ${waitingCount === 1 ? 'execução esperando' : 'execuções esperando'} para tentar de novo.`,
         state: 'idle',
         actions: [{ label: 'Ver execuções', onClick: () => go(`${TABS[1].path}?view=active&status=waiting_retry`) }],
+        ...reading,
       }
     }
-    return { message: moduleById('automations').islandMessage, state: 'idle', actions: [] }
-  }, [failed, attention, attentionText, unseenErrors, waitingCount, tab, automations.refetch, go])
+    return { message: moduleById('automations').islandMessage, state: 'idle', actions: [], ...reading }
+  }, [failed, loading, attention, attentionText, unseenErrors, waitingCount, tab, automations.refetch, go])
   useIslandReport('automations', island)
 
   // The name of a project by its key (lot 3.5: the reasons of a run name the card's project, never its path).

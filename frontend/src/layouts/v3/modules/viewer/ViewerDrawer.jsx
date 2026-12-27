@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { isPlainEscape } from '../../../../utils/plainEscape.js'
+import { pushOverlay } from '../../components/Dialog/modalStack.js'
 import LazyBoundary from '../../components/LazyBoundary/LazyBoundary.jsx'
 import { LazyViewerPanel, focusActiveTab } from './ViewerDock.jsx'
 import { useViewerShell } from './ViewerShell.jsx'
 
-// One of the three named `position: fixed` exceptions of the V3 (with the toast region and the artifact menu).
+// One of the four named `position: fixed` exceptions of the V3 (with the toast region, the artifact menu and the assistant).
 // It is declared HERE, in inline styles, so the exception names this file and not the whole stylesheet. The
 // drawer is a leaf reached by a portal into <body>: no ancestor of it creates a containing block.
 const styles = {
@@ -33,6 +34,8 @@ export default function ViewerDrawer({ scope, onClose, onFullscreen, onOpenLink,
   const containerRef = useRef(null)
   const shell = useViewerShell()
   const wantsFocusRef = useRef(null)
+
+  useEffect(() => pushOverlay(), [])
 
   useEffect(() => {
     // Asked once: React runs this effect twice in development and the request is handed out once.

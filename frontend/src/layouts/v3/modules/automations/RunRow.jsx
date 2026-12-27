@@ -11,6 +11,7 @@ import { finalStepRunning, onFinishRows } from './onFinishModel.js'
 import { denialsOf, formatClock, lastFailureReason, reasonFor, warningLines } from './runReasons.js'
 import { scheduleOriginText } from './scheduleModel.js'
 import { canCancel, hasPendingAttention, naturalViewOf, viewLabel } from './runStates.js'
+import { failureEndOf } from './runsSeen.js'
 import { formatServerDay, formatServerWhen } from './serverClock.js'
 import { useNow } from './useNow.js'
 
@@ -175,7 +176,7 @@ export default function RunRow({
   const lookUp = findRun ?? ((id) => runs.runs?.find((item) => item.id === id))
   const parent = run.parent_run_id ? lookUp(run.parent_run_id) ?? null : null
 
-  const ack = () => runs.ack(run.id).catch(() => toast.push({ text: 'Não consegui marcar como vista.', kind: 'error' }))
+  const ack = () => runs.ack(run.id, failureEndOf(run)).catch(() => toast.push({ text: 'Não consegui marcar como vista.', kind: 'error' }))
   // Opening the detail (or the chat, or the monitor) from the row counts as seeing the notice.
   const seen = () => {
     if (autoAck && pending && !ackedRef.current) {

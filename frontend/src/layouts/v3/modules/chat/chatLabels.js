@@ -218,7 +218,7 @@ export function reasonForbidsSession(reason) {
   return reason === 'protected_path' || reason === 'shell_in_accept_edits' || reason === 'protected_tool'
 }
 
-// Island phrase and pet state of the chat route (Designer 3.1).
+// Phrase and pet state the chat route reports to the shell (Designer 3.1).
 // `subagentsWorking`: sub-agents still running after the turn (card 334); no "Aviso quando terminar": the end of
 // the turn was already notified and nothing notifies the end of a sub-agent.
 export function islandFor({ agentName, pendingCount, running, subagentsWorking = 0, shellsWorking = 0, failed, notFound }) {
@@ -231,6 +231,16 @@ export function islandFor({ agentName, pendingCount, running, subagentsWorking =
     return { message: `${name} tem ${backgroundWorkText(subagentsWorking, shellsWorking)}`, state: 'thinking' }
   }
   return { message: `Chat aberto com ${name}.`, state: 'idle' }
+}
+
+// How the shell tells the report of the chat (the optional fields of IslandContext.jsx), in the order of islandFor. While
+// the log is still being replayed an old turn passes for a live one, so only what is over the log speaks before the end.
+export function islandNoticeOf({ pendingCount, running, turnKey, subagentsWorking = 0, shellsWorking = 0, failed, notFound, replayComplete }) {
+  if (notFound || failed) return { announce: true }
+  if (!replayComplete) return {}
+  if (pendingCount > 0) return { announce: true, waiting: true }
+  if (running) return { bubble: 'brief', announce: true, turnKey, waiting: false }
+  return subagentsWorking > 0 || shellsWorking > 0 ? { announce: true, waiting: false } : { waiting: false }
 }
 
 // How a permission card stands, from the card of the reducer and this client's own decision

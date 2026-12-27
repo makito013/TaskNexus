@@ -1,7 +1,7 @@
 // QA coverage for the v3 shell (phase 4): spec copy, CSS contracts and real
 // browser-history navigation that the unit tests of each piece do not pin down.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,16 +14,12 @@ const readCss = (relative) => fs.readFileSync(path.join(here, relative), 'utf8')
 
 const SPEC_COPY = {
   '/home': {
-    island: 'Ainda não abri o Início. Volto logo.',
     panel: 'Ainda estou me arrumando. Quando eu acordar, resumo o seu dia e chamo o colega certo.',
     pet: 'bit',
-    name: 'Bit',
   },
   '/finance': {
-    island: 'Ainda não cheguei por aqui.',
     panel: 'Ainda não cheguei. Quando eu acordar, falo de dinheiro com calma e peço sua aprovação antes de mexer em algo.',
     pet: 'fin',
-    name: 'Fin',
   },
 }
 
@@ -49,30 +45,19 @@ describe('v3 shell QA', () => {
   it.each(Object.entries(SPEC_COPY))('shows the spec copy in the voice of the pet for %s', (route, spec) => {
     window.history.replaceState({}, '', route)
     render(<AppV3 initialTheme="light" />)
-    const island = screen.getByRole('region', { name: 'Equipe' })
-    expect(within(island).getByRole('status').textContent).toBe(spec.island)
-    expect(within(island).getByText(spec.name)).toBeTruthy()
-    expect(island.querySelector(`.v3-pet--${spec.pet}.v3-pet--sleeping`)).toBeTruthy()
+    expect(screen.getByRole('main').querySelector(`.v3-pet--${spec.pet}.v3-pet--sleeping`)).toBeTruthy()
     expect(screen.getByRole('main').textContent).toContain(spec.panel)
-    // only the seven colleague buttons: no actions and no voice button
-    const islandButtons = within(island).getAllByRole('button')
-    expect(islandButtons).toHaveLength(7)
-    expect(islandButtons.every((b) => /^Abrir .+ com .+$/.test(b.getAttribute('aria-label')))).toBe(true)
   })
 
-  it('lists the colleagues in rail order without the active module', () => {
-    window.history.replaceState({}, '', '/finance')
-    render(<AppV3 initialTheme="light" />)
-    const island = screen.getByRole('region', { name: 'Equipe' })
-    expect(within(island).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Abrir Início com Bit',
-      'Abrir Tarefas com Tiq',
-      'Abrir Projetos com Kan',
-      'Abrir Board com Navi',
-      'Abrir Automações com Kan',
-      'Abrir Artefatos com Arti',
-      'Abrir Ajustes com Bit',
-    ])
+  it('has no bar at the top: the screen is the only child of the content column, on every module', () => {
+    for (const route of ['/tasks', '/home', '/finance', '/projects', '/board', '/automations', '/artifacts', '/settings']) {
+      window.history.replaceState({}, '', route)
+      const { unmount } = render(<AppV3 initialTheme="light" />)
+      expect([...document.querySelector('.v3-shell__column').children], route).toEqual([screen.getByRole('main')])
+      expect(screen.queryByRole('region', { name: 'Equipe' }), route).toBeNull()
+      expect(screen.getByRole('navigation', { name: 'Módulos' }), route).toBeTruthy()
+      unmount()
+    }
   })
 
   it('the two modules without a screen say "Em breve" as text in the rail', () => {
@@ -103,9 +88,8 @@ describe('v3 shell QA', () => {
       'Ajustes, configurações',
       'Mudar para tema escuro',
     ])
-    // the rail comes before the island and the screen in DOM order
-    const island = screen.getByRole('region', { name: 'Equipe' })
-    expect(rail.compareDocumentPosition(island) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // the rail comes before the screen in DOM order
+    expect(rail.compareDocumentPosition(screen.getByRole('main')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('browser back and forward walk through the modules through the real history', async () => {
@@ -133,7 +117,7 @@ describe('v3 shell QA', () => {
     expect(window.history.length).toBe(lengthBefore)
   })
 
-  it('does not expose the gallery in the rail or the island', () => {
+  it('does not expose the gallery in the rail', () => {
     window.history.replaceState({}, '', '/tasks')
     render(<AppV3 initialTheme="light" />)
     expect(document.querySelector('a[href*="gallery"]')).toBeNull()
@@ -160,28 +144,35 @@ describe('v3 shell CSS contracts', () => {
     expect(base).not.toMatch(/outline:\s*none/)
   })
 
-  it('island focus ring uses the island ink and the entrance only animates opacity', () => {
-    const css = readCss('./components/Island/Island.css')
-    expect(css).toMatch(/\.v3-island :focus-visible\s*\{\s*outline-color:\s*var\(--v3-island-ink\)/)
-    const keyframes = css.match(/@keyframes v3-island-in\s*\{([\s\S]*?)\n\}/)[1]
-    const props = [...keyframes.matchAll(/([a-z-]+)\s*:/g)].map((m) => m[1])
-    expect(new Set(props)).toEqual(new Set(['opacity']))
-    expect(css).toMatch(/position:\s*sticky/)
-  })
-
-  it('island buttons and the island button variant use label size at weight 600', () => {
-    expect(readCss('./components/Island/Island.css')).toMatch(
-      /\.v3-island \.v3-button\s*\{[^}]*font-size:\s*var\(--v3-type-label-size\)[^}]*font-weight:\s*600/s,
-    )
+  it('the island button variant uses label size at weight 600', () => {
     expect(readCss('./components/Button/Button.css')).toMatch(
       /\.v3-button--island\s*\{[^}]*font-size:\s*var\(--v3-type-label-size\)[^}]*font-weight:\s*600/s,
     )
   })
 
+  it('the screen starts at the padding of the shell, never under the safe area, with no gap left for a bar', () => {
+    const css = readCss('./AppV3.css')
+    expect(css).toMatch(
+      /\n\.v3-shell__screen\s*\{\s*padding:\s*max\(var\(--v3-space-7\), env\(safe-area-inset-top, 0px\)\) var\(--v3-space-7\) var\(--v3-space-7\);/,
+    )
+    for (const [, body] of css.matchAll(/\.v3-shell__column\s*\{([^}]*)\}/g)) expect(body).not.toMatch(/gap/)
+  })
+
+  it('the assistant floats over the page and under the drawer, the menus and the toasts, and takes the touch for itself', () => {
+    const css = readCss('./components/Assistant/Assistant.css')
+    expect(css).toMatch(/\.v3-assistant__robot,\s*\.v3-assistant__window\s*\{\s*position:\s*fixed;\s*z-index:\s*40;/)
+    expect(css).toMatch(/\.v3-assistant__robot\s*\{[^}]*touch-action:\s*none/)
+    expect(css).toMatch(/\.v3-assistant__robot > \*\s*\{\s*pointer-events:\s*none/)
+    const layer = (file, selector) => Number(readCss(file).match(new RegExp(`\\n\\.${selector}\\s*\\{[^}]*z-index:\\s*(\\d+)`))[1])
+    expect(layer('./modules/viewer/Viewer.css', 'v3-viewer-drawer')).toBe(50)
+    expect(layer('./modules/artifacts/ArtifactMenu.css', 'v3-artifact-menu__scrim')).toBeGreaterThan(50)
+    expect(layer('./components/Toast/Toast.css', 'v3-toast-region')).toBe(100)
+  })
+
   it('the shell stylesheets never use position: fixed', () => {
     const files = [
       './AppV3.css',
-      './components/Island/Island.css',
+      './components/StatusAnnouncer/StatusAnnouncer.css',
       './components/ModuleRail/ModuleRail.css',
       './components/ComingSoon/ComingSoon.css',
     ]

@@ -127,6 +127,12 @@ describe('Pet', () => {
     expect(delays).toEqual([null, '1.2s'])
   })
 
+  it('keeps the expression and stops every movement when it is still', () => {
+    const { container } = render(<Pet pet="tiq" state="alert" still />)
+    expect(smilElements(container)).toHaveLength(0)
+    expect(screen.getByRole('img', { name: 'Tiq em alerta' })).toBeTruthy()
+  })
+
   it('sleeping shows no zzz dots when motion is reduced', () => {
     preferReducedMotion()
     const { container } = render(<Pet pet="kan" state="sleeping" />)

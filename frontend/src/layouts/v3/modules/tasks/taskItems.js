@@ -149,7 +149,7 @@ export function countSituations(items, today) {
 
 const plural = (count, singular, pluralForm) => `${count} ${count === 1 ? singular : pluralForm}`
 
-// The phrase of Tiq on the island and the pet state that goes with it
+// The phrase Tiq reports to the shell and the pet state that goes with it
 // ("talking" settles back to idle in the shell). Voice and wording: Designer 3.3.
 export function tasksIslandMessage({ loading, failed, counts }) {
   if (loading) return { text: 'Separando suas tarefas…', state: 'thinking' }

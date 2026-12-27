@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../services/api.js'
-import { readSeenAt, subscribeSeenAt } from '../modules/automations/runsSeen.js'
+import { useTabHidden } from '../hooks/useTabHidden.js'
 import { useAttentionRuns } from '../modules/automations/useAttentionRuns.js'
+import { useRunsSeen } from '../modules/automations/useRunsSeen.js'
 import { resolveProjectName } from '../modules/chat/useProjectName.js'
 import { resolveKey } from '../modules/projects/registryIndex.js'
 import { useWorkspaceRegistry } from '../modules/projects/useWorkspaceRegistry.js'
@@ -60,34 +61,6 @@ function useRetriedRegistry() {
   return registry
 }
 
-function useTabHidden() {
-  const [hidden, setHidden] = useState(() => document.visibilityState === 'hidden')
-
-  useEffect(() => {
-    const update = () => setHidden(document.visibilityState === 'hidden')
-    update()
-    document.addEventListener('visibilitychange', update)
-    return () => document.removeEventListener('visibilitychange', update)
-  }, [])
-
-  return hidden
-}
-
-// The mark of the failures already seen on this device. It only goes up while the page lives.
-function useSeenAt() {
-  const [seenAt, setSeenAt] = useState(readSeenAt)
-
-  useEffect(() => {
-    const raise = (value) => setSeenAt((current) => Math.max(current, value))
-    const stop = subscribeSeenAt(raise)
-    // A screen below may have written it before this subscription.
-    raise(readSeenAt())
-    return stop
-  }, [])
-
-  return seenAt
-}
-
 const sourceStatus = (loaded, available) => (loaded ? (available ? 'ready' : 'failed') : 'loading')
 
 // The one list of what waits for the person, from every product, on any screen. Read only: it never acks, triages,
@@ -96,7 +69,7 @@ const sourceStatus = (loaded, available) => (loaded ? (available ? 'ready' : 'fa
 export default function AttentionProvider({ openKey = null, children }) {
   const { chats, hiddenChats, ptyPersisted, ptyAvailable, liveAvailable, loaded } = useProjectsSessions()
   const { status: runsStatus, runs } = useAttentionRuns()
-  const seenAt = useSeenAt()
+  const seen = useRunsSeen()
   const hidden = useTabHidden()
   const agents = useAgents()
   const { index, refetch } = useRetriedRegistry()
@@ -109,7 +82,7 @@ export default function AttentionProvider({ openKey = null, children }) {
   const built = useMemo(() => {
     const projectRefs = new Set()
     const input = {
-      chats, hiddenChats, ptyPersisted, runs, seenAt, agents,
+      chats, hiddenChats, ptyPersisted, runs, seen, agents,
       projectName: (projectRef) => {
         projectRefs.add(projectRef)
         return resolveProjectName(projectRef, index)
@@ -118,7 +91,9 @@ export default function AttentionProvider({ openKey = null, children }) {
     // What is pending, the open conversation included: it keeps its moment while it is not shown.
     const previous = sinceRef.current
     const since = new Map()
+    let openType = null
     for (const item of buildAttentionItems(input)) {
+      if (openKey !== null && item.id === `chat:${openKey}`) openType = item.type
       const key = `${item.id}|${item.type}`
       const first = previous.get(key) ?? item.since
       if (item.id.startsWith('chat:') && first !== null) since.set(key, first)
@@ -127,8 +102,8 @@ export default function AttentionProvider({ openKey = null, children }) {
     const items = buildAttentionItems({ ...input, openKey: lookingAt })
       .map((item) => ({ ...item, since: since.get(`${item.id}|${item.type}`) ?? item.since }))
       .sort(compareAttentionItems)
-    return { signature: JSON.stringify(items), projectRefs: [...projectRefs] }
-  }, [chats, hiddenChats, ptyPersisted, runs, seenAt, agents, index, lookingAt])
+    return { signature: JSON.stringify(items), openType, projectRefs: [...projectRefs] }
+  }, [chats, hiddenChats, ptyPersisted, runs, seen, agents, index, lookingAt, openKey])
 
   // A project created after the registry was read: one more read for each unknown key.
   const askedRef = useRef(new Set())
@@ -149,8 +124,8 @@ export default function AttentionProvider({ openKey = null, children }) {
   const chatsStatus = sourceStatus(loaded, liveAvailable)
   const terminalsStatus = sourceStatus(loaded, ptyAvailable)
   const value = useMemo(
-    () => ({ items, sources: { chats: chatsStatus, terminals: terminalsStatus, runs: runsStatus } }),
-    [items, chatsStatus, terminalsStatus, runsStatus],
+    () => ({ items, openType: built.openType, sources: { chats: chatsStatus, terminals: terminalsStatus, runs: runsStatus } }),
+    [items, built.openType, chatsStatus, terminalsStatus, runsStatus],
   )
 
   return <AttentionContext.Provider value={value}>{children}</AttentionContext.Provider>

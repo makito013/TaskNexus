@@ -263,7 +263,7 @@ function EditorBody({ existing, source = null, capabilities }) {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty, flushDraft])
 
-  // The leave guard (card 412): any way out of the editor (its back button, the rail, the island, a chat, the browser's
+  // The leave guard (card 412): any way out of the editor (its back button, the rail, a chat, the browser's
   // back, the switch to the V2) asks once when there are changes; with none, it just goes.
   const shouldAsk = useCallback(() => latestRef.current.dirty && !closedRef.current, [])
   const askToLeave = useCallback((proceed) => {

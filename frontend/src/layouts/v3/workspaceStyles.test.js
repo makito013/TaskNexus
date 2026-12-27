@@ -34,7 +34,7 @@ const NEW_FOLDERS = [
 ]
 const SHARED_FILES = ['components/Dialog/Dialog.css', 'modules/projects/ProjectsScreen.css']
 // Custom properties that a component writes in an inline style (so no stylesheet declares them).
-export const DYNAMIC_PROPERTIES = ['--v3-viewer-dock-width']
+export const DYNAMIC_PROPERTIES = ['--v3-viewer-dock-width', '--v3-toast-lift']
 
 const COLOUR_PROPERTIES = /^(?:color|background(?:-color)?|border(?:-[a-z]+)*-color|border(?:-[a-z]+)?|outline(?:-color)?|fill|stroke|caret-color|accent-color|text-decoration-color)$/
 const NAMED_COLOURS = /\b(?:black|white|red|green|blue|yellow|orange|purple|pink|gray|grey|silver|gold|navy|teal|maroon|olive|lime|aqua|fuchsia|brown|cyan|magenta)\b/i

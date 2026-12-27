@@ -294,7 +294,18 @@ describe('RunRow', () => {
       const data = setup(run({ status: 'succeeded', attention_at: 1765300300, ended_at: 1765300300 }))
       expect(screen.getByText('Pede sua atenção')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'Marcar como vista' }))
-      await waitFor(() => expect(data.runs.ack).toHaveBeenCalledWith('run-1'))
+      // Not a failure: there is nothing to mark as seen on this device.
+      await waitFor(() => expect(data.runs.ack).toHaveBeenCalledWith('run-1', undefined))
+    })
+
+    it('sends the end of a failed run along with the ack, and tells when it does not go through', async () => {
+      const data = setup(
+        run({ status: 'failed', attention_at: 1765300300, ended_at: 1765300200 }),
+        { extra: { ack: vi.fn().mockRejectedValue(new Error('down')) } },
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Marcar como vista' }))
+      expect(data.runs.ack).toHaveBeenCalledWith('run-1', 1765300200)
+      await waitFor(() => expect(data.toast.push).toHaveBeenCalledWith({ text: 'Não consegui marcar como vista.', kind: 'error' }))
     })
 
     it('clears the notice when the detail is opened', async () => {
