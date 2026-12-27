@@ -227,7 +227,9 @@ def test_panels_nobody_sees_never_refuse_a_swap_or_an_add(env):
     swapped = swap(env, grid["id"], "r12", "r03")
 
     assert swapped.status_code == 200, swapped.text
-    assert {panel["ref"]["run_id"] for panel in swapped.json()["layout"]["panels"]} == {f"r{n:02}" for n in range(13)}
+    # As many as needed leave, the oldest first, and nobody on the screen or in the tray.
+    stored = {panel["ref"]["run_id"] for panel in swapped.json()["layout"]["panels"]}
+    assert stored == {f"r{n:02}" for n in range(13)} | {f"x{n:02}" for n in range(1, 36)}
     fill_with_unseen(env, grid["id"], count=48, prefix="y")
     assert add(env, grid["id"], chat(5)).status_code == 200
 
@@ -239,6 +241,19 @@ def test_under_the_bound_a_swap_keeps_what_shows_nowhere(env):
     panels = swap(env, grid["id"], "r12", "r03").json()["layout"]["panels"]
 
     assert {"x00", "x01", "x02"} <= {panel["ref"]["run_id"] for panel in panels}
+
+
+def test_over_the_bound_a_stopped_terminal_is_the_last_to_leave(env):
+    grid = full_auto_grid(env, count=14)
+    fill_with_unseen(env, grid["id"], count=35)
+    stopped = {"kind": "process", "ref": {"pty_session_key": f"{PROJECT}::codex"}}
+    unseen = [{"kind": "chat", "ref": {"run_id": f"x{n:02}"}} for n in range(35)]
+    write(env, "UPDATE monitor_layouts SET panels = ? WHERE id = ?", (json.dumps([stopped, *unseen]), grid["id"]))
+
+    panels = swap(env, grid["id"], "r12", "r03").json()["layout"]["panels"]
+
+    assert len(panels) == 48
+    assert stopped in panels
 
 
 def test_the_stored_panels_that_show_are_still_bounded(env):

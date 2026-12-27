@@ -119,6 +119,9 @@ export function placeWindow({ point, size, viewport, fit, height }) {
   }
 }
 
+// One notice of two lines with its action, and the padding of the stack.
+const MIN_TOAST_ROOM = 120
+
 const inToastBand = ({ left, width }, viewport) => left + width > viewport.width - TOAST_BAND
 
 // How far up the toasts go so that they do not cover the assistant, in px. `boxes` are { left, top, width, height }.
@@ -134,12 +137,13 @@ export function toastLift(boxes, viewport) {
   return Math.round(Math.min(lift, viewport.height / 2))
 }
 
-// How tall the stack may get before it covers the assistant above it, in px, or null when nothing is above. The stack
-// scrolls from there on.
+// How tall the stack may get before it covers the assistant above it, in px. The stack scrolls from there on. Null when
+// nothing is above, or when not even one notice would fit: a notice the person can read matters more than a free robot.
 export function toastRoom(boxes, viewport, lift) {
   const floor = viewport.height - lift
   const above = boxes
     .filter((box) => inToastBand(box, viewport) && box.top + box.height <= floor)
     .map((box) => floor - box.top - box.height)
-  return above.length > 0 ? Math.max(0, Math.round(Math.min(...above) - TOAST_OFFSET)) : null
+  const room = Math.round(Math.min(...above) - TOAST_OFFSET)
+  return above.length > 0 && room >= MIN_TOAST_ROOM ? room : null
 }

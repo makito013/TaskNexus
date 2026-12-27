@@ -1585,10 +1585,11 @@ class AutomationService:
 def _within_bound(
     layout: dict, items: dict[str, dashboard_grid.Item], known: set[str], now: float, write: Callable[[dict], dict],
 ) -> dict:
-    """What `write` makes of a grid. Panels nobody can see never refuse it: over the bound, they leave the grid first."""
+    """What `write` makes of a grid. Panels nobody can see never refuse it: over the bound, as many as needed leave."""
     changes = write(layout)
-    if len(changes["panels"]) > MAX_OVERFLOW_PANELS:
-        changes = write(dashboard_grid.without_unseen(layout, items, known, now))
+    excess = len(changes["panels"]) - MAX_OVERFLOW_PANELS
+    if excess > 0:
+        changes = write(dashboard_grid.without_unseen(layout, items, known, now, excess))
     _check_overflow(len(changes["panels"]))
     return changes
 

@@ -155,7 +155,7 @@ export default function DashboardProvider({ children }) {
     if (removed.length > 0) {
       setFocusRequest({ elementId: widgetTitleId(id), origin })
       // An item that left the read has nothing to be pinned from.
-      const undoable = removed.filter((item) => item.panel)
+      const undoable = gone ? [] : removed.filter((item) => item.panel)
       if (undoable.length > 0) offerPanelUndo(id, undoable, { text: dashboardText.panelsRemoved(removed), quiet: true })
       announce(undoable.length > 0 ? dashboardText.panelsRemovedSpeech(removed) : dashboardText.panelsRemoved(removed))
     }

@@ -133,4 +133,9 @@ describe('how tall the toasts may get', () => {
     expect(toastRoom([robot(1208, 700)], DESKTOP, 100)).toBeNull()
     expect(toastRoom([], DESKTOP, 0)).toBeNull()
   })
+
+  it('has no limit when it would not leave one notice readable (a low screen)', () => {
+    expect(toastRoom([robot(728, 101)], { width: 800, height: 360 }, 180)).toBeNull()
+    expect(toastRoom([robot(1208, 281)], { width: 1280, height: 720 }, 360)).toBeNull()
+  })
 })

@@ -98,15 +98,16 @@ def swap(layout: dict, items: dict[str, Item], incoming: str, outgoing: str, now
     return {"panels": panels}
 
 
-def without_unseen(layout: dict, items: dict[str, Item], known: set[str], now: float) -> dict:
-    """`layout` without the pinned panels that show nowhere, neither on the screen nor in "Sem espaço": conversations
-    that no longer exist and runs that ended long ago. Only for a write that would go over the bound, because a stopped
-    terminal shows nowhere either and may still come back. A panel out of `known` was pinned after `items` was read."""
+def without_unseen(layout: dict, items: dict[str, Item], known: set[str], now: float, count: int) -> dict:
+    """`layout` without `count` of the pinned panels that show nowhere, neither on the screen nor in "Sem espaço":
+    the oldest conversations that no longer exist and runs that ended long ago, and only then the stopped terminals,
+    which may still come back. A panel out of `known` was pinned after `items` was read."""
     seated, waiting = compute_grid(layout, items, now)
     seen = {*seated, *waiting}
-    return {**layout, "panels": [
-        panel for panel in layout["panels"] if panel_key(panel) in seen or panel_key(panel) not in known
-    ]}
+    unseen = [panel for panel in layout["panels"] if panel_key(panel) not in seen and panel_key(panel) in known]
+    unseen.sort(key=lambda panel: panel["kind"] == "process")
+    dropped = {panel_key(panel) for panel in unseen[:count]}
+    return {**layout, "panels": [panel for panel in layout["panels"] if panel_key(panel) not in dropped]}
 
 
 def _held(layout: dict, items: dict[str, Item], keys: list[str]) -> list[dict]:
