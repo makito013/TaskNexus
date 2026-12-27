@@ -1,6 +1,7 @@
 // Client of the automations REST (contract C4 of the automations plan) and of the helpers of the editor.
 // Kept out of api.js on purpose (as workspacesApi.js is): only the v3 module of Automações imports it, and only its
-// two hooks (useAutomations.js, useRuns.js) call the writes (see automationWriteGuard.test.js).
+// writing hooks (useAutomations.js, useRuns.js, useScheduleInfo.js) call the writes; the others, useAttentionRuns.js
+// among them, only read (see automationWriteGuard.test.js).
 //
 // Every error of the server has the body `{ code, detail, field? , run_id? }` at the top level. A failed call rejects
 // with an Error that carries `status`, `code`, `detail`, `field` and the whole `body` (the 409 `run_already_active`

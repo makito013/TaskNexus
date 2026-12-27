@@ -5,6 +5,8 @@ import { isPlainFailure } from './runStates.js'
 // that touches web storage (see automationWriteGuard.test.js).
 export const RUNS_SEEN_KEY = 'tasknexus.v3.automations.runsSeenAt'
 
+const listeners = new Set()
+
 export function readSeenAt() {
   try {
     const value = Number(window.localStorage.getItem(RUNS_SEEN_KEY))
@@ -19,6 +21,22 @@ export function writeSeenAt(epochSeconds) {
     window.localStorage.setItem(RUNS_SEEN_KEY, String(epochSeconds))
   } catch {
     /* storage is off: the count simply comes back */
+  }
+  listeners.forEach((listener) => listener(epochSeconds))
+}
+
+// Calls `listener` with the mark each time this tab writes it, or another tab changes the storage. Returns the function
+// that stops it.
+export function subscribeSeenAt(listener) {
+  const onStorage = (event) => {
+    // A null key is the whole storage being cleared.
+    if (event.key === RUNS_SEEN_KEY || event.key === null) listener(readSeenAt())
+  }
+  listeners.add(listener)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    listeners.delete(listener)
+    window.removeEventListener('storage', onStorage)
   }
 }
 

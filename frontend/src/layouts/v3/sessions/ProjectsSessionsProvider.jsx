@@ -8,14 +8,13 @@ import { commitNotifiedEvents, readNotifiedEvents } from '../../../utils/notifie
 import { mergeAttentionRows, planChatNotifications } from '../../../utils/chatNotifications.js'
 import { NOTIFICATION_SETTINGS_CHANGED_EVENT } from '../../../hooks/useNotificationSettings.js'
 import { automationChatKeys, withHiddenChats } from './automationChats.js'
+import { chatPath } from './chatPath.js'
 import { EMPTY_PROJECTS_LIVE, ProjectsSessionsContext } from './useProjectsSessions.js'
 import { CREATED_GRACE_MS, createSessionsPoll } from './sessionsPoll.js'
 
 const NO_PTY_SESSIONS = Object.freeze({})
 
-export function chatPath(sessionKey) {
-  return `/projects/chat/${encodeURIComponent(sessionKey)}`
-}
+export { chatPath }
 
 // The chats as the Projects screen reads sessions (the V2 shape), chat keys only. A chat with an
 // approval pending is "needs attention" even before the server marks it: `persisted` is where the
@@ -77,6 +76,8 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
   // tick fails; `null` until the first one, and the notification channel waits for it (no baseline
   // without it, or a key pending all along would read as a transition later).
   const [ptyPersisted, setPtyPersisted] = useState(null)
+  // Whether the LAST read of the terminal sessions worked (`ptyPersisted` keeps the last good one).
+  const [ptyAvailable, setPtyAvailable] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [focusedKey, setFocusedKey] = useState(null)
   const [graceKeys, setGraceKeys] = useState([])
@@ -152,9 +153,9 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
         if (list.status === 'fulfilled') setChats(Array.isArray(list.value) ? list.value : [])
         // Not part of `liveAvailable`: an older server has no such route.
         if (hidden.status === 'fulfilled' && Array.isArray(hidden.value)) setHiddenChats(hidden.value)
-        if (terminal.status === 'fulfilled' && terminal.value && typeof terminal.value === 'object') {
-          setPtyPersisted(terminal.value)
-        }
+        const terminalRead = terminal.status === 'fulfilled' && Boolean(terminal.value) && typeof terminal.value === 'object'
+        if (terminalRead) setPtyPersisted(terminal.value)
+        setPtyAvailable(terminalRead)
         if (healthResult.status === 'fulfilled' && healthResult.value !== undefined) {
           setHealth(healthResult.value)
         }
@@ -265,6 +266,7 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
       liveByKey,
       projectsLive,
       ptyPersisted: ptyPersisted ?? NO_PTY_SESSIONS,
+      ptyAvailable,
       health,
       liveAvailable,
       loaded,
@@ -277,7 +279,7 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
       refresh,
       clearAttention,
     }),
-    [chats, hiddenChats, hiddenKeys, liveByKey, projectsLive, ptyPersisted, health, liveAvailable, loaded, graceKeys, focusedKey, openChat, navigate, registerCreated, refresh, clearAttention],
+    [chats, hiddenChats, hiddenKeys, liveByKey, projectsLive, ptyPersisted, ptyAvailable, health, liveAvailable, loaded, graceKeys, focusedKey, openChat, navigate, registerCreated, refresh, clearAttention],
   )
 
   return <ProjectsSessionsContext.Provider value={value}>{children}</ProjectsSessionsContext.Provider>

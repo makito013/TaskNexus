@@ -1,5 +1,5 @@
 // Guard of the writes of the module Automações. The api client of the module is imported ONLY by the hooks that own a
-// call (the two that write and the four that read), and the four that read never call a write of it (create, update,
+// call (the ones that write and the ones that read), and the ones that read never call a write of it (create, update,
 // enable, delete, run, cancel, retry, switch, ack, triage, untriage). Every other file renders what it is handed and calls what it is handed. No component fetches,
 // opens a socket, asks the browser, or touches web storage (only runsSeen.js and editorDraft.js may, for the "seen" mark and the draft of a device).
 //
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 export const WRITERS = ['useAutomations.js', 'useRuns.js', 'useScheduleInfo.js']
-export const READERS = ['useCapabilities.js', 'useCardOptions.js', 'useCommandPreview.js', 'useReadyCommands.js', 'useBoardColumns.js', 'useAgentOptions.js', 'useSchedulePreview.js']
+export const READERS = ['useCapabilities.js', 'useCardOptions.js', 'useCommandPreview.js', 'useReadyCommands.js', 'useBoardColumns.js', 'useAgentOptions.js', 'useSchedulePreview.js', 'useAttentionRuns.js']
 // The time zone of the server is written by one hook only (PUT /api/automations/timezone).
 const TIMEZONE_WRITER = 'useScheduleInfo.js'
 // The board columns come from the generic client (GET /api/board/columns), and only the hook that reads them may import it.
