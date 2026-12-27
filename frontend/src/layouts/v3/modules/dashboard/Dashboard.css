@@ -232,6 +232,15 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Phone: the name of the chat takes the whole line and the buttons go below it. */
+@media (max-width: 767px) {
+  .v3-dash-tray__row {
+    flex-wrap: wrap;
+  }
+  .v3-dash-tray__text {
+    flex-basis: 100%;
+  }
+}
 .v3-dash-origins {
   display: flex;
   flex-direction: column;
