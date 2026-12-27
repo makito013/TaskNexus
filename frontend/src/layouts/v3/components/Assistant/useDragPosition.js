@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  clampPoint, isDegenerate, movePlace, placeToPoint, pointToPlace, readPlace, travelBounds, writePlace,
+  clampPoint, isDegenerate, movePlace, placeToPoint, pointToPlace, travelBounds,
 } from './assistantGeometry.js'
 
 export const DRAG_THRESHOLD_PX = 8
@@ -26,14 +26,14 @@ function useWindowSize() {
 }
 
 // Where the robot is and how the person moves it: the pointer (from 8px on, below that it is a click) and the arrows.
+//   place:       where it is, in fractions; null until the person moves it (the default changes with the screen)
+//   onPlace:     the person moved it; receives the new place, to keep
 //   locked:      the soft keyboard is open: nothing moves and nothing is saved
 //   onDragStart: a press became a drag
 //   onMoved:     the arrows stopped; receives the place, in fractions
 // -> { point, viewport, dragging, isDragClick(event), handlers }
-export function useDragPosition({ size, defaultPlace, locked, onDragStart, onMoved }) {
+export function useDragPosition({ size, place, defaultPlace, onPlace, locked, onDragStart, onMoved }) {
   const viewport = useWindowSize()
-  // Null until the person moves the robot: the default changes with the width of the screen.
-  const [place, setPlace] = useState(readPlace)
   const [dragPoint, setDragPoint] = useState(null)
   const pressRef = useRef(null)
   const swallowRef = useRef(false)
@@ -50,11 +50,6 @@ export function useDragPosition({ size, defaultPlace, locked, onDragStart, onMov
   const bounds = travelBounds(viewport, size)
   const current = place ?? defaultPlace
   const point = dragPoint ? clampPoint(dragPoint, bounds) : placeToPoint(current, bounds)
-
-  const save = (next) => {
-    setPlace(next)
-    writePlace(next)
-  }
 
   const onPointerDown = (event) => {
     swallowRef.current = false
@@ -83,7 +78,7 @@ export function useDragPosition({ size, defaultPlace, locked, onDragStart, onMov
     if (!press || event.pointerId !== press.id) return
     pressRef.current = null
     if (!press.point) return
-    if (dropped && !locked && !isDegenerate(bounds)) save(pointToPlace(press.point, bounds))
+    if (dropped && !locked && !isDegenerate(bounds)) onPlace(pointToPlace(press.point, bounds))
     setDragPoint(null)
     swallowRef.current = true
     clearTimeout(swallowTimerRef.current)
@@ -96,7 +91,7 @@ export function useDragPosition({ size, defaultPlace, locked, onDragStart, onMov
     if (!step || event.ctrlKey || event.altKey || event.metaKey || locked || isDegenerate(bounds)) return
     event.preventDefault()
     const next = movePlace(current, step)
-    save(next)
+    onPlace(next)
     clearTimeout(movedTimerRef.current)
     movedTimerRef.current = setTimeout(() => onMovedRef.current(next), MOVED_DELAY_MS)
   }

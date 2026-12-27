@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMediaQuery } from '../../hooks/useMediaQuery.js'
 import { useRoute } from '../../hooks/useRoute.js'
 import Assistant from './components/Assistant/Assistant.jsx'
+import { AssistantPrefsProvider } from './components/Assistant/AssistantPrefsContext.jsx'
 import ComingSoon from './components/ComingSoon/ComingSoon.jsx'
 import ModuleRail from './components/ModuleRail/ModuleRail.jsx'
+import { NoticesProvider } from './components/NoticesButton/NoticesContext.jsx'
 import ScreenReportAnnouncer from './components/StatusAnnouncer/ScreenReportAnnouncer.jsx'
 import StatusAnnouncer from './components/StatusAnnouncer/StatusAnnouncer.jsx'
 import ToastHost from './components/Toast/ToastHost.jsx'
@@ -28,7 +30,7 @@ import BoardScreen from './modules/board/BoardScreen.jsx'
 import ChatScreen from './modules/chat/ChatScreen.jsx'
 import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
 import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
-import { NARROW_SHELL_QUERY } from './modules/chat/viewport.js'
+import { NARROW_SHELL_QUERY, PHONE_QUERY } from './modules/chat/viewport.js'
 import ProjectsScreen from './modules/projects/ProjectsScreen.jsx'
 import ProjectsMonitorScreen from './modules/projects/ProjectsMonitorScreen.jsx'
 import SettingsScreen from './modules/settings/SettingsScreen.jsx'
@@ -66,7 +68,7 @@ function PushLinkRedirect({ sessionKey, replace }) {
 // region of the shell (StatusAnnouncer) says the reports that ask for it, and the
 // floating assistant shows them with their actions.
 export default function AppV3({ initialTheme, onSwitchToV2 }) {
-  const { theme, toggleTheme } = useV3Theme({ initialTheme })
+  const { theme, setTheme, unsaved: themeUnsaved } = useV3Theme({ initialTheme })
 
   // The leave guard of a screen with unsaved work (the automation editor, card 412): { shouldAsk(), ask(proceed) }.
   // Only that screen registers one, and removes it when it unmounts; with none, every path below behaves as before.
@@ -143,6 +145,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     }
   }, [isChat])
   const narrowShell = useMediaQuery(NARROW_SHELL_QUERY)
+  const phone = useMediaQuery(PHONE_QUERY)
 
   // The "alt+tab" memory: the last screen each module was left on (path + query), derived from the route while
   // rendering (the same pattern as `chatFrom` below: it only sets state when the value differs, so it converges in
@@ -280,11 +283,16 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     // No screenKey: the tabs and the editor are routes of one screen, which keeps its data between them.
     Screen = AutomationsScreen
     screenProps = { route, navigate, replace, search, registerLeaveGuard }
+  } else if (activeId === 'settings') {
+    screenProps = { theme, setTheme, themeUnsaved }
   }
 
   return (
     <IslandProvider value={setIslandReport}>
       <StatusAnnouncer>
+      {/* What the person chose about the assistant on this device, and the way to its notices while it is off. */}
+      <AssistantPrefsProvider>
+      <NoticesProvider>
       <ScreenReportAnnouncer report={liveReport} />
       <ProjectsSessionsProvider navigate={navigate}>
         {/* The one list of what waits for the person (useAttention), for any screen. */}
@@ -306,8 +314,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
                     modules={MODULES}
                     activeId={activeId}
                     onSelect={openModule}
-                    theme={theme}
-                    onToggleTheme={toggleTheme}
+                    showNotices={!(isChat && phone)}
                     onSwitchToV2={switchToV2}
                   />
                   <div className="v3-main-column v3-shell__column">
@@ -331,6 +338,8 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
           </ProjectsViewProvider>
         </AttentionProvider>
       </ProjectsSessionsProvider>
+      </NoticesProvider>
+      </AssistantPrefsProvider>
       </StatusAnnouncer>
     </IslandProvider>
   )

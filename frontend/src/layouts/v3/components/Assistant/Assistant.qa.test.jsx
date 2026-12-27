@@ -14,6 +14,7 @@ import { FIRST_READ_LIMIT_MS } from './useAssistantNotices.js'
 const announce = vi.fn()
 vi.mock('../StatusAnnouncer/StatusAnnouncer.jsx', () => ({ useAnnounce: () => announce }))
 const { default: Assistant } = await import('./Assistant.jsx')
+const { AssistantPrefsProvider } = await import('./AssistantPrefsContext.jsx')
 
 const READY = { chats: 'ready', terminals: 'ready', runs: 'ready' }
 const request = {
@@ -30,10 +31,12 @@ function setup(initial = {}) {
   let current = { items: [], sources: READY, ...initial }
   const tree = () => (
     <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, projectsLive: { active: {}, persisted: {} } }}>
+      <AssistantPrefsProvider>
       <AttentionContext.Provider value={{ items: current.items, sources: current.sources }}>
         <main className="v3-shell__screen"><textarea aria-label="Terminal" /></main>
         <Assistant module={moduleById('tasks')} report={null} openKey={null} location="/tasks" navigate={vi.fn()} />
       </AttentionContext.Provider>
+      </AssistantPrefsProvider>
     </ProjectsSessionsContext.Provider>
   )
   const view = render(tree())

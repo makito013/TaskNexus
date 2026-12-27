@@ -56,6 +56,10 @@
   line-height: var(--v3-type-label-line);
   font-weight: 600;
 }
+/* "Avisos" on a phone: it stays beside "Novo chat". */
+.v3-chat-list__title:has(~ .v3-notices-button) {
+  margin-right: auto;
+}
 .v3-chat-list__rows {
   display: flex;
   flex-direction: column;
@@ -1996,7 +2000,8 @@
   border-bottom: 1px solid var(--v3-line);
   animation: v3-chat-exit-in var(--v3-dur-fast) var(--v3-ease-out) both;
 }
-.v3-chat-exit .v3-chat-conversations-button {
+.v3-chat-exit .v3-chat-conversations-button,
+.v3-chat-exit .v3-notices-button {
   margin-left: auto;
 }
 @keyframes v3-chat-exit-in {

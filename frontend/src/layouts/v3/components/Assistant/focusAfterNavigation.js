@@ -2,10 +2,10 @@ import { HEADING_WAIT_MS } from '../../focusScreenHeading.js'
 
 const SCREEN_SELECTOR = '.v3-shell__screen'
 
-// After the robot took the person to a screen: the focus goes to its heading, unless the screen or the shell already
-// put it somewhere. Waits a moment for a heading that is still loading. `done` is called once, whatever the outcome;
+// After the assistant took the person to a screen: the focus goes to its heading, unless the screen or the shell already
+// put it somewhere. `opener`: the robot or the "Avisos" button, where the focus was left. Waits a moment for a heading that is still loading. `done` is called once, whatever the outcome;
 // returns the cleanup.
-export function focusAfterNavigation(robot, done) {
+export function focusAfterNavigation(opener, done) {
   let observer = null
   let limit = null
   const stop = () => {
@@ -14,7 +14,7 @@ export function focusAfterNavigation(robot, done) {
   }
   const settle = () => {
     const active = document.activeElement
-    if (active === document.body || active === robot) {
+    if (active === document.body || active === opener) {
       const heading = document.querySelector(`${SCREEN_SELECTOR} h1`)
       if (!heading) return false
       heading.focus()

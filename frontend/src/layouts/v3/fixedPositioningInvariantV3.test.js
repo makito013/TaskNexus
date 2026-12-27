@@ -32,6 +32,10 @@ const V3_CHAIN_SOURCES = [
   './components/Panel/Panel.jsx',
   './components/Assistant/Assistant.css',
   './components/Assistant/Assistant.jsx',
+  './components/Assistant/AssistantPrefsContext.jsx',
+  './components/NoticesButton/NoticesButton.css',
+  './components/NoticesButton/NoticesButton.jsx',
+  './components/NoticesButton/NoticesContext.jsx',
   './components/StatusAnnouncer/StatusAnnouncer.css',
   './components/StatusAnnouncer/StatusAnnouncer.jsx',
   './components/ModuleRail/ModuleRail.css',
@@ -109,6 +113,9 @@ const V3_CHAIN_SOURCES = [
   './modules/projects/ProjectsMonitorScreen.jsx',
   './modules/settings/Settings.css',
   './modules/settings/SettingsScreen.jsx',
+  './modules/settings/GeneralSettings.jsx',
+  './modules/settings/AssistantSettings.jsx',
+  './modules/settings/SettingsParts.jsx',
 ]
 
 const offendersIn = (source) =>

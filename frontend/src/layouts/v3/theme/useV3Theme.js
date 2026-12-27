@@ -21,8 +21,10 @@ export function readStoredTheme() {
 function writeStoredTheme(theme) {
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, theme)
+    return true
   } catch {
     // Persisting is a convenience; the theme still applies for this session.
+    return false
   }
 }
 
@@ -31,20 +33,21 @@ export function resolveTheme(appearanceTheme) {
   return readStoredTheme() || (isTheme(appearanceTheme) ? appearanceTheme : DEFAULT_THEME)
 }
 
-// The v3 theme lives in the browser only (ADR-06): the toggle writes
-// localStorage and never the appearance settings of the shared database.
+// The v3 theme lives in the browser only (ADR-06): the choice is written to
+// localStorage and never to the appearance settings of the shared database.
+//   unsaved: the browser refused to keep the choice, which holds until the page is reloaded
 export function useV3Theme({ initialTheme } = {}) {
-  const [theme, setTheme] = useState(() => resolveTheme(initialTheme))
+  const [theme, applyTheme] = useState(() => resolveTheme(initialTheme))
+  const [unsaved, setUnsaved] = useState(false)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
 
-  const toggleTheme = useCallback(() => {
-    const next = theme === 'dark' ? 'light' : 'dark'
-    writeStoredTheme(next)
-    setTheme(next)
-  }, [theme])
+  const setTheme = useCallback((next) => {
+    setUnsaved(!writeStoredTheme(next))
+    applyTheme(next)
+  }, [])
 
-  return { theme, toggleTheme }
+  return { theme, setTheme, unsaved }
 }

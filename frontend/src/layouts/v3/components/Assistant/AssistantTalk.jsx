@@ -26,13 +26,15 @@ function ItemMessage({ notice, onGo, onIgnore }) {
 
 // The conversation, without AI: how the open screen is, who waits for the person, and the way there. Nothing is
 // answered or approved here.
+//   name:    how the window is called
+//   askable: whether it has the field for a question (only the conversation with the robot)
 //   screen: { label, text, actions } of the open module
-export default function AssistantTalk({ petName, logRef, screen, requests, others, lines, onGo, onIgnore, onAction }) {
+export default function AssistantTalk({ name, askable, logRef, screen, requests, others, lines, onGo, onIgnore, onAction }) {
   const finished = others.filter((notice) => notice.kind === 'done')
   const item = (notice) => <ItemMessage key={notice.key} notice={notice} onGo={onGo} onIgnore={onIgnore} />
 
   return (
-    <section className="v3-assistant-talk" role="dialog" aria-label={`Conversa com ${petName}`}>
+    <section className="v3-assistant-talk" role="dialog" aria-label={name}>
       <ul ref={logRef} className="v3-assistant-talk__log" tabIndex={-1} aria-label="Avisos">
         <Message label={screen.label} text={screen.text}>
           {screen.actions.length > 0 && (
@@ -52,10 +54,12 @@ export default function AssistantTalk({ petName, logRef, screen, requests, other
         )}
         {lines.warning && <Message text={lines.warning} />}
       </ul>
-      <div className="v3-assistant-talk__ask">
-        <input className="v3-assistant-talk__input" disabled placeholder="Pergunte algo…" aria-label="Pergunte algo, em breve" />
-        <span className="v3-assistant-talk__label v3-type-caption">em breve</span>
-      </div>
+      {askable && (
+        <div className="v3-assistant-talk__ask">
+          <input className="v3-assistant-talk__input" disabled placeholder="Pergunte algo…" aria-label="Pergunte algo, em breve" />
+          <span className="v3-assistant-talk__label v3-type-caption">em breve</span>
+        </div>
+      )}
     </section>
   )
 }

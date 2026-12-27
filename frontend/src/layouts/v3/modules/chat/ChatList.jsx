@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
+import NoticesButton from '../../components/NoticesButton/NoticesButton.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
 import ChatFolderAccordion from '../projects/ChatFolderAccordion.jsx'
@@ -43,6 +44,7 @@ function PlusIcon() {
 //                   terminal (the screen owns the confirmation dialogs)
 //   onLeave         phone only: "Voltar para <projeto>", or "Voltar para Projetos" when the project is not
 //                   known (the shell rail is hidden there, so the list view is the way out of the chat route)
+//   showNotices     phone only, while the list is the view on screen: "Avisos" (see ChatHeader)
 //   leaveLabel      the text of that button (default "Voltar para Projetos")
 //   groups          optional: [{ id, title, waitingCount, chats }]. Without it the list is flat, as it always was.
 //                   With it each folder of the project is a ChatFolderAccordion section over its rows (`chats` then only
@@ -69,6 +71,7 @@ export default function ChatList({
   onRetry,
   onLeave,
   leaveLabel = 'Voltar para Projetos',
+  showNotices = false,
   onOpenTerminal,
   onOpenChat,
   groups,
@@ -225,6 +228,7 @@ export default function ChatList({
           <PlusIcon />
           Novo chat
         </Button>
+        {showNotices ? <NoticesButton /> : null}
       </div>
       {toolbar}
       {partial ? <Panel notice="fin">Estado ao vivo indisponível.</Panel> : null}

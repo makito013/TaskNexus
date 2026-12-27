@@ -8,18 +8,15 @@ import { MODULES } from '../../modules.js'
 
 function renderRail(props = {}) {
   const onSelect = vi.fn()
-  const onToggleTheme = vi.fn()
   render(
     <ModuleRail
       modules={MODULES}
       activeId="tasks"
       onSelect={onSelect}
-      theme="light"
-      onToggleTheme={onToggleTheme}
       {...props}
     />,
   )
-  return { onSelect, onToggleTheme }
+  return { onSelect }
 }
 
 describe('ModuleRail', () => {
@@ -59,7 +56,6 @@ describe('ModuleRail', () => {
       'Automações',
       'Artefatos',
       'Ajustes, configurações',
-      'Mudar para tema escuro',
     ])
   })
 
@@ -69,11 +65,14 @@ describe('ModuleRail', () => {
     expect(onSelect).toHaveBeenCalledWith('board')
   })
 
-  it('theme toggle names the next theme', () => {
-    const { onToggleTheme } = renderRail({ theme: 'dark' })
-    const toggle = screen.getByRole('button', { name: 'Mudar para tema claro' })
-    fireEvent.click(toggle)
-    expect(onToggleTheme).toHaveBeenCalledTimes(1)
+  it('has no theme button: the theme is chosen in the settings', () => {
+    renderRail()
+    expect(screen.queryByRole('button', { name: /tema/i })).toBeNull()
+  })
+
+  it('keeps the foot at the bottom whatever is in it', () => {
+    const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ModuleRail.css'), 'utf8')
+    expect(css.match(/\.v3-rail__foot\s*\{([^}]*)\}/)[1]).toMatch(/margin-top:\s*auto/)
   })
 
   it('every item is at least 44px tall by class contract', () => {

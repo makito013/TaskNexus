@@ -16,6 +16,7 @@ import { ALERT_MOVES_MS, ASLEEP_AFTER_MS, TALKING_MS } from './useRobotMood.js'
 const announce = vi.fn()
 vi.mock('../StatusAnnouncer/StatusAnnouncer.jsx', () => ({ useAnnounce: () => announce }))
 const { default: Assistant } = await import('./Assistant.jsx')
+const { AssistantPrefsProvider } = await import('./AssistantPrefsContext.jsx')
 
 const READY = { chats: 'ready', terminals: 'ready', runs: 'ready' }
 const chat = (key, type = 'request', extra = {}) => ({
@@ -37,6 +38,7 @@ function setup({ items = [], strict = false, ...initial } = {}) {
   const tree = () => (
     <Wrapper>
       <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, projectsLive: { active: current.active, persisted: {} } }}>
+        <AssistantPrefsProvider>
         <AttentionContext.Provider value={{ items: current.items, openType: current.openType, sources: current.sources }}>
           <main className="v3-shell__screen"><h1 tabIndex={-1}>Tela</h1><input aria-label="Campo" /></main>
           <Assistant
@@ -47,6 +49,7 @@ function setup({ items = [], strict = false, ...initial } = {}) {
             navigate={navigate}
           />
         </AttentionContext.Provider>
+        </AssistantPrefsProvider>
       </ProjectsSessionsContext.Provider>
     </Wrapper>
   )

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
+import NoticesButton from '../../components/NoticesButton/NoticesButton.jsx'
 import { agentInitials } from '../projects/AgentCard.jsx'
 import ViewerButton from '../viewer/ViewerButton.jsx'
 import ActionMenu from './ActionMenu.jsx'
@@ -98,6 +99,8 @@ function ConversationsIcon() {
 //   onBack         phone only (the screen passes it below 768): "Chats", back to the list of chats, 44px tall,
 //                  arrow plus visible text. The stylesheet keeps only the agent and the state chips on a phone
 //                  and shrinks "Interromper" to its icon below 1280 (the button keeps its aria-label either way).
+//   showNotices    phone only, while the conversation is the view on screen: "Avisos" (the module rail, which has it
+//                  everywhere else, is not there)
 //   exit           { label, onExit } tablet and desktop (the screen leaves it out on a phone): the "‹" arrow before the
 //                  path, back to the screen the chat was entered from ("Voltar para <label>")
 export default function ChatHeader({
@@ -129,6 +132,7 @@ export default function ChatHeader({
   modeControl = null,
   subagents = null,
   onOpenSubagents,
+  showNotices = false,
 }) {
   const [renaming, setRenaming] = useState(false)
 
@@ -187,6 +191,7 @@ export default function ChatHeader({
             </Button>
           ) : null}
           {sessionKey ? <ViewerButton sessionKey={sessionKey} /> : null}
+          {showNotices ? <NoticesButton /> : null}
           <ActionMenu label="Mais ações do chat" items={items} heading={{ label: 'Chat', text: title }} />
         </div>
       </div>

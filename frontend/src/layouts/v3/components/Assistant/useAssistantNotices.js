@@ -60,7 +60,7 @@ function useJustLeft(openKey, waiting) {
 
 // The notices of the assistant: the items of the AttentionProvider and the report of the open screen, what the person
 // did about each one, the bubble of the moment and its time.
-//   talkOpen: the conversation is open: what arrives is said, with no bubble
+//   talkOpen: the conversation is open, or the robot is off: what arrives is said, with no bubble
 //   heldKey:  the bubble that has the focus inside (it is not replaced meanwhile)
 //   hovered:  the pointer is over the window
 //   paused:   the bubble cannot be seen: its time does not run (nor while it is held, hovered or in a hidden tab)
