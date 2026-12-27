@@ -25,6 +25,16 @@
   pointer-events: none;
 }
 
+/* Phone: the stack starts after the module rail and takes at most part of the height, so the toasts that never
+   expire block neither the navigation nor the whole screen. The older ones are a scroll away. */
+@media (max-width: 767px) {
+  .v3-toast-region {
+    max-width: calc(100vw - var(--v3-rail) - var(--v3-space-5) + var(--v3-space-3));
+    max-height: min(40vh, calc(100vh - var(--v3-space-5) - var(--v3-toast-lift, 0px)));
+    max-height: min(40dvh, calc(100dvh - var(--v3-space-5) - var(--v3-toast-lift, 0px)));
+  }
+}
+
 .v3-toast {
   display: flex;
   flex: none;
