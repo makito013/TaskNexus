@@ -17,6 +17,7 @@ import pytest
 
 from app.viewer_api import ViewerService
 from app.artifacts_api import ArtifactService
+from tests.test_chat_endpoints import wait_until
 from registry_helpers import (
     insert_registry_direct,
     make_client,
@@ -100,8 +101,7 @@ def test_websocket_init_spawns_a_registry_project_in_its_primary_folder(env):
         with client.websocket_connect(f"/ws/pty/.w1/.p1::{agent_id}") as ws:
             ws.send_json({"type": "init", "project_id": ".w1/.p1", "agent_id": agent_id,
                           "cols": 80, "rows": 24})
-            import time
-            time.sleep(0.3)
+            wait_until(lambda: "cwd" in spawned)
     assert os.path.normcase(spawned["cwd"]) == os.path.normcase(
         os.path.normpath(str(world["folders"]["a"]))
     )

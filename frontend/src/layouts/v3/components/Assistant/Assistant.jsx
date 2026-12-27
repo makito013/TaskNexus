@@ -15,7 +15,7 @@ import { useAnnounce } from '../StatusAnnouncer/StatusAnnouncer.jsx'
 import AssistantBubble from './AssistantBubble.jsx'
 import AssistantTalk from './AssistantTalk.jsx'
 import {
-  BUBBLE_WIDTH, DEFAULT_PLACE, PHONE_ROBOT_SIZE, ROBOT_SIZE, TALK_WIDTH, fitWindow, placeWindow, squareAround, toastLift,
+  BUBBLE_WIDTH, DEFAULT_PLACE, PHONE_ROBOT_SIZE, ROBOT_SIZE, TALK_WIDTH, fitWindow, placeWindow, squareAround, toastLift, toastRoom,
 } from './assistantGeometry.js'
 import { AUTO_PET } from './assistantPrefs.js'
 import { useAssistantPrefs } from './AssistantPrefsContext.jsx'
@@ -27,6 +27,7 @@ import { useRobotMood } from './useRobotMood.js'
 import './Assistant.css'
 
 const TOAST_LIFT = '--v3-toast-lift'
+const TOAST_ROOM = '--v3-toast-room'
 const NO_ANCHOR = Object.freeze({ point: Object.freeze({ left: 0, top: 0 }), size: 0 })
 const percent = (fraction) => Math.round(fraction * 100)
 
@@ -107,12 +108,20 @@ export default function Assistant({ module, report, openKey, location, navigate 
   const boxes = enabled ? [{ ...point, width: size, height: size }] : []
   if (showsWindow) boxes.push({ ...place, width: fit.width, height: windowHeight })
   // Inside a modal the toasts have a place of their own.
-  const lift = keyboardOpen || topModal ? 0 : toastLift(boxes, viewport)
+  const free = keyboardOpen || topModal
+  const lift = free ? 0 : toastLift(boxes, viewport)
+  const room = free ? null : toastRoom(boxes, viewport, lift)
   useEffect(() => {
     // Not while dragging: a property of the root restyles the whole page, terminal included, on every move.
-    if (!dragging) document.documentElement.style.setProperty(TOAST_LIFT, `${lift}px`)
-  }, [lift, dragging])
-  useEffect(() => () => document.documentElement.style.removeProperty(TOAST_LIFT), [])
+    if (dragging) return
+    const { style } = document.documentElement
+    style.setProperty(TOAST_LIFT, `${lift}px`)
+    if (room === null) style.removeProperty(TOAST_ROOM)
+    else style.setProperty(TOAST_ROOM, `${room}px`)
+  }, [lift, room, dragging])
+  useEffect(() => () => {
+    for (const name of [TOAST_LIFT, TOAST_ROOM]) document.documentElement.style.removeProperty(name)
+  }, [])
 
   // ---- focus
   const insideRef = useRef(false)

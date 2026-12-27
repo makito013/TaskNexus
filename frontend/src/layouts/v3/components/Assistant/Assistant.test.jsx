@@ -741,11 +741,14 @@ describe('what is over or under the assistant', () => {
 
   it('lifts the toasts only while it stands in their corner, and not inside a modal', () => {
     const lift = () => document.documentElement.style.getPropertyValue('--v3-toast-lift')
+    const room = () => document.documentElement.style.getPropertyValue('--v3-toast-room')
     const { unmount } = setup()
     expect(lift()).toBe('0px')
+    expect(parseInt(room(), 10)).toBeGreaterThan(0) // it stands above them
     drag(0, 1000)
     drop()
     expect(lift()).toBe('72px')
+    expect(room()).toBe('')
     act(() => { releases.push(pushModal(document.createElement('dialog'))) })
     expect(lift()).toBe('0px')
     act(() => releases.pop()())

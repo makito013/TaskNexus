@@ -34,7 +34,7 @@ vi.mock('../chat/terminal/TerminalFrame.jsx', async () => {
 })
 vi.mock('../../../../services/chatSocket.js', () => ({ connect: () => ({ close: () => {} }) }))
 vi.mock('../../../../services/workspacesApi.js', () => ({ workspacesApi: { fetchWorkspaces: async () => ({ workspaces: [] }) } }))
-const runsApi = vi.hoisted(() => ({ fetchRuns: vi.fn(), retryNow: vi.fn() }))
+const runsApi = vi.hoisted(() => ({ fetchRuns: vi.fn(), retryNow: vi.fn(), cancelRun: vi.fn(), switchAgent: vi.fn(), fetchAgentOptions: vi.fn() }))
 vi.mock('../../../../services/automationsApi.js', () => ({ automationsApi: runsApi }))
 
 installDialogElementStub()
@@ -676,5 +676,106 @@ describe('Dashboard grids: phone', () => {
     expect(widgetOf('Grade a').querySelector('.v3-dash-widget__head--grid .v3-dash-widget__title')).toBeTruthy()
     const css = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'Dashboard.css'), 'utf8')
     expect(css).toMatch(/@media \(max-width: 767px\) \{\s*\.v3-dash-widget__head--grid \{\s*flex-wrap: wrap;\s*\}\s*\.v3-dash-widget__head--grid \.v3-dash-widget__title \{\s*flex-basis: 100%;/)
+  })
+})
+
+describe('Dashboard grids: what this device changes and what the others change', () => {
+  it('"Desfazer" shows the chat at once and is no arrival; the next arrival is said again', async () => {
+    await open([autoWidget('a')], { rows: [chatRow('c1'), chatRow('c2')], grids: [grid('a', ['c1', 'c2'])] })
+    await press(button('Tirar Chat c1 da grade'))
+    activity = { rows: [chatRow('c2')], grids: [grid('a', ['c2'])] }
+    await nextRead()
+    await settle()
+    expect(panelTitles('Grade a')).toEqual(['Chat c2'])
+
+    activity = { rows: [chatRow('c1'), chatRow('c2')], grids: [grid('a', ['c1', 'c2'])] }
+    await press(button('Desfazer'))
+    await advance() // no poll in between: the write reads the activity again
+    expect(panelTitles('Grade a')).toEqual(['Chat c1', 'Chat c2'])
+    await settle()
+    expect(heard()).not.toContain('entrou na grade')
+
+    activity = { rows: [...activity.rows, chatRow('c3')], grids: [grid('a', ['c1', 'c2', 'c3'])] }
+    await nextRead()
+    await settle()
+    expect(heard()).toContain('“Chat c3” entrou na grade “Grade a”.')
+  })
+
+  it('a run that leaves by age is not a chat that ended', async () => {
+    await open([autoWidget('a')], { rows: [terminalRun('r1'), chatRow('c1')], grids: [grid('a', ['r1', 'c1'])] })
+    activity = { rows: [chatRow('c1')], grids: [grid('a', ['c1'])] }
+    await nextRead()
+    await settle()
+    expect(heard()).not.toContain('foi encerrado')
+  })
+
+  it('a collapsed grid gives its terminal to the other one that shows it', async () => {
+    await open([autoWidget('a'), autoWidget('b')], { rows: [terminalRun('r1')], grids: [grid('a', ['r1']), grid('b', ['r1'])] })
+    await press(button('Recolher grade Grade a'))
+    expect(within(widgetOf('Grade b')).getByTestId('terminal')).toBeTruthy()
+    expect(frames.open).toEqual(['Run r1'])
+  })
+
+  it('a read that fails after a good one keeps the panels and says it, until one works', async () => {
+    await open([autoWidget('a')], { rows: [chatRow('c1')], grids: [grid('a', ['c1'])] })
+    const stale = () => within(widgetOf('Grade a')).queryByText('A última atualização falhou. Tentando de novo…')
+    expect(stale()).toBeNull()
+    api.fetchActivity.mockRejectedValueOnce(noAnswer())
+    await nextRead()
+    expect(stale()).toBeTruthy()
+    expect(panelTitles('Grade a')).toEqual(['Chat c1'])
+    await nextRead()
+    expect(stale()).toBeNull()
+  })
+
+  it('"Tirar" and the swap of a grid deleted elsewhere say that it is gone', async () => {
+    const full = { rows: [chatRow('c1'), chatRow('c2')], grids: [grid('a', ['c1'], ['c2']), grid('b', ['c1'], ['c2'])] }
+    await open([autoWidget('a'), autoWidget('b')], full)
+    await press(within(widgetOf('Grade b')).getByRole('button', { name: 'Sem espaço (1)' }))
+    await press(button('Trocar Chat c2 por um painel'))
+    server.rows = server.rows.filter((row) => row.id !== 'a')
+    await press(within(widgetOf('Grade a')).getByRole('button', { name: 'Tirar Chat c1 da grade' }))
+    await advance()
+    expect(toasts()).toEqual(['Esta grade não está mais no Dashboard.'])
+
+    server.rows = []
+    await press(button('Tirar Chat c1 da tela e mostrar Chat c2'))
+    await advance()
+    expect(toasts()).toEqual(['Esta grade não está mais no Dashboard.', 'Esta grade não está mais no Dashboard.'])
+  })
+})
+
+describe('Dashboard grids: what the panels of the monitor do', () => {
+  it('"Abrir completo" opens the chat and "Ver o que foi negado" opens the run', async () => {
+    const denied = terminalRun('r1', {
+      status: 'succeeded', panel: 'chat', refs: { run_id: 'r1', chat_session_key: 'k1' }, warnings: [{ code: 'tools_denied' }],
+    })
+    await open([autoWidget('a')], { rows: [chatRow('c1'), denied], grids: [grid('a', ['c1', 'r1'])] })
+    await press(screen.getAllByRole('button', { name: 'Abrir completo' })[0])
+    expect(goTo).toHaveBeenLastCalledWith('/projects/chat/c1')
+    await press(button('Ver o que foi negado'))
+    expect(goTo).toHaveBeenLastCalledWith('/automations/runs?run=r1')
+  })
+
+  it('a run waiting for a new attempt can be cancelled and given to another agent', async () => {
+    runsApi.fetchRuns.mockResolvedValue({
+      runs: [{ id: 'r1', status: 'waiting_retry', automation_name: 'Nightly', attempt_count: 1, retry_max: 2 }], summary: null,
+    })
+    runsApi.cancelRun.mockResolvedValue({})
+    runsApi.switchAgent.mockResolvedValue({})
+    runsApi.fetchAgentOptions.mockResolvedValue({ agents: [
+      { id: 'one', name: 'One', kind: 'claude', current: true, compatible: true },
+      { id: 'two', name: 'Two', kind: 'claude', current: false, compatible: true },
+    ] })
+    await open([autoWidget('a')], { rows: [terminalRun('r1', { status: 'waiting_retry' })], grids: [grid('a', ['r1'])] })
+    await advance()
+    await press(button('Trocar o agente da execução de Nightly'))
+    await advance()
+    await press(screen.getByRole('radio', { name: /Two/ }))
+    await press(within(screen.getByRole('group', { name: 'Trocar o agente desta execução' })).getByRole('button', { name: /^Trocar/ }))
+    await advance()
+    expect(runsApi.switchAgent).toHaveBeenCalledWith('r1', 'two')
+    await press(button('Cancelar a espera da execução de Nightly'))
+    expect(runsApi.cancelRun).toHaveBeenCalledWith('r1')
   })
 })

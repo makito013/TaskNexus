@@ -522,8 +522,24 @@ describe('useDashboardLayout: panels and rule of a grid', () => {
     ['updateGrid', (value) => value.update('a', { name: 'Dev' })],
   ])('%s with no answer and no effect is a failure', async (route, write) => {
     await open(widget('a', { auto, panels: route === 'unpinGrid' ? [{ kind: 'chat', ref: { chat_session_key: 'c1' } }] : [] }))
-    api[route].mockRejectedValueOnce(noAnswer())
+    api[route].mockRejectedValueOnce(noAnswer()).mockRejectedValueOnce(noAnswer())
     expect(await run(() => write(now()))).toEqual({ ok: false, code: 'request_failed' })
+  })
+
+  it('a pin whose answer got lost is asked again, and says who found no seat', async () => {
+    await open(widget('a', { auto }))
+    api.pinGrid
+      .mockImplementationOnce(async (...args) => { await server.pinGrid(...args); throw noAnswer() })
+      .mockImplementationOnce(async (...args) => ({ ...await server.pinGrid(...args), waiting_keys: ['c1'] }))
+    expect(await run(() => now().pin('a', [panel]))).toMatchObject({ ok: true, waitingKeys: ['c1'] })
+    expect(now().layouts[0].panels).toEqual([panel])
+  })
+
+  it('a pin that was refused is not sent again', async () => {
+    await open(widget('a', { auto }))
+    api.pinGrid.mockRejectedValueOnce(refusal(409, 'too_many_panels'))
+    expect(await run(() => now().pin('a', [panel]))).toEqual({ ok: false, code: 'too_many_panels' })
+    expect(api.pinGrid).toHaveBeenCalledTimes(1)
   })
 
   it.each([
