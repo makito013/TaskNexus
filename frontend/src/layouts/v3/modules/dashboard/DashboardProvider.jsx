@@ -11,6 +11,9 @@ import { DEFAULT_DASHBOARD_LIMITS, useDashboardLayout } from './useDashboardLayo
 const REFUSED = Object.freeze({ ok: false, code: 'request_failed' })
 const refuse = () => Promise.resolve(REFUSED)
 
+// The grid of the write was already out of the Dashboard, usually by another device.
+const isGridGone = ({ code }) => code === 'gone' || code === 'layout_not_found'
+
 // Without the provider: nothing loaded, no network, and every write fails.
 const INERT = Object.freeze({
   status: 'loading',
@@ -110,7 +113,7 @@ export default function DashboardProvider({ children }) {
         if (outcome.waiting || outcome.gone) toast.push({ text: dashboardText.panelsBack(items, outcome) })
         else announce(dashboardText.panelsRestored(items))
         setFocusRequest({ elementId: widgetTitleId(id), origin })
-      } else if (result.code === 'gone' || result.code === 'layout_not_found') {
+      } else if (isGridGone(result)) {
         toast.push({ text: dashboardText.panelsUndoGone, kind: 'error' })
       } else {
         offerPanelUndo(id, items, { text: dashboardText.panelsUndoFailed(items), kind: 'error' })
@@ -133,12 +136,16 @@ export default function DashboardProvider({ children }) {
     for (const item of items) removingRef.current.add(`${id} ${item.key}`)
     const origin = document.activeElement
     const removed = []
+    let gone = false
     try {
       await writing(id, async () => {
         for (let start = 0; start < items.length; start += UNPIN_BATCH) {
           const batch = items.slice(start, start + UNPIN_BATCH)
           const result = await latestRef.current.unpin(id, batch.map((item) => item.key))
-          if (!result.ok) break
+          if (!result.ok) {
+            gone = isGridGone(result)
+            break
+          }
           removed.push(...batch)
         }
       })
@@ -148,11 +155,13 @@ export default function DashboardProvider({ children }) {
     if (removed.length > 0) {
       setFocusRequest({ elementId: widgetTitleId(id), origin })
       // An item that left the read has nothing to be pinned from.
-      const undoable = removed.filter((item) => item.panel)
+      const undoable = gone ? [] : removed.filter((item) => item.panel)
       if (undoable.length > 0) offerPanelUndo(id, undoable, { text: dashboardText.panelsRemoved(removed), quiet: true })
       announce(undoable.length > 0 ? dashboardText.panelsRemovedSpeech(removed) : dashboardText.panelsRemoved(removed))
     }
-    if (removed.length < items.length) toast.push({ text: dashboardText.panelsRemoveFailed, kind: 'error' })
+    if (removed.length < items.length) {
+      toast.push({ text: gone ? dashboardText.panelsUndoGone : dashboardText.panelsRemoveFailed, kind: 'error' })
+    }
   }, [toast, announce, writing, offerPanelUndo])
 
   const configure = useCallback((id, changes) => writing(id, () => latestRef.current.update(id, changes)), [writing])
@@ -169,7 +178,7 @@ export default function DashboardProvider({ children }) {
     if (result.ok) {
       announce(dashboardText.swapped(incoming.title, outgoing.title))
       setFocusRequest({ elementId: widgetTitleId(id), origin })
-    } else toast.push({ text: dashboardText.swapFailed, kind: 'error' })
+    } else toast.push({ text: isGridGone(result) ? dashboardText.panelsUndoGone : dashboardText.swapFailed, kind: 'error' })
   }, [toast, announce, writing])
 
   const addGrid = useCallback(async (name, origins) => {

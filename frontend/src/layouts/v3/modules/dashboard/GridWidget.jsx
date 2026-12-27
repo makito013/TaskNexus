@@ -229,6 +229,7 @@ export default function GridWidget({ layout, board, names, titleRef, onAddChats 
   const empty = view.panels.length === 0 && view.tray.length === 0
   return body(
     <div className="v3-dash-grid">
+      {activity.error ? <p className="v3-dash-muted v3-type-caption">{dashboardText.gridStale}</p> : null}
       {ended.length > 1 ? (
         <div className="v3-dash-grid__bar">
           <Button size="sm" onClick={() => remove(ended)}>{dashboardText.removeEnded(ended.length)}</Button>

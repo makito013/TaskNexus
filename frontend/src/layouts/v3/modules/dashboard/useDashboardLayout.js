@@ -316,9 +316,19 @@ export function useDashboardLayout({ onLateRemoval } = {}) {
     })
   }), [enqueue, send, dropGone])
 
+  // Pinning twice changes nothing, so an answer that got lost is asked for again: only it says who found no seat and who
+  // had already ended.
   const pin = useCallback((id, panels) => writeGrid(
     id,
-    () => monitorApi.pinGrid(id, panels, { overflow: true }),
+    async () => {
+      const call = () => sendWrite(() => monitorApi.pinGrid(id, panels, { overflow: true }))
+      try {
+        return await call()
+      } catch (error) {
+        if (error?.status < 500) throw error
+        return call()
+      }
+    },
     (layout) => panels.every((panel) => (layout.panels ?? []).some((stored) => panelKey(stored) === panelKey(panel))),
   ), [writeGrid])
 

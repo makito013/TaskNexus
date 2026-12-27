@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
   BUBBLE_WIDTH, DEFAULT_PLACE, POSITION_KEY, TALK_WIDTH, clampPoint, fitWindow, isDegenerate, movePlace, placeToPoint,
-  placeWindow, pointToPlace, readPlace, toastLift, travelBounds, writePlace,
+  placeWindow, pointToPlace, readPlace, toastLift, toastRoom, travelBounds, writePlace,
 } from './assistantGeometry.js'
 
 const DESKTOP = { width: 1280, height: 800 }
@@ -117,5 +117,25 @@ describe('the room for the toasts', () => {
   it('clears the window above the robot too, up to half the screen', () => {
     expect(toastLift([{ left: 900, top: 480, width: 320, height: 150 }, robot(1208, 700)], DESKTOP)).toBe(320)
     expect(toastLift([{ left: 850, top: 100, width: 360, height: 660 }], DESKTOP)).toBe(400)
+  })
+})
+
+describe('how tall the toasts may get', () => {
+  const robot = (left, top) => ({ left, top, width: 60, height: 60 })
+
+  it('stops below the assistant that stands above them', () => {
+    expect(toastRoom([robot(1208, 400)], DESKTOP, 0)).toBe(332)
+    expect(toastRoom([robot(1208, 100), robot(1208, 400)], DESKTOP, 0)).toBe(332)
+  })
+
+  it('has no limit when the assistant is beside, below or not there', () => {
+    expect(toastRoom([robot(12, 400)], DESKTOP, 0)).toBeNull()
+    expect(toastRoom([robot(1208, 700)], DESKTOP, 100)).toBeNull()
+    expect(toastRoom([], DESKTOP, 0)).toBeNull()
+  })
+
+  it('has no limit when it would not leave one notice readable (a low screen)', () => {
+    expect(toastRoom([robot(728, 101)], { width: 800, height: 360 }, 180)).toBeNull()
+    expect(toastRoom([robot(1208, 281)], { width: 1280, height: 720 }, 360)).toBeNull()
   })
 })

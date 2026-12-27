@@ -22,6 +22,7 @@ const MIN_WINDOW_HEIGHT = 120
 // The strip of the screen the toasts use, and how tall a full stack of them gets.
 const TOAST_BAND = 440
 const TOAST_STACK_HEIGHT = 200
+const TOAST_OFFSET = 8 // of the region to the bottom of the screen (Toast.css)
 
 const NO_INSETS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 })
 
@@ -118,15 +119,31 @@ export function placeWindow({ point, size, viewport, fit, height }) {
   }
 }
 
+// One notice of two lines with its action, and the padding of the stack.
+const MIN_TOAST_ROOM = 120
+
+const inToastBand = ({ left, width }, viewport) => left + width > viewport.width - TOAST_BAND
+
 // How far up the toasts go so that they do not cover the assistant, in px. `boxes` are { left, top, width, height }.
 // Only what stands where the toasts are counts, and what they would reach once they moved up.
 export function toastLift(boxes, viewport) {
   let lift = 0
   const byBottom = [...boxes].sort((a, b) => (b.top + b.height) - (a.top + a.height))
-  for (const { left, top, width, height } of byBottom) {
-    const inBand = left + width > viewport.width - TOAST_BAND
+  for (const box of byBottom) {
+    const { top, height } = box
     const reached = top + height > viewport.height - lift - TOAST_STACK_HEIGHT
-    if (inBand && reached) lift = Math.max(lift, viewport.height - top)
+    if (inToastBand(box, viewport) && reached) lift = Math.max(lift, viewport.height - top)
   }
   return Math.round(Math.min(lift, viewport.height / 2))
+}
+
+// How tall the stack may get before it covers the assistant above it, in px. The stack scrolls from there on. Null when
+// nothing is above, or when not even one notice would fit: a notice the person can read matters more than a free robot.
+export function toastRoom(boxes, viewport, lift) {
+  const floor = viewport.height - lift
+  const above = boxes
+    .filter((box) => inToastBand(box, viewport) && box.top + box.height <= floor)
+    .map((box) => floor - box.top - box.height)
+  const room = Math.round(Math.min(...above) - TOAST_OFFSET)
+  return above.length > 0 && room >= MIN_TOAST_ROOM ? room : null
 }

@@ -8,7 +8,7 @@ import time
 import pytest
 
 from tests.test_automation_api import create, make_card, run, wait_status
-from tests.test_chat_endpoints import PROJECT, env  # noqa: F401  (fixture)
+from tests.test_chat_endpoints import PROJECT, env, wait_until  # noqa: F401  (fixture)
 
 DAY = 24 * 3600
 
@@ -142,6 +142,7 @@ def test_include_all_also_lists_the_older_chats_and_marks_them(no_scan):
 def test_an_old_chat_with_an_open_terminal_counts_as_recent(no_scan, monkeypatch):
     env = no_scan
     key = env.create()
+    wait_until(lambda: env.main.chat_manager.get(key))  # a close that comes before the start finds nothing to close
     env.client.post(f"/api/chat/sessions/{key}/close")
     with sqlite3.connect(env.db) as conn:
         conn.execute("UPDATE chat_sessions SET updated_at = ? WHERE session_key = ?", (time.time() - 3 * DAY, key))

@@ -1558,7 +1558,7 @@ class AutomationStore:
     async def dashboard_runs(self, since: float | None, removed: list[str], pinned: list[str]) -> list[dict]:
         """The runs one grid may show, only with what `dashboard_grid` needs: `{id, status, created_at, ended_at,
         is_chat}`. The pinned ones always; with `since` (the automations origin is on), also every active run created
-        from then on and the newest ended ones. The removed are left out before that limit, and the order is the one
+        from then on and the newest ended ones (a run skipped before any attempt never showed, so it is not one of them). The removed are left out before that limit, and the order is the one
         the grid evicts by, so a run that has a seat is never cut. The limit is per panel kind: the terminals have a
         cap of their own, and a flood of them must not hide the chats that still fit."""
         active = _marks(ACTIVE_RUN_STATUSES)
@@ -1567,7 +1567,7 @@ class AutomationStore:
             f"status IN ({active}) AS active, "
             "json_extract(automation_snapshot, '$.agent_kind') IS 'claude' AS is_chat, "
             "id IN (SELECT value FROM json_each(?)) AS pinned FROM automation_runs "
-            "WHERE id IN (SELECT value FROM json_each(?)) OR (created_at >= ? AND status != 'skipped' "
+            "WHERE id IN (SELECT value FROM json_each(?)) OR (created_at >= ? AND (status != 'skipped' OR attempt_count > 0) "
             "AND id NOT IN (SELECT value FROM json_each(?)))), "
             "ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY active, pinned, is_chat ORDER BY ended_at DESC, id DESC) "
             "AS place FROM runs) "

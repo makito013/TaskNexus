@@ -15,6 +15,10 @@ from pathlib import Path
 
 import pytest
 
+# A suite started from an agent session inherits its variables, which change what the app does and prints.
+for _name in [name for name in os.environ if name.startswith("CLAUDE")]:
+    del os.environ[_name]
+
 os.environ["CHAT_ALLOWED_HOSTS"] = "testserver"
 os.environ["SESSIONS_DB"] = os.path.join(tempfile.mkdtemp(prefix="tn-tests-"), "sessions.db")
 

@@ -44,6 +44,7 @@ export const dashboardText = {
 
   gridLoading: 'Carregando a grade…',
   gridFailed: 'Não consegui carregar a grade.',
+  gridStale: 'A última atualização falhou. Tentando de novo…',
   gridEmptyAuto: 'Nada por aqui ainda. O próximo chat aberto entra sozinho.',
   gridEmpty: 'Nenhum chat nesta grade.',
   collapse: 'Recolher',

@@ -2,6 +2,7 @@
 the candidates."""
 from __future__ import annotations
 
+import json
 import time
 
 from tests.test_chat_endpoints import env  # noqa: F401  (env is a fixture)
@@ -208,3 +209,105 @@ def test_the_full_read_lists_the_open_chats_and_terminals_once_with_their_projec
     assert sorted(full["open_keys"]) == sorted(["live", plain_chat, f"{PROJECT}::codex"])
     rows = {row["id"]: row for row in full["rows"]}
     assert rows[plain_chat]["project_ref"] and rows[f"{PROJECT}::codex"]["project_ref"] == PROJECT
+
+
+def fill_with_unseen(env, layout_id, count=36, prefix="x"):
+    """Stored panels nobody can see: runs that ended long ago, in a grid whose seats are taken."""
+    for n in range(count):
+        add_run(env, f"{prefix}{n:02}", status="succeeded", created=1.0, ended=2.0 + n)
+    unseen = [{"kind": "chat", "ref": {"run_id": f"{prefix}{n:02}"}} for n in range(count)]
+    write(env, "UPDATE monitor_layouts SET panels = ? WHERE id = ?", (json.dumps(unseen), layout_id))
+
+
+def test_panels_nobody_sees_never_refuse_a_swap_or_an_add(env):
+    grid = full_auto_grid(env, count=14)
+    fill_with_unseen(env, grid["id"])
+    assert grid_of(env, grid["id"])["overflow_keys"] == ["r12", "r13"]
+
+    swapped = swap(env, grid["id"], "r12", "r03")
+
+    assert swapped.status_code == 200, swapped.text
+    # As many as needed leave, the oldest first, and nobody on the screen or in the tray.
+    stored = {panel["ref"]["run_id"] for panel in swapped.json()["layout"]["panels"]}
+    assert stored == {f"r{n:02}" for n in range(13)} | {f"x{n:02}" for n in range(1, 36)}
+    fill_with_unseen(env, grid["id"], count=48, prefix="y")
+    assert add(env, grid["id"], chat(5)).status_code == 200
+
+
+def test_under_the_bound_a_swap_keeps_what_shows_nowhere(env):
+    grid = full_auto_grid(env)
+    fill_with_unseen(env, grid["id"], count=3)
+
+    panels = swap(env, grid["id"], "r12", "r03").json()["layout"]["panels"]
+
+    assert {"x00", "x01", "x02"} <= {panel["ref"]["run_id"] for panel in panels}
+
+
+def test_over_the_bound_a_stopped_terminal_is_the_last_to_leave(env):
+    grid = full_auto_grid(env, count=14)
+    fill_with_unseen(env, grid["id"], count=35)
+    stopped = {"kind": "process", "ref": {"pty_session_key": f"{PROJECT}::codex"}}
+    unseen = [{"kind": "chat", "ref": {"run_id": f"x{n:02}"}} for n in range(35)]
+    write(env, "UPDATE monitor_layouts SET panels = ? WHERE id = ?", (json.dumps([stopped, *unseen]), grid["id"]))
+
+    panels = swap(env, grid["id"], "r12", "r03").json()["layout"]["panels"]
+
+    assert len(panels) == 48
+    assert stopped in panels
+
+
+def test_the_stored_panels_that_show_are_still_bounded(env):
+    grid = new_grid(env)
+    for n in range(49):
+        add_run(env, f"r{n:02}", created=env_now() + n)
+    for start in range(0, 48, 12):
+        assert add(env, grid["id"], *(chat(n) for n in range(start, start + 12))).status_code == 200
+
+    assert add(env, grid["id"], chat(48)).json()["code"] == "too_many_panels"
+    assert len(grid_of(env, grid["id"])["overflow_keys"]) == 36
+
+
+def test_a_swap_no_order_can_hold_is_refused(env):
+    grid = full_auto_grid(env, count=12)
+    add_run(env, "done", status="succeeded", ended=env_now())
+    add(env, grid["id"], {"kind": "chat", "ref": {"run_id": "done"}})
+    assert grid_of(env, grid["id"])["overflow_keys"] == ["done"]
+
+    refused = swap(env, grid["id"], "done", "r00")
+
+    assert (refused.status_code, refused.json()["code"]) == (409, "swap_unavailable")
+
+
+def test_the_swap_is_only_for_the_dashboard_and_the_waiting_widget_takes_no_chat(env):
+    monitor = env.client.post(GRIDS, json={"source": "automations", "name": "B"}).json()["layout"]
+    waiting = env.client.post(GRIDS, json={"source": "dashboard", "name": "W", "kind": "waiting"}).json()["layout"]
+
+    assert swap(env, monitor["id"], "a", "b").json()["code"] == "layout_not_found"
+    assert add(env, waiting["id"], chat(1)).json()["code"] == "panel_invalid"
+
+
+def test_pinning_many_panels_to_a_grid_that_is_gone_answers_not_found(env):
+    response = pin(env, "g_" + "0" * 32, *(chat(n) for n in range(13)))
+
+    assert (response.status_code, response.json()["code"]) == (404, "layout_not_found")
+
+
+def test_a_run_waiting_for_a_new_attempt_is_open_and_may_take_a_seat(env):
+    grid = full_auto_grid(env, count=12)
+    add_run(env, "retry", status="waiting_retry", created=env_now() + 20)
+
+    full = env.client.get("/api/monitor/activity", params={"source": "dashboard", "include": "all"}).json()
+
+    assert "retry" in full["open_keys"]
+    assert grid_of(env, grid["id"])["overflow_keys"] == ["retry"]
+    assert swap(env, grid["id"], "retry", "r00").status_code == 200
+    assert "retry" in grid_of(env, grid["id"])["panel_keys"]
+
+
+def test_a_run_skipped_after_an_attempt_stays_as_ended_and_one_never_tried_does_not_enter(env):
+    grid = new_grid(env, auto=AUTOMATIONS)
+    for run_id, attempts in (("tried", 1), ("never", 0)):
+        add_run(env, run_id, status="skipped", created=env_now() + 1, ended=env_now() + 2)
+        write(env, "UPDATE automation_runs SET attempt_count = ? WHERE id = ?", (attempts, run_id))
+
+    assert grid_of(env, grid["id"])["panel_keys"] == ["tried"]

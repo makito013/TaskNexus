@@ -1497,7 +1497,7 @@ class AutomationService:
         body = parse(DashboardGridPinInput if dashboard or layout is None else GridPinInput, raw)
         if not body.panels:
             raise AutomationError("panel_invalid", "there is no panel to pin", field="panels")
-        caps = not dashboard
+        caps = not dashboard and layout is not None
         if dashboard and body.overflow:
             return await self._add_over_caps(layout, _checked_panels(body.panels, caps=False))
         with _layout_refusals():
@@ -1507,12 +1507,14 @@ class AutomationService:
         items = await self._grid_items({**layout, "panels": [*layout["panels"], *panels]})
         now = self._clock()
         waiting: list[str] = []
+        known = set(map(panel_key, layout["panels"]))
 
         def change(current: dict) -> dict:
             if current["kind"] == "waiting":
                 raise LayoutPanelRefused
-            changes = dashboard_grid.add_panels(current, items, panels, now)
-            _check_overflow(len(changes["panels"]))
+            changes = _within_bound(
+                current, items, known, now, lambda grid: dashboard_grid.add_panels(grid, items, panels, now),
+            )
             _, overflow = dashboard_grid.compute_grid({**current, **changes}, items, now)
             waiting.extend(key for key in dict.fromkeys(map(panel_key, panels)) if key in overflow)
             return changes
@@ -1533,13 +1535,16 @@ class AutomationService:
             raise AutomationError("layout_not_found", "grid not found")
         items = await self._grid_items(layout)
         now = self._clock()
+        known = set(map(panel_key, layout["panels"]))
 
-        def change(current: dict) -> dict:
-            changes = dashboard_grid.swap(current, items, body.incoming, body.outgoing, now)
+        def trade(grid: dict) -> dict:
+            changes = dashboard_grid.swap(grid, items, body.incoming, body.outgoing, now)
             if changes is None:
                 raise AutomationError("swap_unavailable", "these panels can no longer trade places")
-            _check_overflow(len(changes["panels"]))
             return changes
+
+        def change(current: dict) -> dict:
+            return _within_bound(current, items, known, now, trade)
 
         with _layout_refusals():
             return _written(await self.store.update_layout(layout_id, change))
@@ -1575,6 +1580,18 @@ class AutomationService:
         body = parse(LayoutInput, raw)
         with _layout_refusals():
             return _grid_out(await self.store.replace_layout_panels(layout_id, _checked_panels(body.panels)))
+
+
+def _within_bound(
+    layout: dict, items: dict[str, dashboard_grid.Item], known: set[str], now: float, write: Callable[[dict], dict],
+) -> dict:
+    """What `write` makes of a grid. Panels nobody can see never refuse it: over the bound, as many as needed leave."""
+    changes = write(layout)
+    excess = len(changes["panels"]) - MAX_OVERFLOW_PANELS
+    if excess > 0:
+        changes = write(dashboard_grid.without_unseen(layout, items, known, now, excess))
+    _check_overflow(len(changes["panels"]))
+    return changes
 
 
 @contextlib.contextmanager

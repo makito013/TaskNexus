@@ -19,8 +19,9 @@
   gap: var(--v3-space-2);
   max-width: calc(min(420px, 100vw - 2 * var(--v3-space-5)) + 2 * var(--v3-space-3));
   /* The toasts with "Desfazer" stay until they are closed: a tall stack scrolls instead of leaving the screen. */
-  max-height: calc(100vh - var(--v3-space-5) - var(--v3-toast-lift, 0px));
-  max-height: calc(100dvh - var(--v3-space-5) - var(--v3-toast-lift, 0px));
+  /* The room is what is left below the assistant when it stands above the stack. */
+  max-height: min(100vh - var(--v3-space-5) - var(--v3-toast-lift, 0px), var(--v3-toast-room, 100vh));
+  max-height: min(100dvh - var(--v3-space-5) - var(--v3-toast-lift, 0px), var(--v3-toast-room, 100dvh));
   overflow-y: auto;
   pointer-events: none;
 }
@@ -30,8 +31,8 @@
 @media (max-width: 767px) {
   .v3-toast-region {
     max-width: min(420px + 2 * var(--v3-space-3), 100vw - var(--v3-rail) - var(--v3-space-5) + var(--v3-space-3));
-    max-height: min(40vh, calc(100vh - var(--v3-space-5) - var(--v3-toast-lift, 0px)));
-    max-height: min(40dvh, calc(100dvh - var(--v3-space-5) - var(--v3-toast-lift, 0px)));
+    max-height: min(40vh, 100vh - var(--v3-space-5) - var(--v3-toast-lift, 0px), var(--v3-toast-room, 100vh));
+    max-height: min(40dvh, 100dvh - var(--v3-space-5) - var(--v3-toast-lift, 0px), var(--v3-toast-room, 100dvh));
   }
 }
 

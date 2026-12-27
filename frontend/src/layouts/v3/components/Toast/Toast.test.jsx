@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { installDialogElementStub, resetDialogElementStubState } from '../../../../test/dialogElementStub.js'
 import Dialog from '../Dialog/Dialog.jsx'
@@ -187,5 +190,24 @@ describe('Toast', () => {
     act(() => { toastApi.push({ text: 'Dentro' }) })
     const dialog = document.querySelector('dialog')
     expect(dialog.contains(screen.getByText('Dentro'))).toBe(true)
+  })
+})
+
+describe('Toast: a stack taller than its room', () => {
+  const css = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'Toast.css'), 'utf8')
+
+  it('scrolls to the newest one', () => {
+    renderHost()
+    act(() => { toastApi.push({ text: 'Um', durationMs: null }) })
+    const region = document.querySelector('.v3-toast-region')
+    Object.defineProperty(region, 'scrollHeight', { value: 500 })
+    act(() => { toastApi.push({ text: 'Dois', durationMs: null }) })
+    expect(region.scrollTop).toBe(500)
+  })
+
+  it('on a phone stays off the module rail and under part of the screen', () => {
+    const phone = css.match(/@media \(max-width: 767px\) \{\s*\.v3-toast-region \{([^}]*)\}/)[1]
+    expect(phone).toMatch(/max-width: min\(420px [^;]*100vw - var\(--v3-rail\)/)
+    expect(phone).toMatch(/max-height: min\(40dvh,[^;]*--v3-toast-room/)
   })
 })
