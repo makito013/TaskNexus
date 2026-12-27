@@ -3,13 +3,21 @@ import Button from '../../components/Button/Button.jsx'
 import { useAnnounce } from '../../components/StatusAnnouncer/StatusAnnouncer.jsx'
 import { useIslandReport } from '../../IslandContext.jsx'
 import { moduleById } from '../../modules.js'
+import { resolveProjectName } from '../chat/useProjectName.js'
 import { useFocusRescue, useFocusReturn } from '../monitor/focusReturn.js'
+import PanelsPerRowControl from '../monitor/PanelsPerRowControl.jsx'
+import { ProjectNameProvider } from '../monitor/projectNameContext.js'
+import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
 import AddWidgetDialog from './AddWidgetDialog.jsx'
 import { ADD_BUTTON_ID, widgetTitleId } from './dashboardFocus.js'
 import { useDashboard } from './DashboardProvider.jsx'
 import { dashboardText } from './dashboardText.js'
 import DashboardWidget from './DashboardWidget.jsx'
+import { isChatGrid } from './gridModel.js'
+import MissingRunNotice from './MissingRunNotice.jsx'
+import SavedGridsNotice from './SavedGridsNotice.jsx'
 import { useDashboardGrids } from './useDashboardGrids.js'
+import { useRunLink } from './useRunLink.js'
 import './Dashboard.css'
 
 // When the widget with the focus leaves the list (taken out here or on another device), the focus goes to the heading of
@@ -39,9 +47,17 @@ function useNeighbourFocus(listRef, layouts) {
 
 // The Dashboard: the widgets the person chose, in one column, the same on every device. The list and its writes live in
 // DashboardProvider; this screen starts and stops the reading. Focus on the heading is moved by the shell.
-export default function DashboardScreen() {
+//   search: the query string of the address ("?run=<id>": the panel of that run in view); replace(path): the shell's
+export default function DashboardScreen({ search = '', replace = null }) {
   const { status, retrying, layouts, watch, retry, move, remove, refresh, onGridWrite } = useDashboard()
   const board = useDashboardGrids({ layouts, refresh, onGridWrite })
+  const link = useRunLink({ search, replace, ready: status === 'ready', layouts, board })
+  // The reasons of a run name the project of its card.
+  const registry = useWorkspaceRegistry()
+  const projectName = useCallback(
+    (key) => resolveProjectName(key, registry.index?.projectByKey ? registry.index : null) || null,
+    [registry.index],
+  )
   const names = useMemo(() => new Map(layouts.map((layout) => [layout.id, layout.name])), [layouts])
   const announce = useAnnounce()
   const [adding, setAdding] = useState(false)
@@ -106,8 +122,28 @@ export default function DashboardScreen() {
     <div ref={screenRef} className="v3-screen v3-dash">
       <header className="v3-dash__header">
         <h1 ref={titleRef} tabIndex={-1} className="v3-type-title-lg v3-screen__title">{dashboardText.title}</h1>
-        {status === 'ready' && layouts.length > 0 ? addButton : null}
+        {status === 'ready' && layouts.length > 0 ? (
+          <div className="v3-dash__tools">
+            {!board.phone && layouts.some(isChatGrid) ? (
+              <PanelsPerRowControl value={board.panelsPerRow} onChange={board.setPanelsPerRow} />
+            ) : null}
+            {addButton}
+          </div>
+        ) : null}
       </header>
+
+      {status === 'ready' ? <SavedGridsNotice onDone={() => titleRef.current?.focus()} /> : null}
+      {link.state === 'missing' ? (
+        <MissingRunNotice
+          key={link.runId}
+          runId={link.runId}
+          onAdded={() => link.find(link.runId)}
+          onClose={() => {
+            link.clear()
+            titleRef.current?.focus()
+          }}
+        />
+      ) : null}
 
       {status === 'loading' ? (
         <>
@@ -135,20 +171,23 @@ export default function DashboardScreen() {
       ) : null}
 
       {status === 'ready' && layouts.length > 0 ? (
-        <ul ref={listRef} className="v3-dash__widgets" onFocus={onListFocus}>
-          {layouts.map((layout, index) => (
-            <DashboardWidget
-              key={layout.id}
-              layout={layout}
-              board={board}
-              names={names}
-              isFirst={index === 0}
-              isLast={index === layouts.length - 1}
-              onMove={move}
-              onRemove={remove}
-            />
-          ))}
-        </ul>
+        <ProjectNameProvider value={projectName}>
+          <ul ref={listRef} className="v3-dash__widgets" onFocus={onListFocus}>
+            {layouts.map((layout, index) => (
+              <DashboardWidget
+                key={layout.id}
+                layout={layout}
+                board={board}
+                names={names}
+                link={link.gridId === layout.id ? link : null}
+                isFirst={index === 0}
+                isLast={index === layouts.length - 1}
+                onMove={move}
+                onRemove={remove}
+              />
+            ))}
+          </ul>
+        </ProjectNameProvider>
       ) : null}
 
       {adding ? <AddWidgetDialog onAdded={finishAdding} onClose={closeCatalog} returnFocusTo={focusAfterDialog} /> : null}

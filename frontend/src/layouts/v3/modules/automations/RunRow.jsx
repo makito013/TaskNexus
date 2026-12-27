@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
 import Dialog, { DialogIcon } from '../../components/Dialog/Dialog.jsx'
+import { dashboardRunPath } from '../../modules.js'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
 import { useAutomationsData } from './AutomationsContext.jsx'
 import RunStateChip from './RunStateChip.jsx'
@@ -133,7 +134,7 @@ function rowName(run) {
 // says why it was skipped and has no chat.
 //   columnLabel(slug): the name of a Board column (the origin of an event says it by slug)
 //   triageMode: 'attention' offers the two choices of the triage in place of "Marcar como vista"
-//   autoAck: whether opening the detail, the chat or the monitor counts as seeing the notice
+//   autoAck: whether opening the detail, the chat or the Dashboard counts as seeing the notice
 //   onTriage(run, outcome), onUntriage(run), triageError: see Triage; extraActions: more controls of that group
 //   findRun(id): a run already loaded, or undefined (the parent of a chain); without it, only the newest runs are looked at
 //   onChanged(): an action changed the run on the server (or found it changed), so the list is stale
@@ -177,7 +178,7 @@ export default function RunRow({
   const parent = run.parent_run_id ? lookUp(run.parent_run_id) ?? null : null
 
   const ack = () => runs.ack(run.id, failureEndOf(run)).catch(() => toast.push({ text: 'Não consegui marcar como vista.', kind: 'error' }))
-  // Opening the detail (or the chat, or the monitor) from the row counts as seeing the notice.
+  // Opening the detail (or the chat, or the Dashboard) from the row counts as seeing the notice.
   const seen = () => {
     if (autoAck && pending && !ackedRef.current) {
       ackedRef.current = true
@@ -343,7 +344,7 @@ export default function RunRow({
       <div className="v3-auto-run__actions">
         {canCancel(run) && !waiting ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={askCancel} disabled={cancelling}>{finalRunning ? 'Cancelar o passo final' : 'Cancelar'}</Button> : null}
         {skipped ? null : (
-          <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => { seen(); go(`/automations/activity?run=${encodeURIComponent(run.id)}`) }}>Abrir no monitor</Button>
+          <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => { seen(); go(dashboardRunPath(run.id)) }}>Ver no Dashboard</Button>
         )}
         {chatKey ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => { seen(); go(chatPath(chatKey)) }}>Abrir chat</Button> : null}
         {canRerun ? <Button variant="secondary" size="sm" className="v3-auto-touch" onClick={() => openRunNow(automation, { cardId: run.card_id, card: run.card })}>Rodar de novo</Button> : null}

@@ -1,17 +1,12 @@
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
-import { monitorApi } from '../../../../services/monitorApi.js'
-import { gridListOf, gridOf } from '../../../../test/monitorGridFixtures.js'
-import { AutomationsProvider } from '../automations/AutomationsContext.jsx'
-import ActivityTab from '../automations/ActivityTab.jsx'
-import { automation } from '../automations/automationsFixtures.js'
-import MonitorScreen from './MonitorScreen.jsx'
-import { resetMonitorPrefsMemoryForTests } from './monitorPrefs.js'
+import LiveGrid from './LiveGrid.jsx'
+import { ProjectNameProvider } from './projectNameContext.js'
 
-// Lot 3.5 (CA1.8, F1 review): the reasons of a run name the card's project by the registry, never by a path or the raw key.
-// The hosts hand `projectName` to the monitor; these tests follow it from each host down to the two blocks that print it
+afterEach(cleanup)
+
+// Lot 3.5 (CA1.8): the reasons of a run name the card's project by the registry, down to the two blocks that print it
 // (`ResultStrip` of an ended run and `WaitingBlock` of a run that waits).
-
 const FAILED = {
   kind: 'run', id: 'r-failed', title: 'Sem pasta', status: 'failed', origin: 'automation', agent_kind: 'claude', panel: 'chat',
   refs: { run_id: 'r-failed' }, started_at: 10, ended_at: 20, project_ref: 'Pessoal/tn-core', failure_kind: 'codex_project_not_trusted',
@@ -21,53 +16,20 @@ const WAITING = {
   refs: { run_id: 'r-wait', chat_session_key: 'old' }, started_at: 5, ended_at: null, attempt_count: 1, retry_max: 2, next_attempt_at: 1765303000,
   project_ref: 'Pessoal/tn-core', failure_kind: 'codex_project_not_trusted',
 }
-const NAMES = { 'Pessoal/tn-core': 'TaskNexus Core' }
-const projectName = (key) => NAMES[key] ?? null
+const panels = [{ kind: 'chat', ref: { run_id: 'r-failed' } }, { kind: 'chat', ref: { run_id: 'r-wait' } }]
+const renderGrid = (projectName) => render(
+  <ProjectNameProvider value={projectName}>
+    <LiveGrid gridId="g" name="Grade" panels={panels} rowsByKey={new Map([FAILED, WAITING].map((row) => [row.id, row]))} panelsPerRow={2} gate={{ isOpen: () => true }} />
+  </ProjectNameProvider>,
+)
 
-beforeEach(() => {
-  window.localStorage.clear()
-  resetMonitorPrefsMemoryForTests()
-  vi.stubGlobal('matchMedia', (query) => ({ matches: query.includes('1280'), addEventListener() {}, removeEventListener() {} }))
-  vi.spyOn(monitorApi, 'fetchActivity').mockResolvedValue({ rows: [FAILED, WAITING] })
-  vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([
-    { kind: 'chat', ref: { run_id: 'r-failed' } }, { kind: 'chat', ref: { run_id: 'r-wait' } },
-  ])))
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-  vi.restoreAllMocks()
-})
-
-async function expectNamedProject() {
-  // ResultStrip: the reason of the failed run; WaitingBlock: "Última falha" of the waiting run.
-  expect(await screen.findByText(/^· O codex ainda não confia na pasta “TaskNexus Core”/, { selector: 'span' })).toBeTruthy()
-  expect(await screen.findByText(/Última falha: O codex ainda não confia na pasta “TaskNexus Core”/)).toBeTruthy()
-  expect(screen.queryByText(/Pessoal\/tn-core/)).toBeNull()
-}
-
-describe('the project name reaches the reasons of the monitor', () => {
-  it('MonitorScreen hands projectName to the result strip and to the waiting block', async () => {
-    render(<MonitorScreen source="automations" navigate={vi.fn()} projectName={projectName} />)
-
-    await expectNamedProject()
-  })
-
-  it('MonitorScreen without a resolver falls back to the key of the project', async () => {
-    render(<MonitorScreen source="project" workspaceKey="Pessoal" navigate={vi.fn()} />)
-
-    expect(await screen.findByText(/^· O codex ainda não confia na pasta “Pessoal\/tn-core”/, { selector: 'span' })).toBeTruthy()
-    expect(await screen.findByText(/Última falha: O codex ainda não confia na pasta “Pessoal\/tn-core”/)).toBeTruthy()
-  })
-
-  it('ActivityTab takes projectName from the automations data and gives it to the monitor', async () => {
-    const data = {
-      automations: { automations: [automation()] },
-      runs: { runs: [], status: 'ready', ack: vi.fn(), retryNow: vi.fn(), switchAgent: vi.fn(), cancel: vi.fn() },
-      go: vi.fn(), toast: { push: vi.fn() }, projectName,
-    }
-    render(<AutomationsProvider value={data}><ActivityTab /></AutomationsProvider>)
-
-    await expectNamedProject()
+describe('the project name reaches the reasons of the panels', () => {
+  it.each([
+    ['the name of the registry', () => 'TaskNexus Core', 'TaskNexus Core'],
+    ['the key, without a resolver', null, 'Pessoal/tn-core'],
+  ])('%s', (_label, projectName, expected) => {
+    renderGrid(projectName)
+    expect(screen.getByText((text, node) => node.tagName === 'SPAN' && text.startsWith(`· O codex ainda não confia na pasta “${expected}”`))).toBeTruthy()
+    expect(screen.getByText((text) => text.startsWith(`Última falha: O codex ainda não confia na pasta “${expected}”`))).toBeTruthy()
   })
 })

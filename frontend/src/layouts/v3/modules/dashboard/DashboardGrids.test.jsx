@@ -34,7 +34,7 @@ vi.mock('../chat/terminal/TerminalFrame.jsx', async () => {
 })
 vi.mock('../../../../services/chatSocket.js', () => ({ connect: () => ({ close: () => {} }) }))
 vi.mock('../../../../services/workspacesApi.js', () => ({ workspacesApi: { fetchWorkspaces: async () => ({ workspaces: [] }) } }))
-const runsApi = vi.hoisted(() => ({ fetchRuns: vi.fn(), retryNow: vi.fn(), cancelRun: vi.fn(), switchAgent: vi.fn(), fetchAgentOptions: vi.fn() }))
+const runsApi = vi.hoisted(() => ({ fetchRuns: vi.fn(), retryNow: vi.fn(), ackRun: vi.fn(), cancelRun: vi.fn(), switchAgent: vi.fn(), fetchAgentOptions: vi.fn() }))
 vi.mock('../../../../services/automationsApi.js', () => ({ automationsApi: runsApi }))
 
 installDialogElementStub()
@@ -62,6 +62,9 @@ let said
 let observer
 let goTo
 let requests
+let search = ''
+let replace
+let saved = []
 
 function Shell() {
   const [report, setReport] = useState(null)
@@ -73,7 +76,7 @@ function Shell() {
           <ScreenReportAnnouncer report={report} />
           <ToastHost>
             <DashboardProvider>
-              <main className="v3-shell__screen"><DashboardScreen /></main>
+              <main className="v3-shell__screen"><DashboardScreen search={search} replace={replace} /></main>
             </DashboardProvider>
           </ToastHost>
         </StatusAnnouncer>
@@ -91,6 +94,7 @@ const answer = async () => structuredClone({ ...activity, generated_at: 1 })
 async function open(layouts, initial = { rows: [], grids: [] }) {
   server = createDashboardServer(...layouts)
   api = installServer(vi, monitorApi, server)
+  server.saved = saved
   activity = initial
   api.fetchActivity.mockImplementation(answer)
   render(<Shell />)
@@ -403,9 +407,9 @@ describe('Dashboard grids: adding by hand', () => {
     await open([widget('m')], { rows: [], grids: [grid('m', [])] })
     withCandidates(rows)
     await openPicker()
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: 'nothing' } })
-    expect(screen.getByText('Nenhum chat com esse nome.')).toBeTruthy()
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar chat' }), { target: { value: '' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar por chat ou projeto' }), { target: { value: 'nothing' } })
+    expect(screen.getByText('Nenhum chat ou projeto com esse nome.')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar por chat ou projeto' }), { target: { value: '' } })
     await press(screen.getByRole('checkbox', { name: /Chat c1/ }))
     await press(screen.getByRole('checkbox', { name: /Shell t1/ }))
     await press(button('Adicionar (2)'))
@@ -777,5 +781,220 @@ describe('Dashboard grids: what the panels of the monitor do', () => {
     expect(runsApi.switchAgent).toHaveBeenCalledWith('r1', 'two')
     await press(button('Cancelar a espera da execução de Nightly'))
     expect(runsApi.cancelRun).toHaveBeenCalledWith('r1')
+  })
+})
+
+describe('Dashboard: what came from the old monitors', () => {
+  const focusedPanel = () => document.activeElement.closest('[data-panel-key]')?.dataset.panelKey
+
+  beforeEach(() => {
+    window.localStorage.clear()
+    replace = vi.fn()
+  })
+  afterEach(() => {
+    search = ''
+    saved = []
+  })
+
+  it('"Marcar como vista" of an ended run', async () => {
+    const run = { status: 'failed', attention_at: 9, ended_at: 9 }
+    runsApi.fetchRuns.mockResolvedValue({ runs: [{ id: 'r1', ...run }], summary: null })
+    runsApi.ackRun.mockResolvedValue({ id: 'r1', status: 'failed', attention_at: null })
+    await open([autoWidget('a')], { rows: [terminalRun('r1', run)], grids: [grid('a', ['r1'])] })
+    await advance()
+    await press(button('Marcar como vista'))
+    expect(runsApi.ackRun).toHaveBeenCalledWith('r1')
+    activity = { rows: [terminalRun('r1', { ...run, attention_at: null })], grids: [grid('a', ['r1'])] }
+    await nextRead()
+    expect(screen.queryByRole('button', { name: 'Marcar como vista' })).toBeNull()
+    expect(focusedPanel()).toBe('r1')
+  })
+
+  it('chooses how many panels per row, kept on this device', async () => {
+    await open([autoWidget('a')], { rows: [chatRow('c1')], grids: [grid('a', ['c1'])] })
+    await press(screen.getByRole('radio', { name: '2' }))
+    expect(document.querySelector('.v3-mon-grid__list').dataset.columns).toBe('2')
+    expect(window.localStorage.getItem('tasknexus.v3.monitor.panelsPerRow')).toBe('2')
+  })
+
+  it('"?run=" moves the focus to the panel of the run and leaves the address', async () => {
+    search = '?run=r1'
+    await open([autoWidget('a'), autoWidget('b')], { rows: [chatRow('c1'), terminalRun('r1')], grids: [grid('a', ['c1']), grid('b', ['c1', 'r1'])] })
+    await advance()
+    expect(replace).toHaveBeenCalledWith('/home')
+    expect(focusedPanel()).toBe('r1')
+    expect(document.activeElement.closest('[data-widget-id]').dataset.widgetId).toBe('b')
+    expect(screen.queryByRole('region', { name: 'Execução fora do Dashboard' })).toBeNull()
+  })
+
+  it('"?run=" opens "Sem espaço" on the run that waits there', async () => {
+    search = '?run=r1'
+    await open([autoWidget('a')], { rows: [chatRow('c1'), terminalRun('r1')], grids: [grid('a', ['c1'], ['r1'])] })
+    await advance()
+    expect(button('Sem espaço (1)').getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement.textContent).toBe('Run r1')
+  })
+
+  it('"?run=" of a run in no grid is looked for again, then offered to a grid', async () => {
+    search = '?run=r1'
+    server = null
+    await open([widget('m')], { rows: [], grids: [grid('m', [])] })
+    await advance()
+    // The first read of the poll and the one asked for the run; the third is of the notice.
+    expect(api.fetchActivity.mock.calls.map(([args]) => Boolean(args.includeAll))).toEqual([false, false, true])
+    expect(screen.getByText('Esta execução não está em nenhuma grade.')).toBe(document.activeElement)
+    expect(screen.queryByRole('button', { name: /^Adicionar à grade/ })).toBeNull()
+    await press(button('Ver em Execuções'))
+    expect(goTo).toHaveBeenLastCalledWith('/automations/runs?run=r1')
+    await press(button('Fechar'))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
+  })
+
+  it('an open run in no grid goes to the chosen one, with the focus on its panel', async () => {
+    search = '?run=r1'
+    const run = terminalRun('r1')
+    server = createDashboardServer(widget('m'))
+    api = installServer(vi, monitorApi, server)
+    await open([widget('m')], { rows: [], grids: [grid('m', [])] })
+    cleanup()
+    api.fetchActivity.mockImplementation(async ({ includeAll }) => (
+      includeAll ? { rows: [run], grids: [], open_keys: ['r1'] } : answer()
+    ))
+    render(<Shell />)
+    await advance()
+    await advance(1)
+    activity = { rows: [run], grids: [grid('m', ['r1'])] }
+    await press(button('Adicionar à grade “Grade m”'))
+    await advance()
+    await advance(1)
+    expect(api.pinGrid).toHaveBeenCalledWith('m', [{ kind: 'terminal', ref: { run_id: 'r1' } }], { overflow: true })
+    expect(focusedPanel()).toBe('r1')
+    expect(screen.queryByRole('region', { name: 'Execução fora do Dashboard' })).toBeNull()
+  })
+
+  const old = (id, extra = {}) => ({ id, name: `Antiga ${id}`, source: 'automations', workspace_key: null, panel_count: 2, revision: 1, ...extra })
+  const notice = () => screen.queryByRole('region', { name: 'Grades dos monitores antigos' })
+
+  it('brings the saved grids, also to an empty Dashboard', async () => {
+    saved = [old('1'), old('2', { source: 'project', workspace_key: 'Pessoal', panel_count: 1 })]
+    await open([])
+    expect(within(notice()).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Antiga 1 (Automações) · 2 painéis', 'Antiga 2 (Pessoal) · 1 painel'])
+    await press(button('Trazer para o Dashboard'))
+    await advance(1)
+    expect(api.importSavedGrids).toHaveBeenCalledWith(['1', '2'])
+    expect(notice()).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Antiga 2' })).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
+  })
+
+  it('says what does not fit and keeps offering it', async () => {
+    saved = [old('1'), old('2')]
+    await open(Array.from({ length: 7 }, (_, index) => widget(`w${index}`)))
+    expect(notice().textContent).toContain('Só cabe 1 agora: o Dashboard tem até 8 widgets.')
+    await press(button('Trazer para o Dashboard'))
+    await advance(1)
+    await settle()
+    expect(heard()).toContain('1 grade veio para o Dashboard. 1 não coube e continua salva.')
+    expect(within(notice()).getAllByRole('listitem')).toHaveLength(1)
+    expect(button('Trazer para o Dashboard').getAttribute('aria-disabled')).toBe('true')
+    await press(button('Trazer para o Dashboard'))
+    expect(api.importSavedGrids).toHaveBeenCalledTimes(1)
+  })
+
+  it('discards them only after the question', async () => {
+    saved = [old('1')]
+    await open([])
+    await press(button('Descartar'))
+    expect(document.activeElement.textContent).toBe('Descartar esta grade? Não dá para desfazer. Os chats dela continuam abertos.')
+    await press(button('Cancelar'))
+    expect(document.activeElement).toBe(button('Descartar'))
+    expect(api.discardSavedGrids).not.toHaveBeenCalled()
+    await press(button('Descartar'))
+    await press(button('Descartar'))
+    await advance()
+    expect(server.saved).toEqual([])
+    expect(notice()).toBeNull()
+  })
+
+  it('a discard on its way can no longer be cancelled', async () => {
+    saved = [old('1')]
+    await open([])
+    let finish
+    api.discardSavedGrids.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ grids: [] }) }))
+    await press(button('Descartar'))
+    await press(button('Descartar'))
+    await press(button('Cancelar'))
+    expect(notice().textContent).toContain('Não dá para desfazer')
+    finish()
+    await advance()
+    expect(notice()).toBeNull()
+  })
+
+  it('an import that arrived in part without an answer says what came', async () => {
+    saved = [old('1'), old('2')]
+    await open(Array.from({ length: 7 }, (_, index) => widget(`w${index}`)))
+    api.importSavedGrids.mockImplementationOnce(async (ids) => {
+      await server.importSavedGrids(ids)
+      throw noAnswer()
+    })
+    await press(button('Trazer para o Dashboard'))
+    await settle()
+    await settle()
+    expect(heard()).toContain('1 grade veio para o Dashboard. 1 não coube e continua salva.')
+    expect(within(notice()).queryByRole('alert')).toBeNull()
+  })
+
+  it('without any chat grid, the run gets a new one', async () => {
+    search = '?run=r1'
+    const run = terminalRun('r1')
+    await open([])
+    cleanup()
+    api.fetchActivity.mockImplementation(async ({ includeAll }) => (includeAll ? { rows: [run], grids: [], open_keys: ['r1'] } : answer()))
+    render(<Shell />)
+    await advance()
+    await advance(1)
+    await press(button('Criar grade com esta execução'))
+    await settle()
+    expect(server.rows).toHaveLength(1)
+    expect(api.pinGrid).toHaveBeenCalledWith(server.rows[0].id, [{ kind: 'terminal', ref: { run_id: 'r1' } }], { overflow: true })
+  })
+
+  it('a failed second look does not call the run missing: the next good read finds it', async () => {
+    search = '?run=r1'
+    await open([])
+    cleanup()
+    server.rows.push(autoWidget('m'))
+    activity = { rows: [], grids: [grid('m', [])] }
+    let reads = 0
+    api.fetchActivity.mockImplementation(async () => {
+      reads += 1
+      if (reads === 2) throw noAnswer()
+      return answer()
+    })
+    render(<Shell />)
+    await advance()
+    await advance(1)
+    expect(screen.queryByRole('region', { name: 'Execução fora do Dashboard' })).toBeNull()
+    activity = { rows: [terminalRun('r1')], grids: [grid('m', ['r1'])] }
+    await nextRead()
+    await advance(1)
+    expect(focusedPanel()).toBe('r1')
+  })
+
+  it('a refused import says so and can be tried again; one that arrived without an answer is seen as done', async () => {
+    saved = [old('1')]
+    await open([])
+    api.importSavedGrids.mockRejectedValueOnce(refusal(500, 'internal_error'))
+    await press(button('Trazer para o Dashboard'))
+    await advance()
+    expect(within(notice()).getByRole('alert').textContent).toBe('Não consegui trazer as grades. Tente de novo.')
+    api.importSavedGrids.mockImplementationOnce(async (ids) => {
+      await server.importSavedGrids(ids)
+      throw noAnswer()
+    })
+    await press(button('Trazer para o Dashboard'))
+    await advance(1)
+    expect(notice()).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Antiga 1' })).toBeTruthy()
   })
 })

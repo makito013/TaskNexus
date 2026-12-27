@@ -22,7 +22,7 @@ export function useDashboardGrids({ layouts, refresh, onGridWrite }) {
   }, [chatGrids, activity.grids, rowsByKey])
 
   const phone = useMediaQuery(PHONE_QUERY)
-  const [panelsPerRow] = usePanelsPerRow()
+  const [panelsPerRow, setPanelsPerRow] = usePanelsPerRow()
   const [collapsed, setCollapsed] = useState(() => new Set())
   const [preferred, setPreferred] = useState({})
 
@@ -36,7 +36,6 @@ export function useDashboardGrids({ layouts, refresh, onGridWrite }) {
       gridId: id,
       panels: panels.filter((panel) => owners.get(panelKey(panel)) === id),
       rowsByKey,
-      queueReady: true,
     })),
   })
 
@@ -66,5 +65,5 @@ export function useDashboardGrids({ layouts, refresh, onGridWrite }) {
   }, [])
   const showHere = useCallback((key, gridId) => setPreferred((current) => ({ ...current, [key]: gridId })), [])
 
-  return { activity, rowsByKey, views, owners, gate, phone, panelsPerRow, collapsed, toggleCollapsed, showHere }
+  return { activity, rowsByKey, views, owners, gate, phone, panelsPerRow, setPanelsPerRow, collapsed, toggleCollapsed, showHere }
 }

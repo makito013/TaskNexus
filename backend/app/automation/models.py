@@ -324,6 +324,29 @@ class GridUnpinInput(BaseModel):
     keys: list[Any]
 
 
+class SavedGridsInput(BaseModel):
+    """The saved grids of the old monitors the person saw when deciding."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class SeenGrid(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    revision: int
+
+
+class DiscardGridsInput(BaseModel):
+    """The saved grids to throw away, each at the revision the person saw."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grids: list[SeenGrid] = Field(min_length=1, max_length=500)
+
+
 class GridMoveInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

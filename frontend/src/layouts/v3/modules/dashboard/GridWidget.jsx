@@ -4,12 +4,13 @@ import { useToast } from '../../components/Toast/toastContext.js'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { useFocusReturn } from '../monitor/focusReturn.js'
+import { hasPendingAttention } from '../automations/runStates.js'
 import { useRuns } from '../automations/useRuns.js'
 import {
   isEndedRun, isWaitingRow, originLabel, panelKey, panelOf, rowState, withRunDetails,
 } from '../monitor/activityModel.js'
 import LiveGrid, { DeadPanel } from '../monitor/LiveGrid.jsx'
-import PanelHeader, { RemoveVerbContext } from '../monitor/PanelHeader.jsx'
+import PanelHeader from '../monitor/PanelHeader.jsx'
 import '../automations/Automations.css'
 import '../monitor/Monitor.css'
 import { useDashboard } from './DashboardProvider.jsx'
@@ -45,9 +46,9 @@ function ElsewherePanel({ panelId, row, title, caption, ownerName, onUnpin, onSh
   )
 }
 
-// The runs of the automations, read only while a panel waits for its next attempt: what the row of the activity lacks
-// and the actions of the wait.
-function WaitingRuns({ onRead }) {
+// The runs of the automations, read only while a panel needs them: what the row of the activity lacks, the actions of a
+// run that waits for its next attempt and "Marcar como vista" of one that asks for attention.
+function RunActions({ onRead }) {
   const runs = useRuns()
   useEffect(() => onRead(runs), [runs, onRead])
   return null
@@ -86,12 +87,23 @@ function isRequested(key, row, requests) {
 }
 
 // "Sem espaço (n)": who waits for a seat, at the foot of the grid.
-function Tray({ keys, seated, rowsByKey, onRemove, onSwap }) {
+//   link: the run the address asks for (useRunLink), when it is here: the tray opens on it
+function Tray({ keys, seated, rowsByKey, link, onRemove, onSwap }) {
   const [open, setOpen] = useState(false)
   const [swapping, setSwapping] = useState(null)
   const id = useId()
   const requests = new Set(useWaitingRequests().map((item) => item.id))
   const rows = keys.map((key) => [key, rowsByKey.get(key)]).filter(([, row]) => row)
+  const linked = link ? rows.findIndex(([key]) => key === link.runId) : -1
+  const clearLink = link?.clear
+  useEffect(() => {
+    if (linked >= 0) setOpen(true)
+  }, [linked])
+  useEffect(() => {
+    if (linked < 0 || !open) return
+    document.getElementById(`${id}-row-${linked}`)?.focus()
+    clearLink()
+  }, [linked, open, id, clearLink])
   if (rows.length === 0) return null
   const waiting = rows.filter(([key, row]) => isRequested(key, row, requests)).length
   // The choice leaves with its buttons: the focus goes back to the one that opened it.
@@ -113,7 +125,7 @@ function Tray({ keys, seated, rowsByKey, onRemove, onSwap }) {
             <li key={key}>
               <div className="v3-dash-tray__row">
                 <div className="v3-dash-tray__text">
-                  <p className="v3-type-body-sm">{row.title}</p>
+                  <p id={`${id}-row-${index}`} tabIndex={-1} className="v3-type-body-sm">{row.title}</p>
                   <p className="v3-dash-muted v3-type-caption">{originLabel(row)} · {rowState(row).label}</p>
                 </div>
                 {/* An ended run gives its seat up to anything live: it has none to take. */}
@@ -156,8 +168,8 @@ function Tray({ keys, seated, rowsByKey, onRemove, onSwap }) {
 // the tray of who has no seat.
 //   board: what useDashboardGrids returns; names: Map grid id -> name
 //   titleRef: the heading of the widget, where the focus goes when what had it leaves by itself
-export default function GridWidget({ layout, board, names, titleRef, onAddChats }) {
-  const { removePanels, swapPanels, limits } = useDashboard()
+export default function GridWidget({ layout, board, names, link = null, titleRef, onAddChats }) {
+  const { removePanels, swapPanels } = useDashboard()
   const toast = useToast()
   const [runs, setRuns] = useState(null)
   const { goTo } = useProjectsSessions()
@@ -175,12 +187,14 @@ export default function GridWidget({ layout, board, names, titleRef, onAddChats 
   const bodyRef = useRef(null)
   useFocusReturn(bodyRef, { targetRef: titleRef, when: JSON.stringify([state, view?.panels.map(panelKey), view?.tray]) })
 
-  const hasWaiting = Boolean(view?.panels.some((panel) => isWaitingRow(rowsByKey.get(panelKey(panel)))))
-  const details = hasWaiting && runs?.status === 'ready' ? new Map(runs.runs.map((run) => [run.id, run])) : null
+  const needsRuns = Boolean(view?.panels.some((panel) => {
+    const row = rowsByKey.get(panelKey(panel))
+    return isWaitingRow(row) || (row?.kind === 'run' && hasPendingAttention(row))
+  }))
+  const details = needsRuns && runs?.status === 'ready' ? new Map(runs.runs.map((run) => [run.id, run])) : null
   const gridRows = details ? rowsByKeyOf(withRunDetails(activity.rows, details)) : rowsByKey
-  // No `ack`: the strip of an ended run offers nothing here.
-  const waiting = hasWaiting && runs ? {
-    actions: { retryNow: runs.retryNow, switchAgent: runs.switchAgent, cancel: runs.cancel },
+  const waiting = needsRuns && runs ? {
+    actions: { retryNow: runs.retryNow, switchAgent: runs.switchAgent, cancel: runs.cancel, ack: runs.ack },
     notify: (text, kind) => toast.push({ text, kind }),
   } : null
 
@@ -241,32 +255,30 @@ export default function GridWidget({ layout, board, names, titleRef, onAddChats 
           {layout.auto ? null : <Button size="sm" onClick={onAddChats}>{dashboardText.addChats}</Button>}
         </div>
       ) : (
-        <RemoveVerbContext.Provider value={dashboardText.removePanel}>
-          <LiveGrid
-            grids={{ status: 'ready', layouts: [{ ...layout, panels: view.panels }], limits, activeId: null, busy: false }}
-            gridId={layout.id}
-            embedded
-            emptyContent={<></>}
-            rowsByKey={gridRows}
-            waiting={waiting}
-            panelsPerRow={panelsPerRow}
-            onUnpin={(key) => remove([key])}
-            onOpenChat={(key) => key && goTo(chatPath(key))}
-            onSeeDenied={(runId) => goTo(`/automations/runs?run=${encodeURIComponent(runId)}`)}
-            phone={phone}
-            gate={gate}
-            renderPanel={renderPanel}
-          />
-        </RemoveVerbContext.Provider>
+        <LiveGrid
+          gridId={layout.id}
+          name={layout.name}
+          panels={view.panels}
+          rowsByKey={gridRows}
+          waiting={waiting}
+          panelsPerRow={panelsPerRow}
+          onUnpin={(key) => remove([key])}
+          onOpenChat={(key) => key && goTo(chatPath(key))}
+          onSeeDenied={(runId) => goTo(`/automations/runs?run=${encodeURIComponent(runId)}`)}
+          phone={phone}
+          gate={gate}
+          renderPanel={renderPanel}
+        />
       )}
       <Tray
         keys={view.tray}
         seated={view.panels}
         rowsByKey={rowsByKey}
+        link={link}
         onRemove={remove}
         onSwap={(incoming, outgoing) => swapPanels(layout.id, incoming, outgoing)}
       />
-      {hasWaiting ? <WaitingRuns onRead={setRuns} /> : null}
+      {needsRuns ? <RunActions onRead={setRuns} /> : null}
     </div>,
   )
 }

@@ -9,9 +9,8 @@ import ProjectsScreen from './ProjectsScreen.jsx'
 
 installDialogElementStub()
 
-// Phase F: the "Monitor" button of the header opens the monitor of the chosen project; in "Todos" there is no project
-// to watch, so the button stays focusable but disabled, with the reason. A chat an automation opened is not in the list
-// (card 413).
+// The button of the header opens the Dashboard, where the live grids are (card 435). A chat an automation opened is not in
+// the list (card 413).
 const folder = { id: 1, path: 'D:\\projetos\\Pessoal\\tn-sandbox', is_primary: true, position: 0, exists: true }
 const REGISTRY = {
   seeded: null,
@@ -50,29 +49,11 @@ async function renderScreen(workspaceKey = '', hiddenKeys = INERT_SESSIONS.hidde
   return { goTo }
 }
 
-describe('Projetos: the "Monitor" button (phase F)', () => {
-  it('inside a project it opens the monitor of that project', async () => {
-    const { goTo } = await renderScreen('Pessoal')
-    const button = screen.getByRole('button', { name: 'Monitor' })
-    expect(button.getAttribute('aria-disabled')).toBeNull()
-    fireEvent.click(button)
-    expect(goTo).toHaveBeenCalledWith('/projects/monitor/Pessoal')
-  })
-
-  it('in "Todos" it is disabled, still focusable, and says why', async () => {
-    const { goTo } = await renderScreen('')
-    const button = screen.getByRole('button', { name: 'Monitor' })
-    expect(button.getAttribute('aria-disabled')).toBe('true')
-    expect(button.hasAttribute('disabled')).toBe(false)
-    const hint = document.getElementById(button.getAttribute('aria-describedby'))
-    expect(hint.textContent).toBe('Escolha um Projeto para abrir o monitor')
-    fireEvent.click(button)
-    expect(goTo).not.toHaveBeenCalled()
-  })
-
-  it('in "Sem projeto" it is disabled too', async () => {
-    await renderScreen('__none')
-    expect(screen.getByRole('button', { name: 'Monitor' }).getAttribute('aria-disabled')).toBe('true')
+describe('Projetos: "Ver no Dashboard"', () => {
+  it.each([['a project', 'Pessoal'], ['"Todos"', ''], ['"Sem projeto"', '__none']])('in %s it opens the Dashboard', async (_label, key) => {
+    const { goTo } = await renderScreen(key)
+    fireEvent.click(screen.getByRole('button', { name: 'Ver no Dashboard' }))
+    expect(goTo).toHaveBeenCalledWith('/home')
   })
 })
 

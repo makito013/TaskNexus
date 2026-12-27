@@ -3,16 +3,16 @@ import Button from '../../components/Button/Button.jsx'
 import Panel from '../../components/Panel/Panel.jsx'
 import { useToast } from '../../components/Toast/toastContext.js'
 import { useIslandReport } from '../../IslandContext.jsx'
-import { moduleById } from '../../modules.js'
+import { dashboardRunPath, moduleById } from '../../modules.js'
 import { resolveProjectName } from '../chat/useProjectName.js'
 import { useWorkspaceRegistry } from '../projects/useWorkspaceRegistry.js'
-import ActivityTab from './ActivityTab.jsx'
 import AutomationEditor from './AutomationEditor.jsx'
 import AutomationList from './AutomationList.jsx'
+import AutomationSchedules from './AutomationSchedules.jsx'
 import { AutomationsProvider } from './AutomationsContext.jsx'
 import RunNowDialog from './RunNowDialog.jsx'
 import RunsTab from './RunsTab.jsx'
-import { isActive, isWaiting } from './runStates.js'
+import { isWaiting } from './runStates.js'
 import { clearOrphanDrafts } from './editorDraft.js'
 import { countUnseenErrors, writeSeenAt } from './runsSeen.js'
 import { useAutomations } from './useAutomations.js'
@@ -27,7 +27,6 @@ export const AUTOMATIONS_PATH = '/automations'
 const TABS = [
   { id: 'list', label: 'Automações', path: AUTOMATIONS_PATH },
   { id: 'runs', label: 'Execuções', path: `${AUTOMATIONS_PATH}/runs` },
-  { id: 'activity', label: 'Fila de atividade', path: `${AUTOMATIONS_PATH}/activity` },
 ]
 const tabId = (id) => `v3-auto-tab-${id}`
 const panelId = (id) => `v3-auto-panel-${id}`
@@ -100,9 +99,9 @@ function LoadFailure({ onRetry }) {
   )
 }
 
-// The module Automações: the heading, the tabs (Automações, Execuções, Fila de atividade) and the editor. The h1
+// The module Automações: the heading, the tabs (Automações, Execuções) and the editor. The h1
 // renders in every state (the shell moves the focus to it). The data is read once here and handed down by context.
-//   route: the route of modules.js ({ tab: 'list' | 'runs' | 'activity' | 'editor', automationId, cloneFromId? })
+//   route: the route of modules.js ({ tab: 'list' | 'runs' | 'editor', automationId, cloneFromId? })
 //   navigate, replace: the shell's (`replace` changes the address without a new entry in the history); search: its query string ("?run=<id>" marks a run of the list)
 //   registerLeaveGuard(guard): the shell's hook for the editor's "Sair sem salvar?" (card 412); absent, only the
 //     editor's own back button asks
@@ -149,7 +148,6 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
   const attention = runs.summary?.attention ?? 0
   const attentionText = `${attention}${runs.summary?.attention_capped ? '+' : ''}`
   const unseenErrors = useMemo(() => countUnseenErrors(runs.runs, seen), [runs.runs, seen])
-  const activeCount = useMemo(() => runs.runs.filter(isActive).length, [runs.runs])
   const waitingCount = useMemo(() => runs.runs.filter(isWaiting).length, [runs.runs])
   const counters = {
     runs: attention + unseenErrors > 0 ? {
@@ -160,7 +158,6 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
         unseenErrors > 0 ? `${unseenErrors} ${unseenErrors === 1 ? 'erro não visto' : 'erros não vistos'}` : null,
       ].filter(Boolean).join(', '),
     } : null,
-    activity: activeCount > 0 ? { count: activeCount, label: `Fila de atividade, ${activeCount} ${activeCount === 1 ? 'ativa' : 'ativas'}` } : null,
   }
 
   const failed = automations.status === 'failed'
@@ -221,7 +218,7 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
     toast.push({
       text: run.card_id != null ? `Execução criada para #${run.card_id}.` : 'Execução criada.',
       kind: 'info',
-      action: { label: 'Ver no monitor', onSelect: () => go(`${TABS[2].path}?run=${encodeURIComponent(run.id)}`) },
+      action: { label: 'Ver no Dashboard', onSelect: () => go(dashboardRunPath(run.id)) },
     })
   }, [closeRunNow, toast, go])
 
@@ -277,8 +274,12 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
                 : failed ? <LoadFailure onRetry={automations.refetch} />
                   : <AutomationList />
             )}
-            {item.id === tab && item.id === 'runs' && <RunsTab search={search} replace={replace} unseenErrors={unseenErrors} onErrorsSeen={markErrorsSeen} />}
-            {item.id === tab && item.id === 'activity' && <ActivityTab search={search} />}
+            {item.id === tab && item.id === 'runs' && (
+              <>
+                <AutomationSchedules />
+                <RunsTab search={search} replace={replace} unseenErrors={unseenErrors} onErrorsSeen={markErrorsSeen} />
+              </>
+            )}
           </div>
         ))}
         {skewNote ? <p className="v3-type-caption v3-auto-muted v3-auto-skew">{skewNote}</p> : null}

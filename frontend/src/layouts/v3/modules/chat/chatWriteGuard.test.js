@@ -135,7 +135,7 @@ describe('chat write guard', () => {
       // C6: modules/chat/terminal/ is walked too (the walk is recursive): none of its files may write.
       'TerminalView.jsx', 'TerminalFrame.jsx', 'TerminalKeysBar.jsx', 'terminalTheme.js', 'ptySessionKey.js',
       // Phase F: the monitor and the monitor of a project.
-      'useChatPanelFeed.js', 'ChatPanel.jsx', 'TerminalPanel.jsx', 'MonitorScreen.jsx', 'monitorPrefs.js', 'ProjectsMonitorScreen.jsx',
+      'useChatPanelFeed.js', 'ChatPanel.jsx', 'TerminalPanel.jsx', 'monitorPrefs.js',
     ]))
   })
 

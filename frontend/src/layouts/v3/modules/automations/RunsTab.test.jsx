@@ -390,11 +390,11 @@ describe('RunsTab: the triage', () => {
     await listShows('b')
   })
 
-  it('opening the detail, the chat or the monitor does not take the notice away here', async () => {
+  it('opening the detail, the chat or the Dashboard does not take the notice away here', async () => {
     const notice = run({ id: 'n', status: 'succeeded', ended_at: 5, attention_at: 6, attempts: [{ attempt_no: 1, chat_session_key: 'p::c1' }] })
     const data = await open([notice])
     expect(within(rowOf('n')).queryByRole('button', { name: 'Marcar como vista' })).toBeNull()
-    for (const name of ['Detalhes', 'Abrir chat', 'Abrir no monitor']) fireEvent.click(button('n', name))
+    for (const name of ['Detalhes', 'Abrir chat', 'Ver no Dashboard']) fireEvent.click(button('n', name))
     expect(data.go).toHaveBeenCalledTimes(2)
     expect(data.runs.ack).not.toHaveBeenCalled()
   })

@@ -12,7 +12,7 @@ import { useDashboard } from './DashboardProvider.jsx'
 import { dashboardText } from './dashboardText.js'
 import { overflowCount, pinOutcome, rowsByKeyOf } from './gridModel.js'
 
-// "Adicionar chats": every open run, chat and terminal, searched by title, several at a time. Mounted only while open.
+// "Adicionar chats": every open run, chat and terminal, searched by title or project, several at a time. Mounted only while open.
 //   view: what the grid shows ({ panels, tray }), or null while it is not known
 export default function AddChatsDialog({ layout, view, onClose }) {
   const { addPanels } = useDashboard()
@@ -35,7 +35,11 @@ export default function AddChatsDialog({ layout, view, onClose }) {
 
   const rowsByKey = rowsByKeyOf(open.rows)
   const candidates = open.openKeys.map((key) => rowsByKey.get(key)).filter((row) => row && panelOf(row).kind)
-  const shown = filterRows(candidates, { query })
+  const folderOf = (row) => (row.project_ref ? resolveProjectName(row.project_ref, registry.index) : null)
+  // By the title or by the project: "Pessoal" lists what the old monitor of that project did.
+  const needle = query.trim().toLocaleLowerCase('pt-BR')
+  const byTitle = new Set(filterRows(candidates, { query }))
+  const shown = candidates.filter((row) => byTitle.has(row) || folderOf(row)?.toLocaleLowerCase('pt-BR').includes(needle))
   const present = new Set([...[...(layout.panels ?? []), ...(view?.panels ?? [])].map(panelKey), ...(view?.tray ?? [])])
   // A chat of a run that is in the grid is there already, as that run.
   const isThere = (row) => present.has(rowKey(row)) || present.has(row.refs?.run_id)
@@ -74,8 +78,6 @@ export default function AddChatsDialog({ layout, view, onClose }) {
       setFailed(true)
     }
   }
-
-  const folderOf = (row) => (row.project_ref ? resolveProjectName(row.project_ref, registry.index) : null)
 
   // What the list says instead of rows. It lives in a region that is always there, so it is read out.
   let status = null

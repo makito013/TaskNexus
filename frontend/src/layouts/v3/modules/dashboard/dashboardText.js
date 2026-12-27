@@ -96,10 +96,10 @@ export const dashboardText = {
   panelsUndoFailed: (items) => (items.length === 1 ? `Não consegui trazer “${items[0].title}” de volta. Tente de novo.` : 'Não consegui trazer os chats de volta. Tente de novo.'),
   panelsUndoGone: 'Esta grade não está mais no Dashboard.',
   addChats: 'Adicionar chats',
-  searchChats: 'Buscar chat',
+  searchChats: 'Buscar por chat ou projeto',
   candidatesLoading: 'Carregando os chats…',
   candidatesEmpty: 'Nenhum chat aberto agora.',
-  candidatesNoMatch: 'Nenhum chat com esse nome.',
+  candidatesNoMatch: 'Nenhum chat ou projeto com esse nome.',
   candidatesFailed: 'Não consegui carregar os chats.',
   alreadyInGrid: 'Já está na grade',
   goToTray: (count) => `${count} ${count === 1 ? 'vai' : 'vão'} para Sem espaço.`,
@@ -138,6 +138,33 @@ export const dashboardText = {
   removeFailed: 'Não consegui tirar. Tente de novo.',
   undoFailed: (name) => `Não consegui trazer “${name}” de volta. Tente de novo.`,
   undoFull: (name, max) => `Não deu para trazer “${name}” de volta: já há ${max} widgets. Tire um e toque em Desfazer.`,
+
+  missingRunLabel: 'Execução fora do Dashboard',
+  missingRun: (title) => (title ? `“${title}” não está em nenhuma grade.` : 'Esta execução não está em nenhuma grade.'),
+  addToNewGrid: 'Criar grade com esta execução',
+  missingRunFailed: 'Não consegui ver se ela ainda está aberta.',
+  addToGrid: (name) => `Adicionar à grade “${name}”`,
+  seeInRuns: 'Ver em Execuções',
+  close: 'Fechar',
+
+  savedLabel: 'Grades dos monitores antigos',
+  savedFound: (count) => (count === 1
+    ? 'Você tem 1 grade salva nos monitores antigos, que agora são o Dashboard.'
+    : `Você tem ${count} grades salvas nos monitores antigos, que agora são o Dashboard.`),
+  savedName: (grid) => `${grid.name} (${grid.source === 'automations' ? 'Automações' : grid.workspace_key}) · ${grid.panel_count} ${grid.panel_count === 1 ? 'painel' : 'painéis'}`,
+  savedRoom: (room, max) => (room === 0
+    ? `O Dashboard já tem ${max} widgets. Tire um para trazer uma grade.`
+    : `${room === 1 ? 'Só cabe 1' : `Só cabem ${room}`} agora: o Dashboard tem até ${max} widgets. O resto continua salvo.`),
+  savedBring: 'Trazer para o Dashboard',
+  savedDiscard: 'Descartar',
+  savedDiscardQuestion: (count) => (count === 1 ? 'Descartar esta grade? Não dá para desfazer. Os chats dela continuam abertos.' : `Descartar as ${count} grades? Não dá para desfazer. Os chats delas continuam abertos.`),
+  savedBringFailed: 'Não consegui trazer as grades. Tente de novo.',
+  savedDiscardFailed: 'Não consegui descartar as grades. Tente de novo.',
+  savedBrought: (count, left) => [
+    count === 1 ? '1 grade veio para o Dashboard.' : `${count} grades vieram para o Dashboard.`,
+    left === 0 ? null : `${left} ${left === 1 ? 'não coube e continua salva' : 'não couberam e continuam salvas'}.`,
+  ].filter(Boolean).join(' '),
+  savedDiscarded: (left) => (left === 0 ? 'Grades antigas descartadas.' : 'Grades antigas descartadas. Ficou o que mudou enquanto você decidia.'),
 
   waitingLoading: 'Carregando quem espera você…',
   waitingEmpty: 'Ninguém está esperando você.',

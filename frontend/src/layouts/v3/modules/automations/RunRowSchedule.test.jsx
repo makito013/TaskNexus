@@ -98,10 +98,10 @@ describe('RunRow of a time trigger', () => {
     expect(screen.getByLabelText('Do horário').textContent).toContain('Esperou vaga na fila')
   })
 
-  it('a missed occurrence says in words that nothing ran and has no "Abrir no monitor"', () => {
+  it('a missed occurrence says in words that nothing ran and has no "Ver no Dashboard"', () => {
     setup(missedRun())
     expect(document.querySelector('.v3-auto-run__reason').textContent).toMatch(/Disparo perdido: o servidor estava desligado e passou de 24 h do horário\./)
-    expect(screen.queryByRole('button', { name: 'Abrir no monitor' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Ver no Dashboard' })).toBeNull()
   })
 
   it('a missed before_due occurrence that waited for the queue does not blame a switched-off server', () => {

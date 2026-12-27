@@ -258,7 +258,7 @@ describe('the gate of the connection (C26.5)', () => {
   it('a dead terminal never offers to connect', () => {
     renderPanel({ connect: false, row: null, attemptId: null })
     expect(screen.queryByRole('button', { name: 'Tocar para conectar' })).toBeNull()
-    expect(screen.getByText('Este item saiu da fila.')).toBeTruthy()
+    expect(screen.getByText('Este item não tem atividade recente.')).toBeTruthy()
   })
 
   it('a waiting run shows its waiting block, not the gate', () => {

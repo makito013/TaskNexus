@@ -20,7 +20,7 @@ import aiosqlite
 from .errors import GROUPED_SCHEDULE_FAILURES
 from .models import (
     ACTIVE_RUN_STATUSES, DEFAULT_LAYOUT_NAME, ERROR_STATUSES, LIMIT_SKIP_KINDS, MAX_LAYOUT_PANELS,
-    MAX_LAYOUTS_PER_SCOPE, MAX_TERMINAL_PANELS, TRIAGE_STATUSES,
+    MAX_LAYOUT_NAME_CHARS, MAX_LAYOUTS_PER_SCOPE, MAX_TERMINAL_PANELS, TRIAGE_STATUSES,
 )
 
 _SCHEMA = (
@@ -321,6 +321,13 @@ def _virtual_layout(source: str, workspace_key: str | None) -> dict:
         "source": source, "workspace_key": workspace_key, "panels": [], "position": 0, "revision": 0,
         "created_at": None, "updated_at": None,
     }
+
+
+def _imported_name(layout: dict) -> str:
+    """The name of a saved grid in the Dashboard. Every monitor had its own default grid: it takes the name of its scope."""
+    if layout["name"] != DEFAULT_LAYOUT_NAME:
+        return layout["name"]
+    return (layout["workspace_key"] or "Automações")[:MAX_LAYOUT_NAME_CHARS].strip() or layout["name"]
 
 
 def panel_key(panel: dict) -> str | None:
@@ -1484,6 +1491,48 @@ class AutomationStore:
             await self._conn.execute("DELETE FROM monitor_layouts WHERE id = ?", (layout_id,))
             await self._renumber_layouts_locked([row for row in rows if row["id"] != layout_id])
             return layout, await self._layout_rows_locked(self._SCOPE_QUERY, scope)
+
+    # The grids of the monitors the Dashboard replaced (card 435): read, brought to the Dashboard or thrown away.
+    _SAVED_GRIDS_QUERY = (
+        "SELECT * FROM monitor_layouts WHERE source != 'dashboard' AND panels != '[]' "
+        "ORDER BY source, workspace_key, position, created_at, id"
+    )
+
+    async def list_saved_grids(self) -> list[dict]:
+        return await self._fetch("monitor_layouts", self._SAVED_GRIDS_QUERY, ())
+
+    async def import_saved_grids(self, layout_ids: list[str]) -> tuple[list[dict], list[dict], list[dict]]:
+        """Each of these grids becomes a manual grid at the end of the Dashboard, while there is room, and leaves its old
+        place. Returns the new ones, the saved ones that are left and the grids of the Dashboard. A new id: the one of a
+        default grid names its old scope (`default_layout_scope`)."""
+        async with self._write():
+            now = self._clock()
+            saved = await self._layout_rows_locked(self._SAVED_GRIDS_QUERY, ())
+            count = len(await self._layout_rows_locked(self._SCOPE_QUERY, ("dashboard", None)))
+            asked = [row for row in saved if row["id"] in layout_ids][:max(0, MAX_LAYOUTS_PER_SCOPE - count)]
+            created = []
+            for position, row in enumerate(asked, start=count):
+                created.append(await self._save_layout_locked(
+                    {**_virtual_layout("dashboard", None), "id": f"g_{uuid.uuid4().hex}", "position": position},
+                    {"name": _imported_name(row), "panels": row["panels"]}, now,
+                ))
+            await self._drop_saved_locked(asked)
+            left = await self._layout_rows_locked(self._SAVED_GRIDS_QUERY, ())
+            return created, left, await self._layout_rows_locked(self._SCOPE_QUERY, ("dashboard", None))
+
+    async def discard_saved_grids(self, seen: dict[str, int]) -> list[dict]:
+        """Delete these saved grids (id -> the revision the person saw); one that changed since then stays. Returns the
+        ones that are left."""
+        async with self._write():
+            saved = await self._layout_rows_locked(self._SAVED_GRIDS_QUERY, ())
+            await self._drop_saved_locked([row for row in saved if seen.get(row["id"]) == row["revision"]])
+            return await self._layout_rows_locked(self._SAVED_GRIDS_QUERY, ())
+
+    async def _drop_saved_locked(self, rows: list[dict]) -> None:
+        for row in rows:
+            await self._conn.execute("DELETE FROM monitor_layouts WHERE id = ?", (row["id"],))
+        for scope in {(row["source"], row["workspace_key"]) for row in rows}:
+            await self._renumber_layouts_locked(await self._layout_rows_locked(self._SCOPE_QUERY, scope))
 
     async def _check_caps_locked(self, source: str, panels: list[dict]) -> None:
         """The caps of the stored panels. In the Dashboard an ended run does not count: it gives its seat up when the

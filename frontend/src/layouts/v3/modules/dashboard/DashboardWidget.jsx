@@ -8,8 +8,9 @@ import GridWidget from './GridWidget.jsx'
 import WaitingWidget, { WaitingCount } from './WaitingWidget.jsx'
 import WidgetMenu from './WidgetMenu.jsx'
 
-// The frame of a widget: its heading, its menu and the body of its kind. `data-focus-unit` is for useFocusRescue.
-export default function DashboardWidget({ layout, board, names, isFirst, isLast, onMove, onRemove }) {
+// The frame of a widget: its heading, its menu and the body of its kind. `link`: the run the address asks for, when it waits
+// for a seat in this grid. `data-focus-unit` is for useFocusRescue.
+export default function DashboardWidget({ layout, board, names, link, isFirst, isLast, onMove, onRemove }) {
   const titleRef = useRef(null)
   const waiting = isWaitingWidget(layout)
   const [configuring, setConfiguring] = useState(false)
@@ -42,7 +43,7 @@ export default function DashboardWidget({ layout, board, names, isFirst, isLast,
         />
       </div>
       {waiting ? <WaitingWidget titleRef={titleRef} /> : null}
-      {waiting || collapsed ? null : <GridWidget layout={layout} board={board} names={names} titleRef={titleRef} onAddChats={() => setPicking(true)} />}
+      {waiting || collapsed ? null : <GridWidget layout={layout} board={board} names={names} link={link} titleRef={titleRef} onAddChats={() => setPicking(true)} />}
       {configuring ? <GridConfigDialog layout={layout} onClose={() => setConfiguring(false)} /> : null}
       {picking ? <AddChatsDialog layout={layout} view={board.views.get(layout.id) ?? null} onClose={() => setPicking(false)} /> : null}
     </li>

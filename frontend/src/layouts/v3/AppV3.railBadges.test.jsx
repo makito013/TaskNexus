@@ -448,7 +448,7 @@ describe('QA: requests of every kind', () => {
 })
 
 describe('QA: seeing errors', () => {
-  it.each(['/automations/runs', '/automations/activity', '/automations/new'])('marks them seen on %s too (CA10)', async (url) => {
+  it.each(['/automations/runs', '/automations/new'])('marks them seen on %s too (CA10)', async (url) => {
     runs = [failed()]
     await open()
     await goTo(url)

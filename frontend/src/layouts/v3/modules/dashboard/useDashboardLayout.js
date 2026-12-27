@@ -356,11 +356,39 @@ export function useDashboardLayout({ onLateRemoval } = {}) {
       && (changes.auto === undefined || sameOrigins(layout.auto, changes.auto)),
   ), [writeGrid])
 
+  // The grids of the monitors the Dashboard replaced. -> [{ id, name, source, workspace_key, panel_count, revision }] or null.
+  const savedGrids = useCallback(async () => {
+    try {
+      const answer = await monitorApi.fetchSavedGrids()
+      return Array.isArray(answer?.grids) ? answer.grids : null
+    } catch {
+      return null // offered again the next time the Dashboard opens
+    }
+  }, [])
+
+  // -> { ok, grids: the ones still saved, created }
+  const importSavedGrids = useCallback((ids) => enqueue(async () => {
+    try {
+      const answer = await monitorApi.importSavedGrids(ids)
+      if (!isLayoutList(answer?.layouts)) throw new Error('unreadable answer of an import')
+      receive(answer.layouts)
+      return { ok: true, grids: answer.grids, created: answer.created }
+    } catch {
+      await reread() // it may have arrived
+      return FAILED
+    }
+  }), [enqueue, receive, reread])
+
+  const discardSavedGrids = useCallback((grids) => enqueue(async () => {
+    const answer = await monitorApi.discardSavedGrids(grids)
+    return { ok: true, grids: answer.grids }
+  }), [enqueue])
+
   const refresh = useCallback(() => enqueue(async () => ({ ok: true, layouts: await reread() })), [enqueue, reread])
 
   const { status, layouts, limits } = state
   return useMemo(
-    () => ({ status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore, pin, unpin, swap, update, refresh }),
-    [status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore, pin, unpin, swap, update, refresh],
+    () => ({ status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore, pin, unpin, swap, update, refresh, savedGrids, importSavedGrids, discardSavedGrids }),
+    [status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, restore, pin, unpin, swap, update, refresh, savedGrids, importSavedGrids, discardSavedGrids],
   )
 }

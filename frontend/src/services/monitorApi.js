@@ -1,7 +1,6 @@
 // Client of the monitor REST: the activity of a source (contract C4 of the automations plan) and the named grids of a
-// source (contract C24 of phase 4). In the v3 monitor useActivity.js reads the activity and useMonitorLayout.js is the one
-// caller of the grid routes (monitorWriteGuard.test.js); in the Dashboard the one caller is useDashboardLayout.js
-// (dashboardWriteGuard.test.js).
+// source (contract C24 of phase 4). In v3 useActivity.js reads the activity and the callers of
+// the grid routes are the hooks of the Dashboard (dashboardWriteGuard.test.js).
 //
 // A failed call rejects with an Error that carries `status`, `code` and `field` of the server's `{ code, detail, field }`
 // and `body`, the whole JSON (the 409 `layout_conflict` brings the current grid in `body.layout`). A body that is not
@@ -39,6 +38,7 @@ function scopeSearch(source, workspaceKey) {
 }
 
 const GRIDS = '/api/monitor/grids'
+const SAVED_GRIDS = '/api/monitor/saved-grids'
 const gridPath = (id, action = '') => `${GRIDS}/${encodeURIComponent(id)}${action ? `/${action}` : ''}`
 
 export const monitorApi = {
@@ -71,10 +71,6 @@ export const monitorApi = {
     return request(GRIDS, sendJson('POST', body))
   },
 
-  renameGrid(id, name) {
-    return request(gridPath(id), sendJson('PATCH', { name }))
-  },
-
   // Dashboard only: the name and the automatic entry. A field left out is not changed; `auto: null` turns it off.
   updateGrid(id, { name, auto } = {}) {
     return request(gridPath(id), sendJson('PATCH', { name, auto }))
@@ -100,6 +96,21 @@ export const monitorApi = {
   // keys: the panel keys (`ref.run_id` or `ref.chat_session_key`) to let go of.
   unpinGrid(id, keys) {
     return request(gridPath(id, 'unpin'), sendJson('POST', { keys }))
+  },
+
+  // The grids saved in the monitors the Dashboard replaced -> { grids: [{ id, name, source, workspace_key, panel_count, revision }] }.
+  fetchSavedGrids() {
+    return request(SAVED_GRIDS)
+  },
+
+  // Brings them to the Dashboard while there is room -> { created, grids (the ones left), layouts (the Dashboard) }.
+  importSavedGrids(ids) {
+    return request(`${SAVED_GRIDS}/import`, sendJson('POST', { ids }))
+  },
+
+  // grids: [{ id, revision }] as they were read; one that changed since stays -> { grids } (the ones left)
+  discardSavedGrids(grids) {
+    return request(`${SAVED_GRIDS}/discard`, sendJson('POST', { grids: grids.map(({ id, revision }) => ({ id, revision })) }))
   },
 
   // direction: 'earlier' | 'later' (a swap with the neighbour on the server's order).

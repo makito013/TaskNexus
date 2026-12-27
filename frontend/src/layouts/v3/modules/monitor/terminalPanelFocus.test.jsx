@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, within, fireEvent, act } from '@testing-library/react'
-import MonitorScreen, { DESKTOP_QUERY } from './MonitorScreen.jsx'
+import LiveGrid from './LiveGrid.jsx'
 import { BUSY_RECHECK_MS } from './TerminalPanel.jsx'
 
 // The real TerminalPanel, TerminalFrame and useTerminalSurface: only xterm and the socket are doubles. The xterm
@@ -27,26 +27,6 @@ vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }))
 vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class { dispose() {} } }))
 vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: class {} }))
 
-// The screen test drives the rows by hand: neither the polling nor the stored grid is under test here.
-const screenData = vi.hoisted(() => ({ rows: [], panels: [] }))
-vi.mock('./useActivity.js', () => ({
-  useActivity: () => ({ status: 'ready', rows: screenData.rows, schedules: null, error: null, refetch: () => {} }),
-}))
-// Only the hook is replaced (the texts of the grids stay the real ones): one saved grid holding the panels of the test.
-vi.mock('./useMonitorLayout.js', async (importOriginal) => ({
-  ...(await importOriginal()),
-  useMonitorLayout: () => {
-    const active = { id: 'g1', name: 'Grade 1', panels: screenData.panels, revision: 1, position: 0, persisted: true }
-    const done = () => Promise.resolve({ ok: true, layout: active })
-    return {
-      status: 'ready', layouts: [active], limits: { max_layouts: 8, max_panels: 12, max_terminal_panels: 6, max_name_length: 24 },
-      activeId: 'g1', active, panels: screenData.panels, busy: false, notice: null, undo: null,
-      select: () => {}, create: done, rename: done, remove: done, undoRemove: done, dismissUndo: () => {}, dismissNotice: () => {},
-      move: done, pin: done, unpin: done, retry: () => {},
-    }
-  },
-}))
-
 const sockets = []
 class FakeWebSocket {
   static CONNECTING = 0
@@ -66,15 +46,26 @@ const runningRow = { ...waitingRow, status: 'running', next_attempt_at: null, re
 
 describe('focus when a terminal panel of the grid leaves the waiting state', () => {
   const waiting = { actions: { retryNow: vi.fn(() => Promise.resolve()), switchAgent: vi.fn(), cancel: vi.fn(), ack: vi.fn() }, notify: vi.fn() }
-  const element = () => <MonitorScreen source="project" workspaceKey="w1" navigate={vi.fn()} waiting={waiting} />
+  let row
+  const element = () => (
+    <>
+      <input type="search" aria-label="Buscar" />
+      <LiveGrid
+        gridId="g"
+        name="Grade"
+        panels={[{ kind: 'terminal', ref: { run_id: 'w' } }]}
+        rowsByKey={new Map([['w', row]])}
+        panelsPerRow={1}
+        gate={{ isOpen: () => true, connect() {}, onVisibleChange() {}, onReadingChange() {} }}
+        waiting={waiting}
+      />
+    </>
+  )
 
   beforeEach(() => {
     vi.stubGlobal('WebSocket', FakeWebSocket)
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-    // Desktop: the queue stays open beside the grid, so its search box is reachable.
-    vi.stubGlobal('matchMedia', (query) => ({ matches: query === DESKTOP_QUERY, addEventListener() {}, removeEventListener() {} }))
-    screenData.rows = [waitingRow]
-    screenData.panels = [{ kind: 'terminal', ref: { run_id: 'w' } }]
+    row = waitingRow
   })
 
   afterEach(() => {
@@ -85,7 +76,7 @@ describe('focus when a terminal panel of the grid leaves the waiting state', () 
 
   // Re-renders with the running row and lets the delayed focus of the visibility effect run.
   async function startAttempt(rerender) {
-    screenData.rows = [runningRow]
+    row = runningRow
     rerender(element())
     await act(async () => { await vi.advanceTimersByTimeAsync(100) })
     expect(screen.getByRole('textbox', { name: 'xterm input' })).toBeTruthy()
@@ -94,7 +85,7 @@ describe('focus when a terminal panel of the grid leaves the waiting state', () 
   it('leaves the focus on the panel title after "Retentar agora" (CA20, CA21)', async () => {
     vi.useFakeTimers()
     const { rerender } = render(element())
-    const grid = screen.getByRole('region', { name: 'Grade ao vivo' })
+    const grid = screen.getByRole('region', { name: 'Grade' })
     const retry = within(grid).getByRole('button', { name: /Retentar agora/ })
     act(() => retry.focus())
     fireEvent.click(retry)
@@ -103,10 +94,10 @@ describe('focus when a terminal panel of the grid leaves the waiting state', () 
     expect(document.activeElement).toBe(within(grid).getByRole('heading', { level: 3, name: 'Rodar w' }))
   })
 
-  it('leaves the focus in the queue search when the terminal mounts (CA22)', async () => {
+  it('leaves the focus in a search box when the terminal mounts (CA22)', async () => {
     vi.useFakeTimers()
     const { rerender } = render(element())
-    const search = screen.getByRole('searchbox', { name: 'Buscar na fila' })
+    const search = screen.getByRole('searchbox', { name: 'Buscar' })
     act(() => search.focus())
     await startAttempt(rerender)
     expect(document.activeElement).toBe(search)
@@ -124,9 +115,9 @@ describe('focus when a terminal panel of the grid leaves the waiting state', () 
     await act(async () => { await vi.advanceTimersByTimeAsync(100) })
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'xterm input' }))
 
-    const search = screen.getByRole('searchbox', { name: 'Buscar na fila' })
+    const search = screen.getByRole('searchbox', { name: 'Buscar' })
     act(() => search.focus())
-    screenData.rows = [{ ...runningRow, refs: { run_id: 'w', attempt_id: 'a3' } }]
+    row = { ...runningRow, refs: { run_id: 'w', attempt_id: 'a3' } }
     rerender(element())
     await act(async () => { await vi.advanceTimersByTimeAsync(100) })
     expect(document.activeElement).toBe(search)
@@ -144,7 +135,7 @@ describe('focus when a terminal panel of the grid leaves the waiting state', () 
 
     const before = sockets.length
     await act(async () => { await sockets.at(-1).onmessage({ data: JSON.stringify({ type: 'busy' }) }) })
-    const search = screen.getByRole('searchbox', { name: 'Buscar na fila' })
+    const search = screen.getByRole('searchbox', { name: 'Buscar' })
     act(() => search.focus())
     await act(async () => { await vi.advanceTimersByTimeAsync(BUSY_RECHECK_MS + 100) })
     expect(sockets.length).toBe(before + 1)

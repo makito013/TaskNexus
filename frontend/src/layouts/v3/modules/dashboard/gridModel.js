@@ -53,7 +53,7 @@ export function terminalOwners(grids, preferred) {
 export function removalOf(key, rowsByKey, layout) {
   const row = rowsByKey.get(key)
   const panel = row ? panelOf(row) : (layout.panels ?? []).find((stored) => panelKey(stored) === key)
-  return { key, title: row?.title ?? 'Item fora da fila', panel: panel ?? null }
+  return { key, title: row?.title ?? 'Item sem atividade recente', panel: panel ?? null }
 }
 
 export const endedKeys = (keys, rowsByKey) => keys.filter((key) => isEndedRun(rowsByKey.get(key)))

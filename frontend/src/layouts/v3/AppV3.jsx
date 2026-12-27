@@ -34,7 +34,6 @@ import { NARROW_SHELL_QUERY, PHONE_QUERY } from './modules/chat/viewport.js'
 import DashboardProvider from './modules/dashboard/DashboardProvider.jsx'
 import DashboardScreen from './modules/dashboard/DashboardScreen.jsx'
 import ProjectsScreen from './modules/projects/ProjectsScreen.jsx'
-import ProjectsMonitorScreen from './modules/projects/ProjectsMonitorScreen.jsx'
 import SettingsScreen from './modules/settings/SettingsScreen.jsx'
 import ProjectsSessionsProvider, { chatPath } from './sessions/ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from './sessions/useProjectsSessions.js'
@@ -129,8 +128,8 @@ export default function AppV3({ initialTheme }) {
   // After the redirect `path` is the replaced one (useRoute.replace updates it),
   // so nothing below reads a stale "/" or an unknown path.
   useEffect(() => {
-    if (!routed && !pendingPushKey) replace(legacyRedirectFor(path) ?? moduleById(DEFAULT_MODULE_ID).path)
-  }, [routed, pendingPushKey, path, replace])
+    if (!routed && !pendingPushKey) replace(legacyRedirectFor(path, search) ?? moduleById(DEFAULT_MODULE_ID).path)
+  }, [routed, pendingPushKey, path, search, replace])
 
   const activeId = activeModule.id
 
@@ -226,7 +225,7 @@ export default function AppV3({ initialTheme }) {
   // chat (the chat looks after its own focus) and not on the push redirect to a chat ('chat' is a level of
   // its own: going from chat to chat changes nothing). The level never carries the query string.
   const projectsLevel = activeId === 'projects' && route
-    ? (isChat ? 'chat' : isWorkspace ? `workspace:${route.workspaceKey}` : route.view === 'monitor' ? `monitor:${route.workspaceKey}` : null)
+    ? (isChat ? 'chat' : isWorkspace ? `workspace:${route.workspaceKey}` : null)
     : null
   const previousLevelRef = useRef(projectsLevel)
   useEffect(() => {
@@ -268,11 +267,6 @@ export default function AppV3({ initialTheme }) {
       onArrivalHandled: handleArrival,
       onScopeSelect: selectProjectsScope,
     }
-  } else if (route?.view === 'monitor') {
-    // The "Monitor de chats" of a project (phase F): a key per project, so each one starts with its own grid.
-    Screen = ProjectsMonitorScreen
-    screenKey = `monitor:${route.workspaceKey}`
-    screenProps = { workspaceKey: route.workspaceKey ?? '', navigate }
   } else if (route?.view === 'board') {
     Screen = BoardScreen
     screenKey = route.boardId
@@ -284,6 +278,8 @@ export default function AppV3({ initialTheme }) {
     // No screenKey: the tabs and the editor are routes of one screen, which keeps its data between them.
     Screen = AutomationsScreen
     screenProps = { route, navigate, replace, search, registerLeaveGuard }
+  } else if (activeId === 'home') {
+    screenProps = { search, replace }
   } else if (activeId === 'settings') {
     screenProps = { theme, setTheme, themeUnsaved }
   }
