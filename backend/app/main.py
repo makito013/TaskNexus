@@ -1659,7 +1659,8 @@ async def _ensure_pty(session_key: str, project_id: str, agent_id: str | None,
         result = await _ensure_pty_locked(session_key, project_id, agent_id, cols, rows)
         if result[1]:  # spawned=True: a new process, a new codex conversation
             _codex_pinned_threads.pop(session_key, None)
-        return result
+    await _note_on_dashboard(session_key)
+    return result
 
 
 async def _ensure_pty_locked(session_key: str, project_id: str, agent_id: str | None,
@@ -2322,6 +2323,24 @@ async def _refuse_automation_running(session_key: str) -> None:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
 
 
+async def _note_on_dashboard(session_key: str) -> None:
+    """The creation date of a manual terminal, for the automatic grids. Never raises: an error here would close the
+    terminal's socket, which reconnects and fails again, forever."""
+    try:
+        await automation_store.note_terminal(session_key)
+    except Exception as exc:  # noqa: BLE001 - the next read of the Dashboard notes it
+        print(f"==> AVISO: a data de um terminal não pôde ser gravada: {exc!r}", flush=True)
+
+
+async def _forget_on_dashboard(session_key: str) -> None:
+    """The conversation ended for real: its key leaves the Dashboard. Never raises: the conversation is already gone, and
+    the rest of the ending must go on."""
+    try:
+        await automation_store.forget_conversation(session_key)
+    except Exception as exc:  # noqa: BLE001
+        print(f"==> AVISO: uma conversa encerrada não pôde ser retirada do Dashboard: {exc!r}", flush=True)
+
+
 @app.post("/api/sessions/{session_key:path}/terminate")
 async def terminate_session(session_key: str):
     """Terminates a PTY session (if one is running) and clears its stored
@@ -2351,6 +2370,9 @@ async def terminate_session(session_key: str):
     if proc is not None:
         _terminate_pty(session_key)
     await store.clear(session_key)
+    # After the PTY and the row are gone: a poll of the Dashboard in between would note the terminal again. Before the
+    # cleanups below: if one fails, a retry answers 404 and would never get here.
+    await _forget_on_dashboard(session_key)
     # Tarefas vivem no escopo da sessão — somem quando a sessão é encerrada
     # (decisão de produto fechada, ver plano do TL).
     await task_store.clear_for_session(session_key)
@@ -4004,12 +4026,20 @@ async def _monitor_pty_processes() -> list[dict]:
     scan of the projects folder. The key is `<project>::<agent>[::<suffix>]`; the automation PTYs live in their own
     host and never appear here."""
     live = pty_manager.active_sessions()
-    if not live:
-        return []
+    return _describe_terminals(live, await store.get_all_meta()) if live else []
+
+
+async def _known_terminals() -> list[dict]:
+    """Every stored conversation in the same shape, its process alive or not: what a pinned terminal of the Dashboard
+    shows after a restart."""
     meta = await store.get_all_meta()
+    return _describe_terminals(meta, meta)
+
+
+def _describe_terminals(keys, meta: dict[str, dict]) -> list[dict]:
     kinds = {agent.id: agent.ia for agent in _global_agents_cache}
     processes = []
-    for key in live:
+    for key in keys:
         project_ref, _, rest = key.partition("::")
         agent_id = rest.split("::", 1)[0] or None
         processes.append({
@@ -4028,6 +4058,7 @@ automation_service = AutomationService(
     list_chat_sessions=chat_service.list_sessions,
     scope_of=lambda project_ref: scope_workspace_key(project_ref, workspace_store.snapshot),
     list_pty_processes=_monitor_pty_processes,
+    list_hidden_chat_sessions=chat_service.list_hidden_sessions, list_known_terminals=_known_terminals,
     clock=automation_clock.now, now_local=automation_clock.local_now, zone_clock=automation_clock,
 )
 app.include_router(create_automation_router(
@@ -4043,6 +4074,7 @@ async def _purge_automation_chat(session_key: str) -> None:
     await store.clear(session_key)
     await task_store.clear_for_session(session_key)
     await viewer_store.clear_for_session(session_key)
+    await _forget_on_dashboard(session_key)
 
 
 # `CHAT_RETENTION_DRY_RUN_ONLY=1` keeps the retention at hiding and logging: any boot of this code against a copy of
