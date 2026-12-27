@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
+import { usePersonLeft } from '../../usePersonLeft.js'
 import TerminalFrame from '../chat/terminal/TerminalFrame.jsx'
 import { TERMINAL_FONT_SIZE } from '../chat/terminal/terminalTheme.js'
 import { useOnScreen } from './useOnScreen.js'
@@ -119,6 +120,9 @@ export default function TerminalPanel({
   // The attempt whose terminal the person asked to open again: it takes the focus when it mounts, until the server
   // answers "ready" (a first "busy" remounts it on the way there).
   const [askedAttempt, setAskedAttempt] = useState(null)
+  // Several grids on one page: the terminal mounts only after its fonts load, so a person who went to another grid meanwhile
+  // keeps the focus there (the request ends).
+  usePersonLeft(articleRef, () => setAskedAttempt(null))
   const [phase, setPhase] = useState('reading')
   const [confirming, setConfirming] = useState(false)
   // It was connected here and the gate closed (another terminal took the turn, or it left the screen).
