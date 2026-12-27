@@ -194,7 +194,7 @@ export default function AutomationRow({ automation, onDelete, columnLabel = (slu
       {bySchedule && automation.last_fired_at ? (
         <p className="v3-auto-row__note v3-type-caption v3-auto-muted">
           {`Último disparo: ${whenText(automation.last_fired_at)} · ${formatAgo(automation.last_fired_at)}`}
-          {last?.status === 'skipped' && last.failure_kind ? ` · ${reasonText(last.failure_kind)}` : ''}
+          {last?.status === 'skipped' && last.failure_kind ? ` · ${reasonText(last.failure_kind, { attemptCount: last.attempt_count })}` : ''}
           {last?.trigger_detail?.missed_count > 0 ? ` · Mais ${last.trigger_detail.missed_count} ${last.trigger_detail.missed_count === 1 ? 'ocorrência perdida foi reunida' : 'ocorrências perdidas foram reunidas'} nesta execução.` : ''}
         </p>
       ) : null}

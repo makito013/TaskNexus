@@ -825,3 +825,16 @@ async def test_clearing_the_policies_at_boot_touches_only_the_rows_that_have_one
     auto, plain = await store.get_chat_session("auto"), await store.get_chat_session(KEY)
     assert (auto["unattended_policy"], auto["permission_mode"]) == (None, "default")
     assert plain["permission_mode"] == "plan"
+
+
+@pytest.mark.asyncio
+async def test_first_task_parents_keeps_the_first_parent_of_each_task_of_that_conversation(store):
+    await store.create_chat_session(_session_row("other"))
+    for key, parent, task_id in (
+        (KEY, "toolu_agent", "a1"), (KEY, "toolu_two", "a2"), (KEY, "toolu_send_message", "a1"),
+        (KEY, "toolu_no_task", None), (KEY, None, "a3"), ("other", "toolu_elsewhere", "a4"),
+    ):
+        await store.append_event(key, "subagent.started", {"parent_tool_use_id": parent, "task_id": task_id})
+    await store.append_event(KEY, "subagent.ended", {"parent_tool_use_id": "toolu_x", "task_id": "a5"})
+
+    assert await store.first_task_parents(KEY) == {"a1": "toolu_agent", "a2": "toolu_two"}
