@@ -49,3 +49,10 @@ export const lastSocket = () => FakeWebSocket.instances.at(-1)
 export function frames(sessionKey) {
   return (type, seq, extra = {}) => ({ type, session_key: sessionKey, seq, ts: Date.now() / 1000, ...extra })
 }
+
+// replayed(KEY, ...events) -> the same events and the end of the replay, at the last `seq` of them. The chat shows
+// nothing of an opening before that end, so a test that wants state on screen must send it.
+export function replayed(sessionKey, ...events) {
+  const lastSeq = Math.max(0, ...events.map((event) => event.seq ?? 0))
+  return [...events, frames(sessionKey)('replay.complete', null, { last_seq: lastSeq })]
+}

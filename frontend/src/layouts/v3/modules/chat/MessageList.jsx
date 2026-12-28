@@ -72,6 +72,9 @@ export default function MessageList({
   const [announcement, setAnnouncement] = useState('')
   const [queueAnnouncement, setQueueAnnouncement] = useState('')
   const lastTurnRef = useRef(lastTurn)
+  // The thread can be on screen before the replay ended (an opening cut short), and then the rest of the history lands
+  // in the very render that turns `live` on: that render brings no news.
+  const wasLiveRef = useRef(false)
   const queueCountRef = useRef(queue.length)
   const flipTopsRef = useRef(new Map())
   const { byMessage, trailing } = useMemo(() => placeCards(messages, cards), [messages, cards])
@@ -101,7 +104,7 @@ export default function MessageList({
       const id = node.getAttribute('data-flip-id')
       const top = node.getBoundingClientRect().top - origin
       next.set(id, top)
-      if (live && previous.size > 0) flip(node, previous.get(id), top)
+      if (live && wasLiveRef.current && previous.size > 0) flip(node, previous.get(id), top)
     })
     flipTopsRef.current = next
   }, [messages, queue, live, scrollRef])
@@ -120,7 +123,7 @@ export default function MessageList({
   // The end of a reply is announced once: a NEW finished turn seen after the replay (a turn read back
   // from the log while the conversation opens is history, not news).
   useEffect(() => {
-    if (live && lastTurn && lastTurn !== lastTurnRef.current) {
+    if (live && wasLiveRef.current && lastTurn && lastTurn !== lastTurnRef.current) {
       if (!lastTurn.isError) setAnnouncement(`Resposta de ${agentName} concluída.`)
       else if (!lastTurn.interrupted) setAnnouncement(`A resposta de ${agentName} terminou com erro.`)
     }
@@ -130,6 +133,11 @@ export default function MessageList({
   useEffect(() => {
     if (turn.running) setAnnouncement('')
   }, [turn.running])
+
+  // After every effect that reads it.
+  useEffect(() => {
+    wasLiveRef.current = live
+  }, [live])
 
   const onScroll = () => {
     const element = scrollRef.current

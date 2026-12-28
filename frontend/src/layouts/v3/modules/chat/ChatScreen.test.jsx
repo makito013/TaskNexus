@@ -7,7 +7,7 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import ChatScreen from './ChatScreen.jsx'
 import ChatSessionHost from './ChatSessionHost.jsx'
-import { FakeWebSocket, frames, lastSocket, resetSockets } from './chatTestKit.js'
+import { FakeWebSocket, frames, lastSocket, replayed, resetSockets } from './chatTestKit.js'
 
 // The highlighter is heavy (wasm grammars): a stand-in that colours every line proves the upgrade path.
 vi.mock('shiki', () => ({
@@ -158,6 +158,75 @@ describe('ChatScreen opening states', () => {
   })
 })
 
+describe('ChatScreen without the opening replay (card 423)', () => {
+  const NOT_LOADED = 'A conversa ainda não foi carregada.'
+  const locked = () => composer().getAttribute('aria-disabled') === 'true' && composer().readOnly
+  const goOffline = () => {
+    act(() => lastSocket().drop())
+    for (let index = 0; index < 4; index += 1) {
+      act(() => { vi.advanceTimersByTime(40000) })
+      act(() => lastSocket().drop())
+    }
+  }
+
+  it('reconnecting keeps the skeleton, also with a part of the conversation already received', async () => {
+    await renderScreen()
+    open()
+    play(turnStart(1, 'parcial'))
+    act(() => lastSocket().drop())
+    expect(screen.getByText('Abrindo a conversa…')).toBeTruthy()
+    expect(screen.queryByText('parcial')).toBeNull()
+    expect(screen.queryByText(NOT_LOADED)).toBeNull()
+    expect(locked()).toBe(true)
+  })
+
+  it.each([
+    ['offline', () => goOffline()],
+    ['too many readers', () => act(() => lastSocket().drop(4429))],
+    ['forbidden', () => act(() => lastSocket().drop(4403))],
+  ])('%s: the banner and "not loaded" take the place of the thread, and the composer waits', async (_label, fail) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await renderScreen()
+    open()
+    fail()
+    expect(screen.getByText(NOT_LOADED)).toBeTruthy()
+    expect(screen.queryByText('Abrindo a conversa…')).toBeNull()
+    expect(screen.queryByRole('log')).toBeNull()
+    expect(document.querySelector('.v3-chat-banner')).toBeTruthy()
+    expect(locked()).toBe(true)
+  })
+
+  it('"Tentar agora" goes back to the skeleton and then to the conversation, whose end is followed again', async () => {
+    const watched = []
+    vi.stubGlobal('ResizeObserver', class {
+      observe(target) { watched.push(target) }
+      unobserve() {}
+      disconnect() {}
+    })
+    await renderScreen()
+    open()
+    act(() => lastSocket().drop(4429))
+    expect(screen.getByText(NOT_LOADED)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar agora' }))
+    expect(screen.getByText('Abrindo a conversa…')).toBeTruthy()
+    open()
+    play(...replayed(KEY, turnStart(1)))
+    expect(screen.queryByText(NOT_LOADED)).toBeNull()
+    expect(watched).toContain(screen.getByRole('log'))
+    expect(locked()).toBe(false)
+  })
+
+  it('a connection refused halfway shows the messages that came, and the composer still waits', async () => {
+    await renderScreen()
+    open()
+    play(turnStart(1, 'parcial'))
+    act(() => lastSocket().drop(4429))
+    expect(screen.getByText('parcial')).toBeTruthy()
+    expect(screen.queryByText(NOT_LOADED)).toBeNull()
+    expect(locked()).toBe(true)
+  })
+})
+
 describe('ChatScreen conversation (CA35)', () => {
   it('streams a reply into one bubble with the cursor, then the final text replaces it', async () => {
     await ready()
@@ -205,11 +274,13 @@ describe('ChatScreen conversation (CA35)', () => {
   it('does not announce a turn that was only replayed from the log', async () => {
     await renderScreen()
     open()
-    // the thread is already on screen when the rest of the history arrives
+    // the thread is already on screen (the opening was cut short) when the rest of the history arrives
     play(turnStart(1))
-    play(assistant(2, 'm1', [{ type: 'text', text: 'antiga' }]), f('turn.ended', 3, { subtype: 'success', is_error: false, duration_ms: 1000 }))
-    expect(screen.getAllByRole('status').map((node) => node.textContent)).not.toContain('Resposta de Claude concluída.')
-    play(f('replay.complete', null, { last_seq: 3 }))
+    act(() => lastSocket().drop(4429))
+    expect(screen.getByRole('article', { name: 'Mensagem de Você' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar agora' }))
+    open()
+    play(...replayed(KEY, assistant(2, 'm1', [{ type: 'text', text: 'antiga' }]), f('turn.ended', 3, { subtype: 'success', is_error: false, duration_ms: 1000 })))
     expect(screen.getByText('antiga')).toBeTruthy()
     expect(screen.getAllByRole('status').map((node) => node.textContent)).not.toContain('Resposta de Claude concluída.')
   })
@@ -918,9 +989,14 @@ describe('ChatScreen header actions and the island', () => {
     const last = () => view.reports.filter(Boolean).at(-1)
     open()
     play(turnStart(1), card('p1'))
+    expect(last()?.message).not.toBe('Claude está esperando você.')
+    // The opening cut short shows the request, but it is not news yet.
+    act(() => lastSocket().drop(4429))
     expect(last()).toMatchObject({ message: 'Claude está esperando você.' })
     expect(last()).not.toHaveProperty('announce')
-    play(f('replay.complete', null, { last_seq: 102 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar agora' }))
+    open()
+    play(...replayed(KEY))
     expect(last()).toMatchObject({ message: 'Claude está esperando você.', announce: true })
   })
 

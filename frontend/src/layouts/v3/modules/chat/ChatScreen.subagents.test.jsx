@@ -7,7 +7,7 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import ChatScreen from './ChatScreen.jsx'
 import ChatSessionHost from './ChatSessionHost.jsx'
-import { FakeWebSocket, frames, lastSocket, resetSockets } from './chatTestKit.js'
+import { FakeWebSocket, frames, lastSocket, replayed, resetSockets } from './chatTestKit.js'
 
 // The sub-agents on the screen (fatia 4): the header entry, the strip, the detail in three levels, the links from
 // the thread and from a permission card, and the keyboard (Esc in the detail never interrupts the turn).
@@ -582,18 +582,27 @@ describe('the actions of the detail, read when it opens (card 423)', () => {
     expect(state()).toBe('cancelado')
   })
 
-  it('does not ask before the replay ended', async () => {
+  it('an opening cut short reads what the detail needs, and reads it again once the replay ends', async () => {
+    chatApi.fetchSubagentEvents.mockResolvedValueOnce(page([subCall(4)]))
     render(tree())
     await settle()
     act(() => lastSocket().open())
-    // The failure of an earlier start shows the thread while the replay goes on.
-    play(...withoutInterior, f('status', 9, { code: 'spawn_failed', reason: 'cli_not_found' }))
+    play(userMessage(1), spawn(2), started(3))
+    expect(screen.queryByRole('button', { name: 'Ver subagente' })).toBeNull()
+    expect(chatApi.fetchSubagentEvents).not.toHaveBeenCalled()
+    act(() => lastSocket().drop(4429))
     open()
     await settle()
-    expect(chatApi.fetchSubagentEvents).not.toHaveBeenCalled()
-    expect(within(opened()).getByText(LOADING)).toBeTruthy()
-    play(f('replay.complete', null, { last_seq: 9 }))
-    await settle()
+    expect(chips()).toEqual(['t1'])
     expect(chatApi.fetchSubagentEvents).toHaveBeenCalledTimes(1)
+
+    chatApi.fetchSubagentEvents.mockResolvedValueOnce(page([subCall(4), subResult(5), subCall(6, 't2'), subResult(7, 't2')]))
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar agora' }))
+    act(() => lastSocket().open())
+    play(...replayed(KEY, ended(8, { usage: { tool_uses: 2 } })))
+    await settle()
+    expect(chatApi.fetchSubagentEvents).toHaveBeenCalledTimes(2)
+    expect(chips()).toEqual(['t1', 't2'])
+    expect(opened().querySelector('[data-tool-id="t1"] .v3-chat-chip__state').textContent).toBe('feito')
   })
 })

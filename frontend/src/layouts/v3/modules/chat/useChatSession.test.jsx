@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import { chatApi } from '../../../../services/chatApi.js'
-import { FakeWebSocket, frames, lastSocket, liveSockets, resetSockets } from './chatTestKit.js'
+import { FakeWebSocket, frames, lastSocket, liveSockets, replayed, resetSockets } from './chatTestKit.js'
 import { useChatSession } from './useChatSession.js'
 
 const KEY = 'Pessoal/tn-sandbox::claude::k3x9q2'
@@ -24,13 +24,15 @@ afterEach(() => {
 })
 
 const serve = (...events) => act(() => events.forEach((event) => lastSocket().receive(event)))
+// The opening replay: what the log holds, and its end.
+const load = (...events) => serve(...replayed(KEY, ...events))
 const connected = () => act(() => lastSocket().open())
 
 describe('useChatSession socket ownership', () => {
   it('opens the conversation socket with since=0 and reports the connection', () => {
     const { result } = renderHook(() => useChatSession(KEY))
     expect(FakeWebSocket.instances).toHaveLength(1)
-    expect(lastSocket().url).toMatch(/\/ws\/chat\/Pessoal\/tn-sandbox%3A%3Aclaude%3A%3Ak3x9q2\?since=0$/)
+    expect(lastSocket().url).toMatch(/\/ws\/chat\/Pessoal\/tn-sandbox%3A%3Aclaude%3A%3Ak3x9q2\?since=0&subagent_detail=active$/)
     expect(result.current.connection.state).toBe('connecting')
     connected()
     expect(result.current.connection.state).toBe('open')
@@ -68,7 +70,7 @@ describe('useChatSession socket ownership', () => {
       initialProps: { sessionKey: KEY },
     })
     connected()
-    serve(frame('message.user', 1, { client_msg_id: 'c1', text: 'oi', origin: 'ui' }))
+    load(frame('message.user', 1, { client_msg_id: 'c1', text: 'oi', origin: 'ui' }))
     expect(result.current.state.messages).toHaveLength(1)
     const first = lastSocket()
     rerender({ sessionKey: OTHER })
@@ -84,7 +86,7 @@ describe('useChatSession socket ownership', () => {
     })
     const stale = lastSocket()
     rerender({ sessionKey: OTHER })
-    act(() => stale.receive(frame('message.user', 1, { client_msg_id: 'late', text: 'atrasada', origin: 'ui' })))
+    act(() => replayed(KEY, frame('message.user', 1, { client_msg_id: 'late', text: 'atrasada', origin: 'ui' })).forEach((event) => stale.receive(event)))
     expect(result.current.state.messages).toHaveLength(0)
   })
 })
@@ -106,6 +108,7 @@ describe('useChatSession events and commands', () => {
   it('send puts an optimistic bubble first, then sends the frame with the same ids', () => {
     const { result } = renderHook(() => useChatSession(KEY))
     connected()
+    load()
     let accepted
     act(() => {
       accepted = result.current.send('  faça algo  ')
@@ -138,6 +141,7 @@ describe('useChatSession events and commands', () => {
   it('a rejected send marks the bubble as failed', () => {
     const { result } = renderHook(() => useChatSession(KEY))
     connected()
+    load()
     act(() => result.current.send('oi'))
     const { request_id: requestId } = lastSocket().sent.at(-1)
     serve(frame('command.rejected', null, { request_id: requestId, code: 'capacity_exceeded', message: 'x' }))
@@ -155,7 +159,7 @@ describe('useChatSession events and commands', () => {
   it('interrupt marks the turn as interrupting and sends the frame', () => {
     const { result } = renderHook(() => useChatSession(KEY))
     connected()
-    serve(frame('message.user', 1, { client_msg_id: 'c1', text: 'oi', origin: 'ui' }))
+    load(frame('message.user', 1, { client_msg_id: 'c1', text: 'oi', origin: 'ui' }))
     act(() => result.current.interrupt())
     expect(lastSocket().sent.at(-1)).toMatchObject({ type: 'interrupt' })
     expect(result.current.state.turn.interrupting).toBe(true)
@@ -201,7 +205,7 @@ describe('useChatSession decisions', () => {
     })
     const { result } = renderHook(() => useChatSession(KEY))
     connected()
-    serve(pendingCard)
+    load(pendingCard)
     await act(async () => {
       await result.current.decide(result.current.state.cards[0], { behavior: 'allow' })
     })
@@ -214,7 +218,8 @@ describe('useChatSession decisions', () => {
   it('without a local decision the same resolution is "another device"', () => {
     const { result } = renderHook(() => useChatSession(KEY))
     connected()
-    serve(pendingCard, frame('permission.resolved', 4, { id: 'p1', status: 'allowed', by: 'rest', scope: 'once' }))
+    load(pendingCard)
+    serve(frame('permission.resolved', 4, { id: 'p1', status: 'allowed', by: 'rest', scope: 'once' }))
     expect(result.current.state.cards[0].decidedElsewhere).toBe(true)
   })
 
@@ -225,7 +230,7 @@ describe('useChatSession decisions', () => {
     }))
     const { result } = renderHook(() => useChatSession(KEY))
     connected()
-    serve(pendingCard)
+    load(pendingCard)
     let pending
     act(() => {
       pending = result.current.decide(result.current.state.cards[0], { behavior: 'deny', message: 'não', interrupt: true })
@@ -243,7 +248,7 @@ describe('useChatSession decisions', () => {
     chatApi.decidePermission.mockRejectedValue(new Error('down'))
     const { result } = renderHook(() => useChatSession(KEY))
     connected()
-    serve(pendingCard)
+    load(pendingCard)
     await act(async () => {
       await result.current.decide(result.current.state.cards[0], { behavior: 'allow', scope: 'session' })
     })
@@ -254,7 +259,7 @@ describe('useChatSession decisions', () => {
     chatApi.decidePermission.mockRejectedValue(new Error('down'))
     const { result } = renderHook(() => useChatSession(KEY))
     connected()
-    serve(pendingCard)
+    load(pendingCard)
     await act(async () => {
       await result.current.decide(result.current.state.cards[0], { behavior: 'allow' })
     })
@@ -310,7 +315,7 @@ describe('useChatSession messages handed to a dying socket', () => {
     try {
       const { result } = renderHook(() => useChatSession(KEY))
       connected()
-      serve(frame('status', 1, { code: 'closed', reason: 'idle' }))
+      load(frame('status', 1, { code: 'closed', reason: 'idle' }))
       act(() => lastSocket().drop())
       expect(result.current.connection.state).toBe('reconnecting')
       act(() => vi.advanceTimersByTime(1000))
@@ -329,7 +334,7 @@ describe('useChatSession recovery actions', () => {
   it('resume_failed: "Iniciar nova conversa" calls reset, and session.reset clears the banner', async () => {
     const { result } = renderHook(() => useChatSession(KEY))
     connected()
-    serve(frame('status', 5, { code: 'resume_failed', detail: 'x' }))
+    load(frame('status', 5, { code: 'resume_failed', detail: 'x' }))
     expect(result.current.state.banner.kind).toBe('resume_failed')
     await act(async () => {
       await result.current.reset()
@@ -435,7 +440,7 @@ describe('useChatSession loadInterior (card 423)', () => {
     fetchInterior.mockResolvedValueOnce(page([call(2, 't1')], true)).mockResolvedValueOnce(page([result(3, 't1')], true)).mockResolvedValueOnce(page([], true))
     const { result: hook } = mount()
     connected()
-    serve(started, frame('subagent.ended', 9, { parent_tool_use_id: P, status: 'completed' }))
+    load(started, frame('subagent.ended', 9, { parent_tool_use_id: P, status: 'completed' }))
     await act(() => hook.current.loadInterior(P))
 
     expect(fetchInterior.mock.calls).toEqual([[KEY, P, { since: 0 }], [KEY, P, { since: 2 }], [KEY, P, { since: 3 }]])
@@ -448,7 +453,7 @@ describe('useChatSession loadInterior (card 423)', () => {
     const first = deferred()
     const { result: hook } = mount()
     connected()
-    serve(started)
+    load(started)
     act(() => { hook.current.loadInterior(P); hook.current.loadInterior(P) })
     expect(hook.current.interior).toEqual({ [P]: 'loading' })
     expect(fetchInterior).toHaveBeenCalledTimes(1)
@@ -469,19 +474,166 @@ describe('useChatSession loadInterior (card 423)', () => {
     const late = deferred()
     const { result: hook, rerender } = mount()
     connected()
-    serve(started)
+    load(started)
     act(() => { hook.current.loadInterior(P) })
     rerender(next)
     expect(hook.current.interior).toEqual({})
-    if (next.enabled) serve(started)
+    if (next.enabled) load(started)
+    expect(Object.keys(hook.current.state.subagents.byId)).toEqual(next.enabled ? [P] : [])
     await late.resolve(page([call(2, 't1')]))
 
     expect(hook.current.interior).toEqual({})
     expect(hook.current.state.toolsById).toEqual({})
   })
 
-  it('does not ask the server for active sub-agents only: the filter is not on yet', () => {
-    mount()
-    expect(lastSocket().url).not.toContain('subagent_detail')
+  it('what was read while the opening was cut short is forgotten when the replay ends, so it can be read again', async () => {
+    fetchInterior.mockResolvedValue(page([call(2, 't1')]))
+    const { result: hook } = mount()
+    connected()
+    serve(started)
+    act(() => lastSocket().drop(4429))
+    await act(() => hook.current.loadInterior(P))
+    expect(hook.current.interior).toEqual({ [P]: 'loaded' })
+
+    act(() => hook.current.retryNow())
+    connected()
+    load(frame('subagent.ended', 9, { parent_tool_use_id: P, status: 'completed' }))
+    expect(hook.current.interior).toEqual({})
+    fetchInterior.mockResolvedValue(page([call(2, 't1'), result(3, 't1')]))
+    await act(() => hook.current.loadInterior(P))
+    expect(fetchInterior).toHaveBeenCalledTimes(2)
+    expect(hook.current.state.toolsById.t1.status).toBe('done')
+  })
+})
+
+describe('useChatSession opening in one batch (card 423)', () => {
+  const user = (seq, text = `m${seq}`) => frame('message.user', seq, { client_msg_id: `c${seq}`, text, origin: 'ui' })
+  const agent = (seq, text) => frame('message.assistant', seq, { message_id: `m${seq}`, blocks: [{ type: 'text', text }] })
+  const texts = (result) => result.current.state.messages.map((item) => item.text)
+  const mount = () => {
+    const seen = []
+    const view = renderHook(({ sessionKey }) => {
+      const session = useChatSession(sessionKey)
+      seen.push(session.state.messages.length)
+      return session
+    }, { initialProps: { sessionKey: KEY } })
+    connected()
+    return { ...view, seen }
+  }
+  const reconnect = () => {
+    act(() => vi.advanceTimersByTime(40000))
+    connected()
+  }
+
+  afterEach(() => vi.useRealTimers())
+
+  it('shows nothing until the replay ends, and then everything in one step; live frames enter one by one', () => {
+    const { result, seen } = mount()
+    serve(user(1))
+    serve(agent(2, 'olá'))
+    serve(user(3))
+    expect(texts(result)).toEqual([])
+    load()
+    expect(texts(result)).toEqual(['m1', 'olá', 'm3'])
+    expect(result.current.state).toMatchObject({ replayComplete: true, lastSeq: 3 })
+    expect([...new Set(seen)]).toEqual([0, 3])
+    serve(agent(4, 'ao vivo'))
+    expect(texts(result)).toEqual(['m1', 'olá', 'm3', 'ao vivo'])
+  })
+
+  it('a drop halfway keeps what came, goes on from there still filtered, and loses or repeats nothing', () => {
+    vi.useFakeTimers()
+    const { result } = mount()
+    serve(user(1), user(2))
+    act(() => lastSocket().drop())
+    expect(result.current.connection.state).toBe('reconnecting')
+    expect(texts(result)).toEqual([])
+    reconnect()
+    expect(lastSocket().url).toMatch(/\?since=2&subagent_detail=active$/)
+    load(user(2), user(3))
+    expect(texts(result)).toEqual(['m1', 'm2', 'm3'])
+    expect(result.current.state.resyncing).toBe(false)
+
+    act(() => lastSocket().drop())
+    expect(texts(result)).toEqual(['m1', 'm2', 'm3'])
+    reconnect()
+    expect(lastSocket().url).toMatch(/\?since=3$/)
+    serve(user(4)) // the opening is over: a later replay is not held back
+    expect(texts(result)).toEqual(['m1', 'm2', 'm3', 'm4'])
+  })
+
+  it('stays empty while it only retries ("Sem conexão")', () => {
+    vi.useFakeTimers()
+    const { result } = mount()
+    serve(user(1))
+    act(() => lastSocket().drop())
+    for (let index = 0; index < 4; index += 1) {
+      act(() => vi.advanceTimersByTime(40000))
+      act(() => lastSocket().drop())
+    }
+    expect(result.current.connection.state).toBe('offline')
+    expect(texts(result)).toEqual([])
+  })
+
+  it.each([[4429, 'too_many_readers'], [4403, 'forbidden']])('a connection refused halfway (%i) shows what came, and the next one completes it', (code, name) => {
+    const { result } = mount()
+    serve(user(1))
+    act(() => lastSocket().drop(code))
+    expect(result.current.connection.state).toBe(name)
+    expect(texts(result)).toEqual(['m1'])
+    expect(result.current.state.replayComplete).toBe(false)
+    act(() => result.current.retryNow())
+    connected()
+    serve(user(2))
+    expect(texts(result)).toEqual(['m1'])
+    load(user(3))
+    expect(texts(result)).toEqual(['m1', 'm2', 'm3'])
+  })
+
+  it('a failure of the log is not held back by a connection that will not come back', () => {
+    const { result } = mount()
+    serve(user(1), frame('status', 2, { code: 'spawn_failed', reason: 'cli_not_found' }))
+    expect(result.current.state.banner).toBeNull()
+    act(() => lastSocket().drop())
+    expect(result.current.connection.state).toBe('closed')
+    expect(result.current.state.banner.kind).toBe('spawn_failed')
+  })
+
+  it('what came enters before a message sent meanwhile', () => {
+    const { result } = mount()
+    serve(user(1), frame('turn.ended', 2, { subtype: 'success', is_error: false }))
+    act(() => { result.current.send('nova') })
+    expect(texts(result)).toEqual(['m1', 'nova'])
+    const { client_msg_id: id } = lastSocket().sent.at(-1)
+    load(frame('message.user', 3, { client_msg_id: id, text: 'nova', origin: 'ui' }))
+    expect(result.current.state.messages.map((item) => [item.text, item.status])).toEqual([['m1', 'sent'], ['nova', 'sent']])
+  })
+
+  it('what came enters before an interruption, which is still the user\'s when the turn ends', () => {
+    const { result } = mount()
+    serve(user(1))
+    act(() => result.current.interrupt())
+    expect(result.current.state.turn).toMatchObject({ running: true, interrupting: true })
+    load(frame('turn.ended', 2, { subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_streaming' }))
+    expect(result.current.state.messages.map((item) => item.variant ?? item.kind)).toEqual(['user', 'interrupted'])
+  })
+
+  it('what came enters before a decision, which stays "by me"', async () => {
+    const { result } = mount()
+    serve(frame('permission.request', 1, { id: 'p1', kind: 'tool', tool_name: 'Bash', tool_use_id: 't1', input: {}, allow_session: false }))
+    await act(() => result.current.decide({ id: 'p1' }, { behavior: 'allow' }))
+    expect(result.current.state.cards).toHaveLength(1)
+    load(frame('permission.resolved', 2, { id: 'p1', status: 'allowed', by: 'rest', scope: 'once' }))
+    expect(result.current.state.cards[0]).toMatchObject({ status: 'allowed', decidedElsewhere: false })
+  })
+
+  it('changing the conversation halfway drops what came', () => {
+    const { result, rerender } = mount()
+    serve(user(1, 'da primeira'))
+    rerender({ sessionKey: OTHER })
+    connected()
+    act(() => { result.current.interrupt() })
+    load(user(1, 'da segunda'))
+    expect(texts(result)).toEqual(['da segunda'])
   })
 })
