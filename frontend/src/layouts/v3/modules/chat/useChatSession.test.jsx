@@ -590,6 +590,17 @@ describe('useChatSession opening in one batch (card 423)', () => {
     expect(texts(result)).toEqual(['m1', 'm2', 'm3'])
   })
 
+  it('the draft survives an opening that was refused and the one that follows', () => {
+    const { result } = mount()
+    act(() => result.current.setDraft('rascunho'))
+    act(() => lastSocket().drop(4429))
+    expect(result.current.draft).toBe('rascunho')
+    act(() => result.current.retryNow())
+    connected()
+    load(user(1))
+    expect(result.current.draft).toBe('rascunho')
+  })
+
   it('a failure of the log is not held back by a connection that will not come back', () => {
     const { result } = mount()
     serve(user(1), frame('status', 2, { code: 'spawn_failed', reason: 'cli_not_found' }))

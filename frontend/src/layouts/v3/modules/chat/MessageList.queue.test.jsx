@@ -103,4 +103,15 @@ describe('motion of the messages that change place', () => {
     rerender(<MessageList {...base} messages={[user('u1', 'primeira')]} queue={[waiting('u2', 'segunda'), waiting('u3', 'terceira')]} />)
     expect(animate).toHaveBeenCalledTimes(1)
   })
+
+  it('the rest of the history, arriving in the render that ends the replay, does not slide in (card 423)', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    const animate = animateStub()
+    const { rerender } = render(<MessageList {...base} live={false} messages={[user('u1', 'primeira')]} />)
+    rerender(<MessageList {...base} messages={[user('u1', 'primeira'), user('u2', 'segunda')]} />)
+    expect(animate).not.toHaveBeenCalled()
+
+    rerender(<MessageList {...base} messages={[user('u1', 'primeira'), user('u2', 'segunda'), user('u3', 'nova')]} />)
+    expect(animate).toHaveBeenCalledTimes(1)
+  })
 })
