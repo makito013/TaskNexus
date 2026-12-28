@@ -218,6 +218,63 @@ export function reasonForbidsSession(reason) {
   return reason === 'protected_path' || reason === 'shell_in_accept_edits' || reason === 'protected_tool'
 }
 
+// -- the card of a request about the browser of the user (card 349) --
+const BROWSER_REASON = 'browser_action'
+const BROWSER_TOOL_PREFIX = 'mcp__claude-in-chrome__'
+const BROWSER_SESSION_LABEL = 'Permitir o navegador nesta conversa'
+const BROWSER_SESSION_HINT = 'Vale para este navegador, até a conversa ficar parada ou você trocar de navegador.'
+
+const listOf = (value) => (Array.isArray(value) ? value : [])
+const browserToolName = (name) => String(name ?? '').replace(BROWSER_TOOL_PREFIX, '')
+
+// { verb, object(input) } of each tool. A tool that is not here, or whose input says nothing, shows its own name.
+const BROWSER_REQUESTS = {
+  navigate: { verb: 'abrir no navegador', object: (input) => input.url },
+  computer: { verb: 'agir na página do navegador', object: (input) => [input.action, input.text].filter(Boolean).join(': ') },
+  form_input: { verb: 'preencher um campo no navegador', object: (input) => input.value },
+  javascript_tool: { verb: 'executar JavaScript no navegador', object: (input) => input.text },
+  file_upload: { verb: 'enviar arquivo pelo navegador', object: (input) => listOf(input.paths).join('\n') },
+  upload_image: { verb: 'enviar imagem pelo navegador' },
+  gif_creator: { verb: 'gravar um GIF do navegador' },
+  browser_batch: {
+    verb: 'executar várias ações no navegador',
+    object: (input) => listOf(input.actions).map((action) => browserToolName(action?.name)).filter(Boolean).join(', '),
+  },
+  read_page: { verb: 'ler a página do navegador' },
+  get_page_text: { verb: 'ler a página do navegador' },
+  find: { verb: 'buscar na página do navegador', object: (input) => input.query },
+  read_console_messages: { verb: 'ler o console do navegador' },
+  read_network_requests: { verb: 'ler as requisições de rede do navegador' },
+}
+
+function browserNotice(selecting, name, others) {
+  if (!selecting) return name ? `Navegador: ${name}.` : 'O nome do navegador em uso não foi confirmado.'
+  return [
+    name ? null : 'O nome deste navegador não foi confirmado. Confira o identificador nos detalhes do pedido.',
+    others.length > 0 ? `Outros navegadores conectados: ${others.join(', ')}.` : null,
+  ].filter(Boolean).join(' ') || null
+}
+
+// What a permission card says and offers when it is about the browser; null for any other card.
+//   -> { request: { verb, object }, notice, canGrant, sessionLabel, sessionHint }
+// `canGrant` is false for the choice of a browser: it is only ever allowed once.
+export function browserCardText(card) {
+  if (card.reason !== BROWSER_REASON) return null
+  const tool = browserToolName(card.toolName)
+  const selecting = tool === 'select_browser'
+  const entry = Object.hasOwn(BROWSER_REQUESTS, tool) ? BROWSER_REQUESTS[tool] : { verb: 'usar o navegador' }
+  const value = entry.object?.(card.input ?? {})
+  const object = typeof value === 'object' ? '' : String(value ?? '')
+  return {
+    request: { verb: entry.verb, object: selecting ? card.browserName : object || tool },
+    // The card marks the invisible characters of the object; a notice is shown as it comes.
+    notice: markInvisibleChars(browserNotice(selecting, card.browserName, card.otherBrowserNames)),
+    canGrant: !selecting,
+    sessionLabel: BROWSER_SESSION_LABEL,
+    sessionHint: BROWSER_SESSION_HINT,
+  }
+}
+
 // Phrase and pet state the chat route reports to the shell (Designer 3.1).
 // `subagentsWorking`: sub-agents still running after the turn (card 334); no "Aviso quando terminar": the end of
 // the turn was already notified and nothing notifies the end of a sub-agent.

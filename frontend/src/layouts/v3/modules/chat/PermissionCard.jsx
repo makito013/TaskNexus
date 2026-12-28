@@ -3,7 +3,7 @@ import ApprovalCard from '../../components/ApprovalCard/ApprovalCard.jsx'
 import { summarizeTool } from '../../../../utils/toolSummaries.js'
 import { markInvisibleChars } from '../../../../utils/visibleControlChars.js'
 import ApprovalSheet from './ApprovalSheet.jsx'
-import { cardStatus, permissionReasonText, reasonForbidsSession, subagentDescription, subagentOriginText } from './chatLabels.js'
+import { browserCardText, cardStatus, permissionReasonText, reasonForbidsSession, subagentDescription, subagentOriginText } from './chatLabels.js'
 import PlanCard from './cards/PlanCard.jsx'
 import QuestionCard from './cards/QuestionCard.jsx'
 
@@ -108,12 +108,15 @@ function ToolPermission({ card, agentName, context, subagent, onOpenSubagent, st
   const [sheetOpen, setSheetOpen] = useState(false)
   const summary = summarizeTool(card.toolName, card.input)
   const details = toolDetails(summary, card)
-  const connector = card.connector ?? summary.connector ?? null
+  // The browser of the user is an MCP server too, but not a connector of the account: it has its own words and grant.
+  const browser = browserCardText(card)
+  const request = browser?.request ?? summary.request
+  const connector = browser ? null : card.connector ?? summary.connector ?? null
   // A gate of the product asked (a protected path, a shell in the mode that edits without asking, a file outside the
   // folders): the card says why, and it never offers "allow for this conversation" for the first two, whatever
   // `allow_session` says (the server refuses it too).
-  const notice = permissionReasonText(card.reason)
-  const allowSession = card.allowSession && !reasonForbidsSession(card.reason)
+  const notice = browser ? browser.notice : permissionReasonText(card.reason)
+  const allowSession = card.allowSession && !reasonForbidsSession(card.reason) && (!browser || browser.canGrant)
   const sheetOnPhone = phone && sheetOpen
 
   // The sheet closes with a decision: the focus goes to the composer once the dialog has handed it back
@@ -149,10 +152,12 @@ function ToolPermission({ card, agentName, context, subagent, onOpenSubagent, st
     <>
       <ApprovalCard
         agentName={agentName}
-        summary={summary.request}
+        summary={request}
         context={context}
         connector={connector}
         allowSession={allowSession}
+        sessionLabel={browser?.sessionLabel}
+        sessionHint={browser?.sessionHint}
         notice={notice}
         details={details}
         label={subagent ? `Pedido do subagente ${subagentDescription(subagent)}. Pedido de permissão` : 'Pedido de permissão'}
@@ -172,10 +177,12 @@ function ToolPermission({ card, agentName, context, subagent, onOpenSubagent, st
       {sheetOnPhone ? (
         <ApprovalSheet
           agentName={agentName}
-          summary={summary.request}
+          summary={request}
           context={context}
           connector={connector}
           allowSession={allowSession}
+          sessionLabel={browser?.sessionLabel}
+          sessionHint={browser?.sessionHint}
           notice={notice}
           details={details}
           hasDiff={Boolean(summary.diff)}

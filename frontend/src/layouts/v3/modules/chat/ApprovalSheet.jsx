@@ -24,6 +24,7 @@ const TABS = [
 //   hasDiff        `details` is a diff (Edit/Write): it gets its own "Diff" tab; otherwise the details
 //                  (the tool input) sit under the summary and there is no tab bar
 //   details        the node the consumer built (diff or input), rendered as text
+//   sessionLabel, sessionHint  words of the session-wide permission (see ApprovalActions)
 //   returnFocusTo  where the focus goes when it closes without a decision (the card's summary button)
 //   onSettled      the request stopped waiting for the person (decided elsewhere, expired): the sheet closes
 //                  by itself and the parent decides where the focus goes (the composer). Falls back to onClose.
@@ -35,6 +36,8 @@ export default function ApprovalSheet({
   context = null,
   connector = null,
   allowSession = false,
+  sessionLabel,
+  sessionHint,
   details = null,
   notice = null,
   hasDiff = false,
@@ -103,6 +106,8 @@ export default function ApprovalSheet({
           <ApprovalActions
             requestId={requestId}
             allowSession={allowSession}
+            sessionLabel={sessionLabel}
+            sessionHint={sessionHint}
             connector={connector}
             sending={status === 'sending'}
             pendingAction={pendingAction}

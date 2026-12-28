@@ -12,6 +12,7 @@ import './ApprovalCard.css'
 //   context        short text at the right of the first line (folder, project)
 //   connector      name of the account connector behind the request, or null
 //   allowSession   the server allows a session-wide permission for this request (never for a connector)
+//   sessionLabel, sessionHint  words of that permission, when not the general ones (see ApprovalActions)
 //   notice         one sentence of the product under the request (why a gate asked), as plain text
 //   details        content of "Ver detalhes" (diff, input), rendered by the consumer as text
 //   status         pending | sending | error | allowed | allowed_session | denied | denied_stop
@@ -61,6 +62,8 @@ export default function ApprovalCard({
   context = null,
   connector = null,
   allowSession = false,
+  sessionLabel,
+  sessionHint,
   details = null,
   notice = null,
   status = 'pending',
@@ -190,6 +193,8 @@ export default function ApprovalCard({
       <ApprovalActions
         requestId={requestId}
         allowSession={allowSession}
+        sessionLabel={sessionLabel}
+        sessionHint={sessionHint}
         connector={connector}
         sending={sending}
         pendingAction={pendingAction}
