@@ -573,6 +573,15 @@ _STATUS_TEXTS = {
 }
 
 
+_CHROME_COMMAND = re.compile(r"/chrome(?:\s+(.*))?", re.DOTALL | re.IGNORECASE)
+
+
+def chrome_command_request(text: str) -> str | None:
+    """The text typed after `/chrome` (empty when it came alone), or None when the message is not that command."""
+    match = _CHROME_COMMAND.fullmatch(text)
+    return None if match is None else match.group(1) or ""
+
+
 def chrome_command_prompt(status: str, request: str = "") -> str:
     """What the model receives in place of `/chrome` (with `request`, the text typed after it)."""
     prompt = (

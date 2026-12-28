@@ -186,6 +186,10 @@ class ChatRuntime:
     # start without their tools.
     connector_settle_seconds = 15.0
     connector_poll_seconds = 0.5
+    # `/chrome` (card 349): how long the state of the browser server may take, the whole query included. Well under
+    # `command_timeout`, which also covers the message that follows.
+    chrome_status_seconds = 5.0
+    chrome_poll_seconds = 0.5
 
     def __init__(
         self,
@@ -371,13 +375,47 @@ class ChatRuntime:
                 self._forget_client_id(client_msg_id)  # not written: a resend must not be taken as a duplicate
                 raise
             await self._emit_state()
-            await self.process.query(text)
+            await self._query(text)
         except BaseException as exc:
             # A turn that never started must not hold the chat "running" (and the queue shut) for ever.
             self.turn.active = False
             if isinstance(exc, Exception):
                 await self._settle_idle()
             raise
+
+    async def _query(self, text: str) -> None:
+        """Hand a message, already logged as it was typed, to the process. `/chrome` goes as the state of browser access
+        plus the text after it (card 349); in an automation chat nobody typed it, so it goes as it is."""
+        request = browser.chrome_command_request(text) if self.spec.unattended is None else None
+        if request is not None:
+            reading = await self._browser_reading() if self.spec.chrome else None
+            status = browser.chrome_status(self.spec.chrome, self.spec.chrome_off_reason, reading)
+            text = browser.chrome_command_prompt(status, request)
+            # A turn the CLI started by itself may have come and gone during that wait: this one is ours.
+            self.turn.active, self.turn.injected = True, False
+        await self.process.query(text)
+
+    async def _browser_reading(self) -> str | None:
+        """The last reading of the browser server completed within `chrome_status_seconds`; None when there was none or
+        the query failed. One deadline around it all: a single status call may take a minute. Runs in the owner task."""
+        reading: str | None = None
+
+        async def poll() -> None:
+            nonlocal reading
+            while True:
+                reading = browser.server_reading(await self.process.get_mcp_status())
+                if browser.reading_is_final(reading):
+                    return
+                await asyncio.sleep(self.chrome_poll_seconds)
+
+        try:
+            await asyncio.wait_for(poll(), self.chrome_status_seconds)
+        except asyncio.TimeoutError:
+            pass
+        except Exception as exc:  # noqa: BLE001 - only information: the message goes out all the same
+            logger.warning("chat %s: could not read the browser status (%s)", self.session_key, type(exc).__name__)
+            return None
+        return reading
 
     @staticmethod
     def _user_payload(message_id: str, client_msg_id: str | None, text: str, delivery: str) -> dict:
@@ -418,7 +456,7 @@ class ChatRuntime:
             try:
                 await self.hub.publish("message.dequeued", {"message_id": item.message_id})
                 await self._emit_state()
-                await self.process.query(item.text)
+                await self._query(item.text)
             except Exception:  # noqa: BLE001 - the turn did not start: tell the user, free the chat
                 logger.warning("chat %s: could not hand a queued message to the process", self.session_key,
                                exc_info=True)

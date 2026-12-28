@@ -81,6 +81,7 @@ def test_without_a_live_process_the_list_is_the_disk_and_the_registry(env, home,
 
     items = commands_of(env, key)
     assert items["mine"]["source"] == "project" and "compact" in items
+    assert items["chrome"]["handling"] == "dispatch" and items["chrome"]["description"]
 
 
 def test_an_unknown_conversation_is_a_404(env):
@@ -179,7 +180,7 @@ def test_models_are_seeded_once_and_the_edits_survive_another_boot(env):
 
     models = {m["value"]: m for m in asyncio.run(reboot())}
     assert len(models) == 4 and models["opus"]["display_name"] == "My Opus" and models["opus"]["enabled"] is False
-    assert [row[0] for row in env.sql("SELECT COUNT(*) FROM chat_commands")] == [19]
+    assert [row[0] for row in env.sql("SELECT COUNT(*) FROM chat_commands")] == [20]
 
 
 @pytest.mark.parametrize("body", [{"models": [{"value": "--mcp-config=x"}]}, {"models": {}}, {"models": [{"value": "a b"}]}])

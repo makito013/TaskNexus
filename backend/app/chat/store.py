@@ -150,6 +150,8 @@ _SEED_COMMANDS = (
     ("color", "Mudar a cor da sessão", "dispatch"),
     ("fast", "Alternar o modo rápido", "dispatch"),
     ("output-style", "Escolher o estilo de resposta", "dispatch"),
+    # Never reaches the CLI as a command: the runtime puts the state of browser access in its place (card 349).
+    ("chrome", "Ver a conexão com o seu navegador Chrome", "dispatch"),
     ("login", None, "hidden"),
     ("logout", None, "hidden"),
     ("theme", None, "hidden"),
