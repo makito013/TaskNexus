@@ -27,7 +27,7 @@ from .models import (
     SCHEDULE_INTERVAL_MINUTES, SCHEDULE_KINDS, SCHEDULE_MISSED_WINDOW_SECONDS, SCHEDULE_PASS_GAP_SECONDS,
     SCHEDULE_PENDING_MAX, SCHEDULE_PREVIEW_COUNT, SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, WALL_KINDS, AutoInput, AutomationInput,
     DashboardGridCreateInput, DashboardGridPatchInput, DashboardGridPinInput, EnabledInput, GridCreateInput,
-    GridMoveInput, GridPinInput, GridRenameInput, GridSwapInput, GridUnpinInput, LayoutInput, PanelInput, PreviewRequest, RunRequest,
+    GridMoveInput, GridPinInput, GridRenameInput, GridSwapInput, GridUnpinInput, LayoutInput, PanelInput, PreviewRequest, RunRequest, SavedGridsInput, DiscardGridsInput,
     ScheduleConfig, SchedulePreviewRequest, SwitchAgentInput, TimezoneInput, TriageInput, TriggerConfig, TriggerContext,
     parse,
 )
@@ -1160,7 +1160,7 @@ class AutomationService:
         every open run, chat and terminal, named in `open_keys`, and what was taken out of a grid and still exists."""
         now = self._clock()
         layouts = [row for row in await self.store.list_layouts("dashboard", None) if row["kind"] == "chat_grid"]
-        if not layouts:
+        if not layouts and not include_all:
             return {"rows": [], "grids": [], "generated_at": now}
         items, rows = await self._conversations(layouts)
         grids, shown = [], {}  # `shown` keeps the order of the grids and drops the repeated keys
@@ -1568,6 +1568,19 @@ class AutomationService:
         with _layout_refusals():
             return _written(await self.store.move_layout(layout_id, direction))
 
+    # The grids saved in the monitors the Dashboard replaced (card 435). Nothing moves without the person asking.
+
+    async def saved_grids(self) -> dict:
+        return _saved_out(await self.store.list_saved_grids())
+
+    async def import_saved_grids(self, raw: object) -> dict:
+        created, left, rows = await self.store.import_saved_grids(parse(SavedGridsInput, raw).ids)
+        return {**_saved_out(left), "created": [_grid_out(row) for row in created], "layouts": [_grid_out(row) for row in rows]}
+
+    async def discard_saved_grids(self, raw: object) -> dict:
+        grids = parse(DiscardGridsInput, raw).grids
+        return _saved_out(await self.store.discard_saved_grids({grid.id: grid.revision for grid in grids}))
+
     # The routes of phase 1 (C24.7), only for a tab opened before the update: the whole list, last writer wins.
 
     async def get_layout(self, layout_id: str) -> dict:
@@ -1698,6 +1711,13 @@ def _check_overflow(count: int) -> None:
     """The bound of the stored panels once the caps of the seats do not apply."""
     if count > MAX_OVERFLOW_PANELS:
         raise AutomationError("too_many_panels", f"a grid stores at most {MAX_OVERFLOW_PANELS} panels", field="panels")
+
+
+def _saved_out(rows: list[dict]) -> dict:
+    return {"grids": [
+        {"id": row["id"], "name": row["name"], "source": row["source"], "workspace_key": row["workspace_key"],
+         "panel_count": len(row["panels"]), "revision": row["revision"]} for row in rows
+    ]}
 
 
 def _grid_out(row: dict) -> dict:

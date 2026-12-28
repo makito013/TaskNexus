@@ -3,15 +3,9 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, act, waitFor, within } from '@testing-library/react'
 import { automationsApi } from '../../../../services/automationsApi.js'
 import { chatApi } from '../../../../services/chatApi.js'
-import { monitorApi } from '../../../../services/monitorApi.js'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
-import { GRID_LIMITS, gridListOf, gridOf } from '../../../../test/monitorGridFixtures.js'
-import { rowKey } from './activityModel.js'
-import LiveGrid from './LiveGrid.jsx'
-import MonitorScreen, { DESKTOP_QUERY, PHONE_QUERY } from './MonitorScreen.jsx'
-import { readActiveGrid, resetMonitorPrefsMemoryForTests, writeActiveGrid } from './monitorPrefs.js'
-import { ACTIVITY_POLL_MS, useActivity } from './useActivity.js'
-import { REREAD_MIN_INTERVAL_MS, useMonitorLayout } from './useMonitorLayout.js'
+import { panelKey, rowKey } from './activityModel.js'
+import LiveGrid, { DeadPanel } from './LiveGrid.jsx'
 import { RELEASE_OFF_SCREEN_MS, terminalSlotsOf, useTerminalGate } from './useTerminalGate.js'
 
 // Several grids on one page (card 432), with the real panels: only the terminal (xterm + its socket), the chat socket and
@@ -51,8 +45,8 @@ const ROWS = [automationRow('c', 'Revisar'), terminalRow('t', 'Deploy'), termina
 
 const chat = (id) => ({ kind: 'chat', ref: { run_id: id } })
 const terminal = (id) => ({ kind: 'terminal', ref: { run_id: id } })
-const gridA = (panels, revision = 1) => gridOf(panels, { id: 'automations', name: 'Grade A', position: 0, revision })
-const gridB = (panels, revision = 1) => gridOf(panels, { id: 'g_b', name: 'Grade B', position: 1, revision })
+const gridA = (panels) => ({ id: 'g_a', name: 'Grade A', panels })
+const gridB = (panels) => ({ id: 'g_b', name: 'Grade B', panels })
 
 const USAGE = [
   'You are currently using your subscription to power your Claude Code usage', '',
@@ -67,56 +61,39 @@ const AGENTS = {
   ],
 }
 
-let phoneListeners = []
-const matchesAt = (query, width) => (query === PHONE_QUERY && width <= 767) || (query === DESKTOP_QUERY && width >= 1280)
-function viewport(width) {
-  phoneListeners = []
-  vi.stubGlobal('matchMedia', (query) => ({
-    matches: matchesAt(query, width),
-    addEventListener(_type, handler) { phoneListeners.push({ query, handler }) },
-    removeEventListener() {},
-  }))
-}
-const resizeTo = (width) => act(() => {
-  for (const { query, handler } of phoneListeners) handler({ matches: matchesAt(query, width) })
-})
-
-// The screen of the test: one reader of the activity, one writer of the grids, one gate, one LiveGrid per grid of `show`.
+// The screen of the test: the activity and the grids are its state, with one gate and one LiveGrid per grid.
 let host
-function Host({ show, actions }) {
+function Host({ initial, actions }) {
+  const [rows, setRows] = useState(initial.rows)
+  const [layouts, setLayouts] = useState(initial.layouts)
   const [hiddenId, setHiddenId] = useState(null)
-  const activity = useActivity({ source: 'automations' })
-  const grids = useMonitorLayout({ source: 'automations' })
   const [phone, setPhone] = useState(false)
-  const rowsByKey = new Map(activity.rows.map((row) => [rowKey(row), row]))
-  const queueReady = activity.status === 'ready'
+  const rowsByKey = new Map(rows.map((row) => [rowKey(row), row]))
   const gate = useTerminalGate({
     phone,
-    slots: show.flatMap((id) => terminalSlotsOf({
-      gridId: id, panels: grids.layouts.find((grid) => grid.id === id)?.panels ?? [], rowsByKey, queueReady, inView: id !== hiddenId,
-    })),
+    slots: layouts.filter((grid) => grid.id !== hiddenId).flatMap((grid) => terminalSlotsOf({ gridId: grid.id, panels: grid.panels, rowsByKey })),
   })
-  const [announce] = useState(() => vi.fn())
-  host = { grids, activity, setPhone, setHiddenId, announce }
+  host = { setRows, setLayouts, setPhone, setHiddenId }
+  const unpin = (id, key) => setLayouts((current) => current.map((grid) => (
+    grid.id === id ? { ...grid, panels: grid.panels.filter((panel) => panelKey(panel) !== key) } : grid
+  )))
   return (
     <>
-      {show.map((id) => (
-        <div key={id} data-testid={id}>
+      {layouts.map((grid) => (
+        <div key={grid.id} data-testid={grid.id}>
           <LiveGrid
-            gridId={id}
-            grids={grids}
-            announce={announce}
+            gridId={grid.id}
+            name={grid.name}
+            panels={grid.panels}
             rowsByKey={rowsByKey}
-            queueReady={queueReady}
             panelsPerRow={2}
-            onPanelsPerRowChange={() => {}}
-            onUnpin={grids.unpin}
+            onUnpin={(key) => unpin(grid.id, key)}
             onOpenChat={() => {}}
             onSeeDenied={() => {}}
             waiting={{ actions, notify: () => {} }}
             phone={phone}
-            inView={id !== hiddenId}
             gate={gate}
+            renderPanel={(_panel, row, props) => (row ? null : <DeadPanel {...props} hint="" />)}
           />
         </div>
       ))}
@@ -132,11 +109,8 @@ const deferred = () => {
   return { promise, resolve }
 }
 
-async function mountGrids(layouts, { show = ['automations', 'g_b'], rows = ROWS, actions = {} } = {}) {
-  monitorApi.fetchActivity.mockResolvedValue({ rows })
-  monitorApi.fetchGrids.mockResolvedValue(gridListOf(...layouts))
-  const view = render(<Host show={show} actions={actions} />)
-  await waitFor(() => expect(host.grids.status === 'ready' && host.activity.status === 'ready').toBe(true))
+async function mountGrids(layouts, { rows = ROWS, actions = {} } = {}) {
+  const view = render(<Host initial={{ rows, layouts }} actions={actions} />)
   await flush()
   return view
 }
@@ -145,7 +119,7 @@ const REFERENCES = ['aria-labelledby', 'aria-controls', 'aria-describedby', 'for
 function expectOwnIds() {
   const ids = [...document.querySelectorAll('[id]')].map((node) => node.id)
   expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([])
-  for (const id of ['automations', 'g_b']) {
+  for (const id of ['g_a', 'g_b']) {
     const root = screen.getByTestId(id)
     for (const name of REFERENCES) {
       for (const node of root.querySelectorAll(`[${name}]`)) {
@@ -157,19 +131,11 @@ function expectOwnIds() {
   }
 }
 
-let now
 beforeEach(() => {
   frames.mounts.length = 0
   frames.unmounts.length = 0
   frames.props.clear()
   sockets.length = 0
-  window.localStorage.clear()
-  resetMonitorPrefsMemoryForTests()
-  now = 5_000_000
-  vi.spyOn(Date, 'now').mockImplementation(() => now)
-  vi.spyOn(monitorApi, 'fetchActivity')
-  vi.spyOn(monitorApi, 'fetchGrids')
-  vi.spyOn(monitorApi, 'unpinGrid')
   vi.spyOn(chatApi, 'fetchEvents').mockResolvedValue({ events: [], last_seq: 0 })
   vi.spyOn(automationsApi, 'fetchAgentOptions').mockResolvedValue(AGENTS)
 })
@@ -193,10 +159,10 @@ describe('ids of two grids on one page (CA1)', () => {
 
   it('"Trocar agente" open in both: own ids and own radio groups', async () => {
     await mountGrids([gridA(both), gridB(both)])
-    for (const id of ['automations', 'g_b']) fireEvent.click(inGrid(id).getByRole('button', { name: /^Trocar o agente/ }))
+    for (const id of ['g_a', 'g_b']) fireEvent.click(inGrid(id).getByRole('button', { name: /^Trocar o agente/ }))
     await waitFor(() => expect(screen.getAllByRole('radio', { name: /Claude 2/ })).toHaveLength(2))
     expectOwnIds()
-    const choices = ['automations', 'g_b'].map((id) => inGrid(id).getByRole('radio', { name: /Claude 2/ }))
+    const choices = ['g_a', 'g_b'].map((id) => inGrid(id).getByRole('radio', { name: /Claude 2/ }))
     fireEvent.click(choices[0])
     fireEvent.click(choices[1])
     expect(choices.map((choice) => choice.checked)).toEqual([true, true])
@@ -208,7 +174,7 @@ describe('ids of two grids on one page (CA1)', () => {
       for (const { options } of sockets) options.onEvent({ type: 'system.notice', kind: 'synthetic', seq: 1, ts: 1, text: USAGE })
     })
     expectOwnIds()
-    fireEvent.click(inGrid('automations').getByRole('button', { name: 'Ver detalhes' }))
+    fireEvent.click(inGrid('g_a').getByRole('button', { name: 'Ver detalhes' }))
     expect(screen.getByRole('dialog', { name: 'Uso do plano' })).toBeTruthy()
     expect(screen.getByRole('region', { name: 'O que mais pesa no uso' })).toBeTruthy()
     expectOwnIds()
@@ -221,27 +187,6 @@ describe('ids of two grids on one page (CA1)', () => {
     expect(screen.getByRole('alertdialog', { name: 'Assumir este terminal?' })).toBeTruthy()
     expectOwnIds()
   })
-
-  it.each([
-    ['empty grids', [gridA([]), gridB([])]],
-    ['the limit of grids', [
-      gridA(both), gridB([]),
-      ...Array.from({ length: GRID_LIMITS.max_layouts - 2 }, (_, i) => gridOf([], { id: `g_${i}`, name: `Grade ${i}`, position: i + 2 })),
-    ]],
-  ])('%s, on the desktop and on the phone', async (_name, layouts) => {
-    await mountGrids(layouts)
-    expectOwnIds()
-    act(() => host.setPhone(true))
-    expectOwnIds()
-  })
-
-  it('a bound grid has no tabs and no actions on the grids', async () => {
-    await mountGrids([gridA(both), gridB([])])
-    for (const role of ['tablist', 'tabpanel']) expect(screen.queryByRole(role)).toBeNull()
-    expect(screen.queryByRole('button', { name: /Renomear|Excluir|Nova grade/ })).toBeNull()
-    act(() => host.setPhone(true))
-    expect(screen.queryByRole('button', { name: /Trocar de grade/ })).toBeNull()
-  })
 })
 
 describe('the focus stays in its grid (CA2)', () => {
@@ -251,78 +196,53 @@ describe('the focus stays in its grid (CA2)', () => {
     return button
   }
 
-  it('the answer of a write in one grid', async () => {
-    const answer = deferred()
-    monitorApi.unpinGrid.mockReturnValue(answer.promise)
-    await mountGrids([gridA([chat('c')]), gridB([chat('c')])])
-    const leave = focusIn('automations', 'Soltar Revisar da grade')
-    fireEvent.click(leave)
-    const held = focusIn('g_b', 'Soltar Revisar da grade')
-    await act(async () => answer.resolve({ layout: gridA([], 2), layouts: [gridA([], 2), gridB([chat('c')])] }))
-    expect(inGrid('automations').queryByRole('article')).toBeNull()
-    expect(document.activeElement).toBe(held)
-  })
-
-  it('a re-read finds the other grid deleted: it draws nothing, and nothing is announced per grid', async () => {
-    await mountGrids([gridA([chat('c')]), gridB([chat('w')])])
-    const held = focusIn('g_b', 'Soltar Esperando da grade')
-    monitorApi.fetchGrids.mockResolvedValue(gridListOf(gridB([chat('w')])))
-    now += REREAD_MIN_INTERVAL_MS + 1
-    await act(async () => { window.dispatchEvent(new Event('focus')) })
-    expect(host.grids.notice.kind).toBe('deleted_elsewhere')
-    expect(screen.getByTestId('automations').childElementCount).toBe(0)
-    expect(document.activeElement).toBe(held)
-    expect(host.announce).not.toHaveBeenCalled()
-  })
-
   it('the agents of "Trocar agente" arrive late', async () => {
     const answer = deferred()
     automationsApi.fetchAgentOptions.mockReturnValue(answer.promise)
     await mountGrids([gridA([chat('w')]), gridB([chat('c')])])
-    fireEvent.click(focusIn('automations', /^Trocar o agente/))
-    const held = focusIn('g_b', 'Soltar Revisar da grade')
+    fireEvent.click(focusIn('g_a', /^Trocar o agente/))
+    const held = focusIn('g_b', 'Tirar Revisar da grade')
     await act(async () => answer.resolve(AGENTS))
-    expect(inGrid('automations').getByRole('radio', { name: /Claude 2/ })).toBeTruthy()
+    expect(inGrid('g_a').getByRole('radio', { name: /Claude 2/ })).toBeTruthy()
     expect(document.activeElement).toBe(held)
   })
 
   it('the agents take the focus when the person stayed', async () => {
     await mountGrids([gridA([chat('w')]), gridB([])])
-    fireEvent.click(focusIn('automations', /^Trocar o agente/))
-    await waitFor(() => expect(document.activeElement).toBe(inGrid('automations').getByRole('radio', { name: /Claude 2/ })))
+    fireEvent.click(focusIn('g_a', /^Trocar o agente/))
+    await waitFor(() => expect(document.activeElement).toBe(inGrid('g_a').getByRole('radio', { name: /Claude 2/ })))
     fireEvent.keyDown(document.activeElement, { key: 'Escape' })
-    await waitFor(() => expect(document.activeElement).toBe(inGrid('automations').getByRole('button', { name: /^Trocar o agente/ })))
+    await waitFor(() => expect(document.activeElement).toBe(inGrid('g_a').getByRole('button', { name: /^Trocar o agente/ })))
   })
 
   it('the switch of the agent answers late', async () => {
     const answer = deferred()
     await mountGrids([gridA([chat('w')]), gridB([chat('c')])], { actions: { switchAgent: () => answer.promise } })
-    fireEvent.click(focusIn('automations', /^Trocar o agente/))
+    fireEvent.click(focusIn('g_a', /^Trocar o agente/))
     fireEvent.click(await screen.findByRole('radio', { name: /Claude 2/ }))
-    fireEvent.click(inGrid('automations').getByRole('button', { name: 'Trocar agente' }))
-    const held = focusIn('g_b', 'Soltar Revisar da grade')
+    fireEvent.click(inGrid('g_a').getByRole('button', { name: 'Trocar agente' }))
+    const held = focusIn('g_b', 'Tirar Revisar da grade')
     await act(async () => {
       answer.resolve({})
       await new Promise((resolve) => { setTimeout(resolve, 20) })
     })
-    expect(inGrid('automations').queryByRole('radio', { name: /Claude 2/ })).toBeNull()
+    expect(inGrid('g_a').queryByRole('radio', { name: /Claude 2/ })).toBeNull()
     expect(document.activeElement).toBe(held)
   })
 
   // The person acted in the other grid and the control they used went away: the focus is on <body>, in no grid at all.
-  it('the agents arrive after "Soltar" took its own panel away in the other grid', async () => {
+  it('the agents arrive after "Tirar" took its own panel away in the other grid', async () => {
     const answer = deferred()
     automationsApi.fetchAgentOptions.mockReturnValue(answer.promise)
     const layouts = [gridA([chat('w')]), gridB([chat('c')])]
-    monitorApi.unpinGrid.mockResolvedValue({ layout: gridB([], 2), layouts: [layouts[0], gridB([], 2)] })
     await mountGrids(layouts)
-    fireEvent.click(focusIn('automations', /^Trocar o agente/))
-    const leave = focusIn('g_b', 'Soltar Revisar da grade')
+    fireEvent.click(focusIn('g_a', /^Trocar o agente/))
+    const leave = focusIn('g_b', 'Tirar Revisar da grade')
     await act(async () => { fireEvent.click(leave) })
     expect(leave.isConnected).toBe(false)
     expect(document.activeElement).toBe(document.body)
     await act(async () => answer.resolve(AGENTS))
-    expect(inGrid('automations').getByRole('radio', { name: /Claude 2/ })).toBeTruthy()
+    expect(inGrid('g_a').getByRole('radio', { name: /Claude 2/ })).toBeTruthy()
     expect(document.activeElement).toBe(document.body)
   })
 
@@ -331,9 +251,9 @@ describe('the focus stays in its grid (CA2)', () => {
     const answer = deferred()
     const actions = { switchAgent: () => answer.promise, retryNow: () => new Promise(() => {}) }
     await mountGrids([gridA([chat('w')]), gridB([chat('w')])], { actions })
-    fireEvent.click(focusIn('automations', /^Trocar o agente/))
+    fireEvent.click(focusIn('g_a', /^Trocar o agente/))
     fireEvent.click(await screen.findByRole('radio', { name: /Claude 2/ }))
-    fireEvent.click(inGrid('automations').getByRole('button', { name: 'Trocar agente' }))
+    fireEvent.click(inGrid('g_a').getByRole('button', { name: 'Trocar agente' }))
     const retry = inGrid('g_b').getByRole('button', { name: /^Retentar agora/ })
     if (focuses) act(() => retry.focus())
     // jsdom keeps the focus on a button that gets disabled; a browser moves it to <body>.
@@ -347,7 +267,7 @@ describe('the focus stays in its grid (CA2)', () => {
       answer.resolve({})
       await new Promise((resolve) => { setTimeout(resolve, 20) })
     })
-    expect(inGrid('automations').queryByRole('radio', { name: /Claude 2/ })).toBeNull()
+    expect(inGrid('g_a').queryByRole('radio', { name: /Claude 2/ })).toBeNull()
     expect(document.activeElement).toBe(document.body)
   })
 
@@ -355,17 +275,17 @@ describe('the focus stays in its grid (CA2)', () => {
     const answer = deferred()
     automationsApi.fetchAgentOptions.mockReturnValue(answer.promise)
     await mountGrids([gridA([chat('w')]), gridB([chat('c')])])
-    fireEvent.click(focusIn('automations', /^Trocar o agente/))
-    fireEvent.click(focusIn('g_b', 'Soltar Revisar da grade'))
-    act(() => focusIn('automations', /^Trocar o agente/).blur())
+    fireEvent.click(focusIn('g_a', /^Trocar o agente/))
+    fireEvent.click(focusIn('g_b', 'Tirar Revisar da grade'))
+    act(() => focusIn('g_a', /^Trocar o agente/).blur())
     await act(async () => answer.resolve(AGENTS))
-    expect(document.activeElement).toBe(inGrid('automations').getByRole('radio', { name: /Claude 2/ }))
+    expect(document.activeElement).toBe(inGrid('g_a').getByRole('radio', { name: /Claude 2/ }))
   })
 
   it('the run stops waiting in both: the grid the person is in keeps the focus, not the one that had it before', async () => {
     const answer = deferred()
     await mountGrids([gridA([chat('w')]), gridB([chat('w')])], { actions: { retryNow: () => answer.promise } })
-    const retry = focusIn('automations', /^Retentar agora/)
+    const retry = focusIn('g_a', /^Retentar agora/)
     // Disabled while it runs, which takes the focus to <body> in a browser: the first grid still remembers it had it.
     act(() => {
       retry.blur()
@@ -375,8 +295,7 @@ describe('the focus stays in its grid (CA2)', () => {
     await flush()
     expect(document.activeElement).toBe(document.body)
     focusIn('g_b', /^Retentar agora/)
-    monitorApi.fetchActivity.mockResolvedValue({ rows: [automationRow('w', 'Esperando')] })
-    await act(async () => { await host.activity.refetch() })
+    act(() => host.setRows([automationRow('w', 'Esperando')]))
     expect(document.activeElement).toBe(inGrid('g_b').getByRole('heading', { name: 'Esperando' }))
   })
 
@@ -384,132 +303,10 @@ describe('the focus stays in its grid (CA2)', () => {
     await mountGrids([gridA([terminal('t')]), gridB([chat('c')])])
     act(() => host.setPhone(true))
     act(() => frames.props.get('Deploy').connection.onTerminalClose(1000))
-    fireEvent.click(focusIn('automations', 'Tentar de novo'))
+    fireEvent.click(focusIn('g_a', 'Tentar de novo'))
     expect(screen.getByTestId('terminal').dataset.autofocus).toBe('true')
-    focusIn('g_b', 'Soltar Revisar da grade')
+    focusIn('g_b', 'Tirar Revisar da grade')
     expect(screen.getByTestId('terminal').dataset.autofocus).toBe('false')
-  })
-})
-
-describe('removing from a grid (CA3)', () => {
-  // A server that forgets the panel for good, whatever the list of this device said.
-  function serve(layouts) {
-    let current = layouts
-    monitorApi.fetchGrids.mockImplementation(async () => gridListOf(...current))
-    monitorApi.unpinGrid.mockImplementation(async (id, keys) => {
-      current = current.map((grid) => (grid.id === id
-        ? { ...grid, revision: grid.revision + 1, panels: grid.panels.filter((panel) => !keys.includes(panel.ref.run_id)) }
-        : grid))
-      return { layout: current.find((grid) => grid.id === id), layouts: current }
-    })
-  }
-
-  it('writes to the grid of the panel, keeps the active one, and stays removed after a re-read', async () => {
-    writeActiveGrid('automations', 'automations')
-    const layouts = [gridA([chat('c')]), gridB([chat('c'), chat('w')])]
-    await mountGrids(layouts)
-    serve(layouts)
-    const held = inGrid('automations').getByRole('button', { name: 'Soltar Revisar da grade' })
-    act(() => held.focus())
-    await act(async () => { fireEvent.click(inGrid('g_b').getByRole('button', { name: 'Soltar Revisar da grade' })) })
-    expect(monitorApi.unpinGrid.mock.calls).toEqual([['g_b', ['c']]])
-    now += REREAD_MIN_INTERVAL_MS + 1
-    const reads = monitorApi.fetchGrids.mock.calls.length
-    await act(async () => { window.dispatchEvent(new Event('focus')) })
-    expect(monitorApi.fetchGrids.mock.calls.length).toBe(reads + 1)
-    expect(inGrid('g_b').queryByRole('heading', { name: 'Revisar' })).toBeNull()
-    expect(inGrid('automations').getByRole('heading', { name: 'Revisar' })).toBeTruthy()
-    expect(document.activeElement).toBe(held)
-    expect(host.grids.activeId).toBe('automations')
-    expect(readActiveGrid('automations')).toBe('automations')
-    expect(host.grids.notice).toBeNull()
-  })
-
-  it('sends the write also for a key the list does not hold', async () => {
-    const layouts = [gridA([chat('c')]), gridB([])]
-    await mountGrids(layouts)
-    serve(layouts)
-    let result
-    await act(async () => { result = await host.grids.unpin('c', 'g_b') })
-    expect(result).toMatchObject({ ok: true, layout: { id: 'g_b' } })
-    expect(monitorApi.unpinGrid.mock.calls).toEqual([['g_b', ['c']]])
-  })
-
-  it.each([['an unknown id', 'g_gone'], ['no id at all', null]])('%s is layout_not_found, never another grid', async (_name, id) => {
-    await mountGrids([gridA([chat('c')]), gridB([chat('c')])])
-    let result
-    await act(async () => { result = await host.grids.unpin('c', id) })
-    expect(result).toEqual({ ok: false, code: 'layout_not_found' })
-    expect(monitorApi.unpinGrid).not.toHaveBeenCalled()
-  })
-})
-
-describe('a removal the server refuses (CA3)', () => {
-  const layouts = [gridA([chat('c')]), gridB([chat('c')])]
-  const refusal = (fields) => Object.assign(new Error('refused'), fields)
-  const removeFromB = async () => {
-    let result
-    await act(async () => { result = await host.grids.unpin('c', 'g_b') })
-    return result
-  }
-
-  it('404: the grid is gone, the write never goes to another one and the active grid stays', async () => {
-    writeActiveGrid('automations', 'automations')
-    await mountGrids(layouts)
-    const held = inGrid('automations').getByRole('button', { name: 'Soltar Revisar da grade' })
-    act(() => held.focus())
-    monitorApi.unpinGrid.mockRejectedValue(refusal({ status: 404, code: 'layout_not_found' }))
-    monitorApi.fetchGrids.mockResolvedValue(gridListOf(layouts[0]))
-    expect(await removeFromB()).toEqual({ ok: false, code: 'layout_not_found' })
-    expect(monitorApi.unpinGrid.mock.calls).toEqual([['g_b', ['c']]])
-    expect(screen.getByTestId('g_b').childElementCount).toBe(0)
-    expect(inGrid('automations').getByRole('heading', { name: 'Revisar' })).toBeTruthy()
-    expect(host.grids.activeId).toBe('automations')
-    expect(readActiveGrid('automations')).toBe('automations')
-    expect(host.grids.notice.kind).toBe('other_deleted_elsewhere')
-    expect(document.activeElement).toBe(held)
-  })
-
-  it.each([
-    ['a failing server', { status: 503, code: 'unavailable' }, 'unavailable'],
-    ['no network', {}, 'request_failed'],
-  ])('%s: the panel stays in both grids and the notice says so', async (_name, fields, code) => {
-    await mountGrids(layouts)
-    monitorApi.unpinGrid.mockRejectedValue(refusal(fields))
-    expect(await removeFromB()).toEqual({ ok: false, code })
-    expect(monitorApi.unpinGrid.mock.calls).toEqual([['g_b', ['c']]])
-    for (const id of ['automations', 'g_b']) expect(inGrid(id).getByRole('heading', { name: 'Revisar' })).toBeTruthy()
-    expect(host.grids.activeId).toBe('automations')
-    expect(host.grids.notice.kind).toBe('write_failed')
-  })
-})
-
-describe('the grids could not be read', () => {
-  it('says so in each grid, never that it is empty, and "Tentar de novo" reads them again', async () => {
-    monitorApi.fetchActivity.mockResolvedValue({ rows: ROWS })
-    monitorApi.fetchGrids.mockRejectedValue(new Error('offline'))
-    render(<Host show={['automations', 'g_b']} actions={{}} />)
-    await waitFor(() => expect(host.grids.status).toBe('failed'))
-    for (const id of ['automations', 'g_b']) {
-      expect(inGrid(id).getByText('Não consegui carregar a grade.')).toBeTruthy()
-      expect(inGrid(id).queryByText(/Nenhum painel|0 fixados/)).toBeNull()
-    }
-    expectOwnIds()
-    monitorApi.fetchGrids.mockResolvedValue(gridListOf(gridA([chat('c')]), gridB([])))
-    await act(async () => { fireEvent.click(inGrid('g_b').getByRole('button', { name: 'Tentar de novo' })) })
-    expect(screen.queryByText('Não consegui carregar a grade.')).toBeNull()
-    expect(inGrid('automations').getByRole('heading', { name: 'Revisar' })).toBeTruthy()
-    expect(inGrid('g_b').getByText('Nenhum painel nesta grade.')).toBeTruthy()
-  })
-})
-
-describe('one reading of the activity for all the grids (CA4)', () => {
-  it('one fetchActivity per cycle', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    await mountGrids([gridA([chat('c')]), gridB([chat('c')])])
-    expect(monitorApi.fetchActivity).toHaveBeenCalledTimes(1)
-    await act(async () => { vi.advanceTimersByTime(ACTIVITY_POLL_MS) })
-    expect(monitorApi.fetchActivity).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -518,15 +315,15 @@ describe('one terminal connected on the whole phone (CA5)', () => {
 
   it('crossing 767/768 keeps exactly one, without remounting it', async () => {
     await mountGrids([gridA([terminal('t')]), gridB([terminal('u')])])
-    const kept = inGrid('automations').getByTestId('terminal')
+    const kept = inGrid('g_a').getByTestId('terminal')
     expect(frames.mounts).toEqual(['Deploy', 'Build'])
     act(() => host.setPhone(true))
     expect(connected()).toEqual(['Deploy'])
-    expect(inGrid('automations').getByTestId('terminal')).toBe(kept)
+    expect(inGrid('g_a').getByTestId('terminal')).toBe(kept)
     expect(frames.mounts).toEqual(['Deploy', 'Build'])
     expect(frames.unmounts).toEqual(['Build'])
     act(() => host.setPhone(false))
-    expect(inGrid('automations').getByTestId('terminal')).toBe(kept)
+    expect(inGrid('g_a').getByTestId('terminal')).toBe(kept)
     expect(frames.unmounts).toEqual(['Build'])
   })
 
@@ -544,7 +341,7 @@ describe('one terminal connected on the whole phone (CA5)', () => {
     expect(connected()).toEqual(['Deploy'])
     fireEvent.click(inGrid('g_b').getAllByRole('button', { name: 'Tocar para conectar' })[0])
     expect(connected()).toEqual(['Deploy'])
-    expect(inGrid('automations').queryByTestId('terminal')).toBeNull()
+    expect(inGrid('g_a').queryByTestId('terminal')).toBeNull()
     fireEvent.click(inGrid('g_b').getByRole('button', { name: 'Tocar para conectar' }))
     expect(connected()).toEqual(['Build'])
   })
@@ -553,17 +350,17 @@ describe('one terminal connected on the whole phone (CA5)', () => {
     await mountGrids([gridA([terminal('t')]), gridB([terminal('u')])])
     act(() => host.setPhone(true))
     expect(connected()).toEqual(['Deploy'])
-    act(() => host.setHiddenId('automations'))
+    act(() => host.setHiddenId('g_a'))
     expect(connected()).toEqual([])
     act(() => host.setHiddenId(null))
     expect(connected()).toEqual([])
-    fireEvent.click(inGrid('automations').getByRole('button', { name: 'Tocar para conectar' }))
+    fireEvent.click(inGrid('g_a').getByRole('button', { name: 'Tocar para conectar' }))
     expect(connected()).toEqual(['Deploy'])
   })
 
   it('falling to the phone never keeps the terminal of a hidden grid', async () => {
     await mountGrids([gridA([terminal('t')]), gridB([terminal('u')])])
-    act(() => host.setHiddenId('automations'))
+    act(() => host.setHiddenId('g_a'))
     act(() => host.setPhone(true))
     expect(connected()).toEqual(['Build'])
     expect(frames.unmounts).toEqual(['Deploy'])
@@ -575,12 +372,9 @@ describe('one terminal connected on the whole phone (CA5)', () => {
     act(() => host.setPhone(true))
     fireEvent.click(inGrid('g_b').getByRole('button', { name: 'Tocar para conectar' }))
     expect(connected()).toEqual(['Build'])
-    monitorApi.unpinGrid.mockResolvedValue({ layout: gridB([], 2), layouts: [first, gridB([], 2)] })
-    await act(async () => { fireEvent.click(inGrid('g_b').getByRole('button', { name: 'Soltar Build da grade' })) })
+    await act(async () => { fireEvent.click(inGrid('g_b').getByRole('button', { name: 'Tirar Build da grade' })) })
     expect(connected()).toEqual([])
-    monitorApi.fetchGrids.mockResolvedValue(gridListOf(first, gridB([terminal('u')], 3)))
-    now += REREAD_MIN_INTERVAL_MS + 1
-    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    act(() => host.setLayouts([first, second]))
     expect(inGrid('g_b').getByRole('heading', { name: 'Build' })).toBeTruthy()
     expect(connected()).toEqual([])
     fireEvent.click(inGrid('g_b').getByRole('button', { name: 'Tocar para conectar' }))
@@ -604,24 +398,8 @@ describe('one terminal connected on the whole phone (CA5)', () => {
     expect(connected()).toEqual(['Build'])
     act(() => vi.advanceTimersByTime(1))
     expect(connected()).toEqual([])
+    act(() => callback([{ isIntersecting: true }]))
+    expect(connected()).toEqual([])
   })
 })
 
-describe('the monitor of one grid stays as it was (CA6)', () => {
-  it('plain ids, and a terminal shared by two saved grids survives a change of tab and the fall to the phone', async () => {
-    viewport(1000)
-    monitorApi.fetchActivity.mockResolvedValue({ rows: ROWS })
-    monitorApi.fetchGrids.mockResolvedValue(gridListOf(gridA([terminal('t')]), gridB([terminal('t')])))
-    const { container } = render(<MonitorScreen source="automations" navigate={vi.fn()} />)
-    await waitFor(() => expect(frames.mounts).toEqual(['Deploy']))
-    for (const id of ['v3-mon-grid-title', 'v3-mon-gpanel', 'v3-mon-gtab-g_b', 'v3-mon-panel-t-title', 'v3-mon-perrow-label']) {
-      expect(document.getElementById(id), id).toBeTruthy()
-    }
-    expect(screen.getByRole('heading', { name: 'Grade ao vivo' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: /^Grade B/ }))
-    resizeTo(390)
-    expect(container.querySelectorAll('[data-testid="terminal"]')).toHaveLength(1)
-    expect(frames.mounts).toEqual(['Deploy'])
-    expect(frames.unmounts).toEqual([])
-  })
-})

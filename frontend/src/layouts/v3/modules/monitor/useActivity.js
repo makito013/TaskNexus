@@ -6,13 +6,14 @@ export const ACTIVITY_POLL_MS = 3000
 
 const tabVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 
-// The rows of the activity queue (GET /api/monitor/activity), read again every 3 s while the tab is visible, paused while
+// The rows of the activity (GET /api/monitor/activity), read again every 3 s while the tab is visible, paused while
 // it is hidden and read once when it comes back. Read only (monitorWriteGuard.test.js).
 //   source: 'automations' | 'project' | 'dashboard'; workspaceKey: the project of the source 'project'
 //   enabled: false reads nothing (a Dashboard with no chat grid)
 //   -> { status: 'loading' | 'ready' | 'failed', rows, grids, schedules, generatedAt, error, refetch, reload }
 // `grids` (source 'dashboard'): what each chat grid shows and what waits for a seat, [{ id, panel_keys, overflow_keys }].
-// `refetch` does nothing while a read is in flight; `reload` (after a write) starts a new one and drops the old answer.
+// `refetch` does nothing while a read is in flight; `reload` (after a write) starts a new one and drops the old answer. Both resolve
+// true when what they read is on the screen.
 // `schedules` (the automations of time, source 'automations') and `generated_at` (the server's own clock: it moves the clock of
 // the screen, see serverClock.js) come with the rows.
 // A failed poll after a good one keeps the rows on screen (`error` says the last read failed).
@@ -24,13 +25,13 @@ export function useActivity({ source, workspaceKey = null, enabled = true }) {
   const inFlightRef = useRef(false)
 
   const read = useCallback(() => {
-    if (inFlightRef.current) return Promise.resolve()
+    if (inFlightRef.current) return Promise.resolve(false)
     inFlightRef.current = true
     latestRef.current += 1
     const ticket = latestRef.current
     return monitorApi.fetchActivity({ source, workspaceKey }).then(
       (body) => {
-        if (ticket !== latestRef.current) return
+        if (ticket !== latestRef.current) return false
         noteServerNow(body?.generated_at)
         setState({
           status: 'ready',
@@ -41,10 +42,12 @@ export function useActivity({ source, workspaceKey = null, enabled = true }) {
           generatedAt: typeof body?.generated_at === 'number' ? body.generated_at : null,
           error: null,
         })
+        return true
       },
       (error) => {
-        if (ticket !== latestRef.current) return
+        if (ticket !== latestRef.current) return false
         setState((current) => (current.status === 'ready' ? { ...current, error } : { ...INITIAL, status: 'failed', error }))
+        return false
       },
     ).finally(() => {
       // A read that was dropped does not free the place of the one that replaced it.

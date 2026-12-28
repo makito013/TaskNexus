@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Button from '../../components/Button/Button.jsx'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { usePersonLeft } from '../../usePersonLeft.js'
+import { hasPendingAttention } from '../automations/runStates.js'
 import TerminalFrame from '../chat/terminal/TerminalFrame.jsx'
 import { TERMINAL_FONT_SIZE } from '../chat/terminal/terminalTheme.js'
 import { useOnScreen } from './useOnScreen.js'
@@ -200,7 +201,7 @@ export default function TerminalPanel({
 
   const waitingRun = isWaitingRow(row)
   const titleRef = useRef(null)
-  useFocusReturn(articleRef, { targetRef: titleRef, when: waitingRun })
+  useFocusReturn(articleRef, { targetRef: titleRef, when: `${waitingRun}:${row ? hasPendingAttention(row) : false}` })
   // The reading ends blocked (busy, gone, failed) while the focus was in this panel (the terminal it had, or "Tocar para
   // conectar" that went away): the focus goes to the block. A focus the person moved elsewhere is never touched.
   const blockRef = useRef(null)
@@ -210,7 +211,7 @@ export default function TerminalPanel({
   if (waitingRun) {
     body = <WaitingBlock row={row} waiting={waiting} />
   } else if (!attemptId) {
-    let text = row ? 'Este terminal não chegou a abrir.' : 'Este item saiu da fila.'
+    let text = row ? 'Este terminal não chegou a abrir.' : 'Este item não tem atividade recente.'
     if (row?.status === 'queued') text = 'Na fila. Esperando vaga para abrir o terminal.'
     else if (row?.status === 'running' && row.origin === 'automation') text = 'Nova tentativa começou. Abrindo o terminal…'
     body = <p className="v3-mon-panel__empty v3-type-body-sm">{text}</p>

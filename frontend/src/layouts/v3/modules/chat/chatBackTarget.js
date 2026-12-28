@@ -15,7 +15,6 @@ export function chatBackTarget({ from, place, registry }) {
   const pathname = from.split(/[?#]/)[0]
   const route = routeForPath(pathname)
   if (route?.view === 'workspace') return { path: from, label: workspaceLabel(route.workspaceKey, place, registry) }
-  if (route?.view === 'monitor') return { path: from, label: 'Monitor de chats' }
   const module = moduleForPath(pathname)
   return module ? { path: from, label: module.label } : fallback
 }

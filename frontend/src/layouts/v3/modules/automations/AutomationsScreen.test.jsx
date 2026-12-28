@@ -19,10 +19,9 @@ vi.mock('../projects/useWorkspaceRegistry.js', () => ({
 }))
 vi.mock('../../../../services/api.js', () => ({ api: { fetchBoardColumns: vi.fn().mockResolvedValue([]) } }))
 vi.mock('../../../../services/monitorApi.js', () => ({
-  monitorApi: { fetchActivity: vi.fn(), fetchGrids: vi.fn(), pinGrid: vi.fn(), unpinGrid: vi.fn() },
+  monitorApi: { fetchActivity: vi.fn().mockResolvedValue({ rows: [] }) },
 }))
 const { monitorApi } = await import('../../../../services/monitorApi.js')
-const { gridListOf, gridOf } = await import('../../../../test/monitorGridFixtures.js')
 const { automationsApi } = await import('../../../../services/automationsApi.js')
 const { default: AutomationsScreen } = await import('./AutomationsScreen.jsx')
 const { viewOf } = await import('./runStates.js')
@@ -64,7 +63,7 @@ describe('AutomationsScreen', () => {
     const { navigate } = renderScreen()
     await screen.findByText('Revisar card')
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Automações', 'Execuções', 'Fila de atividade'])
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Automações', 'Execuções'])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
     fireEvent.click(tabs[1])
     expect(navigate).toHaveBeenCalledWith('/automations/runs')
@@ -77,9 +76,9 @@ describe('AutomationsScreen', () => {
     fireEvent.keyDown(first, { key: 'ArrowRight' })
     expect(navigate).toHaveBeenLastCalledWith('/automations/runs')
     fireEvent.keyDown(first, { key: 'End' })
-    expect(navigate).toHaveBeenLastCalledWith('/automations/activity')
+    expect(navigate).toHaveBeenLastCalledWith('/automations/runs')
     fireEvent.keyDown(first, { key: 'ArrowLeft' })
-    expect(navigate).toHaveBeenLastCalledWith('/automations/activity')
+    expect(navigate).toHaveBeenLastCalledWith('/automations/runs')
     fireEvent.keyDown(first, { key: 'Home' })
     expect(navigate).toHaveBeenLastCalledWith('/automations')
   })
@@ -258,16 +257,11 @@ describe('AutomationsScreen', () => {
     expect(document.querySelector('[data-run-id="r8"]').getAttribute('aria-current')).toBeNull()
   })
 
-  it('the tab "Fila de atividade" is the monitor of the runs, with the run of the address marked (phase F)', async () => {
-    monitorApi.fetchGrids.mockResolvedValue(gridListOf(gridOf([])))
-    monitorApi.fetchActivity.mockResolvedValue({ rows: [
-      { kind: 'run', id: 'r9', title: 'Revisar · #132', status: 'running', origin: 'automation', agent_kind: 'claude', panel: 'chat', refs: { run_id: 'r9' }, started_at: 1 },
-    ] })
-    renderScreen({ tab: 'activity', automationId: null }, '?run=r9')
-    expect(await screen.findByRole('checkbox', { name: 'Selecionar Revisar · #132' })).toHaveProperty('checked', true)
+  it('"Execuções" shows the schedules above the runs', async () => {
+    monitorApi.fetchActivity.mockResolvedValue({ rows: [], schedules: [] })
+    renderScreen({ tab: 'runs', automationId: null })
+    expect(await screen.findByRole('heading', { name: 'Agendamentos' })).toBeTruthy()
     expect(monitorApi.fetchActivity).toHaveBeenCalledWith({ source: 'automations', workspaceKey: null })
-    expect(monitorApi.fetchGrids).toHaveBeenCalledWith({ source: 'automations', workspaceKey: null })
-    expect(screen.getByRole('button', { name: 'Fixar (1)' })).toBeTruthy()
   })
 
   it('opens "Rodar agora" for a command that needs no card and creates the run', async () => {

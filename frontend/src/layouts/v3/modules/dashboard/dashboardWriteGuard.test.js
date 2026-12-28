@@ -12,12 +12,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const SRC = path.resolve(HERE, '../../../..')
 
 const LAYOUT_OWNER = 'useDashboardLayout.js'
-const ALLOWED_ROUTES = ['fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid', 'pinGrid', 'unpinGrid', 'swapGrid', 'updateGrid']
+const ALLOWED_ROUTES = ['fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid', 'pinGrid', 'unpinGrid', 'swapGrid', 'updateGrid', 'fetchSavedGrids', 'importSavedGrids', 'discardSavedGrids']
 // Every file of the app that may import the client.
 const CLIENT_IMPORTERS = [
   'layouts/v3/modules/dashboard/useDashboardLayout.js',
   'layouts/v3/modules/monitor/useActivity.js',
-  'layouts/v3/modules/monitor/useMonitorLayout.js',
 ]
 
 const FORBIDDEN_IMPORTS = [
@@ -106,7 +105,7 @@ describe('write guard of modules/dashboard', () => {
     for (const route of ALLOWED_ROUTES) expect(owner).toContain(`monitorApi.${route}(`)
   })
 
-  it('only the three hooks of the app import the client of the monitor', () => {
+  it('only the two hooks of the app import the client of the monitor', () => {
     const importers = listSources(SRC)
       .filter((file) => importsClient(readFileSync(file, 'utf8')))
       .map((file) => path.relative(SRC, file).split(path.sep).join('/'))
@@ -137,7 +136,7 @@ describe('scanDashboardSource (the cases prove it goes red)', () => {
   })
 
   it.each([
-    ['a route of the monitor', 'monitorApi.renameGrid(id, name)'],
+    ['a route of the monitor', 'monitorApi.putLayout(id, [])'],
     ['the activity', 'monitorApi.fetchActivity({})'],
     ['a computed member', "monitorApi['createGrid']({})"],
     ['an optional call', 'monitorApi?.createGrid({})'],

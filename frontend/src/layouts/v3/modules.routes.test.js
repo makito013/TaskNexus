@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { legacyRedirectFor, moduleForPath, projectsMonitorPath, routeForPath } from './modules.js'
+import { legacyRedirectFor, moduleForPath, routeForPath } from './modules.js'
 
 const KEY = 'Pessoal/tn-sandbox::claude::k3x9q2'
 
@@ -37,11 +37,10 @@ describe('routeForPath — Artefatos', () => {
 describe('routeForPath — Automações', () => {
   const base = { moduleId: 'automations', view: 'automations', sessionKey: null }
 
-  it('resolves the three tabs, with or without a trailing slash', () => {
+  it('resolves the two tabs, with or without a trailing slash', () => {
     expect(routeForPath('/automations')).toEqual({ ...base, tab: 'list', automationId: null })
     expect(routeForPath('/automations/')).toEqual({ ...base, tab: 'list', automationId: null })
     expect(routeForPath('/automations/runs')).toEqual({ ...base, tab: 'runs', automationId: null })
-    expect(routeForPath('/automations/activity/')).toEqual({ ...base, tab: 'activity', automationId: null })
   })
 
   it('resolves the editor of a new automation and of an existing one', () => {
@@ -128,28 +127,19 @@ describe('routeForPath', () => {
   })
 })
 
-describe('routeForPath — monitor of a project (phase F)', () => {
-  it('resolves /projects/monitor/<key> to the monitor of that project, decoding the key once', () => {
-    expect(routeForPath('/projects/monitor/Pessoal')).toEqual({ moduleId: 'projects', view: 'monitor', sessionKey: null, workspaceKey: 'Pessoal' })
-    expect(routeForPath('/projects/monitor/Meu%20Projeto/')).toMatchObject({ view: 'monitor', workspaceKey: 'Meu Projeto' })
-    expect(routeForPath('/projects/monitor/a%2525b')).toMatchObject({ workspaceKey: 'a%25b' })
+describe('the addresses of the old monitors (card 435)', () => {
+  it.each(['/projects/monitor', '/projects/monitor/', '/projects/monitor/Pessoal', '/projects/monitor/Meu%20Projeto/', '/automations/activity', '/automations/activity/'])('%s is now the Dashboard', (path) => {
+    expect(routeForPath(path)).toBeNull()
+    expect(legacyRedirectFor(path)).toBe('/home')
   })
 
-  it('resolves the bare /projects/monitor to the monitor with no project chosen', () => {
-    expect(routeForPath('/projects/monitor')).toEqual({ moduleId: 'projects', view: 'monitor', sessionKey: null, workspaceKey: '' })
+  it('keeps the run of the address, and only of the monitor that had one', () => {
+    expect(legacyRedirectFor('/automations/activity', '?run=a%26b&x=1')).toBe('/home?run=a%26b')
+    expect(legacyRedirectFor('/projects/monitor/Pessoal', '?run=r1')).toBe('/home')
+    expect(legacyRedirectFor('/projects/monitors')).toBeNull()
   })
 
-  it('is no route for a key the app could never make, nor for "Sem projeto"', () => {
-    expect(routeForPath('/projects/monitor/..')).toBeNull()
-    expect(routeForPath('/projects/monitor/a%2Fb')).toBeNull()
-    expect(routeForPath('/projects/monitor/%E0%A4%A')).toBeNull()
-    expect(routeForPath('/projects/monitor/__none')).toBeNull()
-  })
-
-  it('builds the path of the monitor of a project and of none', () => {
-    expect(projectsMonitorPath('Meu Projeto')).toBe('/projects/monitor/Meu%20Projeto')
-    expect(projectsMonitorPath('')).toBe('/projects/monitor')
-    expect(routeForPath(projectsMonitorPath('a/b?c'))).toBeNull()
-    expect(routeForPath(projectsMonitorPath('Finanças')).workspaceKey).toBe('Finanças')
+  it('a project named "monitor" keeps its own path', () => {
+    expect(routeForPath('/projects/w/monitor')).toMatchObject({ view: 'workspace', workspaceKey: 'monitor' })
   })
 })

@@ -31,6 +31,9 @@ const INERT = Object.freeze({
   addPanels: refuse,
   swapPanels: () => Promise.resolve(),
   refresh: refuse,
+  savedGrids: () => Promise.resolve(null),
+  importSavedGrids: refuse,
+  discardSavedGrids: refuse,
   onGridWrite: () => () => {},
 })
 
@@ -187,6 +190,12 @@ export default function DashboardProvider({ children }) {
     return result
   }, [emit])
 
+  const importSavedGrids = useCallback(async (ids) => {
+    const result = await latestRef.current.importSavedGrids(ids)
+    emit(null, 'end')
+    return result
+  }, [emit])
+
   // Each toast keeps the copy of its own widget, the only one left once the server deleted it: an undo that fails has to
   // offer the button again.
   const undoRef = useRef(null)
@@ -242,12 +251,12 @@ export default function DashboardProvider({ children }) {
   }, [toast, announce])
 
   const value = useMemo(() => {
-    const { status, retrying, layouts, limits, watch, retry, addWaiting, refresh } = dashboard
+    const { status, retrying, layouts, limits, watch, retry, addWaiting, refresh, savedGrids, discardSavedGrids } = dashboard
     return {
       status, retrying, layouts, limits, watch, retry, addGrid, addWaiting, move, remove, removePanels, configure, addPanels,
-      swapPanels, refresh, onGridWrite,
+      swapPanels, refresh, savedGrids, importSavedGrids, discardSavedGrids, onGridWrite,
     }
-  }, [dashboard, addGrid, move, remove, removePanels, configure, addPanels, swapPanels, onGridWrite])
+  }, [dashboard, importSavedGrids, addGrid, move, remove, removePanels, configure, addPanels, swapPanels, onGridWrite])
 
   return <DashboardContext.Provider value={value}>{children}</DashboardContext.Provider>
 }

@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { installDialogElementStub } from '../../test/dialogElementStub.js'
-import { gridListOf, gridOf } from '../../test/monitorGridFixtures.js'
+import { DASHBOARD_LIMITS, widget } from './modules/dashboard/dashboardFixtures.js'
 import { api } from '../../services/api.js'
 import { automationsApi } from '../../services/automationsApi.js'
 import { chatApi } from '../../services/chatApi.js'
@@ -130,8 +130,9 @@ describe('"Marcar como vista", from the button of the ended run to the list of n
   beforeEach(() => {
     vi.stubGlobal('matchMedia', (query) => ({ matches: query.includes('1280'), addEventListener() {}, removeEventListener() {} }))
     runs = [failedRun('r1', 'Primeira'), failedRun('r2', 'Segunda')]
-    vi.spyOn(monitorApi, 'fetchActivity').mockImplementation(async () => ({ rows: runs.map(rowOf) }))
-    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue(gridListOf(gridOf([{ kind: 'chat', ref: { run_id: 'r1' } }])))
+    vi.spyOn(monitorApi, 'fetchActivity').mockImplementation(async () => ({ rows: runs.map(rowOf), grids: [{ id: 'g', panel_keys: ['r1'], overflow_keys: [] }] }))
+    vi.spyOn(monitorApi, 'fetchGrids').mockResolvedValue({ layouts: [widget('g', { panels: [{ kind: 'chat', ref: { run_id: 'r1' } }] })], limits: DASHBOARD_LIMITS })
+    vi.spyOn(monitorApi, 'fetchSavedGrids').mockResolvedValue({ grids: [] })
   })
 
   // As the server does: an ack only clears the request for attention.
@@ -143,7 +144,7 @@ describe('"Marcar como vista", from the button of the ended run to the list of n
 
   it('takes only that run out of the badge and the conversation, also after a reload, until it fails again', async () => {
     const ack = ackOnServer()
-    await open('/automations/activity')
+    await open('/home')
     expect(robot().textContent).toBe('2')
 
     await mark()
@@ -155,7 +156,7 @@ describe('"Marcar como vista", from the button of the ended run to the list of n
 
     observer.disconnect()
     cleanup()
-    await open('/automations/activity')
+    await open('/home')
     await advance(POLL_INTERVAL_MS)
     expect(robot().textContent).toBe('1')
     await press(robot())
@@ -172,7 +173,7 @@ describe('"Marcar como vista", from the button of the ended run to the list of n
 
   it('keeps the notice and says why when the server refuses', async () => {
     vi.spyOn(automationsApi, 'ackRun').mockRejectedValue(new Error('down'))
-    await open('/automations/activity')
+    await open('/home')
     await mark()
     await settle()
     expect(screen.getByText('Não consegui marcar como vista.')).toBeTruthy()

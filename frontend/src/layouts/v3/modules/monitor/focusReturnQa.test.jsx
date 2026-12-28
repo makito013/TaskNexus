@@ -7,7 +7,6 @@ import { render, cleanup, act, screen, fireEvent } from '@testing-library/react'
 import TerminalFrame from '../chat/terminal/TerminalFrame.jsx'
 import { rowWarningText } from '../automations/runReasons.js'
 import { useFocusRescue, useFocusReturn } from './focusReturn.js'
-import MobileMonitor from './MobileMonitor.jsx'
 import TerminalPanel, { BUSY_RECHECK_MS } from './TerminalPanel.jsx'
 
 vi.mock('@xterm/xterm', () => ({
@@ -165,19 +164,12 @@ describe('the focus of a terminal the person opened again', () => {
   })
 })
 
-describe('the accessible name of a row "com avisos" on the phone', () => {
-  it('reads the chip and then the warning (CA24)', () => {
-    const row = { kind: 'run', id: 'd', title: 'Rodar d', status: 'succeeded_with_warnings', warning: 'tools_denied', origin: 'automation', agent_kind: 'claude', panel: 'chat', refs: { run_id: 'd' }, started_at: 100, ended_at: 200 }
-    render(<MobileMonitor status="ready" rows={[row]} onRetry={vi.fn()} onOpenChat={vi.fn()} onOpenProcess={vi.fn()} onSeeDenied={vi.fn()} />)
-    expect(screen.getByRole('button', { name: /^Concluída com avisos\s*,\s*ações negadas/ })).toBeTruthy()
-  })
-})
-
-describe('the styles of the focus destinations and of the short warning', () => {
+describe('the styles of the focus destinations', () => {
   const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'Monitor.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selectors: m[1].split(',').map((x) => x.trim()), body: m[2] }))
 
-  it.each(['.v3-mon-row', '.v3-mon-panel__title', '#v3-mon-queue-title', '.v3-mon-phone-row'])('%s shows an outline on :focus-visible', (target) => {
+  it('the title of a panel shows an outline on :focus-visible', () => {
+    const target = '.v3-mon-panel__title'
     const rule = rules.find((r) => r.selectors.includes(`${target}:focus-visible`) && /outline:\s*2px solid/.test(r.body))
     expect(rule).toBeTruthy()
   })

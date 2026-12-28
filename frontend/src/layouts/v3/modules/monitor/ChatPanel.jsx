@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
+import { hasPendingAttention } from '../automations/runStates.js'
 import AgentBubble from '../chat/bubbles/AgentBubble.jsx'
 import SystemRow from '../chat/bubbles/SystemRow.jsx'
 import UserBubble from '../chat/bubbles/UserBubble.jsx'
@@ -70,11 +71,9 @@ function Feed({ sessionKey, onScreen, title, agentName, onRetry, onGone }) {
 // A chat panel of the grid (Claude runs and chats of a project): the last 200 events, live while it is on screen, the
 // connection closed while it is not. Read only, also for a manual chat in phase 1 ("Abrir completo" answers).
 //   row: the row of the activity (null when it left the queue); sessionKey: the conversation (null while a run waits)
-//   connect: false while the panel sits in a hidden view (the phone's other view): no connection at all, not even the
-//   one of the first render, before the observer answers
-export default function ChatPanel({ panelId, row, title, caption, sessionKey, agentName = 'Claude', onUnpin, onOpenFull, onSeeDenied, waiting = null, connect = true }) {
+export default function ChatPanel({ panelId, row, title, caption, sessionKey, agentName = 'Claude', onUnpin, onOpenFull, onSeeDenied, waiting = null }) {
   const ref = useRef(null)
-  const onScreen = useOnScreen(ref) && connect
+  const onScreen = useOnScreen(ref)
   const [retry, setRetry] = useState(0)
   // `gone` belongs to one chat key: a panel pointed at another key (new attempt) starts clean.
   const [goneKey, setGoneKey] = useState(null)
@@ -84,7 +83,7 @@ export default function ChatPanel({ panelId, row, title, caption, sessionKey, ag
   // A run that waits keeps the ref of the failed attempt: no connection is opened for it.
   const waitingRun = isWaitingRow(row)
   const titleRef = useRef(null)
-  useFocusReturn(ref, { targetRef: titleRef, when: waitingRun })
+  useFocusReturn(ref, { targetRef: titleRef, when: `${waitingRun}:${row ? hasPendingAttention(row) : false}` })
   const liveKey = waitingRun ? null : sessionKey
   let body
   if (waitingRun) {
@@ -96,7 +95,7 @@ export default function ChatPanel({ panelId, row, title, caption, sessionKey, ag
   } else if (row?.status === 'queued') {
     body = <p className="v3-mon-panel__empty v3-type-body-sm">Na fila. Esperando vaga para abrir o chat.</p>
   } else {
-    body = <p className="v3-mon-panel__empty v3-type-body-sm">{row ? 'Este chat não chegou a abrir.' : 'Este item saiu da fila.'}</p>
+    body = <p className="v3-mon-panel__empty v3-type-body-sm">{row ? 'Este chat não chegou a abrir.' : 'Este item não tem atividade recente.'}</p>
   }
   return (
     <article ref={ref} className="v3-mon-panel v3-mon-panel--chat" aria-labelledby={`${panelId}-title`}>

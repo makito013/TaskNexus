@@ -33,6 +33,21 @@ export function createDashboardServer(...rows) {
   }
 
   server.fetchActivity = async () => ({ rows: [], grids: [], generated_at: 1 })
+  server.saved = []
+  const savedLeft = () => copy({ grids: server.saved })
+  server.fetchSavedGrids = async () => savedLeft()
+  server.discardSavedGrids = async (grids) => {
+    server.saved = server.saved.filter((grid) => !grids.some((seen) => seen.id === grid.id && seen.revision === grid.revision))
+    return savedLeft()
+  }
+  server.importSavedGrids = async (ids) => {
+    const room = DASHBOARD_LIMITS.max_layouts - server.rows.length
+    const created = server.saved.filter((grid) => ids.includes(grid.id)).slice(0, room)
+    server.saved = server.saved.filter((grid) => !created.includes(grid))
+    server.rows.push(...created.map((grid) => widget(`from-${grid.id}`, { name: grid.name })))
+    renumber()
+    return { ...savedLeft(), created: copy(created), layouts: copy(server.rows) }
+  }
   server.fetchGrids = async () => copy({ source: 'dashboard', workspace_key: null, layouts: server.rows, limits: DASHBOARD_LIMITS })
   server.createGrid = async ({ name, kind = 'chat_grid', panels = [], index, auto = null, removedKeys = [] }) => {
     if (server.rows.length >= DASHBOARD_LIMITS.max_layouts) throw refusal(409, 'too_many_layouts')
@@ -101,7 +116,7 @@ const keyOf = ({ ref }) => ref.run_id ?? ref.chat_session_key ?? ref.pty_session
 
 // Puts the server behind the client: `vi.spyOn` of each route. -> the spies by name.
 export function installServer(vi, client, server) {
-  return Object.fromEntries(['fetchActivity', 'fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid', 'pinGrid', 'unpinGrid', 'swapGrid', 'updateGrid'].map((route) => (
+  return Object.fromEntries(['fetchActivity', 'fetchGrids', 'createGrid', 'deleteGrid', 'moveGrid', 'pinGrid', 'unpinGrid', 'swapGrid', 'updateGrid', 'fetchSavedGrids', 'importSavedGrids', 'discardSavedGrids'].map((route) => (
     [route, vi.spyOn(client, route).mockImplementation((...args) => server[route](...args))]
   )))
 }

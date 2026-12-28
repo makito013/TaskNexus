@@ -32,7 +32,9 @@ describe('monitorApi grid routes (C24.3)', () => {
       'POST', '/api/monitor/grids',
       { source: 'dashboard', name: 'Grade 1', panels: [], index: 2, kind: 'chat_grid', auto: { origins: { projects: 12.5 }, workspace_keys: null }, removed_keys: ['r1'] },
     ],
-    ['renameGrid', ['g_1', 'Dev'], 'PATCH', '/api/monitor/grids/g_1', { name: 'Dev' }],
+    ['fetchSavedGrids', [], 'GET', '/api/monitor/saved-grids', undefined],
+    ['importSavedGrids', [['g_1']], 'POST', '/api/monitor/saved-grids/import', { ids: ['g_1'] }],
+    ['discardSavedGrids', [[{ id: 'g_1', revision: 2, name: 'Dev' }]], 'POST', '/api/monitor/saved-grids/discard', { grids: [{ id: 'g_1', revision: 2 }] }],
     ['deleteGrid', ['g_1', 3], 'DELETE', '/api/monitor/grids/g_1?revision=3', undefined],
     ['pinGrid', ['automations', [{ kind: 'terminal', ref: { run_id: 'r1' } }]], 'POST', '/api/monitor/grids/automations/pin', { panels: [{ kind: 'terminal', ref: { run_id: 'r1' } }] }],
     ['updateGrid', ['g_1', { name: 'Dev' }], 'PATCH', '/api/monitor/grids/g_1', { name: 'Dev' }],
@@ -63,7 +65,7 @@ describe('monitorApi grid routes (C24.3)', () => {
 
   it('encodes the id of a grid in the path', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
-    await monitorApi.renameGrid('project:a/b?c#d', 'X')
+    await monitorApi.updateGrid('project:a/b?c#d', { name: 'X' })
     await monitorApi.pinGrid('project:a/b', [])
     await monitorApi.deleteGrid('project:a b', 1)
     expect(spy.mock.calls.map(([url]) => url)).toEqual([
@@ -83,7 +85,7 @@ describe('monitorApi grid routes (C24.3)', () => {
     expect(monitorApi.fetchLayout).toBeUndefined()
     expect(monitorApi.putLayout).toBeUndefined()
     expect(Object.keys(monitorApi).sort()).toEqual([
-      'createGrid', 'deleteGrid', 'fetchActivity', 'fetchGrids', 'moveGrid', 'pinGrid', 'renameGrid', 'swapGrid', 'unpinGrid', 'updateGrid',
+      'createGrid', 'deleteGrid', 'discardSavedGrids', 'fetchActivity', 'fetchGrids', 'fetchSavedGrids', 'importSavedGrids', 'moveGrid', 'pinGrid', 'swapGrid', 'unpinGrid', 'updateGrid',
     ])
   })
 })
@@ -103,7 +105,7 @@ describe('monitorApi errors', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(
       { code: 'layout_name_invalid', detail: 'bad name', field: 'name' }, { ok: false, status: 422 },
     ))
-    await expect(monitorApi.renameGrid('g_1', '')).rejects.toMatchObject({ status: 422, code: 'layout_name_invalid', field: 'name' })
+    await expect(monitorApi.updateGrid('g_1', { name: '' })).rejects.toMatchObject({ status: 422, code: 'layout_name_invalid', field: 'name' })
   })
 
   it('a body that is not JSON leaves code and body null', async () => {

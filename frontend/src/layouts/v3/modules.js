@@ -115,6 +115,7 @@ export const DEFAULT_BOARD_ID = 'default'
 export const ARTIFACTS_PATH = '/artifacts'
 // Addresses that moved: the shell replaces them (the query string is dropped: "Todos os chats" and its filters are now
 // "Todos" of Projetos, whose filters live in the view context).
+// The two monitors are now the Dashboard, which also takes the "?run=<id>" of the one of the automations.
 export const LEGACY_REDIRECTS = { '/browser': BOARD_PATH, '/projects/chats': '/projects' }
 
 const withoutTrailingSlash = (pathname) => (pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname)
@@ -122,8 +123,19 @@ const withoutTrailingSlash = (pathname) => (pathname.length > 1 ? pathname.repla
 // The address of a copy of an automation (card 410). One that is no route (a malformed id) goes to the list.
 const COPY_ADDRESS = /^\/automations\/[^/]+\/clone(\/|$)/
 
-export function legacyRedirectFor(pathname) {
+export const DASHBOARD_PATH = '/home'
+const PROJECTS_MONITOR_ADDRESS = /^\/projects\/monitor(\/|$)/
+
+// The Dashboard with the panel of that run in view.
+export const dashboardRunPath = (runId) => `${DASHBOARD_PATH}?run=${encodeURIComponent(runId)}`
+
+export function legacyRedirectFor(pathname, search = '') {
   const normalized = withoutTrailingSlash(pathname)
+  if (normalized === `${AUTOMATIONS_PATH}/activity`) {
+    const runId = new URLSearchParams(search).get('run')
+    return runId ? dashboardRunPath(runId) : DASHBOARD_PATH
+  }
+  if (PROJECTS_MONITOR_ADDRESS.test(normalized)) return DASHBOARD_PATH
   if (COPY_ADDRESS.test(normalized) && !routeForPath(normalized)) return AUTOMATIONS_PATH
   return LEGACY_REDIRECTS[normalized] ?? null
 }
@@ -171,27 +183,7 @@ export function isSafeWorkspaceKey(key) {
     && !/[\u0000-\u001f\u007f]/.test(key)
 }
 
-// The monitor of the chats of ONE project (phase F of the automations): `/projects/monitor/<encoded workspace key>`.
-// The bare `/projects/monitor` is the monitor with no project chosen yet (workspaceKey '').
-export const PROJECTS_MONITOR_PATH = '/projects/monitor'
-
-export function projectsMonitorPath(workspaceKey) {
-  return workspaceKey ? `${PROJECTS_MONITOR_PATH}/${encodeURIComponent(workspaceKey)}` : PROJECTS_MONITOR_PATH
-}
-
-function projectsMonitorRoute(normalized) {
-  const base = { moduleId: 'projects', view: 'monitor', sessionKey: null }
-  if (normalized === PROJECTS_MONITOR_PATH) return { ...base, workspaceKey: '' }
-  let workspaceKey
-  try {
-    workspaceKey = decodeURIComponent(normalized.slice(PROJECTS_MONITOR_PATH.length + 1))
-  } catch {
-    return null
-  }
-  return isSafeWorkspaceKey(workspaceKey) && workspaceKey !== NO_WORKSPACE_KEY ? { ...base, workspaceKey } : null
-}
-
-const AUTOMATION_TABS = { '': 'list', runs: 'runs', activity: 'activity' }
+const AUTOMATION_TABS = { '': 'list', runs: 'runs' }
 const AUTOMATION_ID = /^[1-9]\d{0,15}$/
 
 // The rest of a path after "/automations/". Anything that is not a tab, "new", a plain integer id or "<id>/clone" is no route.
@@ -218,12 +210,10 @@ function automationsRoute(rest) {
 //   /projects                                         -> "Todos": the same screen with every project (workspaceKey '')
 //   /projects/unassigned                              -> the same screen scoped to "outside every workspace"
 //   /automations                                      -> Automações, tab "Automações" (view 'automations', tab 'list')
-//   /automations/runs | /automations/activity         -> the tab "Execuções" / "Fila de atividade"
+//   /automations/runs                                 -> the tab "Execuções"
 //   /automations/new                                  -> the editor of a new automation
 //   /automations/<id>                                 -> the editor of automation <id> (a positive integer)
 //   /automations/<id>/clone                           -> the editor of a new automation copied from <id> (`cloneFromId`)
-//   /projects/monitor[/<encodeURIComponent(key)>]     -> the monitor of the chats of that project (view 'monitor';
-//                                                        workspaceKey '' when none was chosen)
 //   anything else                                     -> moduleForPath (a module's own screen)
 export function routeForPath(pathname) {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
@@ -246,9 +236,6 @@ export function routeForPath(pathname) {
   }
   if (normalized === AUTOMATIONS_PATH || normalized.startsWith(`${AUTOMATIONS_PATH}/`)) {
     return automationsRoute(normalized.slice(AUTOMATIONS_PATH.length + 1))
-  }
-  if (normalized === PROJECTS_MONITOR_PATH || normalized.startsWith(`${PROJECTS_MONITOR_PATH}/`)) {
-    return projectsMonitorRoute(normalized)
   }
   if (normalized === PROJECTS_HOME_PATH) {
     return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }
