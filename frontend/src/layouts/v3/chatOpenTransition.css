@@ -1,0 +1,139 @@
+/*
+ * The pictures of the transition that opens a chat from Projetos (chatOpenTransition.js). Everything here is under
+ * [data-v3-chat-open], which exists on <html> only while the transition lasts. `transform` appears only inside the
+ * @keyframes used by ::view-transition-*: no element of the page ever gets one.
+ */
+
+/* ---- who has a picture of its own ---- */
+html:is([data-v3-chat-open="inline"], [data-v3-chat-open="exit"]) :is(.v3-ws-chats .v3-folders__sheet, .v3-chat-list) {
+  view-transition-name: v3-chat-list;
+}
+html[data-v3-chat-open="phone"] .v3-chat-panel {
+  view-transition-name: v3-chat-panel;
+}
+html[data-v3-chat-open] .v3-assistant__robot {
+  view-transition-name: v3-assistant-robot;
+}
+html[data-v3-chat-open] .v3-assistant__window {
+  view-transition-name: v3-assistant-window;
+}
+html[data-v3-chat-open] .v3-toast-region {
+  view-transition-name: v3-toasts;
+}
+
+@keyframes v3-chat-open-fade-out {
+  to { opacity: 0; }
+}
+@keyframes v3-chat-open-fade-in {
+  from { opacity: 0; }
+}
+@keyframes v3-chat-open-list-move {
+  from {
+    transform: translate(var(--v3-chat-open-x), var(--v3-chat-open-y));
+    width: var(--v3-chat-open-width);
+    height: var(--v3-chat-open-height);
+  }
+}
+/* It ends with no width at the edge of the content column, so it never passes over the rail. */
+@keyframes v3-chat-open-list-exit {
+  from {
+    transform: translate(var(--v3-chat-open-x), var(--v3-chat-open-y));
+    width: var(--v3-chat-open-width);
+    height: var(--v3-chat-open-height);
+  }
+  to {
+    transform: translate(var(--v3-chat-open-edge), var(--v3-chat-open-y));
+    width: 0;
+    height: var(--v3-chat-open-height);
+  }
+}
+@keyframes v3-chat-open-screen-out {
+  to { transform: translateX(-100%); }
+}
+@keyframes v3-chat-open-panel-in {
+  from { transform: translateX(100vw); }
+}
+
+/* ---- the page: the old one fades on top of the new one, which is whole from the first frame (never a blank) ---- */
+html[data-v3-chat-open]::view-transition-group(root) {
+  animation: none;
+}
+html[data-v3-chat-open]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+html[data-v3-chat-open]::view-transition-old(root) {
+  z-index: 1;
+  animation: v3-chat-open-fade-out var(--v3-dur-fast) var(--v3-ease-out) both;
+  mix-blend-mode: normal;
+}
+
+/* ---- the list ---- */
+html[data-v3-chat-open]::view-transition-group(v3-chat-list) {
+  z-index: 1;
+  overflow: clip;
+  border-radius: var(--v3-radius-2xl);
+  outline: 1px solid var(--v3-line);
+  outline-offset: -1px;
+  background-color: var(--v3-surface);
+  animation: v3-chat-open-list-move var(--v3-dur-base) var(--v3-ease-out) both;
+}
+/* At their own size: the box cuts them, nothing is stretched. */
+html[data-v3-chat-open]::view-transition-old(v3-chat-list),
+html[data-v3-chat-open]::view-transition-new(v3-chat-list) {
+  width: auto;
+  max-width: none;
+  height: auto;
+  mix-blend-mode: normal;
+  animation: v3-chat-open-fade-in var(--v3-dur-fast) var(--v3-ease-out) calc((var(--v3-dur-base) - var(--v3-dur-fast)) / 2) both;
+}
+html[data-v3-chat-open]::view-transition-old(v3-chat-list) {
+  top: var(--v3-chat-open-shift);
+  animation-name: v3-chat-open-fade-out;
+}
+html[data-v3-chat-open="exit"]::view-transition-group(v3-chat-list) {
+  animation-name: v3-chat-open-list-exit;
+}
+/* Held by its right side, the rows leave with the edge that recedes. */
+html[data-v3-chat-open="exit"]::view-transition-old(v3-chat-list) {
+  right: 0;
+  left: auto;
+  animation: none;
+}
+
+/* ---- phone: the old screen leaves by the left and the conversation comes in from the right ---- */
+html[data-v3-chat-open="phone"]::view-transition-old(root) {
+  animation: v3-chat-open-screen-out var(--v3-dur-base) var(--v3-ease-out) both;
+}
+html[data-v3-chat-open="phone"]::view-transition-group(v3-chat-panel) {
+  z-index: 1;
+  animation: v3-chat-open-panel-in var(--v3-dur-base) var(--v3-ease-out) both;
+}
+html[data-v3-chat-open="phone"]::view-transition-new(v3-chat-panel) {
+  animation: none;
+}
+
+/* ---- the assistant and the toasts: above the list, still, with no cross-fade ---- */
+html[data-v3-chat-open]::view-transition-group(v3-assistant-robot) {
+  z-index: 40;
+  animation: none;
+}
+html[data-v3-chat-open]::view-transition-group(v3-assistant-window) {
+  z-index: 41;
+  animation: none;
+}
+html[data-v3-chat-open]::view-transition-group(v3-toasts) {
+  z-index: 100;
+  animation: none;
+}
+html[data-v3-chat-open]::view-transition-old(v3-assistant-robot),
+html[data-v3-chat-open]::view-transition-old(v3-assistant-window),
+html[data-v3-chat-open]::view-transition-old(v3-toasts) {
+  display: none;
+}
+html[data-v3-chat-open]::view-transition-new(v3-assistant-robot),
+html[data-v3-chat-open]::view-transition-new(v3-assistant-window),
+html[data-v3-chat-open]::view-transition-new(v3-toasts) {
+  animation: none;
+  mix-blend-mode: normal;
+}

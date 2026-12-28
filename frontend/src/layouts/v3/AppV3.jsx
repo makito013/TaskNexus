@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useMediaQuery } from '../../hooks/useMediaQuery.js'
 import { useRoute } from '../../hooks/useRoute.js'
 import Assistant from './components/Assistant/Assistant.jsx'
@@ -9,6 +9,7 @@ import { NoticesProvider } from './components/NoticesButton/NoticesContext.jsx'
 import ScreenReportAnnouncer from './components/StatusAnnouncer/ScreenReportAnnouncer.jsx'
 import StatusAnnouncer from './components/StatusAnnouncer/StatusAnnouncer.jsx'
 import ToastHost from './components/Toast/ToastHost.jsx'
+import { openChatWithTransition } from './chatOpenTransition.js'
 import { focusScreenHeadingWhenReady } from './focusScreenHeading.js'
 import { IslandProvider } from './IslandContext.jsx'
 import {
@@ -96,7 +97,16 @@ export default function AppV3({ initialTheme }) {
   const [path, navigateNow, replace, search] = useRoute({ blockPop })
   // Every navigation the shell hands out (rail, screens, chats, links) passes the guard. `replace` does not:
   // it only serves redirects.
-  const navigate = useCallback((to) => runGuarded(() => navigateNow(to)), [runGuarded, navigateNow])
+  // From the list of Projetos to a chat it goes through the opening transition: what counts is the screen the person is on
+  // at that moment, read from a ref so that `navigate` keeps its identity.
+  const pathRef = useRef(path)
+  pathRef.current = path
+  const navigate = useCallback((to) => runGuarded(() => {
+    const viewOf = (address) => routeForPath(new URL(address, window.location.origin).pathname)?.view
+    const swap = () => navigateNow(to)
+    if (viewOf(pathRef.current) === 'workspace' && viewOf(to) === 'chat') openChatWithTransition(swap)
+    else swap()
+  }), [runGuarded, navigateNow])
   const [islandReport, setIslandReport] = useState(null)
 
   // Read once: after the redirect the query string is gone from the address.
@@ -135,7 +145,8 @@ export default function AppV3({ initialTheme }) {
 
   // The chat route has its own responsive shell (phone/tablet, decision D4): the stylesheets key on this
   // attribute of #root, written here and removed on leaving, so no other route is ever affected.
-  useEffect(() => {
+  // Before the paint: the opening transition takes its picture of the new screen right after the commit.
+  useLayoutEffect(() => {
     if (!isChat) return undefined
     const root = document.getElementById('root')
     if (!root) return undefined
