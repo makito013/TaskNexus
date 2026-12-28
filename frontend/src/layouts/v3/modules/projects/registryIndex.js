@@ -161,7 +161,7 @@ export function locationLabel(key, index) {
   }
 }
 
-// Short name of the place a session or card belongs to (card sub line, island).
+// Short name of the place a session or card belongs to (card sub line, report).
 export function placeName(key, index) {
   const resolved = resolveKey(key, index)
   if (resolved.kind === 'project') return resolved.project.name

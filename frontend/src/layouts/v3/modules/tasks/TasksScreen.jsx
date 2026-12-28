@@ -65,18 +65,31 @@ export default function TasksScreen() {
   }, [clearMutationError])
   const showOverdue = useCallback(() => selectSituation('overdue'), [selectSituation])
 
-  // Island: Tiq's phrase derived from the data. The "alert" about late items is
+  // A new read of the board does not go back to `loading`: the report has to say that the retry is on, or a second
+  // failure would look like the first one.
+  const [retrying, setRetrying] = useState(false)
+  const retry = useCallback(() => {
+    setRetrying(true)
+    return refetch().finally(() => setRetrying(false))
+  }, [refetch])
+
+  // The report: Tiq's phrase derived from the data. The "alert" about late items is
   // acknowledged (pet calms down) once the Atrasadas filter is open.
   const islandMessage = tasksIslandMessage({ loading, failed: totalFailure, counts })
   const petState = islandMessage.state === 'alert' && !totalFailure && situation === 'overdue'
     ? 'idle'
     : islandMessage.state
   const islandContent = useMemo(() => {
-    let actions = []
-    if (totalFailure) actions = [{ label: 'Tentar de novo', onClick: refetch }]
-    else if (!loading && counts.overdue > 0) actions = [{ label: 'Ver atrasadas', onClick: showOverdue }]
-    return { message: islandMessage.text, state: petState, actions }
-  }, [islandMessage.text, petState, totalFailure, loading, counts.overdue, refetch, showOverdue])
+    const report = { message: islandMessage.text, state: petState, actions: [] }
+    // The failure panel of the screen is an alert already: announcing it here would read it twice.
+    if (totalFailure) {
+      const failure = { ...report, actions: [{ label: 'Tentar de novo', onClick: retry }] }
+      return retrying ? { ...failure, loading: true } : { ...failure, bubble: 'sticky' }
+    }
+    if (loading || counts.overdue === 0) return report
+    const overdue = { ...report, actions: [{ label: 'Ver atrasadas', onClick: showOverdue }] }
+    return situation === 'overdue' ? overdue : { ...overdue, bubble: 'sticky', announce: true }
+  }, [islandMessage.text, petState, totalFailure, loading, counts.overdue, situation, retry, retrying, showOverdue])
   useIslandReport('tasks', islandContent)
 
   // After a complete/reopen the row usually leaves the list and takes the focus

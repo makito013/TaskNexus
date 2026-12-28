@@ -1,4 +1,4 @@
-// Contrast of the Arti module button and of its name in the island (WCAG 1.4.3), computed from the tokens and the
+// Contrast of the Arti module button and of its name on the dark island colour (WCAG 1.4.3), computed from the tokens and the
 // stylesheets (tokens.test.js checks values, not contrast).
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -9,7 +9,6 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const read = (relative) => readFileSync(path.join(here, relative), 'utf8')
 const tokens = JSON.parse(read('../../theme/tokens.json')).color.tokens
 const buttonCss = read('./Button.css')
-const islandCss = read('../Island/Island.css')
 const tokensCss = read('../../theme/tokens.css')
 
 const tokenValue = (name, theme) => tokens.find((token) => token.name === name).value[theme]
@@ -85,11 +84,7 @@ describe('Arti accents outside the button', () => {
   })
 })
 
-describe('Arti name in the island', () => {
-  it('is written with the generated island-name token', () => {
-    expect(islandCss).toMatch(/\.v3-island__name--arti\s*\{\s*color:\s*var\(--v3-island-name-arti\)/)
-  })
-
+describe('Arti name token on the island colour', () => {
   it.each(['light', 'dark'])('has at least 4.5:1 on the island (%s theme)', (theme) => {
     const name = /--v3-island-name-arti:\s*(#[0-9a-f]{6})/.exec(tokensCss)[1]
     expect(contrast(channels(name), channels(tokenValue('island', theme)))).toBeGreaterThanOrEqual(4.5)

@@ -27,7 +27,7 @@ export const RUN_VIEWS = [
 ]
 // The ended statuses that wait for a decision of the person (mirror of TRIAGE_STATUSES of the server).
 export const TRIAGE_STATUSES = ['succeeded_with_warnings']
-const FAILURE_STATUSES = ['failed', 'interrupted']
+export const FAILURE_STATUSES = ['failed', 'interrupted']
 
 export function stateOf(status) {
   return RUN_STATES[status] ?? { label: 'Estado desconhecido', accent: null, glyph: null }

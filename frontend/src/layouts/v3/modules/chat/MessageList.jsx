@@ -120,8 +120,9 @@ export default function MessageList({
   // The end of a reply is announced once: a NEW finished turn seen after the replay (a turn read back
   // from the log while the conversation opens is history, not news).
   useEffect(() => {
-    if (live && lastTurn && lastTurn !== lastTurnRef.current && !lastTurn.isError) {
-      setAnnouncement(`Resposta de ${agentName} concluída.`)
+    if (live && lastTurn && lastTurn !== lastTurnRef.current) {
+      if (!lastTurn.isError) setAnnouncement(`Resposta de ${agentName} concluída.`)
+      else if (!lastTurn.interrupted) setAnnouncement(`A resposta de ${agentName} terminou com erro.`)
     }
     lastTurnRef.current = lastTurn
   }, [lastTurn, live, agentName])

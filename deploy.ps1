@@ -8,8 +8,8 @@
 #      $env:SESSIONS_DB = 'C:/tmp/tn-v3/sessions-v3.db'   # cópia do banco (obrigatória com -V3)
 #      .\deploy.ps1 -V3 -Port 8010 -HookPort 8766   # instância paralela de teste
 #
-# O build é um só: abre na V3 por padrão e a V2 continua disponível por aba,
-# pelo botão "Voltar para a V2" (e "Ir para a V3" para voltar).
+# There is a single build: it opens in V3 by default. V2 opens as a fallback when
+# V3 fails to load, or in a tab that already had that choice ("Ir para a V3" there).
 #
 # Equivalente ao deploy.sh (macOS/Linux): builda o frontend e sobe o uvicorn
 # em primeiro plano, num terminal que você deixa aberto. Sem supervisão de
@@ -49,13 +49,13 @@ param(
     # do backend). 0 desliga o canal. Ver a seção "Canal de hooks" abaixo.
     [int]$HookPort = 8765,
 
-    # Instância paralela de teste (o nome da flag é histórico: o build é o
-    # mesmo do deploy normal, V3 por padrão com a V2 por aba). Builda
-    # `npm run build:v3` em frontend\dist-v3 (NÃO toca frontend\dist, que a
-    # produção serve ao vivo) e serve esse dist via FRONTEND_DIST. Exige
-    # SESSIONS_DB apontando para uma CÓPIA do banco e não roda pip (o .venv é o
-    # mesmo da produção). Com a produção no ar, use também
-    # -Port 8010 -HookPort 8766.
+    # Parallel test instance (the flag name is historical: the build is the same
+    # as in a normal deploy, V3 by default with V2 as a fallback). Runs
+    # `npm run build:v3` into frontend\dist-v3 (does NOT touch frontend\dist,
+    # which production serves live) and serves that dist via FRONTEND_DIST.
+    # Requires SESSIONS_DB pointing to a COPY of the database and does not run
+    # pip (the .venv is the same one production uses). With production running,
+    # also pass -Port 8010 -HookPort 8766.
     [switch]$V3
 )
 
@@ -125,7 +125,7 @@ try {
 if ($V3) {
     $env:FRONTEND_DIST = Join-Path $FrontendDir 'dist-v3'
     $LogFile = 'uvicorn-v3.log'
-    Write-Host "==> Instância de teste (-V3) — servindo frontend\dist-v3 (abre na V3; V2 pelo botão, por aba)"
+    Write-Host "==> Instância de teste (-V3) — servindo frontend\dist-v3 (abre na V3)"
 } else {
     $env:FRONTEND_DIST = $null
     $LogFile = 'uvicorn.log'

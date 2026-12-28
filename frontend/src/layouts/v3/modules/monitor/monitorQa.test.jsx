@@ -2,8 +2,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
-import { routeForPath, projectsMonitorPath } from '../../modules.js'
-import ActivityList from './ActivityList.jsx'
 import TerminalPanel, { BUSY_RECHECK_MS, CLOSE_TAKEN_OVER } from './TerminalPanel.jsx'
 import { scanChatSource } from '../chat/chatWriteGuard.test.js'
 import { effectiveColumns } from './LiveGrid.jsx'
@@ -69,7 +67,7 @@ describe('TerminalPanel never takes another device\'s terminal without the confi
     expect(screen.getByText('Outro aparelho assumiu este terminal.')).toBeTruthy()
   })
 
-  it('"Soltar" during the recheck pause cancels it (no attach after unmount)', () => {
+  it('"Tirar" during the recheck pause cancels it (no attach after unmount)', () => {
     vi.useFakeTimers()
     const { unmount } = render(<TerminalPanel panelId="p" row={terminalRow} title="Deploy" caption="" attemptId="a1" agentName="terminal" onUnpin={vi.fn()} />)
     frame({ type: 'busy' })
@@ -87,24 +85,6 @@ describe('effectiveColumns = min(chosen, floor(width / 300))', () => {
   })
 })
 
-describe('the projects monitor route', () => {
-  it.each(['Meu Projeto', 'Finanças', '.w5', 'a:b'])('round-trips the key %s', (key) => {
-    expect(routeForPath(projectsMonitorPath(key))).toEqual({ moduleId: 'projects', view: 'monitor', sessionKey: null, workspaceKey: key })
-  })
-
-  it.each(['/projects/monitor/__none', '/projects/monitor/..', '/projects/monitor/a%2Fb', '/projects/monitor/%E0%A4%A', '/projects/monitor/a%3Fb'])(
-    'refuses %s',
-    (path) => {
-      expect(routeForPath(path)).toBeNull()
-    },
-  )
-
-  it('the bare path is the monitor with no project; a workspace named "monitor" keeps its own path', () => {
-    expect(routeForPath('/projects/monitor')).toEqual({ moduleId: 'projects', view: 'monitor', sessionKey: null, workspaceKey: '' })
-    expect(routeForPath('/projects/w/monitor')).toMatchObject({ view: 'workspace', workspaceKey: 'monitor' })
-  })
-})
-
 describe('the read-only chat feed guard', () => {
   // QA finding F-4: the detector used to know only `.send(`.
   it('goes red on a destructured send, not only on `.send(`', () => {
@@ -114,19 +94,3 @@ describe('the read-only chat feed guard', () => {
   })
 })
 
-describe('ActivityList of a project: a chat switched to the terminal (same key as its PTY)', () => {
-  // The backend lists the chat row (status switched_to_pty) AND the process row with the same session key.
-  const key = 'proj::claude::ab12cd'
-  const rows = [
-    { kind: 'chat', id: key, title: 'Chat A', status: 'switched_to_pty', origin: 'manual', agent_kind: 'claude', panel: 'chat', refs: { chat_session_key: key } },
-    { kind: 'process', id: key, title: 'Chat A', status: 'running', origin: 'manual', agent_kind: 'claude', panel: null, refs: { pty_session_key: key } },
-  ]
-
-  // QA bug F-1: rowKey collided and byKey kept the process row, so the marked chat was dropped.
-  it('the chat row that has a checkbox can still be pinned', async () => {
-    const onPin = vi.fn(() => Promise.resolve({ ok: true }))
-    render(<ActivityList status="ready" rows={rows} pinnedKeys={new Set()} pinnedTerminals={0} onPin={onPin} onUnpin={vi.fn()} onRetry={vi.fn()} onOpenProcess={vi.fn()} />)
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Selecionar Chat A' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Fixar (1)' })).toBeTruthy())
-  })
-})

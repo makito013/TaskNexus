@@ -1,20 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMediaQuery } from '../../hooks/useMediaQuery.js'
 import { useRoute } from '../../hooks/useRoute.js'
+import Assistant from './components/Assistant/Assistant.jsx'
+import { AssistantPrefsProvider } from './components/Assistant/AssistantPrefsContext.jsx'
 import ComingSoon from './components/ComingSoon/ComingSoon.jsx'
-import Island from './components/Island/Island.jsx'
-import ModuleRail from './components/ModuleRail/ModuleRail.jsx'
+import ShellRail from './components/ModuleRail/ShellRail.jsx'
+import { NoticesProvider } from './components/NoticesButton/NoticesContext.jsx'
+import ScreenReportAnnouncer from './components/StatusAnnouncer/ScreenReportAnnouncer.jsx'
+import StatusAnnouncer from './components/StatusAnnouncer/StatusAnnouncer.jsx'
 import ToastHost from './components/Toast/ToastHost.jsx'
-import { useTalkingPulse } from './hooks/useTalkingPulse.js'
 import { focusScreenHeadingWhenReady } from './focusScreenHeading.js'
 import { IslandProvider } from './IslandContext.jsx'
 import {
   DEFAULT_MODULE_ID,
   MODULES,
-  colleaguesOf,
   legacyRedirectFor,
   moduleById,
-  petOf,
   pushSessionKey,
   routeForPath,
   workspacePath,
@@ -29,20 +30,22 @@ import BoardScreen from './modules/board/BoardScreen.jsx'
 import ChatScreen from './modules/chat/ChatScreen.jsx'
 import ChatSessionHost from './modules/chat/ChatSessionHost.jsx'
 import ChatViewportShell from './modules/chat/ChatViewportShell.jsx'
-import { NARROW_SHELL_QUERY } from './modules/chat/viewport.js'
+import { NARROW_SHELL_QUERY, PHONE_QUERY } from './modules/chat/viewport.js'
+import DashboardProvider from './modules/dashboard/DashboardProvider.jsx'
+import DashboardScreen from './modules/dashboard/DashboardScreen.jsx'
 import ProjectsScreen from './modules/projects/ProjectsScreen.jsx'
-import ProjectsMonitorScreen from './modules/projects/ProjectsMonitorScreen.jsx'
 import SettingsScreen from './modules/settings/SettingsScreen.jsx'
 import ProjectsSessionsProvider, { chatPath } from './sessions/ProjectsSessionsProvider.jsx'
 import { useProjectsSessions } from './sessions/useProjectsSessions.js'
 import TasksScreen from './modules/tasks/TasksScreen.jsx'
 import ViewerShell from './modules/viewer/ViewerShell.jsx'
 import { ProjectsViewProvider } from './ProjectsViewContext.jsx'
+import AttentionProvider from './sessions/AttentionProvider.jsx'
 import { useV3Theme } from './theme/useV3Theme.js'
 import './AppV3.css'
 
 // Projetos is one screen scoped by the route (view 'workspace': "Todos" at /projects, or one project).
-const SCREENS = { tasks: TasksScreen, settings: SettingsScreen }
+const SCREENS = { home: DashboardScreen, tasks: TasksScreen, settings: SettingsScreen }
 
 // A push notification opens `/?session=<key>`. Once the first poll answered, a key that is a chat goes
 // to its conversation and any other key goes to Projects (the V2 terminal keys have no screen here).
@@ -58,15 +61,15 @@ function PushLinkRedirect({ sessionKey, replace }) {
   return null
 }
 
-// The v3 shell (desktop): module rail | content column with the sticky island on
-// top and the screen of the open module below. The route table is modules.js;
-// "/" and unknown paths are replaced (not pushed) by the default module.
+// The v3 shell: module rail | content column with the screen of the open module.
+// The route table is modules.js; "/" and unknown paths are replaced (not pushed)
+// by the default module.
 //
-// The island is ONE element for the whole session (never keyed by module), so
-// its role="status" phrase is announced when it changes. Modules with live data
-// drive it through IslandContext; the others show their static phrase.
-export default function AppV3({ initialTheme, onSwitchToV2 }) {
-  const { theme, toggleTheme } = useV3Theme({ initialTheme })
+// The screens tell the shell how they are through IslandContext; the one status
+// region of the shell (StatusAnnouncer) says the reports that ask for it, and the
+// floating assistant shows them with their actions.
+export default function AppV3({ initialTheme }) {
+  const { theme, setTheme, unsaved: themeUnsaved } = useV3Theme({ initialTheme })
 
   // The leave guard of a screen with unsaved work (the automation editor, card 412): { shouldAsk(), ask(proceed) }.
   // Only that screen registers one, and removes it when it unmounts; with none, every path below behaves as before.
@@ -91,10 +94,9 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     return true
   }, [])
   const [path, navigateNow, replace, search] = useRoute({ blockPop })
-  // Every navigation the shell hands out (rail, island, screens, chats, links) passes the guard. `replace` does not:
+  // Every navigation the shell hands out (rail, screens, chats, links) passes the guard. `replace` does not:
   // it only serves redirects.
   const navigate = useCallback((to) => runGuarded(() => navigateNow(to)), [runGuarded, navigateNow])
-  const switchToV2 = useMemo(() => (onSwitchToV2 ? () => runGuarded(onSwitchToV2) : undefined), [onSwitchToV2, runGuarded])
   const [islandReport, setIslandReport] = useState(null)
 
   // Read once: after the redirect the query string is gone from the address.
@@ -126,8 +128,8 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   // After the redirect `path` is the replaced one (useRoute.replace updates it),
   // so nothing below reads a stale "/" or an unknown path.
   useEffect(() => {
-    if (!routed && !pendingPushKey) replace(legacyRedirectFor(path) ?? moduleById(DEFAULT_MODULE_ID).path)
-  }, [routed, pendingPushKey, path, replace])
+    if (!routed && !pendingPushKey) replace(legacyRedirectFor(path, search) ?? moduleById(DEFAULT_MODULE_ID).path)
+  }, [routed, pendingPushKey, path, search, replace])
 
   const activeId = activeModule.id
 
@@ -143,6 +145,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     }
   }, [isChat])
   const narrowShell = useMediaQuery(NARROW_SHELL_QUERY)
+  const phone = useMediaQuery(PHONE_QUERY)
 
   // The "alt+tab" memory: the last screen each module was left on (path + query), derived from the route while
   // rendering (the same pattern as `chatFrom` below: it only sets state when the value differs, so it converges in
@@ -222,7 +225,7 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
   // chat (the chat looks after its own focus) and not on the push redirect to a chat ('chat' is a level of
   // its own: going from chat to chat changes nothing). The level never carries the query string.
   const projectsLevel = activeId === 'projects' && route
-    ? (isChat ? 'chat' : isWorkspace ? `workspace:${route.workspaceKey}` : route.view === 'monitor' ? `monitor:${route.workspaceKey}` : null)
+    ? (isChat ? 'chat' : isWorkspace ? `workspace:${route.workspaceKey}` : null)
     : null
   const previousLevelRef = useRef(projectsLevel)
   useEffect(() => {
@@ -237,9 +240,6 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
 
   // A report of another module (or from before a module switch) is ignored.
   const liveReport = islandReport && islandReport.moduleId === activeId ? islandReport : null
-  const message = liveReport?.message ?? activeModule.islandMessage
-  const baseState = liveReport?.state ?? (activeModule.ready ? 'idle' : 'sleeping')
-  const petState = useTalkingPulse(baseState, message)
 
   // Where the open chat came from, for the header's "‹" arrow: the last routed screen that is not a chat (path and
   // query; the filters, "Só quem espera você" and the folds live in ProjectsViewProvider, which outlives the screen, so
@@ -267,11 +267,6 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
       onArrivalHandled: handleArrival,
       onScopeSelect: selectProjectsScope,
     }
-  } else if (route?.view === 'monitor') {
-    // The "Monitor de chats" of a project (phase F): a key per project, so each one starts with its own grid.
-    Screen = ProjectsMonitorScreen
-    screenKey = `monitor:${route.workspaceKey}`
-    screenProps = { workspaceKey: route.workspaceKey ?? '', navigate }
   } else if (route?.view === 'board') {
     Screen = BoardScreen
     screenKey = route.boardId
@@ -283,52 +278,68 @@ export default function AppV3({ initialTheme, onSwitchToV2 }) {
     // No screenKey: the tabs and the editor are routes of one screen, which keeps its data between them.
     Screen = AutomationsScreen
     screenProps = { route, navigate, replace, search, registerLeaveGuard }
+  } else if (activeId === 'home') {
+    screenProps = { search, replace }
+  } else if (activeId === 'settings') {
+    screenProps = { theme, setTheme, themeUnsaved }
   }
 
   return (
     <IslandProvider value={setIslandReport}>
+      <StatusAnnouncer>
+      {/* What the person chose about the assistant on this device, and the way to its notices while it is off. */}
+      <AssistantPrefsProvider>
+      <NoticesProvider>
+      <ScreenReportAnnouncer report={liveReport} />
       <ProjectsSessionsProvider navigate={navigate}>
-        {/* The view state of Projetos, Board and Artefatos and the toasts outlive the screens: a trip to a chat or to another
-            module and back finds each one as it was. */}
-        <ProjectsViewProvider>
-          <BoardViewProvider>
-          <ArtifactsViewProvider>
-          <ToastHost>
-            {pendingPushKey ? <PushLinkRedirect sessionKey={pendingPushKey} replace={replace} /> : null}
-            {/* Above <main>: the open conversation's socket outlives the screen (CA38). Inert until a chat is opened. */}
-            <ChatSessionHost activeKey={isChat ? route.sessionKey : null}>
-              {/* The file viewer's state and toasts live here too: its tabs and open panel survive a trip to another screen. */}
-              <ViewerShell activeSessionKey={isChat ? route.sessionKey : null}>
-                {/* Anchors the shell root to the visual viewport (soft keyboard) only on the chat route, <= 1279. */}
-                {isChat && narrowShell ? <ChatViewportShell /> : null}
-                <ModuleRail
-                  modules={MODULES}
-                  activeId={activeId}
-                  onSelect={openModule}
-                  theme={theme}
-                  onToggleTheme={toggleTheme}
-                  onSwitchToV2={switchToV2}
-                />
-                <div className="v3-main-column v3-shell__column">
-                  <Island
-                    pet={petOf(activeModule)}
-                    state={petState}
-                    message={message}
-                    actions={liveReport?.actions}
-                    colleagues={colleaguesOf(activeModule.id)}
-                    onColleagueSelect={openModule}
+        {/* The one list of what waits for the person (useAttention), for any screen. */}
+        <AttentionProvider openKey={isChat ? route.sessionKey : null}>
+          {/* The view state of Projetos, Board and Artefatos and the toasts outlive the screens: a trip to a chat or to another
+              module and back finds each one as it was. */}
+          <ProjectsViewProvider>
+            <BoardViewProvider>
+            <ArtifactsViewProvider>
+            <ToastHost>
+            {/* The undo of a widget that left the Dashboard works from any screen. It reads nothing until that screen opens. */}
+            <DashboardProvider>
+              {pendingPushKey ? <PushLinkRedirect sessionKey={pendingPushKey} replace={replace} /> : null}
+              {/* Above <main>: the open conversation's socket outlives the screen (CA38). Inert until a chat is opened. */}
+              <ChatSessionHost activeKey={isChat ? route.sessionKey : null}>
+                {/* The file viewer's state and toasts live here too: its tabs and open panel survive a trip to another screen. */}
+                <ViewerShell activeSessionKey={isChat ? route.sessionKey : null}>
+                  {/* Anchors the shell root to the visual viewport (soft keyboard) only on the chat route, <= 1279. */}
+                  {isChat && narrowShell ? <ChatViewportShell /> : null}
+                  <ShellRail
+                    modules={MODULES}
+                    activeId={activeId}
+                    onSelect={openModule}
+                    showNotices={!(isChat && phone)}
                   />
-                  <main className="v3-shell__screen">
-                    {Screen ? <Screen key={screenKey} {...screenProps} /> : <ComingSoon key={activeModule.id} module={activeModule} />}
-                  </main>
-                </div>
-              </ViewerShell>
-            </ChatSessionHost>
-          </ToastHost>
-          </ArtifactsViewProvider>
-          </BoardViewProvider>
-        </ProjectsViewProvider>
+                  <div className="v3-main-column v3-shell__column">
+                    <main className="v3-shell__screen">
+                      {Screen ? <Screen key={screenKey} {...screenProps} /> : <ComingSoon key={activeModule.id} module={activeModule} />}
+                    </main>
+                  </div>
+                </ViewerShell>
+              </ChatSessionHost>
+              {/* A sibling of the chat, so its keys never pass by the Escape of the conversation. It floats: no layout. */}
+              <Assistant
+                module={activeModule}
+                report={liveReport}
+                openKey={isChat ? route.sessionKey : null}
+                location={path + search}
+                navigate={navigate}
+              />
+            </DashboardProvider>
+            </ToastHost>
+            </ArtifactsViewProvider>
+            </BoardViewProvider>
+          </ProjectsViewProvider>
+        </AttentionProvider>
       </ProjectsSessionsProvider>
+      </NoticesProvider>
+      </AssistantPrefsProvider>
+      </StatusAnnouncer>
     </IslandProvider>
   )
 }

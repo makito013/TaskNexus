@@ -66,6 +66,21 @@ describe('ProjectsSessionsProvider polling (CA38)', () => {
     expect(chatApi.health).toHaveBeenCalledTimes(1)
   })
 
+  it('refresh() resolves when the read is over', async () => {
+    mount()
+    await flush()
+    let answer
+    chatApi.listSessions.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const done = vi.fn()
+    await act(async () => { latest.refresh().then(done) })
+    await flush()
+    expect(done).not.toHaveBeenCalled()
+    answer([])
+    await flush()
+    expect(done).toHaveBeenCalledTimes(1)
+    expect(latest.chats).toEqual([])
+  })
+
   it('asks for health again after 5 minutes', async () => {
     mount()
     await flush()
@@ -194,7 +209,7 @@ describe('ProjectsSessionsProvider actions', () => {
   it('refresh triggers a poll tick', async () => {
     mount()
     await flush()
-    act(() => latest.refresh())
+    await act(async () => { latest.refresh() })
     await flush()
     expect(chatApi.listSessions).toHaveBeenCalledTimes(2)
   })

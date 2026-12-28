@@ -171,8 +171,8 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
         return await respond(lambda: _with_body(request, service.create_grid), 201)
 
     @router.patch("/api/monitor/grids/{layout_id}")
-    async def rename_grid(layout_id: str, request: Request):
-        return await respond(lambda: _with_body(request, lambda raw: service.rename_grid(layout_id, raw)))
+    async def update_grid(layout_id: str, request: Request):
+        return await respond(lambda: _with_body(request, lambda raw: service.update_grid(layout_id, raw)))
 
     @router.delete("/api/monitor/grids/{layout_id}")
     async def delete_grid(layout_id: str, revision: str | None = None):
@@ -186,9 +186,27 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
     async def unpin_grid(layout_id: str, request: Request):
         return await respond(lambda: _with_body(request, lambda raw: service.unpin_grid(layout_id, raw)))
 
+    @router.post("/api/monitor/grids/{layout_id}/swap")
+    async def swap_grid(layout_id: str, request: Request):
+        return await respond(lambda: _with_body(request, lambda raw: service.swap_grid(layout_id, raw)))
+
     @router.post("/api/monitor/grids/{layout_id}/move")
     async def move_grid(layout_id: str, request: Request):
         return await respond(lambda: _with_body(request, lambda raw: service.move_grid(layout_id, raw)))
+
+    # The grids saved in the monitors the Dashboard replaced (card 435).
+
+    @router.get("/api/monitor/saved-grids")
+    async def saved_grids():
+        return await respond(service.saved_grids)
+
+    @router.post("/api/monitor/saved-grids/import")
+    async def import_saved_grids(request: Request):
+        return await respond(lambda: _with_body(request, service.import_saved_grids))
+
+    @router.post("/api/monitor/saved-grids/discard")
+    async def discard_saved_grids(request: Request):
+        return await respond(lambda: _with_body(request, service.discard_saved_grids))
 
     # The routes of phase 1, kept for a tab opened before the update (C24.7); the new frontend never calls them.
 

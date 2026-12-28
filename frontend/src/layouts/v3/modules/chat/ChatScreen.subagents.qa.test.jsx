@@ -125,18 +125,22 @@ describe('a dropped socket and replay with the detail open', () => {
   // live end to announce.
   it('a replayed history shows no announcement and no duplicate entry', async () => {
     await ready(...running, ended(6))
-    expect(agentsButton().getAttribute('aria-label')).toBe('Subagentes: 1')
+    expect(agentsButton()).toBeNull()
+    expect(within(thread()).getAllByRole('button', { name: 'Ver subagente' })).toHaveLength(1)
     expect(screen.getAllByRole('status').map((node) => node.textContent).join('')).not.toContain('concluído')
   })
 })
 
 describe('events out of order and nesting', () => {
-  it('an end that came with no start still gives a row, readable without a description', async () => {
-    await ready(userMessage(1), ended(2, { status: 'failed' }))
-    fireEvent.click(agentsButton())
-    const row = strip().querySelector('[data-agent-id]')
-    expect(row.textContent).toMatch(/falh/i)
-    expect(row.textContent.trim().length).toBeGreaterThan(5)
+  it('an end that came with no start still gives a detail, readable without a description, and no row', async () => {
+    const plainSpawn = f('message.assistant', 2, {
+      message_id: 'm1', model: 'haiku', origin: 'live', blocks: [{ type: 'tool_use', id: P, name: 'Agent', input: {} }],
+    })
+    await ready(userMessage(1), plainSpawn, ended(3, { status: 'failed' }))
+    expect(agentsButton()).toBeNull()
+    fireEvent.click(within(thread()).getByRole('button', { name: 'Ver subagente' }))
+    expect(within(detailRegion()).getByRole('heading', { level: 2 }).textContent).toBe('Subagente')
+    expect(within(detailRegion()).getByText(/falh/i)).toBeTruthy()
   })
 
   it('a sub-agent inside a sub-agent is a second row and its call stays out of the thread', async () => {

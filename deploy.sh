@@ -8,8 +8,8 @@
 #      SESSIONS_DB=/tmp/tn-v3/sessions-v3.db ./deploy.sh --v3 --port 8010 --hook-port 8766
 #                                   # instância paralela de teste (cópia do banco obrigatória)
 #
-# O build é um só: abre na V3 por padrão e a V2 continua disponível por aba,
-# pelo botão "Voltar para a V2" (e "Ir para a V3" para voltar).
+# There is a single build: it opens in V3 by default. V2 opens as a fallback when
+# V3 fails to load, or in a tab that already had that choice ("Ir para a V3" there).
 #
 # Suporta macOS, Linux e WSL.
 
@@ -107,7 +107,7 @@ echo "==> Buildando frontend (npm run $BUILD_SCRIPT)..."
 if [[ "$V3" == true ]]; then
   export FRONTEND_DIST="$FRONTEND_DIR/dist-v3"
   LOG_FILE="uvicorn-v3.log"
-  echo "==> Instância de teste (--v3) — servindo frontend/dist-v3 (abre na V3; V2 pelo botão, por aba)"
+  echo "==> Instância de teste (--v3) — servindo frontend/dist-v3 (abre na V3)"
 else
   unset FRONTEND_DIST || true
   if [[ -n "${SESSIONS_DB:-}" ]]; then

@@ -5,27 +5,29 @@ export { PET_NAMES }
 
 // The only route table of the v3 shell. Order is the order of the module rail.
 //   ready:           the module has a real screen (the others render ComingSoon)
-//   islandMessage:   static phrase of the island while the module has no live data
+//   islandMessage:   what the pet says while the screen of the module reports nothing
 //   comingSoonCopy:  text of the ComingSoon panel (pet voice), only for !ready modules
-//   pet:             the module's own pet, or null (Automações, Ajustes). `icon` is then the rail glyph and `islandPet`
-//                    the pet that speaks on the island; use petOf(module) for "the pet to draw".
+//   menuIcon:        the glyph of a module with a pet, for the plain menu (no robots)
+//   pet:             the module's own pet, or null (Ajustes). `icon` is then the rail glyph and `islandPet`
+//                    the pet that speaks for it; use petOf(module) for "the pet to draw".
 export const AUTOMATIONS_PATH = '/automations'
 
 export const MODULES = [
   {
     id: 'home',
     pet: 'bit',
+    menuIcon: 'grid',
     path: '/home',
-    label: 'Início',
-    ariaLabel: 'Início, em breve',
-    ready: false,
-    islandMessage: 'Ainda não abri o Início. Volto logo.',
-    comingSoonCopy:
-      'Ainda estou me arrumando. Quando eu acordar, resumo o seu dia e chamo o colega certo.',
+    label: 'Dashboard',
+    ariaLabel: 'Dashboard',
+    ready: true,
+    islandMessage: 'Fico de olho no que você escolher acompanhar.',
+    comingSoonCopy: null,
   },
   {
     id: 'tasks',
     pet: 'tiq',
+    menuIcon: 'tasks',
     path: '/tasks',
     label: 'Tarefas',
     ariaLabel: 'Tarefas',
@@ -36,6 +38,7 @@ export const MODULES = [
   {
     id: 'finance',
     pet: 'fin',
+    menuIcon: 'wallet',
     path: '/finance',
     label: 'Finanças',
     ariaLabel: 'Finanças, em breve',
@@ -47,6 +50,7 @@ export const MODULES = [
   {
     id: 'projects',
     pet: 'kan',
+    menuIcon: 'folder',
     path: '/projects',
     label: 'Projetos',
     ariaLabel: 'Projetos e agentes',
@@ -57,6 +61,7 @@ export const MODULES = [
   {
     id: 'board',
     pet: 'navi',
+    menuIcon: 'columns',
     path: '/board',
     label: 'Board',
     ariaLabel: 'Board',
@@ -65,12 +70,9 @@ export const MODULES = [
     comingSoonCopy: null,
   },
   {
-    // The first module with no pet of its own (interim, see design/automacoes-lacunas.md): the rail shows `icon`, the
-    // island is spoken by `islandPet`.
     id: 'automations',
-    pet: null,
-    icon: 'bolt',
-    islandPet: 'kan',
+    pet: 'volt',
+    menuIcon: 'bolt',
     path: AUTOMATIONS_PATH,
     label: 'Automações',
     ariaLabel: 'Automações',
@@ -81,6 +83,7 @@ export const MODULES = [
   {
     id: 'artifacts',
     pet: 'arti',
+    menuIcon: 'file',
     path: '/artifacts',
     label: 'Artefatos',
     ariaLabel: 'Artefatos',
@@ -89,7 +92,7 @@ export const MODULES = [
     comingSoonCopy: null,
   },
   {
-    // No pet of its own either. The rail label is the short "Ajustes": "Configurações" does not fit the 72px item.
+    // No pet of its own: the rail shows `icon`, `islandPet` speaks for it. The rail label is the short "Ajustes": "Configurações" does not fit the 72px item.
     id: 'settings',
     pet: null,
     icon: 'gear',
@@ -112,6 +115,7 @@ export const DEFAULT_BOARD_ID = 'default'
 export const ARTIFACTS_PATH = '/artifacts'
 // Addresses that moved: the shell replaces them (the query string is dropped: "Todos os chats" and its filters are now
 // "Todos" of Projetos, whose filters live in the view context).
+// The two monitors are now the Dashboard, which also takes the "?run=<id>" of the one of the automations.
 export const LEGACY_REDIRECTS = { '/browser': BOARD_PATH, '/projects/chats': '/projects' }
 
 const withoutTrailingSlash = (pathname) => (pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname)
@@ -119,13 +123,24 @@ const withoutTrailingSlash = (pathname) => (pathname.length > 1 ? pathname.repla
 // The address of a copy of an automation (card 410). One that is no route (a malformed id) goes to the list.
 const COPY_ADDRESS = /^\/automations\/[^/]+\/clone(\/|$)/
 
-export function legacyRedirectFor(pathname) {
+export const DASHBOARD_PATH = '/home'
+const PROJECTS_MONITOR_ADDRESS = /^\/projects\/monitor(\/|$)/
+
+// The Dashboard with the panel of that run in view.
+export const dashboardRunPath = (runId) => `${DASHBOARD_PATH}?run=${encodeURIComponent(runId)}`
+
+export function legacyRedirectFor(pathname, search = '') {
   const normalized = withoutTrailingSlash(pathname)
+  if (normalized === `${AUTOMATIONS_PATH}/activity`) {
+    const runId = new URLSearchParams(search).get('run')
+    return runId ? dashboardRunPath(runId) : DASHBOARD_PATH
+  }
+  if (PROJECTS_MONITOR_ADDRESS.test(normalized)) return DASHBOARD_PATH
   if (COPY_ADDRESS.test(normalized) && !routeForPath(normalized)) return AUTOMATIONS_PATH
   return LEGACY_REDIRECTS[normalized] ?? null
 }
 
-// The pet that speaks for a module on the island: its own, or the borrowed one of a module with no pet.
+// The pet that speaks for a module: its own, or the borrowed one of a module with no pet.
 export function petOf(module) {
   return module.islandPet ?? module.pet
 }
@@ -168,27 +183,7 @@ export function isSafeWorkspaceKey(key) {
     && !/[\u0000-\u001f\u007f]/.test(key)
 }
 
-// The monitor of the chats of ONE project (phase F of the automations): `/projects/monitor/<encoded workspace key>`.
-// The bare `/projects/monitor` is the monitor with no project chosen yet (workspaceKey '').
-export const PROJECTS_MONITOR_PATH = '/projects/monitor'
-
-export function projectsMonitorPath(workspaceKey) {
-  return workspaceKey ? `${PROJECTS_MONITOR_PATH}/${encodeURIComponent(workspaceKey)}` : PROJECTS_MONITOR_PATH
-}
-
-function projectsMonitorRoute(normalized) {
-  const base = { moduleId: 'projects', view: 'monitor', sessionKey: null }
-  if (normalized === PROJECTS_MONITOR_PATH) return { ...base, workspaceKey: '' }
-  let workspaceKey
-  try {
-    workspaceKey = decodeURIComponent(normalized.slice(PROJECTS_MONITOR_PATH.length + 1))
-  } catch {
-    return null
-  }
-  return isSafeWorkspaceKey(workspaceKey) && workspaceKey !== NO_WORKSPACE_KEY ? { ...base, workspaceKey } : null
-}
-
-const AUTOMATION_TABS = { '': 'list', runs: 'runs', activity: 'activity' }
+const AUTOMATION_TABS = { '': 'list', runs: 'runs' }
 const AUTOMATION_ID = /^[1-9]\d{0,15}$/
 
 // The rest of a path after "/automations/". Anything that is not a tab, "new", a plain integer id or "<id>/clone" is no route.
@@ -215,12 +210,10 @@ function automationsRoute(rest) {
 //   /projects                                         -> "Todos": the same screen with every project (workspaceKey '')
 //   /projects/unassigned                              -> the same screen scoped to "outside every workspace"
 //   /automations                                      -> Automações, tab "Automações" (view 'automations', tab 'list')
-//   /automations/runs | /automations/activity         -> the tab "Execuções" / "Fila de atividade"
+//   /automations/runs                                 -> the tab "Execuções"
 //   /automations/new                                  -> the editor of a new automation
 //   /automations/<id>                                 -> the editor of automation <id> (a positive integer)
 //   /automations/<id>/clone                           -> the editor of a new automation copied from <id> (`cloneFromId`)
-//   /projects/monitor[/<encodeURIComponent(key)>]     -> the monitor of the chats of that project (view 'monitor';
-//                                                        workspaceKey '' when none was chosen)
 //   anything else                                     -> moduleForPath (a module's own screen)
 export function routeForPath(pathname) {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
@@ -243,9 +236,6 @@ export function routeForPath(pathname) {
   }
   if (normalized === AUTOMATIONS_PATH || normalized.startsWith(`${AUTOMATIONS_PATH}/`)) {
     return automationsRoute(normalized.slice(AUTOMATIONS_PATH.length + 1))
-  }
-  if (normalized === PROJECTS_MONITOR_PATH || normalized.startsWith(`${PROJECTS_MONITOR_PATH}/`)) {
-    return projectsMonitorRoute(normalized)
   }
   if (normalized === PROJECTS_HOME_PATH) {
     return { moduleId: 'projects', view: 'workspace', sessionKey: null, workspaceKey: '' }
@@ -274,9 +264,4 @@ export function pushSessionKey(pathname, search) {
   if (pathname !== '/') return null
   const key = new URLSearchParams(search || '').get('session')
   return isSafeSessionKey(key) ? key : null
-}
-
-// Every module but the active one, in rail order.
-export function colleaguesOf(moduleId) {
-  return MODULES.filter((module) => module.id !== moduleId)
 }

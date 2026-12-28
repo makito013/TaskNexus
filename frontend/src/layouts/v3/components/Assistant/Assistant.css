@@ -1,0 +1,203 @@
+/*
+ * The floating assistant. One of the four named exceptions of the V3 that use position: fixed (with the toast region,
+ * the viewer drawer and the artifact menu): the robot and its window are leaves rendered through a portal into <body>,
+ * so no ancestor of them creates a containing block and nothing on the page moves because of them. They move by
+ * left/top only. Layer 40: over the page, under the drawer (50), the artifact menu (60) and the toasts (100).
+ */
+.v3-assistant__robot,
+.v3-assistant__window {
+  position: fixed;
+  z-index: 40;
+}
+
+/* Hidden but kept in place: the window goes on measuring itself and the queue is not lost. */
+.v3-assistant__robot--hidden,
+.v3-assistant__window--hidden {
+  visibility: hidden;
+}
+
+.v3-assistant__robot {
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.v3-assistant__robot--dragging {
+  cursor: grabbing;
+}
+/* The drawing is replaced when the state changes: the button itself has to stay the target of the touch. */
+.v3-assistant__robot > * {
+  pointer-events: none;
+}
+.v3-assistant__robot > svg {
+  display: block;
+}
+
+.v3-assistant__badge {
+  position: absolute;
+  top: calc(-1 * var(--v3-space-1));
+  right: calc(-1 * var(--v3-space-1));
+  box-sizing: border-box;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 var(--v3-space-1);
+  border: 2px solid var(--v3-ground);
+  border-radius: var(--v3-radius-pill);
+  background-color: var(--v3-fin);
+  color: var(--v3-fin-on);
+  font-family: var(--v3-font-sans);
+  font-size: var(--v3-type-caption-size);
+  line-height: 18px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.v3-assistant__window p {
+  margin: 0;
+}
+
+/* ---- bubble ---- */
+.v3-assistant-bubble {
+  box-sizing: border-box;
+  max-height: inherit;
+  overflow-y: auto;
+  padding: var(--v3-space-3) var(--v3-space-4);
+  border: 1px solid var(--v3-line-strong);
+  border-radius: var(--v3-radius-2xl);
+  background-color: var(--v3-surface);
+  color: var(--v3-ink);
+  box-shadow: var(--v3-shadow-float);
+  cursor: pointer;
+  animation: v3-assistant-in var(--v3-dur-fast) var(--v3-ease-out) both;
+}
+@keyframes v3-assistant-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.v3-assistant-bubble__top {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  min-height: 28px;
+  color: var(--v3-ink-muted);
+}
+.v3-assistant-bubble__origin {
+  flex: 1;
+}
+/* A 44px target that does not make the bubble taller. */
+.v3-assistant-bubble__close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--v3-control);
+  height: var(--v3-control);
+  margin: calc(-1 * var(--v3-space-2)) calc(-1 * var(--v3-space-3)) calc(-1 * var(--v3-space-2)) 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--v3-radius-md);
+  background-color: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.v3-assistant-bubble:hover .v3-assistant-bubble__close {
+  color: var(--v3-ink);
+}
+
+.v3-assistant-bubble__text {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.v3-assistant-bubble__actions,
+.v3-assistant-talk__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--v3-space-2);
+  margin-top: var(--v3-space-3);
+}
+.v3-assistant-bubble__actions {
+  cursor: default;
+}
+
+/* ---- conversation: only the messages scroll ---- */
+.v3-assistant-talk {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-height: inherit;
+  overflow: hidden;
+  border: 1px solid var(--v3-line-strong);
+  border-radius: var(--v3-radius-xl);
+  background-color: var(--v3-surface);
+  color: var(--v3-ink);
+  box-shadow: var(--v3-shadow-float);
+}
+
+.v3-assistant-talk__log {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--v3-space-2);
+  min-height: 0;
+  margin: 0;
+  padding: var(--v3-space-3);
+  overflow-y: auto;
+  list-style: none;
+}
+/* The prefix wins over the ring of base.css; outside the list the ring would be cut by the box around it. */
+:root[data-layout="v3"] .v3-assistant-talk__log:focus-visible {
+  outline-offset: -2px;
+}
+
+.v3-assistant-talk__message {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: var(--v3-space-2) var(--v3-space-3);
+  border-radius: var(--v3-radius-sm) var(--v3-radius-xl) var(--v3-radius-xl) var(--v3-radius-xl);
+  background-color: var(--v3-surface-2);
+  overflow-wrap: anywhere;
+}
+.v3-assistant-talk__label {
+  color: var(--v3-ink-muted);
+}
+
+.v3-assistant-talk__ask {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--v3-space-2);
+  padding: 0 var(--v3-space-3) var(--v3-space-3);
+}
+.v3-assistant-talk__input {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--v3-control);
+  padding: 0 var(--v3-space-3);
+  border: 1px solid var(--v3-line-strong);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface-2);
+  color: var(--v3-ink-muted);
+  font: inherit;
+  opacity: 1;
+  cursor: not-allowed;
+}
+.v3-assistant-talk__input::placeholder {
+  color: var(--v3-ink-muted);
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-assistant-bubble {
+    animation: none;
+  }
+}

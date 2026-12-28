@@ -300,14 +300,22 @@ function upsertSubagentTool(state, id, parent, patch) {
   return { ...next, toolOrder: next.toolOrder.filter((entry) => entry !== id) }
 }
 
+// A start after an end is a new run of the same sub-agent (the main agent wrote to it again, card 423): it is running
+// once more, with the clock of this run, the description it always had and what this start says about the background.
 function onSubagentStarted(state, event) {
-  return patchSubagent(state, event.parent_tool_use_id, event, (entry) => ({
-    taskId: event.task_id ?? entry.taskId,
-    description: event.description || entry.description,
-    type: event.subagent_type ?? entry.type,
-    background: Boolean(event.background) || entry.background,
-    startedAt: nowMs(event),
-  }))
+  return patchSubagent(state, event.parent_tool_use_id, event, (entry) => {
+    const resumed = entry.endedAt !== null
+    return {
+      taskId: event.task_id ?? entry.taskId,
+      description: (resumed ? entry.description || event.description : event.description || entry.description) || '',
+      type: event.subagent_type ?? entry.type,
+      background: Boolean(event.background) || (!resumed && entry.background),
+      status: 'running',
+      startedAt: nowMs(event),
+      endedAt: null,
+      lastTool: null,
+    }
+  })
 }
 
 // `unresponsive`: a background sub-agent the server gave up on after a long silence (how it ended is not known).

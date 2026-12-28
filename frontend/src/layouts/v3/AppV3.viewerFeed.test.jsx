@@ -158,7 +158,7 @@ describe('AppV3 with the live viewer feed', () => {
 
     await waitFor(() => expect(document.querySelector('.v3-toast-region')).toBeNull())
     expect(screen.queryByRole('button', { name: 'Ver' })).toBeNull()
-    // The polite line of the viewer (the shell has other status regions: the island, the thread skeleton).
+    // The polite line of the viewer (the page has other status regions: the shell's, the thread skeleton).
     await waitFor(() => expect(document.querySelector('.v3-viewer-sr-only[role="status"]')?.textContent).toBe('claude abriu plan.md.'))
   })
 

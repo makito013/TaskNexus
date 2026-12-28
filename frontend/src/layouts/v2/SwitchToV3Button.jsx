@@ -1,7 +1,8 @@
 // frontend/src/layouts/v2/SwitchToV3Button.jsx
 //
 // Transitional "Ir para a V3" switch. The V3 is the default layout; this tab is
-// on the V2 only because the person asked for it, and this button takes it back.
+// on the V2 because the V3 failed to load or the tab already had that choice, and
+// this button takes it to the V3.
 // The switch itself (clearing the tab's choice and reloading at "/") comes from
 // the boot as `onSwitch` (boot/layoutChoice.js), so nothing here touches storage.
 //

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
+import NoticesButton from '../../components/NoticesButton/NoticesButton.jsx'
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { api } from '../../../../services/api.js'
 import { runningShellCount } from '../../../../utils/chatEvents.js'
@@ -13,7 +14,7 @@ import ChatFilterBar from '../projects/ChatFilterBar.jsx'
 import { routeForPath } from '../../modules.js'
 import { NO_WORKSPACE_VALUE } from '../projects/registryIndex.js'
 import { consumePickedInPanel, markPickedInPanel } from './panelArrival.js'
-import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, chatStateOf, chatTitle, islandFor, orderSubagents } from './chatLabels.js'
+import { MODE_COMPOSER_NOTE, MODE_STATUS, PERMISSION_MODES, activeSubagents, chatStateOf, chatTitle, islandFor, islandNoticeOf, orderSubagents, subagentsAsShown } from './chatLabels.js'
 import { resolveChatPlace } from './chatPlace.js'
 import { chatColumnScope, groupChatsByProject, singleProjectColumn, withExtraChat } from './groupChatsByProject.js'
 import { useChatSessionContext } from './ChatSessionHost.jsx'
@@ -59,6 +60,12 @@ import './ChatScreen.css'
 // gives a command (`config.DEFAULT_COMMAND_TIMEOUT`), so its own `process_error` always arrives first.
 export const MODE_CHANGE_TIMEOUT_MS = 35000
 const REFUSED_STATES = ['not_found']
+// The controls that go away when a sub-agent ends: its row, and with the last one the header's button and the button
+// of the "working" line.
+const AGENT_CONTROLS = '[data-agent-id], .v3-chat-agents-button, .v3-chat-working__open'
+const AGENTS_TITLE = '.v3-chat-agents__title'
+const HEADER_MENU_BUTTON = '.v3-chat-header .v3-chat-menu__button'
+const agentRow = (root, id) => [...(root?.querySelectorAll('[data-agent-id]') ?? [])].find((node) => node.getAttribute('data-agent-id') === id) ?? null
 const AGENTS_CLOSED = { level: 'closed', id: null, back: 'closed', from: null }
 const WAITING_STATES = ['connecting', 'open', 'idle']
 
@@ -88,7 +95,8 @@ function EmptyThread({ agentName }) {
 // item (the title of the chat is not known here). On a phone it is the "Chats" button (back to the list view,
 // which has its own way out) instead of the path; with no list view to go back to (`onBack` absent) the path
 // stays. `chatsPanel` is the "Chats" button of the panel beside the chat (see ChatHeader); a phone has none.
-function ChatExitBar({ place, goTo, onBack, chatsPanel = null, exit = null }) {
+// `showNotices` is the "Avisos" button of the phone (see ChatHeader).
+function ChatExitBar({ place, goTo, onBack, chatsPanel = null, exit = null, showNotices = false }) {
   return (
     <div className="v3-chat-exit" data-has-back={onBack ? 'true' : undefined}>
       {onBack ? <BackButton onBack={onBack} /> : null}
@@ -97,6 +105,7 @@ function ChatExitBar({ place, goTo, onBack, chatsPanel = null, exit = null }) {
       {chatsPanel ? (
         <Button size="sm" className="v3-chat-conversations-button" {...chatsPanelAttributes(chatsPanel)}>Chats</Button>
       ) : null}
+      {showNotices ? <NoticesButton /> : null}
     </div>
   )
 }
@@ -261,6 +270,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const previousViewRef = useRef('chat')
   const phone = useMediaQuery(PHONE_QUERY)
   const [view, setView] = useState('chat') // phone only: 'chat' | 'list'
+  // Both views stay mounted: only the one on screen has the "Avisos" button. Null where the module rail has it.
+  const noticesIn = phone ? view : null
   const actions = useChatListActions({ onChanged: refresh })
 
   // The list names the agents AND says which motor a key with no chat row uses (`ia`): a failure leaves the key
@@ -414,18 +425,19 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   useStickToEnd(threadRef, vision === 'chat' && !notFound && !loading && !emptyChat)
 
   const subagentEntries = useMemo(() => orderSubagents(state.subagents), [state.subagents])
-  // Card 334: sub-agents still running keep the conversation active (row, island, the line over the composer) even
+  // Card 334: sub-agents still running keep the conversation active (row, report, the line over the composer) even
   // after the main agent's turn ended. The turn itself (`running`) is untouched: the composer stays free. With no
   // process (the server's `session.state` says so) nothing can still be working, whatever the log left open.
   const processStopped = state.sessionState?.process === 'stopped'
-  const subagentsWorking = useMemo(
-    () => (processStopped ? 0 : subagentEntries.filter((entry) => entry.status === 'running').length),
-    [subagentEntries, processStopped],
-  )
+  const runningSubagents = useMemo(() => activeSubagents(subagentEntries, processStopped), [subagentEntries, processStopped])
+  const subagentsWorking = runningSubagents.length
+  // Every sub-agent, ended or not, for the chips, the detail and the permission card. The announcer reads the raw
+  // entries: a process that stopped is not the end of each sub-agent.
+  const shownSubagents = useMemo(() => subagentsAsShown(state.subagents.byId, processStopped), [state.subagents.byId, processStopped])
   // Card 339: the shells the agent left running in the background keep it active the same way.
   const shellsWorking = processStopped ? 0 : runningShellCount(state)
   const active = running || subagentsWorking > 0 || shellsWorking > 0
-  const detailEntry = agentsView.level === 'detail' ? state.subagents.byId[agentsView.id] ?? null : null
+  const detailEntry = agentsView.level === 'detail' ? shownSubagents[agentsView.id] ?? null : null
   const agentsLevel = agentsView.level === 'detail' && !detailEntry ? 'closed' : agentsView.level
   const openSubagent = useCallback((id, from) => {
     agentsFocusRef.current = 'detail'
@@ -433,13 +445,13 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       ? { level: 'detail', id, back: 'list', from: null }
       : { level: 'detail', id, back: 'closed', from: from ?? null }))
   }, [])
-  const subagentLinks = useMemo(() => ({ byId: state.subagents.byId, open: openSubagent }), [state.subagents.byId, openSubagent])
+  const subagentLinks = useMemo(() => ({ byId: shownSubagents, open: openSubagent }), [shownSubagents, openSubagent])
   const showSubagents = (focus) => {
     agentsFocusRef.current = focus
     setAgentsView({ ...AGENTS_CLOSED, level: 'list' })
   }
   const closeSubagentDetail = () => {
-    agentsFocusRef.current = agentsView.back === 'list' ? { row: agentsView.id } : agentsView.from ?? agentsButtonRef.current
+    agentsFocusRef.current = agentsView.back === 'list' ? { row: agentsView.id } : { from: agentsView.from }
     setAgentsView({ ...AGENTS_CLOSED, level: agentsView.back })
   }
   // The header button: closed -> list -> closed; from the detail it goes back to the list, on the row of origin.
@@ -449,7 +461,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     else setAgentsView(AGENTS_CLOSED)
   }
   const collapseSubagents = () => {
-    agentsFocusRef.current = agentsButtonRef.current ?? '.v3-chat-menu__button'
+    agentsFocusRef.current = { from: null }
     setAgentsView(AGENTS_CLOSED)
   }
   // "Ver pedido": the first card still waiting, in view and focused.
@@ -470,10 +482,39 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     if (target === 'detail') agentsHeadingRef.current?.focus()
     else if (target === 'pending') focusPendingCard()
     else if (target === 'list') (root?.querySelector('.v3-chat-agents__row') ?? root?.querySelector('.v3-chat-agents__collapse'))?.focus()
-    else if (typeof target === 'string') root?.querySelector(target)?.focus()
-    else if (target.row) [...(root?.querySelectorAll('[data-agent-id]') ?? [])].find((node) => node.getAttribute('data-agent-id') === target.row)?.focus()
-    else if (target instanceof Element && target.isConnected) target.focus()
+    // What the detail was opened from may be gone by now (the sub-agent ended, the card was decided).
+    else if (target.row) (agentRow(root, target.row) ?? root?.querySelector('[data-agent-id]') ?? root?.querySelector(AGENTS_TITLE))?.focus()
+    else (target.from?.isConnected ? target.from : agentsButtonRef.current ?? root?.querySelector(HEADER_MENU_BUTTON))?.focus()
   }, [agentsView, focusPendingCard])
+  // A sub-agent that ends takes its controls with it, and the focus would drop on <body>. The control that has the focus
+  // is kept while it has it: after the commit that removed it, nothing says any more where the focus was.
+  const heldAgentControlRef = useRef(null)
+  const runningIdsRef = useRef([])
+  const onPanelFocus = (event) => {
+    heldAgentControlRef.current = event.target.matches(AGENT_CONTROLS) ? event.target : null
+  }
+  // The window losing the focus blurs the control too, but it is still the active element: it keeps its place.
+  const onPanelBlur = (event) => {
+    if (document.activeElement !== event.target) heldAgentControlRef.current = null
+  }
+  useEffect(() => {
+    const before = runningIdsRef.current
+    const runningIds = runningSubagents.map((entry) => entry.id)
+    runningIdsRef.current = runningIds
+    const held = heldAgentControlRef.current
+    if (!held || held.isConnected) return
+    heldAgentControlRef.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const root = screenRef.current
+    const id = held.getAttribute('data-agent-id')
+    if (id === null ? runningIds.length > 0 : runningIds.includes(id)) return // it went away for another reason
+    // From a row: the next one, else the one before.
+    const at = before.indexOf(id)
+    const neighbour = [...before.slice(at + 1), ...before.slice(0, at).reverse()].find((other) => runningIds.includes(other))
+    const row = neighbour ? agentRow(root, neighbour) : null
+    const title = agentsLevel === 'list' ? root?.querySelector(AGENTS_TITLE) : null
+    ;(row ?? title ?? root?.querySelector(HEADER_MENU_BUTTON))?.focus()
+  })
 
   // The chats panel, in folders (an accordion). It lists the scope of the Projetos screen the chat was opened from
   // ("Todos": every chat; a project: its chats), or the project of the chat when it was opened from anywhere else. The
@@ -562,10 +603,20 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     ? { state: 'failed', label: 'Falhou ao iniciar', accent: 'danger', className: '' }
     : chatStateOf(meta ?? {}, overrides[sessionKey])
 
-  const island = useMemo(
-    () => islandFor({ agentName, pendingCount: state.pendingCount, running, subagentsWorking, shellsWorking, failed: Boolean(failureBanner), notFound: notFound && ptyLookup === 'none' }),
-    [agentName, state.pendingCount, running, subagentsWorking, shellsWorking, failureBanner, notFound, ptyLookup],
-  )
+  const island = useMemo(() => {
+    const situation = {
+      pendingCount: state.pendingCount, running, subagentsWorking, shellsWorking, failed: Boolean(failureBanner), notFound: notFound && ptyLookup === 'none',
+    }
+    return {
+      ...islandFor({ agentName, ...situation }),
+      ...islandNoticeOf({ ...situation, turnKey: state.turn.startedAt, replayComplete: state.replayComplete }),
+      // Two chats of one agent say the same phrase: the key tells them apart.
+      scope: sessionKey,
+    }
+  }, [
+    agentName, state.pendingCount, state.turn.startedAt, state.replayComplete, running, subagentsWorking, shellsWorking,
+    failureBanner, notFound, ptyLookup, sessionKey,
+  ])
   useIslandReport('projects', island)
 
   // The poll caught up with the switch: its answer is the truth again.
@@ -773,6 +824,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       exit={exit}
       onBack={phone ? () => setView('list') : undefined}
       chatsPanel={chatsPanel}
+      showNotices={noticesIn === 'chat'}
     />
   )
 
@@ -813,6 +865,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       onNewChat={openNewChat}
       onEnd={(chat) => setEndTarget(chat)}
       onRetry={refresh}
+      showNotices={noticesIn === 'list'}
       onLeave={phone ? () => goTo(place.path) : undefined}
       leaveLabel={place.workspace ? `Voltar para ${place.workspace.name}` : undefined}
       onOpenTerminal={(chat) => setSwitchDialog({ key: chat.session_key, direction: 'pty' })}
@@ -834,7 +887,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     >
       {listAsDrawer || !listInGrid ? null : chatList}
 
-      <div className="v3-chat-panel" onKeyDown={onPanelKeyDown}>
+      <div className="v3-chat-panel" onKeyDown={onPanelKeyDown} onFocus={onPanelFocus} onBlur={onPanelBlur}>
         {visionPending && agentsStatus === 'failed' ? (
           <>
             {exitBar}
@@ -857,6 +910,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               exit={exit}
               sessionKey={sessionKey}
               chatsPanel={chatsPanel}
+              showNotices={noticesIn === 'chat'}
             />
             <TerminalView
               sessionKey={sessionKey}
@@ -901,8 +955,8 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
                   onSelect={chooseMode}
                 />
               )}
-              subagents={subagentEntries.length > 0 ? (
-                <SubagentsButton ref={agentsButtonRef} entries={subagentEntries} expanded={agentsLevel !== 'closed'} onToggle={toggleSubagents} />
+              subagents={subagentsWorking > 0 ? (
+                <SubagentsButton ref={agentsButtonRef} count={subagentsWorking} expanded={agentsLevel !== 'closed'} onToggle={toggleSubagents} />
               ) : null}
               onOpenSubagents={() => showSubagents('list')}
               stateInfo={stateInfo}
@@ -922,6 +976,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               exit={exit}
               sessionKey={sessionKey}
               chatsPanel={chatsPanel}
+              showNotices={noticesIn === 'chat'}
             />
             <StatusBanner banner={state.banner} connection={connection} canOpenConnectors canOpenTerminal onAction={onBannerAction} />
             {modeFailed ? (
@@ -935,7 +990,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
             <SubagentLinkContext.Provider value={subagentLinks}>
             {agentsLevel !== 'closed' ? (
               <SubagentsPanel
-                entries={subagentEntries}
+                entries={runningSubagents}
                 loading={!state.replayComplete}
                 queueCount={queueCount}
                 hidden={agentsLevel === 'detail'}
@@ -975,7 +1030,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
                       onDecide={session.decide}
                       focusAfterDecision={focusComposer}
                       phone={phone}
-                      subagent={state.subagents.byId[card.parentToolUseId ?? state.toolsById[card.toolUseId]?.parentToolUseId] ?? null}
+                      subagent={shownSubagents[card.parentToolUseId ?? state.toolsById[card.toolUseId]?.parentToolUseId] ?? null}
                       onOpenSubagent={openSubagent}
                     />
                   )}
@@ -1121,7 +1176,7 @@ export default function ChatScreen({ sessionKey, backTo = null }) {
     return (
       <section className="v3-chat" aria-label="Chat" data-session-key={sessionKey} data-list-drawer={tablet ? '' : undefined}>
         <div className="v3-chat-panel">
-          <ChatExitBar place={place} goTo={goTo} exit={exitArrowOf({ place, registry, backTo, goTo, phone })} />
+          <ChatExitBar place={place} goTo={goTo} exit={exitArrowOf({ place, registry, backTo, goTo, phone })} showNotices={phone} />
           <ThreadSkeleton />
         </div>
       </section>

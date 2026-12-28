@@ -9,7 +9,7 @@
 // list below is built FROM the folders, not typed by hand.
 //
 // Named exceptions, each one a leaf, each one with a positive control (the exception must stay true):
-//   FIXED_FILES      files that may declare `position: fixed` (the toast region, today)
+//   FIXED_FILES      files that may declare `position: fixed`
 //   TRANSFORM_FILES  files that may declare a containing-block property: the two sortable leaves of the
 //                    board, whose inline style carries the translation of dnd-kit. Nothing may be
 //                    `position: fixed` inside what they render (the rule above covers the whole folder),
@@ -31,12 +31,13 @@ const SCANNED_FOLDERS = [
   'components/Toast',
   'components/LazyBoundary',
   'components/NarrowNotice',
+  'components/Assistant',
 ]
 const SCANNED_FILES = ['components/Dialog/modalStack.js', 'ProjectsViewContext.jsx', 'BoardViewContext.jsx', 'ArtifactsViewContext.jsx']
 // Folders that must exist already in this phase (the others arrive with their phase).
-const REQUIRED_FOLDERS = ['modules/board', 'modules/artifacts', 'modules/viewer', 'components/Toast', 'components/LazyBoundary', 'components/NarrowNotice']
+const REQUIRED_FOLDERS = ['modules/board', 'modules/artifacts', 'modules/viewer', 'components/Toast', 'components/LazyBoundary', 'components/NarrowNotice', 'components/Assistant']
 
-export const FIXED_FILES = ['components/Toast/Toast.css', 'modules/viewer/ViewerDrawer.jsx', 'modules/artifacts/ArtifactMenu.css']
+export const FIXED_FILES = ['components/Toast/Toast.css', 'modules/viewer/ViewerDrawer.jsx', 'modules/artifacts/ArtifactMenu.css', 'components/Assistant/Assistant.css']
 export const TRANSFORM_FILES = ['modules/board/SortableCard.jsx', 'modules/board/SortableColumn.jsx']
 export const LEAF_STYLE = 'modules/board/BoardLeaf.css'
 // The only files that import the stylesheet of the drag leaves (the two sortables and the overlay).
@@ -93,6 +94,8 @@ describe('fixed-positioning invariant on the workspace surfaces', () => {
       'components/Toast/ToastHost.jsx',
       'components/LazyBoundary/LazyBoundary.jsx',
       'components/NarrowNotice/NarrowNotice.jsx',
+      'components/Assistant/Assistant.jsx',
+      'components/Assistant/Assistant.css',
       'components/Dialog/modalStack.js',
       'ProjectsViewContext.jsx',
     ]))

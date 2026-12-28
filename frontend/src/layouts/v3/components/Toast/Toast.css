@@ -1,24 +1,46 @@
 /*
- * The shared toast region. One of the three named exceptions of the V3 that use
- * position: fixed (with the viewer drawer and the artifact menu): it is a leaf
+ * The shared toast region. One of the four named exceptions of the V3 that use
+ * position: fixed (with the viewer drawer, the artifact menu and the assistant): it is a leaf
  * rendered through a portal, so no ancestor of it creates a containing block.
  * Only --v3-* tokens; nothing animates (reduced motion needs no special case).
  */
 .v3-toast-region {
   position: fixed;
-  right: var(--v3-space-5);
-  bottom: var(--v3-space-5);
+  /* The padding is room for the shadow of the toasts, which a scrolling box would cut. */
+  right: calc(var(--v3-space-5) - var(--v3-space-3));
+  /* The assistant writes the lift while it stands in this corner, so neither covers the other. */
+  bottom: calc(var(--v3-space-5) - var(--v3-space-3) + var(--v3-toast-lift, 0px));
+  box-sizing: border-box;
+  padding: var(--v3-space-3);
   z-index: 100;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: var(--v3-space-2);
-  max-width: min(420px, calc(100vw - 2 * var(--v3-space-5)));
+  max-width: calc(min(420px, 100vw - 2 * var(--v3-space-5)) + 2 * var(--v3-space-3));
+  /* The toasts with "Desfazer" stay until they are closed: a tall stack scrolls instead of leaving the screen. */
+  /* The room is what is left below the assistant when it stands above the stack. */
+  max-height: min(100vh - var(--v3-space-5) - var(--v3-toast-lift, 0px), var(--v3-toast-room, 100vh));
+  max-height: min(100dvh - var(--v3-space-5) - var(--v3-toast-lift, 0px), var(--v3-toast-room, 100dvh));
+  overflow-y: auto;
   pointer-events: none;
+}
+
+/* Phone: the stack starts after the module rail and takes at most part of the height, so the toasts that never
+   expire block neither the navigation nor the whole screen. The older ones are a scroll away. */
+@media (max-width: 767px) {
+  .v3-toast-region {
+    max-width: min(420px + 2 * var(--v3-space-3), 100vw - var(--v3-rail) - var(--v3-space-5) + var(--v3-space-3));
+    max-height: min(40vh, 100vh - var(--v3-space-5) - var(--v3-toast-lift, 0px), var(--v3-toast-room, 100vh));
+    max-height: min(40dvh, 100dvh - var(--v3-space-5) - var(--v3-toast-lift, 0px), var(--v3-toast-room, 100dvh));
+  }
 }
 
 .v3-toast {
   display: flex;
+  flex: none;
+  box-sizing: border-box;
+  max-width: 100%;
   align-items: center;
   gap: var(--v3-space-2);
   min-height: var(--v3-control);
@@ -64,4 +86,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+/* The narrowest phones: the text takes the whole line and the buttons go below it. */
+@media (max-width: 359px) {
+  .v3-toast {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .v3-toast__text {
+    flex-basis: 100%;
+  }
 }

@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
+import { scopedId, useIdScope } from '../../idScope.js'
+import { usePersonLeft } from '../../usePersonLeft.js'
 import { agentLabel } from './automationModel.js'
 import SwitchAgentPanel from './SwitchAgentPanel.jsx'
 
@@ -10,10 +12,14 @@ const NOT_WAITING = 'Esta execução já não está em espera.'
 // so the texts, the errors and the keyboard are the same everywhere. It renders nothing for a run in another state.
 //   run: the run; actions: { retryNow(id), switchAgent(id, agentId), cancel(id) } (each returns a Promise)
 //   notify(text, kind): the toast; stacked: the buttons go one per line (a narrow place)
+// Inside an id scope (several grids on one page, idScope.js) an answer that arrives late never pulls the focus back from
+// where the person took it meanwhile.
 export default function WaitingActions({ run, actions, notify, stacked = false }) {
   const [busy, setBusy] = useState(null)
   const [switching, setSwitching] = useState(false)
   const rootRef = useRef(null)
+  const scope = useIdScope()
+  const personLeftRef = usePersonLeft(rootRef)
   if (run.status !== 'waiting_retry' || !actions) return null
 
   const subject = `${run.automation_name ?? 'a automação'}${run.card_id != null ? ` para o card #${run.card_id}` : ''}`
@@ -30,9 +36,17 @@ export default function WaitingActions({ run, actions, notify, stacked = false }
     }
   }
 
+  const switchId = scopedId(scope, `v3-auto-switch-${run.id}`)
+  const mayTakeFocus = () => {
+    const focused = document.activeElement
+    if (!scope || rootRef.current?.contains(focused)) return true
+    return (!focused || focused === document.body) && !personLeftRef.current
+  }
   const closeSwitch = () => {
     setSwitching(false)
-    window.setTimeout(() => rootRef.current?.querySelector('[data-switch-toggle]')?.focus(), 0)
+    window.setTimeout(() => {
+      if (mayTakeFocus()) rootRef.current?.querySelector('[data-switch-toggle]')?.focus()
+    }, 0)
   }
 
   return (
@@ -56,7 +70,7 @@ export default function WaitingActions({ run, actions, notify, stacked = false }
           className="v3-auto-touch"
           aria-label={`Trocar o agente da execução de ${subject}`}
           aria-expanded={switching}
-          aria-controls={`v3-auto-switch-${run.id}`}
+          aria-controls={switching || !scope ? switchId : undefined}
           disabled={busy !== null}
           onClick={() => setSwitching((value) => !value)}
         >
@@ -75,10 +89,11 @@ export default function WaitingActions({ run, actions, notify, stacked = false }
         </Button>
       </div>
       {switching ? (
-        <div id={`v3-auto-switch-${run.id}`}>
+        <div id={switchId}>
           <SwitchAgentPanel
             run={run}
             switchAgent={actions.switchAgent}
+            mayTakeFocus={mayTakeFocus}
             onClose={closeSwitch}
             onSwitched={(agent) => {
               closeSwitch()

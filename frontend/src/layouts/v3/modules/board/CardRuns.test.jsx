@@ -101,3 +101,26 @@ describe('CardRuns: the footer', () => {
     expect(within(section()).queryByText(/mais recentes de/)).toBeNull()
   })
 })
+
+describe('CardRuns: a skipped run', () => {
+  const only = async (extra) => {
+    render(<CardRuns onLoad={() => Promise.resolve({ runs: [run('a', { status: 'skipped', ...extra })], total: 1 })} />)
+    return waitFor(() => within(section()).getByRole('listitem'))
+  }
+
+  it('shows the state and why, without calling it an error', async () => {
+    const item = await only({ failure_kind: 'card_left_column', attempt_count: 1 })
+
+    expect(item.textContent).toContain('Pulada')
+    expect(item.textContent).toContain(`Motivo: ${reasonText('card_left_column', { attemptCount: 1 })}`)
+    expect(item.textContent).not.toContain('Erro:')
+    expect(item.textContent).not.toContain('antes de a execução abrir')
+    expect(item.textContent).not.toContain('vezes')
+  })
+
+  it('tells how many times a grouped skip happened', async () => {
+    const item = await only({ failure_kind: 'chain_rate_limited', attempt_count: 0, started_at: null, repeat_count: 2 })
+
+    expect(item.textContent).toContain('3 vezes')
+  })
+})

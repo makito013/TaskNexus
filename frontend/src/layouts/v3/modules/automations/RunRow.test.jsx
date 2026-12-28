@@ -67,10 +67,10 @@ describe('RunRow', () => {
     expect(data.go).toHaveBeenCalledWith('/automations/7')
   })
 
-  it('opens the monitor with the run marked in the activity queue (phase F)', () => {
+  it('opens the Dashboard on the panel of the run', () => {
     const data = setup(run())
-    fireEvent.click(screen.getByRole('button', { name: 'Abrir no monitor' }))
-    expect(data.go).toHaveBeenCalledWith('/automations/activity?run=run-1')
+    fireEvent.click(screen.getByRole('button', { name: 'Ver no Dashboard' }))
+    expect(data.go).toHaveBeenCalledWith('/home?run=run-1')
   })
 
   it('runs a failed card run again with its card', () => {
@@ -119,7 +119,7 @@ describe('RunRow', () => {
 
     it('without autoAck, seeing the run does not clear the notice', () => {
       const data = setup(notice({ attempts: [{ chat_session_key: 'p::c1' }] }), { props: { autoAck: false } })
-      for (const name of ['Detalhes', 'Abrir chat', 'Abrir no monitor']) fireEvent.click(screen.getByRole('button', { name }))
+      for (const name of ['Detalhes', 'Abrir chat', 'Ver no Dashboard']) fireEvent.click(screen.getByRole('button', { name }))
       expect(data.runs.ack).not.toHaveBeenCalled()
     })
 
@@ -232,7 +232,7 @@ describe('RunRow', () => {
       setup(run({ status: 'skipped', failure_kind: code, parent_run_id: code === 'chain_depth_exceeded' ? 'parent-1' : null, chain_depth: 3 }))
       expect(screen.getByText(text)).toBeTruthy()
       expect(Boolean(document.querySelector('.v3-auto-run__limit'))).toBe(limit)
-      expect(screen.queryByRole('button', { name: 'Abrir no monitor' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Ver no Dashboard' })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Cancelar' })).toBeNull()
     })
 
@@ -294,7 +294,18 @@ describe('RunRow', () => {
       const data = setup(run({ status: 'succeeded', attention_at: 1765300300, ended_at: 1765300300 }))
       expect(screen.getByText('Pede sua atenção')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'Marcar como vista' }))
-      await waitFor(() => expect(data.runs.ack).toHaveBeenCalledWith('run-1'))
+      // Not a failure: there is nothing to mark as seen on this device.
+      await waitFor(() => expect(data.runs.ack).toHaveBeenCalledWith('run-1', undefined))
+    })
+
+    it('sends the end of a failed run along with the ack, and tells when it does not go through', async () => {
+      const data = setup(
+        run({ status: 'failed', attention_at: 1765300300, ended_at: 1765300200 }),
+        { extra: { ack: vi.fn().mockRejectedValue(new Error('down')) } },
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Marcar como vista' }))
+      expect(data.runs.ack).toHaveBeenCalledWith('run-1', 1765300200)
+      await waitFor(() => expect(data.toast.push).toHaveBeenCalledWith({ text: 'Não consegui marcar como vista.', kind: 'error' }))
     })
 
     it('clears the notice when the detail is opened', async () => {

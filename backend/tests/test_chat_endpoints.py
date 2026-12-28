@@ -497,9 +497,10 @@ def test_clear_moves_the_stored_id_and_keeps_the_old_one_as_an_alias(env):
     first = env.sql("SELECT claude_session_id FROM sessions WHERE session_key = ?", (key,))[0][0]
 
     env.engine.last.push(init_message(OTHER_UUID))
-    wait_until(lambda: "session.id_changed" in env.kinds(key))
+    # The event is logged before the id is stored.
+    wait_until(lambda: env.sql("SELECT claude_session_id FROM sessions WHERE session_key = ?", (key,)) == [(OTHER_UUID,)])
 
-    assert env.sql("SELECT claude_session_id FROM sessions WHERE session_key = ?", (key,)) == [(OTHER_UUID,)]
+    assert "session.id_changed" in env.kinds(key)
     assert env.sql("SELECT session_key FROM session_claude_ids WHERE claude_session_id = ?", (first,)) == [(key,)]
 
 

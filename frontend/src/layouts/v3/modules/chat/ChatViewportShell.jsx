@@ -16,7 +16,7 @@ const FIXED_PROPERTY = 'position'
 //
 // It also publishes what the stylesheets need and cannot read:
 //   data-v3-keyboard="open"   on #root while the visible height is below 75% of the layout height
-//                             (Island.css hides the pill so the conversation gets the space back)
+//                             (TerminalView.css gives the terminal the space back)
 //   --v3-visible-height       on #root: the visible height in px (the "/" menu caps itself at 40% of it)
 // Everything it writes is removed on unmount (leaving the chat route), so the other routes never see it.
 export default function ChatViewportShell() {

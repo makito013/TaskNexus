@@ -435,6 +435,7 @@ describe('the shell of the chat route (AppV3)', () => {
       viewport.vv.set({ height: 400 })
       viewport.vv.fire('resize')
     })
+    expect(viewport.vv.listenerCount('resize')).toBe(3)
     fireEvent.click(screen.getByRole('button', { name: 'Projetos e agentes' }))
     await waitFor(() => expect(root.dataset.v3Route).toBeUndefined())
     expect(root.style.position).toBe('')
@@ -442,7 +443,8 @@ describe('the shell of the chat route (AppV3)', () => {
     expect(root.style.height).toBe('')
     expect(root.dataset.v3Keyboard).toBeUndefined()
     expect(root.style.getPropertyValue('--v3-visible-height')).toBe('')
-    expect(viewport.vv.listenerCount('resize')).toBe(0)
+    // The one left belongs to the assistant, which hides from the soft keyboard on every route.
+    expect(viewport.vv.listenerCount('resize')).toBe(1)
   })
 
   it('survives StrictMode (effects mounted, unmounted and mounted again in development)', () => {
@@ -546,18 +548,16 @@ describe('the responsive stylesheets (declarations, since jsdom applies no CSS)'
   const ROUTE = ':root[data-layout="v3"] #root[data-v3-route="chat"]'
 
   it('no stylesheet of the shell or the chat declares position: fixed (the fixed root is a mounted inline style)', () => {
-    for (const file of ['AppV3.css', 'components/Island/Island.css', 'components/Dialog/Dialog.css', 'modules/chat/ChatScreen.css', 'modules/chat/ChatLeaf.css', 'components/ApprovalCard/ApprovalCard.css']) {
+    for (const file of ['AppV3.css', 'components/StatusAnnouncer/StatusAnnouncer.css', 'components/Dialog/Dialog.css', 'modules/chat/ChatScreen.css', 'modules/chat/ChatLeaf.css', 'components/ApprovalCard/ApprovalCard.css']) {
       expect(readCss(file), file).not.toMatch(/position:\s*fixed/)
     }
   })
 
   it('every selector the shell stylesheets add inside a media query is scoped to the chat route', () => {
-    for (const file of ['AppV3.css', 'components/Island/Island.css']) {
-      const queries = blocks(readCss(file))
-      expect(queries.length, file).toBeGreaterThan(0)
-      for (const { query, body } of queries.filter(({ query: text }) => /max-width/.test(text))) {
-        for (const selector of selectorsOf(body)) expect(selector.startsWith(ROUTE), `${file} @media ${query}: ${selector}`).toBe(true)
-      }
+    const queries = blocks(readCss('AppV3.css')).filter(({ query }) => /max-width/.test(query))
+    expect(queries.length).toBeGreaterThan(0)
+    for (const { query, body } of queries) {
+      for (const selector of selectorsOf(body)) expect(selector.startsWith(ROUTE), `AppV3.css @media ${query}: ${selector}`).toBe(true)
     }
   })
 
@@ -570,12 +570,17 @@ describe('the responsive stylesheets (declarations, since jsdom applies no CSS)'
     for (const { query } of inside.filter(({ query: text }) => /max-width/.test(text))) expect(query).toBe('(max-width: 767px)')
   })
 
-  it('the keyboard hides the pill, the pill is 52px and the rail is gone, all on the route only', () => {
-    const island = readCss('components/Island/Island.css')
-    expect(island).toContain(`${ROUTE}[data-v3-keyboard="open"] .v3-island`)
-    expect(island).toMatch(/height:\s*var\(--v3-control-lg\)/)
-    expect(island).toMatch(/border-radius:\s*var\(--v3-radius-island\)/)
-    expect(readCss('AppV3.css')).toMatch(/\.v3-rail\s*\{\s*display:\s*none/)
+  it('the rail is gone on the phone, and the conversation starts at the top of the safe area', () => {
+    const css = blocks(readCss('AppV3.css'))
+    const phone = css.find(({ query }) => query === '(max-width: 767px)').body
+    expect(phone).toMatch(/\.v3-rail\s*\{\s*display:\s*none/)
+    expect(phone).toMatch(/\.v3-shell__screen\s*\{\s*padding:\s*env\(safe-area-inset-top, 0px\) 0 0;/)
+    const narrow = css.find(({ query }) => query === '(max-width: 1279px)').body
+    expect(narrow).toMatch(/\.v3-shell__screen\s*\{[^}]*padding:\s*max\(var\(--v3-space-4\), env\(safe-area-inset-top, 0px\)\) var\(--v3-space-4\) var\(--v3-space-4\);/)
+  })
+
+  it('on the desktop the conversation takes the visible height less the padding of the screen', () => {
+    expect(readCss('modules/chat/ChatScreen.css')).toMatch(/\.v3-chat\s*\{[^}]*height:\s*calc\(100dvh - 2 \* var\(--v3-space-7\)\);/)
   })
 
   it('the tablet list is 236px, kept as a constant local to the chat route', () => {
@@ -592,11 +597,6 @@ describe('the responsive stylesheets (declarations, since jsdom applies no CSS)'
     expect(chat).toMatch(/\.v3-chat \.v3-button--sm\s*\{[^}]*min-height:\s*var\(--v3-control\)/)
     expect(chat).toMatch(/\.v3-chat-chip \.v3-chat-chip__summary\s*\{[^}]*min-height:\s*var\(--v3-control\)/)
     expect(chat).toMatch(/\.v3-chat-menu__popup \.v3-chat-menu__item\s*\{[^}]*min-height:\s*var\(--v3-control-lg\)/)
-  })
-
-  it('QA v2 bug 2: the island pill never shrinks below its 52px', () => {
-    const island = readCss('components/Island/Island.css')
-    expect(island).toMatch(/#root\[data-v3-route="chat"\] \.v3-island\s*\{[^}]*flex:\s*none;[^}]*height:\s*var\(--v3-control-lg\)/)
   })
 
   it('B1: the sheet notice sits in the footer row at full width and is hidden while empty', () => {

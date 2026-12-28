@@ -3,7 +3,7 @@ import ChainChip from './ChainChip.jsx'
 import ActivityStateChip from './ActivityStateChip.jsx'
 
 // The 44 px head of a panel of the grid: state, title (cut with an ellipsis, the whole text in `title`), the caption of
-// its origin (`chip` stands in for the state of a panel without a row), "Abrir completo" (when there is a full screen to open) and "Soltar".
+// its origin (`chip` stands in for the state of a panel without a row), "Abrir completo" (when there is a full screen to open) and "Tirar".
 // The title takes the focus by script only (`titleRef`): it is where the focus goes when the waiting block leaves.
 export default function PanelHeader({ id, titleRef = null, row, title, caption, chip = null, onOpenFull = null, onUnpin = null }) {
   return (
@@ -17,8 +17,8 @@ export default function PanelHeader({ id, titleRef = null, row, title, caption, 
       <div className="v3-mon-panel__actions">
         {onOpenFull ? <Button variant="text" size="sm" className="v3-mon-touch" onClick={onOpenFull}>Abrir completo</Button> : null}
         {onUnpin ? (
-          <Button variant="text" size="sm" className="v3-mon-touch" aria-label={`Soltar ${title} da grade`} onClick={onUnpin}>
-            Soltar
+          <Button variant="text" size="sm" className="v3-mon-touch" aria-label={`Tirar ${title} da grade`} onClick={onUnpin}>
+            Tirar
           </Button>
         ) : null}
       </div>

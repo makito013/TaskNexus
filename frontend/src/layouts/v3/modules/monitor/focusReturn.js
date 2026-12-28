@@ -3,6 +3,7 @@
 // tell where it was: the container remembers it from its own focusin / focusout. Native listeners, because an event
 // raised on a node that is being removed may not reach a React handler.
 import { useCallback, useLayoutEffect, useRef } from 'react'
+import { usePersonLeft } from '../../usePersonLeft.js'
 
 // The marked unit is the element the focus is inside of, or null. `unitSelector` narrows it to a part of the container
 // (a row of a list); without it the unit is the container itself.
@@ -46,6 +47,11 @@ function useFocusMark(containerRef, unitSelector = null) {
     attachedRef.current?.detach()
     attachedRef.current = null
   }, [])
+  // Several grids on one page: a control that left (or got disabled) keeps its mark, so a focus the person then takes to
+  // another grid has to clear it, or this container would claim the focus the other grid loses later.
+  usePersonLeft(containerRef, () => {
+    markRef.current = null
+  })
   return markRef
 }
 

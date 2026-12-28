@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { automationsApi } from '../../../../services/automationsApi.js'
 import { RUN_VIEWS, isActive, viewOf } from './runStates.js'
+import { markRunSeen } from './runsSeen.js'
 
 export const RUNS_POLL_MS = 3000
 const PAGE = 50
@@ -87,7 +88,12 @@ export function useRuns() {
   const cancel = useCallback((runId) => act(automationsApi.cancelRun(runId)), [act])
   const retryNow = useCallback((runId) => act(automationsApi.retryNow(runId)), [act])
   const switchAgent = useCallback((runId, agentId) => act(automationsApi.switchAgent(runId, agentId)), [act])
-  const ack = useCallback((runId) => act(automationsApi.ackRun(runId)), [act])
+  // `endedAt`: given for a failure, which is then also marked as seen on this device. Marked inside the call, so the
+  // mark is there before the read that follows.
+  const ack = useCallback((runId, endedAt) => act(automationsApi.ackRun(runId).then((answer) => {
+    markRunSeen(runId, endedAt)
+    return answer
+  })), [act])
 
   // The decision of the person on an ended run, and its undoing. Two of them on the same run go out one after the other:
   // the server applies them in the order they arrive, and an undo that overtook its decision would be lost.

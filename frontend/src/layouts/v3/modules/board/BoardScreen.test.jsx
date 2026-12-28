@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { BoardViewProvider } from '../../BoardViewContext.jsx'
+import { IslandProvider } from '../../IslandContext.jsx'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { warmBoardChunk } from '../../../../test/warmLazyTabChunks.js'
 import { api } from '../../../../services/api.js'
@@ -42,6 +43,42 @@ const ready = async () => {
   await loaded()
   await waitFor(() => expect(button('Novo card').getAttribute('aria-disabled')).toBeNull())
 }
+
+describe('BoardScreen: what it reports to the shell', () => {
+  const lastOf = (report) => report.mock.lastCall[0]
+
+  it('a registry that fails is told once on the screen; the report is loading, not settled, while it is read again', async () => {
+    vi.spyOn(workspacesApi, 'fetchWorkspaces').mockRejectedValue(new Error('down'))
+    const report = vi.fn()
+    render(<IslandProvider value={report}><BoardScreen /></IslandProvider>)
+    expect(lastOf(report)).toMatchObject({ moduleId: 'board', state: 'idle', loading: true })
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByRole('button', { name: 'Tentar de novo' })).toBeTruthy()
+    expect(lastOf(report)).toMatchObject({ message: 'Não consegui carregar o cadastro de projetos.', bubble: 'sticky' })
+    expect(lastOf(report)).not.toHaveProperty('announce')
+
+    let answer
+    workspacesApi.fetchWorkspaces.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    act(() => { lastOf(report).actions[0].onClick() })
+    expect(lastOf(report)).toMatchObject({ state: 'idle', loading: true })
+    await waitFor(() => expect(workspacesApi.fetchWorkspaces).toHaveBeenCalledTimes(2))
+    await act(async () => answer(REGISTRY))
+    await loaded()
+    expect(lastOf(report)).not.toHaveProperty('loading')
+    expect(lastOf(report)).not.toHaveProperty('bubble')
+  })
+
+  it('on a phone, where the screen shows only its notice, the failure is announced', async () => {
+    vi.stubGlobal('matchMedia', (query) => ({
+      matches: query === '(max-width: 767px)', addEventListener: () => {}, removeEventListener: () => {},
+    }))
+    vi.spyOn(workspacesApi, 'fetchWorkspaces').mockRejectedValue(new Error('down'))
+    const report = vi.fn()
+    render(<IslandProvider value={report}><BoardScreen /></IslandProvider>)
+    await waitFor(() => expect(lastOf(report)).toMatchObject({ state: 'alert', bubble: 'sticky', announce: true }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
 
 describe('BoardScreen', () => {
   it('has one h1 "Board" in every state and sets the document title', async () => {

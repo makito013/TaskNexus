@@ -3,7 +3,6 @@ import {
   MODULES,
   DEFAULT_MODULE_ID,
   PET_NAMES,
-  colleaguesOf,
   moduleById,
   moduleForPath,
   petOf,
@@ -12,13 +11,13 @@ import {
 describe('modules', () => {
   it('lists the eight modules in rail order, settings last', () => {
     expect(MODULES.map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects', 'board', 'automations', 'artifacts', 'settings'])
-    expect(MODULES.map((module) => module.pet)).toEqual(['bit', 'tiq', 'fin', 'kan', 'navi', null, 'arti', null])
+    expect(MODULES.map((module) => module.pet)).toEqual(['bit', 'tiq', 'fin', 'kan', 'navi', 'volt', 'arti', null])
     expect(MODULES.map((module) => module.path)).toEqual([
       '/home', '/tasks', '/finance', '/projects', '/board', '/automations', '/artifacts', '/settings',
     ])
   })
 
-  it('Ajustes has no pet of its own: a gear on the rail and Bit on the island', () => {
+  it('Ajustes has no pet of its own: a gear on the rail, and Bit speaks for it', () => {
     const module = moduleById('settings')
     expect(module.pet).toBeNull()
     expect(module.icon).toBe('gear')
@@ -26,12 +25,12 @@ describe('modules', () => {
     expect(module.ariaLabel).toContain(module.label)
   })
 
-  it('Automações has no pet of its own: a rail icon and a borrowed island pet (interim)', () => {
+  it('Automações has its own pet, Volt', () => {
     const module = moduleById('automations')
-    expect(module.pet).toBeNull()
-    expect(module.icon).toBe('bolt')
-    expect(module.islandPet).toBe('kan')
-    expect(petOf(module)).toBe('kan')
+    expect(module.pet).toBe('volt')
+    expect(module.icon).toBeUndefined()
+    expect(module.islandPet).toBeUndefined()
+    expect(petOf(module)).toBe('volt')
     expect(petOf(moduleById('board'))).toBe('navi')
     expect(module.ready).toBe(true)
   })
@@ -44,8 +43,8 @@ describe('modules', () => {
     expect(moduleForPath('/dev/gallery')).toBeNull()
   })
 
-  it('only tasks, projects, board, automations, artifacts and settings are ready, and tasks is the default module', () => {
-    expect(MODULES.filter((module) => module.ready).map((module) => module.id)).toEqual(['tasks', 'projects', 'board', 'automations', 'artifacts', 'settings'])
+  it('only home, tasks, projects, board, automations, artifacts and settings are ready, and tasks is the default module', () => {
+    expect(MODULES.filter((module) => module.ready).map((module) => module.id)).toEqual(['home', 'tasks', 'projects', 'board', 'automations', 'artifacts', 'settings'])
     expect(DEFAULT_MODULE_ID).toBe('tasks')
     expect(moduleById(DEFAULT_MODULE_ID).ready).toBe(true)
   })
@@ -58,12 +57,7 @@ describe('modules', () => {
     }
   })
 
-  it('colleaguesOf excludes the active module and keeps rail order', () => {
-    expect(colleaguesOf('tasks').map((module) => module.id)).toEqual(['home', 'finance', 'projects', 'board', 'automations', 'artifacts', 'settings'])
-    expect(colleaguesOf('board').map((module) => module.id)).toEqual(['home', 'tasks', 'finance', 'projects', 'automations', 'artifacts', 'settings'])
-  })
-
-  it('names the six pets', () => {
-    expect(PET_NAMES).toEqual({ bit: 'Bit', tiq: 'Tiq', fin: 'Fin', kan: 'Kan', navi: 'Navi', arti: 'Arti' })
+  it('names the seven pets', () => {
+    expect(PET_NAMES).toEqual({ bit: 'Bit', tiq: 'Tiq', fin: 'Fin', kan: 'Kan', navi: 'Navi', arti: 'Arti', volt: 'Volt' })
   })
 })

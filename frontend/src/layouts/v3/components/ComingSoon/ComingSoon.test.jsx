@@ -19,8 +19,8 @@ describe('ComingSoon', () => {
   })
 
   it('sets the document title', () => {
-    render(<ComingSoon module={moduleById('home')} />)
-    expect(document.title).toBe('Início · TaskNexus')
+    render(<ComingSoon module={moduleById('finance')} />)
+    expect(document.title).toBe('Finanças · TaskNexus')
   })
 
   it('tells where to find projects and agents while the module is not ready', () => {

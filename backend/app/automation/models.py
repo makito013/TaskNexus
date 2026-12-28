@@ -50,6 +50,7 @@ RETRY_MAX_LIMITS = (0, 20, 6)  # (min, max, default)
 MAX_LAYOUTS_PER_SCOPE = 8
 MAX_LAYOUT_PANELS = 12
 MAX_TERMINAL_PANELS = 6
+MAX_OVERFLOW_PANELS = 48  # stored panels of a grid of the Dashboard, the tray included
 MAX_LAYOUT_NAME_CHARS = 24  # code points
 DEFAULT_LAYOUT_NAME = "Grade 1"  # product text: the name of the default grid until the user renames it
 
@@ -232,11 +233,12 @@ class SchedulePreviewRequest(BaseModel):
 
 
 class PanelInput(BaseModel):
-    """One panel of a grid. The content of `ref` is checked by the service (`panel_invalid`), after the caps."""
+    """One panel of a grid. The content of `ref` is checked by the service (`panel_invalid`), after the caps. `process`,
+    the compact card of a manual terminal, exists only in the grids of the Dashboard."""
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["chat", "terminal"]
+    kind: Literal["chat", "terminal", "process"]
     ref: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -252,6 +254,20 @@ class LayoutInput(BaseModel):
 # of the contract (`layout_scope_invalid`, `layout_name_invalid`, `panel_invalid`), not a generic `validation_error`.
 
 
+GridOrigin = Literal["automations", "projects"]
+OriginDate = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
+
+
+class AutoInput(BaseModel):
+    """The automatic entry of a grid: the origins that are on, or `{origin: since}` to restore their dates (the undo of a
+    delete). `workspace_keys` filters the projects origin; null is every project."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    origins: list[GridOrigin] | dict[GridOrigin, OriginDate]
+    workspace_keys: list[Annotated[str, Field(min_length=1, max_length=512)]] | None = None
+
+
 class GridCreateInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -262,10 +278,25 @@ class GridCreateInput(BaseModel):
     index: int | None = Field(default=None, strict=True, ge=0, le=MAX_LAYOUTS_PER_SCOPE)
 
 
+class DashboardGridCreateInput(GridCreateInput):
+    """A widget of the Dashboard. The other sources refuse these fields as unknown ones."""
+
+    kind: Literal["chat_grid", "waiting"] = "chat_grid"
+    auto: AutoInput | None = None
+    removed_keys: list[Any] = Field(default_factory=list)
+    overflow: bool = False  # the panels may be more than the seats: who does not fit waits in "Sem espaço"
+
+
 class GridRenameInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Any = None
+
+
+class DashboardGridPatchInput(GridRenameInput):
+    """`auto: null` turns the automatic entry off, so the caller tells it from an absent one by `model_fields_set`."""
+
+    auto: AutoInput | None = None
 
 
 class GridPinInput(BaseModel):
@@ -274,10 +305,46 @@ class GridPinInput(BaseModel):
     panels: list[PanelInput]
 
 
+class DashboardGridPinInput(GridPinInput):
+    overflow: bool = False
+
+
+class GridSwapInput(BaseModel):
+    """The panel keys that trade places: `in` waits for a seat, `out` holds one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    incoming: Any = Field(default=None, alias="in")
+    outgoing: Any = Field(default=None, alias="out")
+
+
 class GridUnpinInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     keys: list[Any]
+
+
+class SavedGridsInput(BaseModel):
+    """The saved grids of the old monitors the person saw when deciding."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class SeenGrid(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    revision: int
+
+
+class DiscardGridsInput(BaseModel):
+    """The saved grids to throw away, each at the revision the person saw."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grids: list[SeenGrid] = Field(min_length=1, max_length=500)
 
 
 class GridMoveInput(BaseModel):

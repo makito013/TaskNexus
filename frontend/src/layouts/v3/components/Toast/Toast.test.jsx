@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { installDialogElementStub, resetDialogElementStubState } from '../../../../test/dialogElementStub.js'
 import Dialog from '../Dialog/Dialog.jsx'
@@ -132,6 +135,51 @@ describe('Toast', () => {
     expect(screen.queryByText('Aberto')).toBeNull()
   })
 
+  it('a toast with durationMs null never expires, even after a pause', () => {
+    renderHost()
+    act(() => { toastApi.push({ text: 'Fica', durationMs: null }) })
+    act(() => { vi.advanceTimersByTime(24 * 60 * 60 * 1000) })
+    const toast = screen.getByRole('status')
+    fireEvent.mouseEnter(toast)
+    fireEvent.mouseLeave(toast)
+    act(() => { vi.advanceTimersByTime(24 * 60 * 60 * 1000) })
+    expect(screen.queryByText('Fica')).not.toBeNull()
+  })
+
+  it('ordinary toasts never push out one that does not expire, nor does it take a place of theirs', () => {
+    renderHost()
+    act(() => {
+      toastApi.push({ text: 'Fica 1', durationMs: null })
+      for (let index = 1; index <= MAX_TOASTS + 1; index += 1) toastApi.push({ text: `Aviso ${index}` })
+      for (let index = 2; index <= MAX_TOASTS + 2; index += 1) toastApi.push({ text: `Fica ${index}`, durationMs: null })
+    })
+    const texts = screen.getAllByRole('status').map((node) => node.querySelector('.v3-toast__text').textContent)
+    expect(texts).toEqual(['Fica 1', 'Aviso 2', 'Aviso 3', 'Aviso 4', 'Fica 2', 'Fica 3', 'Fica 4', 'Fica 5'])
+  })
+
+  it('a quiet toast has no live role', () => {
+    renderHost()
+    act(() => { toastApi.push({ text: 'Calado', quiet: true }) })
+    expect(screen.queryByText('Calado')).not.toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('onClose is only for the close button, not for the action nor dismiss(id)', () => {
+    renderHost()
+    const onClose = vi.fn()
+    let id
+    act(() => { id = toastApi.push({ text: 'Um', durationMs: null, onClose }) })
+    act(() => { toastApi.dismiss(id) })
+    act(() => { toastApi.push({ text: 'Dois', durationMs: null, onClose, action: { label: 'Desfazer', onSelect: () => {} } }) })
+    fireEvent.click(screen.getByRole('button', { name: 'Desfazer' }))
+    expect(onClose).not.toHaveBeenCalled()
+    act(() => { toastApi.push({ text: 'Três', durationMs: null, onClose }) })
+    fireEvent.click(screen.getByRole('button', { name: 'Dispensar aviso' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Três')).toBeNull()
+  })
+
   it('goes inside the modal that is on top while one is open', () => {
     render(
       <ToastHost>
@@ -142,5 +190,24 @@ describe('Toast', () => {
     act(() => { toastApi.push({ text: 'Dentro' }) })
     const dialog = document.querySelector('dialog')
     expect(dialog.contains(screen.getByText('Dentro'))).toBe(true)
+  })
+})
+
+describe('Toast: a stack taller than its room', () => {
+  const css = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'Toast.css'), 'utf8')
+
+  it('scrolls to the newest one', () => {
+    renderHost()
+    act(() => { toastApi.push({ text: 'Um', durationMs: null }) })
+    const region = document.querySelector('.v3-toast-region')
+    Object.defineProperty(region, 'scrollHeight', { value: 500 })
+    act(() => { toastApi.push({ text: 'Dois', durationMs: null }) })
+    expect(region.scrollTop).toBe(500)
+  })
+
+  it('on a phone stays off the module rail and under part of the screen', () => {
+    const phone = css.match(/@media \(max-width: 767px\) \{\s*\.v3-toast-region \{([^}]*)\}/)[1]
+    expect(phone).toMatch(/max-width: min\(420px [^;]*100vw - var\(--v3-rail\)/)
+    expect(phone).toMatch(/max-height: min\(40dvh,[^;]*--v3-toast-room/)
   })
 })

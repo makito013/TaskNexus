@@ -33,7 +33,7 @@ describe('bootV3', () => {
     expect(document.documentElement.dataset.theme).toBe('dark')
     const root = document.getElementById('root')
     expect(root.querySelector('nav[aria-label="Módulos"]')).toBeTruthy()
-    expect(root.querySelector('.v3-island')).toBeTruthy()
+    expect(root.querySelector('.v3-status-announcer[role="status"]')).toBeTruthy()
   })
 
   it('prefers the stored v3 theme over the server appearance', async () => {
@@ -84,29 +84,15 @@ describe('bootV3', () => {
     }
   })
 
-  it('renders the V2 switch only when the boot provides it, and wires it to the rail', async () => {
-    vi.spyOn(api, 'fetchAppearance').mockResolvedValue({ theme_mode: 'light' })
-    const onSwitchToV2 = vi.fn()
-    await act(async () => {
-      await bootV3({ onSwitchToV2 })
-    })
-    await flush()
-    const button = [...document.querySelectorAll('nav[aria-label="Módulos"] button')]
-      .find((element) => element.textContent === 'Voltar para a V2')
-    expect(button).toBeTruthy()
-    await act(async () => {
-      button.click()
-    })
-    expect(onSwitchToV2).toHaveBeenCalledTimes(1)
-  })
-
-  it('has no V2 switch when booted without one', async () => {
+  it('renders the rail with no switch to the V2, even when a callback is passed', async () => {
     vi.spyOn(api, 'fetchAppearance').mockResolvedValue({ theme_mode: 'light' })
     await act(async () => {
-      await bootV3()
+      await bootV3({ onSwitchToV2: vi.fn() })
     })
     await flush()
-    expect(document.querySelector('.v3-rail__switch')).toBeNull()
+    const labels = [...document.querySelectorAll('nav[aria-label="Módulos"] button')].map((element) => element.textContent)
+    expect(labels.length).toBeGreaterThan(0)
+    expect(labels).not.toContain('Voltar para a V2')
   })
 
   it('does not register the service worker', async () => {
