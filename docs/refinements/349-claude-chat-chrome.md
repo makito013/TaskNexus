@@ -33,6 +33,7 @@ Pelo chat, o Claude não acessa o Chrome como no terminal: a sessão do chat nã
 ## Respostas do dono (2026-12-25)
 
 - **P1, aprovação fora de "permitir tudo": B.** O cartão também oferece "Permitir o navegador nesta conversa". Depois disso, ler, navegar, clicar, digitar e lotes só com essas ações passam sem cartão, inclusive um clique que envia, compra ou exclui. Executar JavaScript, enviar arquivo e gravar GIF continuam pedindo cartão. A liberação cai se o navegador mudar, se a conversa for limpa ou após 30 minutos parado, e não vale no modo de planejamento.
+- **D1, endereços locais: A (depois da auditoria de segurança).** Abrir endereços locais e os do próprio TaskNexus volta a pedir cartão mesmo com a liberação, e o botão e a documentação avisam do risco. Ainda é possível chegar lá por um link, um redirecionamento ou uma aba já aberta. Custo aceito: testar um app em `localhost` pede cartão a cada endereço aberto.
 - **P2, quais agentes: regra genérica.** O dono escreveu: "Tem que ser algo genérico para quando alguém instalar; a pessoa não vai ter os mesmos agentes. Como fazer de forma genérica?"
 - **A1, dois toques: aceito.** O cartão sempre aparece.
 - **A2, testes com dois navegadores:** o dono relata dois navegadores abertos em cada conta e autoriza os testes. A sonda viu só um por conta, então a validação com dois segue obrigatória antes do merge.
@@ -94,7 +95,8 @@ Vale no `PreToolUse` e é reavaliada em `_can_use_tool`, sempre **antes** de `fu
 | 9 | Resto, inclusive ferramenta desconhecida | ask |
 
 **Liberável (lista fechada):** `read_page`, `find`, `form_input`, `computer`, `navigate`, `get_page_text`, `tabs_context_mcp`, `tabs_create_mcp`, `tabs_close_mcp`, `read_console_messages`, `read_network_requests`, `resize_window`.
-- `navigate` só é liberável com URL `http(s)`, sem esquema, `back` ou `forward`. `javascript:`, `file:` e qualquer outro esquema pedem cartão; normalizar espaços, caracteres de controle e maiúsculas antes de testar, e na dúvida pedir cartão.
+- A liberação inclui, portanto, ler o console e as requisições de rede da página. `/chrome` mostra o estado da conexão.
+- `navigate` só é liberável com endereço público `http(s)` ou sem esquema, `back` ou `forward`. Endereços locais e do próprio TaskNexus pedem cartão (D1): nome sem ponto, qualquer IP em qualquer forma, `.localhost`, `.local`, `.lan`, `.internal`, `.home.arpa`, `*.ts.net`, nome da máquina e hosts configurados em `CHAT_ALLOWED_HOSTS`, `CHAT_ALLOWED_ORIGINS` e `HOOK_CALLBACK_BASE_URL`. O nome não é resolvido. `javascript:`, `file:` e qualquer outro esquema pedem cartão; normalizar espaços, caracteres de controle e maiúsculas antes de testar, e na dúvida pedir cartão.
 - `browser_batch` só é liberável se **todas** as ações o forem pela mesma regra; ação de nome desconhecido pede cartão.
 - Sempre cartão fora de "permitir tudo": `javascript_tool`, `file_upload`, `upload_image`, `gif_creator`.
 
@@ -209,7 +211,7 @@ O TaskNexus não lê, grava, restaura nem cita o caminho do manifesto: a CLI é 
 - [ ] **CA06**: "Troque de navegador" leva a novo cartão de seleção antes de qualquer ação no novo. A apresentação das opções em pergunta é esperada, não garantida.
 - [ ] **CA07**: Digitar `/chrome` e apertar Enter, com o processo do chat vivo e sem ele, resulta em resposta conforme o estado real (conectado, ainda não confirmado, indisponível ou desligado), sem erro.
 - [ ] **CA08**: Nos modos `default`, `acceptEdits` e `plan`, ler página, console ou rede, navegar, clicar, digitar, executar JavaScript ou enviar arquivo não acontece antes da aprovação no cartão ou de liberação vigente (em `plan` pode ser simplesmente negado).
-- [ ] **CA08b**: Após a liberação, ler, navegar, clicar, digitar e lotes só com essas ações não geram cartão; JavaScript, envio de arquivo, GIF e lote com outra ação geram; em outra conversa o cartão volta.
+- [ ] **CA08b**: Após a liberação, ler, navegar, clicar, digitar e lotes só com essas ações não geram cartão; JavaScript, envio de arquivo, GIF, abrir endereço local ou do TaskNexus e lote com outra ação geram; em outra conversa o cartão volta.
 - [ ] **CA09**: Recusar o cartão deixa a página inalterada.
 - [ ] **CA10**: Em "permitir tudo", as ações executam sem cartão; com dois ou mais navegadores, o cartão de seleção continua aparecendo.
 - [ ] **CA11**: Um chat de agente sem login claude.ai, ou com `ANTHROPIC_BASE_URL`, abre e responde, e a resposta sobre o navegador corresponde ao status real. Indisponibilidade só é exigida com o servidor ausente.
@@ -264,6 +266,7 @@ O TaskNexus não lê, grava, restaura nem cita o caminho do manifesto: a CLI é 
 
 ## Riscos
 
+- Com a liberação, o agente pode chegar à tela do TaskNexus por um link, um redirecionamento ou uma aba já aberta, e ali ligar "Liberar tudo" ou aprovar os próprios pedidos; `computer` não informa o endereço da aba. Mitigação: abrir o endereço direto pede cartão; aviso no botão e na documentação. Aceito pelo dono na resposta à D1.
 - Clique irreversível ou instrução maliciosa escrita em uma página; depois da liberação, o clique passa sem cartão. Mitigação: Liberação explícita e limitada; JavaScript e envio de arquivo sempre com cartão. Aceito pelo dono na resposta à P1.
 - Só um navegador por conta foi visto; o comportamento com dois não foi verificado. Mitigação: Validação obrigatória com dois antes do merge (K5).
 - O pedido de aprovação foi comprovado com a listagem e a seleção de navegadores, não com ações na página. Mitigação: Validação manual e contingência K7.

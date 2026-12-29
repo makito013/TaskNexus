@@ -294,8 +294,13 @@ classe de risco, troque `--host 0.0.0.0` pelo IP do Tailscale
 **Chrome no chat:** os chats do Claude com uma pessoa podem agir no seu Chrome,
 com as contas que estão logadas nele. As ações pedem aprovação, exceto em
 "permitir tudo" ou depois de "Permitir o navegador nesta conversa", e um clique
-pode enviar, comprar ou excluir. Como não há login, **quem alcança a porta também
-pode aprovar essas ações**. Em um agente com endpoint próprio
+pode enviar, comprar ou excluir. Essa liberação inclui ler o console e a rede da
+página. Mesmo com ela, abrir um endereço local ou do próprio TaskNexus pede
+aprovação, mas **um link, um redirecionamento ou uma aba já aberta ainda podem
+levar o agente à tela do TaskNexus**, onde ele pode clicar, ligar "Liberar tudo"
+e aprovar os próprios pedidos. Digite `/chrome` no chat para ver o estado da
+conexão. Como não há login, **quem alcança a porta também pode aprovar essas
+ações**. Em um agente com endpoint próprio
 (`ANTHROPIC_BASE_URL`), o conteúdo das páginas vai para esse endpoint. Para
 desligar, use `CHAT_CHROME_ENABLED=0` no `backend/.env` (e reinicie o backend) ou
 nas variáveis de ambiente de um agente (vale no próximo início do processo do

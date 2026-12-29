@@ -164,16 +164,24 @@ ao navegador negada; o executor de automações por terminal não foi verificado
 1. No terminal, entre com `/login` no perfil do agente.
 2. Instale a extensão no Chrome, entre com a mesma conta e reinicie o navegador.
 3. Abra um chat novo e peça para listar os navegadores conectados.
-4. Se nenhum aparecer, confira se a rede ou o proxy bloqueia
+4. Digite `/chrome` no chat para ver o estado da conexão.
+5. Se nenhum navegador aparecer, confira se a rede ou o proxy bloqueia
    `bridge.claudeusercontent.com`.
 
 **Aprovação.** Com dois ou mais navegadores listados, um cartão pede a escolha
 antes de qualquer ação, mesmo em "permitir tudo". Fora desse modo, as ações na
 página também pedem cartão. "Permitir o navegador nesta conversa" libera ler,
-navegar, clicar e digitar, **inclusive um clique que envia, compra ou exclui**.
-JavaScript, envio de arquivo e GIF continuam pedindo cartão. A liberação acaba se
+navegar, clicar, digitar e ler o console e as requisições de rede da página,
+**inclusive um clique que envia, compra ou exclui**. JavaScript, envio de arquivo e
+GIF continuam pedindo cartão. A liberação acaba se
 o navegador mudar, com `/clear`, ou quando o processo do chat termina (por
 exemplo, depois de 30 minutos parado), e não vale no modo de planejamento.
+
+**Endereços locais.** Mesmo com essa liberação, abrir um endereço local ou do
+próprio TaskNexus pede cartão a cada vez: `localhost`, qualquer IP, nome sem ponto,
+`.local`, `.lan`, `.internal`, `.home.arpa`, `*.ts.net`, o nome da máquina e os hosts
+de `CHAT_ALLOWED_HOSTS`, `CHAT_ALLOWED_ORIGINS` e `HOOK_CALLBACK_BASE_URL`. Testar um
+app em `localhost` pede, portanto, um cartão por endereço aberto.
 
 **Desligar: `CHAT_CHROME_ENABLED`**
 
@@ -196,6 +204,12 @@ exemplo, depois de 30 minutos parado), e não vale no modo de planejamento.
 - Em "permitir tudo", as ações no navegador rodam sem cartão (só a escolha entre
   dois ou mais continua pedindo). Conversas que já estavam nesse modo ganham o
   Chrome no próximo início.
+- Com "Permitir o navegador nesta conversa", o agente ainda pode chegar à tela do
+  TaskNexus, ou a outro endereço local, por um link, um redirecionamento ou uma aba
+  já aberta, sem cartão. Nela ele pode clicar, ligar "Liberar tudo" e aprovar os
+  próprios pedidos, por exemplo seguindo uma instrução escrita em uma página. Um nome
+  público que aponta para um endereço local também não é percebido. Para reduzir o
+  risco, use com o agente um navegador sem o TaskNexus aberto e sem contas sensíveis.
 - O TaskNexus não tem login: quem alcança a porta também pode aprovar ações no
   navegador, com as contas que estiverem logadas nele.
 - Em um agente com endpoint próprio (`ANTHROPIC_BASE_URL`) e perfil logado, o Chrome
