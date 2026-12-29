@@ -76,7 +76,7 @@ html[data-v3-chat-open]::view-transition-group(v3-chat-list) {
   outline: 1px solid var(--v3-line);
   outline-offset: -1px;
   background-color: var(--v3-surface);
-  animation: v3-chat-open-list-move var(--v3-dur-base) var(--v3-ease-out) both;
+  animation: v3-chat-open-list-move var(--v3-dur-slow) var(--v3-ease-out) both;
 }
 /* At their own size: the box cuts them, nothing is stretched. */
 html[data-v3-chat-open]::view-transition-old(v3-chat-list),
@@ -85,7 +85,7 @@ html[data-v3-chat-open]::view-transition-new(v3-chat-list) {
   max-width: none;
   height: auto;
   mix-blend-mode: normal;
-  animation: v3-chat-open-fade-in var(--v3-dur-fast) var(--v3-ease-out) calc((var(--v3-dur-base) - var(--v3-dur-fast)) / 2) both;
+  animation: v3-chat-open-fade-in var(--v3-dur-fast) var(--v3-ease-out) calc((var(--v3-dur-slow) - var(--v3-dur-fast)) / 2) both;
 }
 html[data-v3-chat-open]::view-transition-old(v3-chat-list) {
   top: var(--v3-chat-open-shift);
@@ -103,11 +103,11 @@ html[data-v3-chat-open="exit"]::view-transition-old(v3-chat-list) {
 
 /* ---- phone: the old screen leaves by the left and the conversation comes in from the right ---- */
 html[data-v3-chat-open="phone"]::view-transition-old(root) {
-  animation: v3-chat-open-screen-out var(--v3-dur-base) var(--v3-ease-out) both;
+  animation: v3-chat-open-screen-out var(--v3-dur-slow) var(--v3-ease-out) both;
 }
 html[data-v3-chat-open="phone"]::view-transition-group(v3-chat-panel) {
   z-index: 1;
-  animation: v3-chat-open-panel-in var(--v3-dur-base) var(--v3-ease-out) both;
+  animation: v3-chat-open-panel-in var(--v3-dur-slow) var(--v3-ease-out) both;
 }
 html[data-v3-chat-open="phone"]::view-transition-new(v3-chat-panel) {
   animation: none;

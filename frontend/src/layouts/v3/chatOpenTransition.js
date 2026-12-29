@@ -20,8 +20,8 @@ const VARIABLES = {
   shift: '--v3-chat-open-shift',
   edge: '--v3-chat-open-edge',
 }
-const DURATION_TOKEN = '--v3-dur-base'
-const FALLBACK_DURATION_MS = 220
+const DURATION_TOKEN = '--v3-dur-slow'
+const FALLBACK_DURATION_MS = 360
 const GRACE_MS = 200
 
 const SOURCE_LIST = '.v3-ws-chats .v3-folders__sheet'
@@ -62,6 +62,12 @@ function clear() {
   for (const name of Object.values(VARIABLES)) root.style.removeProperty(name)
 }
 
+// The screen changed again (browser back, another opening): the pictures of the old change must not stay on top of it.
+// The browser only ends the transition by itself when an element with a picture of its own goes away.
+export function endChatOpenTransition() {
+  current?.skipTransition()
+}
+
 // Runs `swap` (the navigation) with the transition, or at once when there is nothing to animate.
 export function openChatWithTransition(swap) {
   const animates = typeof document.startViewTransition === 'function'
@@ -87,6 +93,7 @@ export function openChatWithTransition(swap) {
     timer = setTimeout(() => transition.skipTransition(), durationMs() + GRACE_MS)
   })
   current = transition
+  window.addEventListener('popstate', endChatOpenTransition)
 
   // A skipped transition (resize, another navigation, hidden tab) rejects `ready`; the screen is already the new one.
   transition.ready.catch(() => {})
@@ -94,6 +101,7 @@ export function openChatWithTransition(swap) {
     clearTimeout(timer)
     if (current !== transition) return
     current = null
+    window.removeEventListener('popstate', endChatOpenTransition)
     clear()
   }
   transition.finished.then(finish, finish)

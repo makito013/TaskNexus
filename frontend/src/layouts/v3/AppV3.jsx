@@ -9,7 +9,7 @@ import { NoticesProvider } from './components/NoticesButton/NoticesContext.jsx'
 import ScreenReportAnnouncer from './components/StatusAnnouncer/ScreenReportAnnouncer.jsx'
 import StatusAnnouncer from './components/StatusAnnouncer/StatusAnnouncer.jsx'
 import ToastHost from './components/Toast/ToastHost.jsx'
-import { openChatWithTransition } from './chatOpenTransition.js'
+import { endChatOpenTransition, openChatWithTransition } from './chatOpenTransition.js'
 import { focusScreenHeadingWhenReady } from './focusScreenHeading.js'
 import { IslandProvider } from './IslandContext.jsx'
 import {
@@ -105,7 +105,10 @@ export default function AppV3({ initialTheme }) {
     const viewOf = (address) => routeForPath(new URL(address, window.location.origin).pathname)?.view
     const swap = () => navigateNow(to)
     if (viewOf(pathRef.current) === 'workspace' && viewOf(to) === 'chat') openChatWithTransition(swap)
-    else swap()
+    else {
+      endChatOpenTransition()
+      swap()
+    }
   }), [runGuarded, navigateNow])
   const [islandReport, setIslandReport] = useState(null)
 
