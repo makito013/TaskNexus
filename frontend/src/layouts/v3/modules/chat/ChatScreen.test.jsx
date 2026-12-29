@@ -7,7 +7,7 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import ChatScreen from './ChatScreen.jsx'
 import ChatSessionHost from './ChatSessionHost.jsx'
-import { FakeWebSocket, frames, lastSocket, replayed, resetSockets } from './chatTestKit.js'
+import { FakeWebSocket, frames, lastSocket, openChip, replayed, resetSockets } from './chatTestKit.js'
 
 // The highlighter is heavy (wasm grammars): a stand-in that colours every line proves the upgrade path.
 vi.mock('shiki', () => ({
@@ -436,8 +436,8 @@ describe('ChatScreen markdown, code and XSS', () => {
     )
     const mine = screen.getByRole('article', { name: 'Mensagem de Você' })
     expect(mine.textContent).toContain(payload)
+    const chip = await openChip(document.querySelector('.v3-chat-chip'))
     expect(document.querySelector('.v3-chat-thread img, .v3-chat-thread script')).toBeNull()
-    const chip = document.querySelector('.v3-chat-chip')
     expect([...chip.querySelectorAll('.v3-chat-chip__block')].map((block) => block.textContent)).toEqual([payload, payload])
     expect(window.__pwned).toBeUndefined()
   })
@@ -507,8 +507,7 @@ describe('ChatScreen tool chips (CA35)', () => {
       assistant(2, 'm1', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat a.txt' } }]),
       f('tool.result', 3, { tool_use_id: 't1', is_error: false, content: 'conteúdo do arquivo', truncated: true }),
     )
-    const chip = document.querySelector('.v3-chat-chip')
-    fireEvent.click(chip.querySelector('summary'))
+    const chip = await openChip(document.querySelector('.v3-chat-chip'))
     expect(chip.hasAttribute('open')).toBe(true)
     expect(within(chip).getByText('ENTRADA')).toBeTruthy()
     expect(within(chip).getByText('cat a.txt', { selector: 'pre' })).toBeTruthy()

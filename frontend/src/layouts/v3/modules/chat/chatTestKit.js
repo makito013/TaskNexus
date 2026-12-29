@@ -1,6 +1,8 @@
 // Test scaffold of the chat screens (NOT a suite: the name does not match Vitest's include, the same
 // precedent as src/test/fakeVisualViewport.js). A WebSocket double that records what was sent and lets
 // a test play the server, plus a builder of server frames.
+import { fireEvent, within } from '@testing-library/react'
+
 export class FakeWebSocket {
   static instances = []
 
@@ -55,4 +57,12 @@ export function frames(sessionKey) {
 export function replayed(sessionKey, ...events) {
   const lastSeq = Math.max(0, ...events.map((event) => event.seq ?? 0))
   return [...events, frames(sessionKey)('replay.complete', null, { last_seq: lastSeq })]
+}
+
+// Opens a tool chip (its <details>) and waits for what it holds: it is built on the first opening, and jsdom fires
+// `toggle` later than the click.
+export async function openChip(details) {
+  fireEvent.click(details.querySelector('summary'))
+  await within(details).findByText('ENTRADA')
+  return details
 }
