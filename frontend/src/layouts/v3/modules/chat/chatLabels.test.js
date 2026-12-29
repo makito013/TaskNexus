@@ -96,11 +96,16 @@ describe('small formatters', () => {
     expect(PERMISSION_MODES.some((item) => /bypass|dontAsk/i.test(item.value))).toBe(false)
   })
 
-  it('"Liberar tudo" says plainly that nothing asks, .claude and .git included', () => {
+  it('"Liberar tudo" says plainly what runs with no request, .claude and .git included, and that choosing a browser still asks', () => {
     const fullAccess = PERMISSION_MODES.find((item) => item.value === 'fullAccess')
     expect(modeLabel('fullAccess')).toBe('Liberar tudo')
     expect(fullAccess.support).toBe('Roda comandos, edições e ferramentas sem pedir — inclusive em .claude e .git.')
-    expect(MODE_HINT.fullAccess).toMatch(/Nada pede aprovação/)
+    expect(MODE_HINT.fullAccess).toMatch(/rodam direto, inclusive em \.claude e \.git/)
+    const texts = [MODE_HINT.fullAccess, MODE_COMPOSER_NOTE.fullAccess, MODE_MENU_FOOTER.find((line) => line.startsWith('Em Liberar tudo'))]
+    for (const text of texts) {
+      expect(text).not.toMatch(/nada pede/i)
+      expect(text).toMatch(/Com mais de um navegador, a escolha ainda pede/)
+    }
     expect(MODE_STATUS.confirmed('fullAccess')).toBe('Modo: Liberar tudo.')
   })
 
@@ -108,7 +113,7 @@ describe('small formatters', () => {
     expect(MODE_COMPOSER_NOTE.default).toBeUndefined()
     expect(MODE_COMPOSER_NOTE.acceptEdits).toContain('comandos de shell continuam pedindo')
     expect(MODE_COMPOSER_NOTE.plan).toContain('Modo plano ligado')
-    expect(MODE_COMPOSER_NOTE.fullAccess).toBe('Liberar tudo ligado. Nada pede aprovação, nem comandos de shell nem alterações em .claude e .git.')
+    expect(MODE_COMPOSER_NOTE.fullAccess).toBe('Liberar tudo ligado. Comandos, edições e ferramentas rodam direto, inclusive em .claude e .git. Com mais de um navegador, a escolha ainda pede aprovação.')
   })
 
   it('no text promises that something asks "em qualquer modo" now that "Liberar tudo" exists', () => {

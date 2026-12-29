@@ -176,7 +176,7 @@ export const PERMISSION_MODES = [
 // What the control says about the modes that are not the default, beyond the menu.
 export const MODE_HINT = {
   acceptEdits: 'Edições de arquivo passam sem perguntar. Comandos de shell continuam pedindo.',
-  fullAccess: 'Nada pede aprovação: comandos, edições em qualquer pasta e ferramentas rodam direto, inclusive em .claude e .git.',
+  fullAccess: 'Comandos, edições em qualquer pasta e ferramentas rodam direto, inclusive em .claude e .git. Com mais de um navegador, a escolha ainda pede aprovação.',
 }
 
 // The line above the shortcuts of the composer while the mode is not the default: in the compact header
@@ -184,14 +184,14 @@ export const MODE_HINT = {
 export const MODE_COMPOSER_NOTE = {
   acceptEdits: 'Aceita edições ligado. Edições de arquivo passam sem perguntar; comandos de shell continuam pedindo.',
   plan: 'Modo plano ligado. O agente só planeja até você aprovar o plano.',
-  fullAccess: 'Liberar tudo ligado. Nada pede aprovação, nem comandos de shell nem alterações em .claude e .git.',
+  fullAccess: 'Liberar tudo ligado. Comandos, edições e ferramentas rodam direto, inclusive em .claude e .git. Com mais de um navegador, a escolha ainda pede aprovação.',
 }
 
 // The lines at the foot of the menu (always visible), and the one for a pending request.
 export const MODE_MENU_FOOTER = [
   'No modo Aceita edições, todo comando de shell (Bash e PowerShell) pede aprovação. No modo padrão vale a regra do seu perfil.',
   'Alterações em .claude, .git e .mcp.json também pedem aprovação, em todo modo menos Liberar tudo.',
-  'Em Liberar tudo nada pede aprovação: nem comandos, nem edições, nem essas pastas.',
+  'Em Liberar tudo, comandos, edições e essas pastas não pedem aprovação. Com mais de um navegador, a escolha ainda pede.',
 ]
 export const MODE_MENU_PENDING_NOTE = 'Há um pedido aguardando. Trocar o modo não decide o pedido.'
 
