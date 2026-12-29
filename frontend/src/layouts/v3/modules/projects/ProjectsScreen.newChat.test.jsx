@@ -58,6 +58,7 @@ function mockData({ persisted = PERSISTED } = {}) {
   vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue(persisted)
   vi.spyOn(chatApi, 'createSession').mockResolvedValue({ session_key: 'Pessoal/dotfiles::claude::new001', status: 'new' })
   vi.spyOn(chatApi, 'renameSession').mockResolvedValue({})
+  vi.spyOn(chatApi, 'fetchModels').mockResolvedValue([])
 }
 
 const screenTree = (sessions, workspaceKey) => (

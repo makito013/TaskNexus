@@ -42,6 +42,7 @@ beforeEach(() => {
   codeToTokens.mockClear()
   vi.stubGlobal('WebSocket', FakeWebSocket)
   vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
+  vi.spyOn(chatApi, 'fetchModels').mockResolvedValue([])
   vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
   vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(REGISTRY)
   vi.spyOn(chatApi, 'fetchEvents').mockResolvedValue({ events: [], last_seq: 0, has_more: false })

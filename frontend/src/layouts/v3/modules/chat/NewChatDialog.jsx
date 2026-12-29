@@ -10,11 +10,33 @@ import { newPtySessionKey } from './terminal/ptySessionKey.js'
 const TITLE_ID = 'dlg-new-chat-title'
 const EMPTY_HINT_ID = 'new-chat-empty'
 const EMPTY_PROJECTS_ID = 'new-chat-no-projects'
+const MODEL_ERROR_ID = 'new-chat-model-error'
+const MODEL_HELP_ID = 'new-chat-model-help'
+// The choice of "Outro…", which shows the free text field. Never sent: no model id has this shape.
+const CUSTOM_MODEL = '__custom__'
+const EMPTY_CUSTOM_MODEL = 'Escreva o nome do modelo.'
+const MODEL_ERRORS = {
+  invalid_model: 'Esse nome de modelo não é válido.',
+  model_not_allowed: 'Este modelo não está liberado.',
+}
+
+// The catalog entries the field offers. "default" is left out: "Padrão do agente" is that choice. A name two
+// entries share gets its value along.
+function modelOptions(list) {
+  const entries = list.filter((entry) => entry && entry.enabled !== false && entry.value && entry.value !== 'default')
+  const names = entries.map((entry) => entry.display_name || entry.value)
+  return entries.map((entry, index) => ({
+    value: entry.value,
+    label: names.indexOf(names[index]) === names.lastIndexOf(names[index]) ? names[index] : `${names[index]} (${entry.value})`,
+  }))
+}
 
 // "Novo chat" (Designer 3.3): the project is fixed (the chat opens inside it), the agent is any registered
 // agent, the title is optional. A Claude agent opens in a chat (POST /api/chat/sessions); every other one opens
 // in the terminal view (C6): there is nothing to create on the server, the PTY is spawned by the first
 // /ws/pty connection, so the dialog only mints the session key (ptySessionKey.js) and has no title to keep.
+// A Claude chat can also start on a chosen model: "Padrão do agente" (no `model` sent), an enabled entry of the
+// catalog, or a typed id or alias ("Outro…"), whose syntax only the server checks.
 // Mount it only while it is open: its form starts clean every time.
 //   projectRef / projectName   the project the chat belongs to
 // A second, additive mode lets the person pick the project (level 2 of Projetos, where there is no open chat to
@@ -86,6 +108,27 @@ export default function NewChatDialog({
   const [title, setTitle] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [failed, setFailed] = useState(false)
+  // 'loading' | 'ready' | 'failed': without the catalog the default and "Outro…" still work.
+  const [catalog, setCatalog] = useState({ status: 'loading', options: [] })
+  const [modelChoice, setModelChoice] = useState('')
+  const [customModel, setCustomModel] = useState('')
+  const [modelError, setModelError] = useState(null)
+  const customModelRef = useRef(null)
+  const custom = modelChoice === CUSTOM_MODEL
+
+  useEffect(() => {
+    let cancelled = false
+    const failCatalog = () => {
+      if (!cancelled) setCatalog({ status: 'failed', options: [] })
+    }
+    chatApi.fetchModels().then((list) => {
+      if (!Array.isArray(list)) failCatalog()
+      else if (!cancelled) setCatalog({ status: 'ready', options: modelOptions(list) })
+    }, failCatalog)
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const loadAgents = useCallback(() => {
     setAgents({ status: 'loading', list: [] })
@@ -116,22 +159,32 @@ export default function NewChatDialog({
   const submit = async (event) => {
     event?.preventDefault()
     if (blocked || submitting) return
-    setSubmitting(true)
     setFailed(false)
     if (terminal) {
+      setSubmitting(true)
       onCreated(newPtySessionKey(projectRef, agentId))
       return
     }
+    const model = custom ? customModel.trim() : modelChoice
+    // "Outro…" left empty never falls back to the default on its own.
+    if (custom && !model) {
+      setModelError(EMPTY_CUSTOM_MODEL)
+      customModelRef.current?.focus()
+      return
+    }
+    setModelError(null)
+    setSubmitting(true)
     try {
-      const created = await chatApi.createSession({ projectRef, agentId })
+      const created = await chatApi.createSession({ projectRef, agentId, ...(model ? { model } : {}) })
       const name = title.trim()
       if (name) {
         // The chat already exists: a refused title must not undo it, the list shows "Nova conversa".
         await chatApi.renameSession(created.session_key, name).catch(() => null)
       }
       onCreated(created.session_key)
-    } catch {
-      setFailed(true)
+    } catch (error) {
+      if (model && MODEL_ERRORS[error?.code]) setModelError(MODEL_ERRORS[error.code])
+      else setFailed(true)
       setSubmitting(false)
     }
   }
@@ -230,7 +283,10 @@ export default function NewChatDialog({
               data-autofocus={pickable && !preselected ? undefined : ''}
               value={agentId}
               aria-busy={agents.status === 'loading' ? 'true' : undefined}
-              onChange={(event) => setAgentId(event.target.value)}
+              onChange={(event) => {
+                setAgentId(event.target.value)
+                setModelError(null)
+              }}
             >
               {agents.status === 'loading' ? <option value="">Carregando agentes…</option> : null}
               {agents.status === 'error' ? <option value="">Não foi possível carregar os agentes.</option> : null}
@@ -245,6 +301,52 @@ export default function NewChatDialog({
             <span className="v3-field__help">Só agentes Claude abrem em chat. Os outros abrem em terminal.</span>
           )}
         </div>
+
+        {terminal ? null : (
+          <div className="v3-field">
+            <label className="v3-field__label" htmlFor="new-chat-model">Modelo</label>
+            <select
+              id="new-chat-model"
+              className="v3-input"
+              value={modelChoice}
+              aria-invalid={modelError && !custom ? 'true' : undefined}
+              aria-describedby={modelError && !custom ? MODEL_ERROR_ID : catalog.status === 'failed' ? MODEL_HELP_ID : undefined}
+              onChange={(event) => {
+                setModelChoice(event.target.value)
+                setModelError(null)
+              }}
+            >
+              <option value="">Padrão do agente</option>
+              {catalog.options.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+              <option value={CUSTOM_MODEL}>Outro…</option>
+            </select>
+            {custom ? (
+              <input
+                ref={customModelRef}
+                className="v3-input"
+                aria-label="Nome do modelo"
+                value={customModel}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-invalid={modelError ? 'true' : undefined}
+                aria-describedby={modelError ? MODEL_ERROR_ID : undefined}
+                onChange={(event) => {
+                  setCustomModel(event.target.value)
+                  setModelError(null)
+                }}
+              />
+            ) : null}
+            {modelError ? <p id={MODEL_ERROR_ID} className="v3-msg v3-msg--err" role="alert">{modelError}</p> : null}
+            {catalog.status === 'failed' ? (
+              <span id={MODEL_HELP_ID} className="v3-field__help">
+                Não foi possível carregar os modelos. Você ainda pode usar o padrão ou escrever um.
+              </span>
+            ) : null}
+          </div>
+        )}
 
         <div className="v3-field">
           <label className="v3-field__label" htmlFor="new-chat-title">Título (opcional)</label>

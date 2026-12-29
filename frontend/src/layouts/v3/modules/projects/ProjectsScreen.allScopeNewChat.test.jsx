@@ -38,6 +38,7 @@ const PERSISTED = {
 function mockData(persisted = PERSISTED) {
   vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(REGISTRY)
   vi.spyOn(api, 'fetchAgents').mockResolvedValue(AGENTS)
+  vi.spyOn(chatApi, 'fetchModels').mockResolvedValue([])
   vi.spyOn(api, 'fetchCards').mockResolvedValue([])
   vi.spyOn(api, 'fetchBoardColumns').mockResolvedValue([])
   vi.spyOn(api, 'fetchActiveSessions').mockResolvedValue({})

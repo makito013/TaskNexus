@@ -180,12 +180,20 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
   }, [])
 
   // "Tentar de novo" / "Abrir de novo": reconnect the socket if it is down and ask the server to
-  // start the conversation again. The outcome arrives as events (session.started or status).
+  // start the conversation again. The outcome arrives as events (session.started or status), except
+  // when the chat is simply idle again: no event comes before the next message, which a failed start
+  // banner blocks, so the banner is closed here.
   const open = useCallback(async () => {
     setActionError(null)
-    socketRef.current?.retryNow()
+    const socket = socketRef.current
+    socket?.retryNow()
     try {
-      await chatApi.openSession(sessionKey)
+      const result = await chatApi.openSession(sessionKey)
+      // Another conversation may have taken the hook while the request was in flight.
+      if (result?.status === 'idle' && socketRef.current === socket) {
+        dispatch({ type: 'local.banner_dismissed', kind: 'spawn_failed' })
+        dispatch({ type: 'local.banner_dismissed', kind: 'resume_failed' })
+      }
     } catch (error) {
       setActionError({ action: 'open', error })
     }

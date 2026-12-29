@@ -339,6 +339,10 @@
   height: 28px;
 }
 .v3-chat-model-chip {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   height: var(--v3-control-sm);
   padding: 0 var(--v3-space-2);
   border: 1px solid var(--v3-line);
