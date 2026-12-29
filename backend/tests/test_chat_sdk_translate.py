@@ -642,9 +642,10 @@ def test_the_browser_gate_lets_through_only_an_exact_pass_and_never_says_allow(v
     seen = []
     options = _hook_options(browser_gate=lambda *args: seen.append(args) or verdict)
 
-    answer = _run_hook(options, BROWSER_GATE, READ_PAGE, {"tabId": 1}, agent_id="sub-1")
+    answer = _run_hook(options, BROWSER_GATE, READ_PAGE, {"tabId": 1}, agent_id="sub-1", permission_mode="plan",
+                       tool_use_id="toolu_9")
 
-    assert seen == [(READ_PAGE, {"tabId": 1}, "sub-1")]
+    assert seen == [(READ_PAGE, {"tabId": 1}, "sub-1", "plan", "toolu_9")]
     if expected is None:
         assert answer == {}
     else:

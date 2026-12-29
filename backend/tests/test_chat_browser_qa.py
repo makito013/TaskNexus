@@ -93,8 +93,6 @@ async def test_an_automation_is_denied_by_the_registered_gate_and_by_can_use_too
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="card 349 QA: the browser gate reads only the mode of the product, so a live grant still "
-                                       "covers clicks when the CLI itself entered plan mode")
 async def test_a_live_grant_does_not_count_when_the_cli_itself_is_in_plan_mode(db):
     async with Rig(db) as rig:
         runtime = await start(rig)
@@ -104,6 +102,61 @@ async def test_a_live_grant_does_not_count_when_the_cli_itself_is_in_plan_mode(d
         in_plan = await gate(rig, READ, {}, permission_mode="plan")
 
     assert in_plan in ("ask", "deny")
+
+
+@pytest.mark.asyncio
+async def test_a_call_made_while_the_cli_plans_opens_a_card_that_can_only_be_allowed_once(db):
+    """The hook asks and `can_use_tool` reads the gate again: the mode of the CLI must reach that second reading."""
+    async with Rig(db) as rig:
+        runtime = await start(rig)
+        list_browsers(rig, listing(WORK))
+        await grant(rig, runtime)
+        assert await gate(rig, READ, {}, permission_mode="plan") == "ask"
+        waiting = rig.engine.last.ask_permission(READ, {}, tool_use_id="toolu_1")
+        await rig.wait_for(lambda: runtime.pending)
+        (permission_id,) = runtime.pending
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.decide(permission_id, behavior="allow", scope="session")
+        await runtime.decide(permission_id, behavior="allow")
+        decision = await answer(waiting)
+        request = (await rig.events("permission.request"))[-1]["payload"]
+        # The CLI left plan mode: the grant was suspended, not lost, and the same id carries nothing over.
+        after = await gate(rig, READ, {}, permission_mode="default")
+        next_decision = await answer(rig.engine.last.ask_permission(READ, {}, tool_use_id="toolu_1"))
+
+    assert request["id"] == permission_id and request["allow_session"] is False
+    assert refused.value.code == "scope_not_allowed" and decision.behavior == "allow"
+    assert after == "none" and next_decision.behavior == "allow"
+
+
+@pytest.mark.asyncio
+async def test_a_call_made_while_the_cli_plans_does_not_affect_a_parallel_one(db):
+    async with Rig(db) as rig:
+        runtime = await start(rig)
+        list_browsers(rig, listing(WORK))
+        await grant(rig, runtime)
+        assert callbacks(rig).browser_gate(READ, {}, "sub-1", "plan", "toolu_plan")[0] == "ask"
+        assert callbacks(rig).browser_gate(READ, {}, None, "default", "toolu_main")[0] == "pass"
+        main = await answer(rig.engine.last.ask_permission(READ, {}, tool_use_id="toolu_main"))
+        waiting = rig.engine.last.ask_permission(READ, {}, tool_use_id="toolu_plan", agent_id="sub-1")
+        await rig.wait_for(lambda: runtime.pending)
+        (permission_id,) = runtime.pending
+        await runtime.decide(permission_id, behavior="deny")
+        planned = await answer(waiting)
+
+    assert main.behavior == "allow" and planned.behavior == "deny"
+
+
+@pytest.mark.asyncio
+async def test_allow_everything_still_runs_with_no_card_when_the_cli_itself_is_in_plan_mode(db):
+    async with Rig(db) as rig:
+        runtime = await start(rig, "fullAccess")
+        list_browsers(rig, listing(WORK))
+        hook = await gate(rig, READ, {}, permission_mode="plan")
+        decision = await answer(rig.engine.last.ask_permission(READ, {}, tool_use_id="toolu_1"))
+        assert not runtime.pending
+
+    assert hook == "none" and decision.behavior == "allow"
 
 
 # -- the decision and the process -------------------------------------------------------------------------------

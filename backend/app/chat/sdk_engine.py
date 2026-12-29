@@ -461,6 +461,7 @@ class AgentSdkEngine:
         async def browser_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
             verdict, reason = callbacks.browser_gate(
                 str(input_data.get("tool_name", "")), input_data.get("tool_input"), input_data.get("agent_id"),
+                input_data.get("permission_mode"), tool_use_id or input_data.get("tool_use_id"),
             )
             if verdict == browser.PASS:
                 return {}

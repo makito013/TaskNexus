@@ -318,7 +318,9 @@ class PermissionDecision:
 CanUseTool = Callable[[str, dict, PermissionContext], Awaitable[PermissionDecision]]
 
 
-def _deny_browser(tool_name: str, tool_input: object, agent_id: str | None) -> tuple[str, str | None]:
+def _deny_browser(
+    tool_name: str, tool_input: object, agent_id: str | None, cli_mode: str | None = None, tool_use_id: str | None = None,
+) -> tuple[str, str | None]:
     return "deny", "Browser access is not available in this chat."
 
 
@@ -338,8 +340,9 @@ class EngineCallbacks:
     # agent_id) -> ("allow" | "deny", reason). The runtime owns it (it logs every denial); None everywhere else.
     unattended_gate: Callable[[str, dict, str | None], Awaitable[tuple[str, str | None]]] | None = None
     # Browser access (card 349), chat with a person only. The verdict of every browser tool, (tool_name, tool_input,
-    # agent_id) -> ("pass" | "ask" | "deny", reason); denied unless the runtime says otherwise.
-    browser_gate: Callable[[str, object, str | None], tuple[str, str | None]] = _deny_browser
+    # agent_id, mode the CLI reports, tool_use_id) -> ("pass" | "ask" | "deny", reason); denied unless the runtime says
+    # otherwise. The last two are optional.
+    browser_gate: Callable[..., tuple[str, str | None]] = _deny_browser
     # (tool_name, tool_input, tool_response) of a listing or a selection that ran; the text goes to the model.
     browser_result: Callable[[str, object, object], str | None] = lambda tool_name, tool_input, response: None
     # A browser tool failed.
