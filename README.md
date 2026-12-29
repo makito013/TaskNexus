@@ -297,7 +297,7 @@ com as contas que estão logadas nele. As ações pedem aprovação, exceto em
 pode enviar, comprar ou excluir. Essa liberação inclui ler o console e a rede da
 página. Mesmo com ela, abrir um endereço local ou do próprio TaskNexus pede
 aprovação, mas **um link, um redirecionamento ou uma aba já aberta ainda podem
-levar o agente à tela do TaskNexus**, onde ele pode clicar, ligar "Liberar tudo"
+levar o agente à tela do TaskNexus**, onde ele pode clicar, ligar "permitir tudo"
 e aprovar os próprios pedidos. Digite `/chrome` no chat para ver o estado da
 conexão. Como não há login, **quem alcança a porta também pode aprovar essas
 ações**. Em um agente com endpoint próprio

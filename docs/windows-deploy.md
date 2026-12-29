@@ -206,7 +206,7 @@ app em `localhost` pede, portanto, um cartão por endereço aberto.
   Chrome no próximo início.
 - Com "Permitir o navegador nesta conversa", o agente ainda pode chegar à tela do
   TaskNexus, ou a outro endereço local, por um link, um redirecionamento ou uma aba
-  já aberta, sem cartão. Nela ele pode clicar, ligar "Liberar tudo" e aprovar os
+  já aberta, sem cartão. Nela ele pode clicar, ligar "permitir tudo" e aprovar os
   próprios pedidos, por exemplo seguindo uma instrução escrita em uma página. Um nome
   público que aponta para um endereço local também não é percebido. Para reduzir o
   risco, use com o agente um navegador sem o TaskNexus aberto e sem contas sensíveis.
