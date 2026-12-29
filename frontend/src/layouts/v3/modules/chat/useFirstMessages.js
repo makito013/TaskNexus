@@ -6,7 +6,7 @@ import { chatApi } from '../../../../services/chatApi.js'
 // once per chat and keeps the first user message, in memory only. The open chat is not asked: its
 // own thread already knows the message.
 //   chats      rows of the list on screen        openKey   the open conversation
-//   store      useFirstMessagesStore(), held above the chat view, which remounts per chat
+//   store      optional useFirstMessagesStore() held above a view that remounts per chat; without it the hook keeps its own
 //   -> { [sessionKey]: first user message }
 export const MAX_LOOKUPS = 20
 const EVENT_PAGE = 30
@@ -35,7 +35,9 @@ export function useFirstMessagesStore() {
   return useMemo(() => ({ messages, remember, asked, mounted }), [messages, remember])
 }
 
-export function useFirstMessages(chats, openKey, { messages, remember, asked, mounted }) {
+export function useFirstMessages(chats, openKey, store) {
+  const own = useFirstMessagesStore()
+  const { messages, remember, asked, mounted } = store ?? own
   useEffect(() => {
     const wanted = (chats ?? [])
       .filter((chat) => chat?.session_key && chat.session_key !== openKey && !hasName(chat)

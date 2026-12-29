@@ -324,6 +324,17 @@ describe('the screen it ends on', () => {
     expect(spoken()).not.toContain('Conversa aberta')
   })
 
+  it('picking another chat in the list keeps where the list was scrolled to', async () => {
+    await start('/projects')
+    await press(rowInProjects(A))
+    list().scrollTop = 150
+    const before = list()
+    await pickInList(C)
+    expect(at()).toBe(addressOf(C))
+    expect(list()).not.toBe(before)
+    expect(list().scrollTop).toBe(150)
+  })
+
   it('a row out of view leaves the open chat a third of the way down the list', async () => {
     boxes = {
       [LIST]: box(100, 600, 272),
@@ -355,7 +366,7 @@ describe('the screen it ends on', () => {
     const f = frames(A.session_key)
     act(() => lastSocket().open())
     act(() => {
-      lastSocket().receive(f('message.user', { text: 'Texto do alfa' }))
+      lastSocket().receive(f('message.user', 1, { text: 'Texto do alfa' }))
       lastSocket().receive(f('replay.complete', null, { last_seq: 1 }))
     })
     expect(within(document.querySelector('.v3-chat-panel')).getByText('Texto do alfa')).toBeTruthy()
