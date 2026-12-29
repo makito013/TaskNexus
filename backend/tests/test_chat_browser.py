@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import request_guard
 from app.chat import browser, engine
 from app.chat.browser import BrowserState, browser_verdict
 
@@ -33,6 +34,8 @@ CARD_CALLS = [
     ("javascript_tool", {"text": "1"}), ("file_upload", {"paths": ["a"]}), ("upload_image", {}), ("gif_creator", {}),
     ("navigate", {"url": "javascript:alert(1)"}), ("some_tool_a_new_cli_adds", {}),
     ("browser_batch", {"actions": [{"name": "javascript_tool", "input": {}}]}),
+    ("navigate", {"url": "http://localhost:5173/"}),
+    ("browser_batch", {"actions": [{"name": "navigate", "input": {"url": "http://127.0.0.1:8000/"}}]}),
 ]
 
 
@@ -289,7 +292,12 @@ def test_a_selection_never_offers_the_conversation_grant():
 
 @pytest.mark.parametrize("url", [
     "https://example.com", "http://example.com/a?b=c:d", "HTTPS://Example.com", " https://example.com ", "example.com",
-    "example.com/a:b", "example.com/?q=javascript:1", "back", "forward", "Back", "http://localhost:3000/x",
+    "example.com/a:b", "example.com/?q=javascript:1", "back", "forward", "Back",
+    "https://example.com:8443/x", "https://example.com:/x", "https://example.com./", "https://user@example.com",
+    "https://user:pw@example.com/", "https://localhost@example.com", "https://example.com/@localhost",
+    "https://example.com?@localhost", "example.com#@localhost", "https://example.com\\@localhost",
+    "https://example.com/busca?q=a\u00e7\u00e3o", "example.com/\uff20x", "https://xn--caf-dma.example/", "https://1.example.com",
+    "https://localhost.example.com", "https://notlocal.example", "https://ts.net.example.com",
 ])
 def test_addresses_the_grant_covers(url):
     assert browser.session_grant_possible(P + "navigate", {"url": url}, "default") is True
@@ -305,6 +313,54 @@ def test_addresses_the_grant_covers(url):
 ])
 def test_addresses_that_always_ask(url):
     assert browser.session_grant_possible(P + "navigate", {"url": url}, "default") is False
+
+
+LOCAL_URLS = [
+    "http://localhost:3000/x", "https://LOCALHOST", "localhost", "localhost/x", "http://localhost./", "http://a.localhost/",
+    "http://127.0.0.1:8000/", "127.0.0.1/x", "http://127.0.0.1./", "http://127.1/", "http://2130706433/", "http://0x7f.1/",
+    "http://0x7f000001", "http://0177.0.0.1/", "http://127.0.0.0x1/", "http://192.168.0.10/", "http://8.8.8.8/", "8.8.8.8",
+    "http://[::1]/", "http://[::1]:8000/", "http://[::ffff:127.0.0.1]/", "[::1]/x", "http://printer/", "intranet/x",
+    "http://nas.local/", "nas.local.", "http://nas.lan/", "http://nas.internal/", "http://nas.home.arpa/",
+    "https://host.tail0000.ts.net/", "host.tail0000.ts.net", "https://HOST.tail0000.TS.NET.:8443/x",
+]
+DISGUISED_LOCAL_URLS = [
+    "https://example.com@localhost", "https://example.com:x@localhost/", "https://a@b@localhost/", "example.com@localhost/x",
+    "http://localhost\\@example.com", "http://localhost\\.example.com", "http://localhost#.example.com",
+    "http://localhost?.example.com", "http://%6cocalhost/", "http://local%68ost.example/", "http://loc\u200balhost/",
+    "http://local\nhost/", "http://loc\u00adalhost/", "ht\ttp://localhost/", "http://\uff4cocalhost/",
+    "http://127\u30020\u30020\u30021/", "http://\u2460.example.com/",
+    # Chrome keeps these four inside the authority, so the host is what follows the "@".
+    "http://example.com\uff0f@localhost:5173/", "http://example.com\uff1f@localhost:5173/",
+    "http://example.com\uff03@localhost:5173/", "http://example.com\uff3c@localhost:5173/",
+    "example.com\uff0f@localhost/x",
+    "http://example.com:80:80/", "http://example.com:x/", "http://@/", "http://./", "http://*.example.com/",
+    "ba\u200bck",
+]
+
+
+@pytest.mark.parametrize("url", LOCAL_URLS + DISGUISED_LOCAL_URLS)
+def test_a_local_address_always_asks_alone_and_in_a_batch(url):
+    assert browser.session_grant_possible(P + "navigate", {"url": url}, "default") is False
+    batch = {"actions": [{"name": "computer", "input": {}}, {"name": "navigate", "input": {"url": url}}]}
+    assert browser.session_grant_possible(BATCH, batch, "default") is False
+
+
+@pytest.mark.parametrize("variable,value", [
+    ("CHAT_ALLOWED_HOSTS", "other.example,nexus.example"), ("CHAT_ALLOWED_ORIGINS", "https://nexus.example:8443"),
+    ("HOOK_CALLBACK_BASE_URL", "https://nexus.example/hooks"),
+])
+def test_the_configured_hosts_of_this_app_ask_and_are_read_at_call_time(monkeypatch, variable, value):
+    urls = ["https://nexus.example/", "https://NEXUS.example.:8443/x", "nexus.example", "https://x@nexus.example"]
+    monkeypatch.delenv(variable, raising=False)
+    assert all(browser.session_grant_possible(P + "navigate", {"url": url}, "default") for url in urls)
+    monkeypatch.setenv(variable, value)
+    assert not any(browser.session_grant_possible(P + "navigate", {"url": url}, "default") for url in urls)
+    assert browser.session_grant_possible(P + "navigate", {"url": "https://sub.nexus.example"}, "default") is True
+
+
+def test_the_name_of_this_machine_asks_even_with_a_dot(monkeypatch):
+    monkeypatch.setattr(request_guard, "LOCAL_NAMES", frozenset({"localhost", "machine.example"}))
+    assert browser.session_grant_possible(P + "navigate", {"url": "http://machine.example:8000/"}, "default") is False
 
 
 def test_a_navigate_with_no_input_asks():

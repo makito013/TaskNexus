@@ -16,6 +16,7 @@ pytestmark = pytest.mark.asyncio
 
 PREFIX = browser.TOOL_PREFIX
 READ, CLICK, SCRIPT = PREFIX + "read_page", PREFIX + "computer", PREFIX + "javascript_tool"
+NAVIGATE = browser.NAVIGATE_TOOL
 WORK, HOME = "device-0001", "device-0002"
 NAMES = {WORK: "Work Chrome", HOME: "Home Chrome"}
 MODES = ("default", "acceptEdits", "plan", "fullAccess")
@@ -272,6 +273,28 @@ async def test_the_session_grant_covers_the_next_actions_and_sends_no_rule_to_th
     assert next_gate == ("pass", None) and next_decision.behavior == "allow"
     assert script_request["allow_session"] is False and refused.value.code == "scope_not_allowed"
     assert resolved == ["session", "once"]
+
+
+@pytest.mark.parametrize("tool,tool_input", [
+    (NAVIGATE, {"url": "http://localhost:5173/"}),
+    (browser.BATCH_TOOL, {"actions": [{"name": "navigate", "input": {"url": "http://127.0.0.1:8000/"}}]}),
+])
+async def test_a_local_address_asks_despite_the_grant_and_can_only_be_allowed_once(db, tool, tool_input):
+    async with Rig(db) as rig:
+        runtime = await start(rig)
+        list_browsers(rig, listing(WORK))
+        await grant(rig, runtime)
+        permission_id, waiting, request = await card(rig, runtime, tool, tool_input)
+        with pytest.raises(ChatCommandError) as refused:
+            await runtime.decide(permission_id, behavior="allow", scope="session")
+        await runtime.decide(permission_id, behavior="allow")
+        decision = await answer(waiting)
+        again = callbacks(rig).browser_gate(tool, tool_input, None)[0]
+        public = await no_card(rig, runtime, NAVIGATE, {"url": "https://example.com/"})
+
+    assert request["allow_session"] is False and refused.value.code == "scope_not_allowed"
+    assert decision.behavior == "allow" and again == "ask"
+    assert public.behavior == "allow"
 
 
 async def test_an_approval_for_once_grants_nothing(db):

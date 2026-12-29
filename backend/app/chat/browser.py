@@ -1,4 +1,4 @@
-"""Browser access of the chat (Claude in Chrome, card 349): the pure rules, with no I/O and no SDK.
+"""Browser access of the chat (Claude in Chrome, card 349): the rules, with no I/O and no SDK.
 
 - `browser_verdict` is the gate of every `mcp__claude-in-chrome__*` call, read by the PreToolUse hook and again by
   `can_use_tool`, always before the "allow everything" shortcut. It never changes the state, so it can run twice.
@@ -6,7 +6,8 @@
   as the process of the chat. With two or more browsers listed, only a card approved by the user chooses one.
 - The CLI decides whether Chrome exists for an agent; nothing here looks at names, profiles or paths.
 
-`permissions` and `config` read this module and `engine` reads `config`, so it imports none of them.
+`permissions` and `config` read this module and `engine` reads `config`, so it imports none of them. The only setting it
+reads is the list of hosts this app answers to (`request_guard`), when an address is judged.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Iterator
 
+from ..request_guard import GuardPolicy, host_allowed
 from .agents import expanded_env
 
 logger = logging.getLogger(__name__)
@@ -57,9 +59,8 @@ def is_browser_tool(tool_name: object) -> bool:
 
 
 def _without_invisible(text: str) -> str:
-    """NFKC, with no blank, control or formatting character anywhere: how a name or a scheme is compared."""
-    return "".join(char for char in unicodedata.normalize("NFKC", text)
-                   if not char.isspace() and unicodedata.category(char)[0] != "C")
+    """`text` with no blank, control or formatting character anywhere."""
+    return "".join(char for char in text if not char.isspace() and unicodedata.category(char)[0] != "C")
 
 
 def selected_device(tool_input: object) -> str | None:
@@ -85,20 +86,42 @@ def _batch_is_forbidden(tool_input: object) -> bool:
     actions = _batch_actions(tool_input)
     if actions is None:
         return True
-    names = (_without_invisible(action["name"]).casefold().removeprefix(TOOL_PREFIX) for action in actions)
+    names = (_without_invisible(unicodedata.normalize("NFKC", action["name"])).casefold().removeprefix(TOOL_PREFIX)
+             for action in actions)
     return any(name in _FORBIDDEN_IN_BATCH for name in names)
 
 
+# Names that only a local network resolves.
+_LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".internal", ".home.arpa")
+
+
+def _host_is_public(host: str) -> bool:
+    """Whether `host` (lower case, no port) is clearly a public name, and not one this app answers to. Chrome reads as an
+    IP forms that `ipaddress` refuses (`127.1`, `2130706433`, `0x7f.1`), so a last label that does not start with a letter
+    is never a name. Nothing is resolved: a public name that points to a local address is not noticed."""
+    name = host.rstrip(".")
+    return (re.fullmatch(r"[a-z0-9._-]+\.[a-z][a-z0-9_-]*", name) is not None
+            and not name.endswith(_LOCAL_SUFFIXES)
+            and not host_allowed(name, GuardPolicy.from_env().hosts))
+
+
 def _url_is_grantable(url: object) -> bool:
-    """`http(s)://`, an address with no scheme, `back` or `forward`. Any other scheme (`javascript:`, `file:`) and
-    anything that could be read as one asks: `host:port` looks like a scheme, and a leading slash like a file."""
+    """A public address, with `http(s)://` or no scheme, `back` or `forward`. Everything else asks:
+    - any other scheme (`javascript:`, `file:`) and what could be read as one: `host:port` with no scheme, a leading slash;
+    - local addresses and those of this app, whose screen could approve the cards of the agent (owner decision D1).
+    The host is what Chrome would read. So no NFKC here: it would turn a fullwidth `/` or `?`, which Chrome keeps inside
+    the authority, into the end of it. An authority that is not plain ASCII asks."""
     if not isinstance(url, str):
         return False
-    plain = _without_invisible(url).casefold()
-    if re.match(r"https?://[^/\\?#]", plain):
+    if url.strip().casefold() in ("back", "forward"):
         return True
-    authority = re.split(r"[/\\?#]", plain, maxsplit=1)[0]
-    return bool(authority) and ":" not in authority
+    plain = _without_invisible(url)
+    scheme = re.match(r"https?://", plain, re.IGNORECASE)
+    authority = re.split(r"[/\\?#]", plain[scheme.end():] if scheme else plain, maxsplit=1)[0]
+    if not authority.isascii() or (scheme is None and ":" in authority):
+        return False
+    host = authority.lower().rpartition("@")[2]
+    return _host_is_public(re.sub(r":\d*$", "", host))
 
 
 def _call_is_grantable(tool_name: str, tool_input: object) -> bool:
