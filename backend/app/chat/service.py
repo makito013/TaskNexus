@@ -29,6 +29,7 @@ from .engine import (
     ResumeFailed,
     SpawnFailed,
     UnattendedPolicy,
+    is_valid_model,
     is_valid_session_id,
 )
 from .engine_switch import EngineSwitcher
@@ -216,7 +217,7 @@ class ChatService:
             # fullAccess included: it is turned on only by the mode selector of the screen, after the chat exists.
             raise ChatError("mode_not_allowed", "a chat is created in default, acceptEdits or plan")
         if model is not None:
-            await self._require_model_in_catalog(model)
+            await self._require_model_for_new_chat(model)
         if first_message is not None and len(first_message) > MAX_SEND_CHARS:
             raise ChatError("first_message_too_long", f"first_message is at most {MAX_SEND_CHARS} characters")
         if first_message is not None:
@@ -687,9 +688,20 @@ class ChatService:
         if runtime is not None:
             await runtime.submit("interrupt")
 
+    async def _require_model_for_new_chat(self, model: str) -> None:
+        """The gate of `create`, looser than `_require_model_in_catalog` on purpose: the person may type a model the
+        catalog does not have yet, and it counts for that conversation only (it is never written to the catalog, see
+        `ChatRuntime._cmd_init_info`). An entry turned off stays refused. The syntax is checked here, and not only by
+        `ChatSpec.validate`, so an invalid value is an answer to the request and no conversation is stored."""
+        if not is_valid_model(model):
+            raise ChatError("invalid_model", "not a model alias or id")
+        if await self.chat_store.get_model_enabled(model) is False:
+            raise ChatError("model_not_allowed", "this model is turned off in the catalog")
+
     async def _require_model_in_catalog(self, model: str) -> None:
-        """The one gate of the model catalog (create and `set_model`); the syntax that may reach
-        the command line is `ChatSpec.validate`'s business, further down."""
+        """The gate of `set_model` and of the automation chats: only an enabled entry of the catalog. These choose from
+        a list, and an automation runs with nobody there to notice a mistyped model. The syntax that may reach the
+        command line is `ChatSpec.validate`'s business, further down."""
         if not await self.chat_store.model_enabled(model):
             raise ChatCommandError("model_not_allowed", "not a model of the catalog")
 
@@ -701,12 +713,15 @@ class ChatService:
     async def set_model(self, key: str, model: str) -> None:
         await self._refuse_during_run(key)
         await self._require_model_in_catalog(model)
-        runtime = self.manager.get(key)
-        if runtime is not None:
-            await runtime.submit("set_model", model=model)
-        else:
-            await self.chat_store.update_chat_session(key, model=model)
-            await self.hub(key).publish("model.changed", {"model": model})
+        # Same race and same answer as `set_permission_mode` below: a start in flight has already read the row, so a
+        # model written now would be announced and never reach that process. The lock waits for the start to end.
+        async with self.session_lock(key):
+            runtime = self.manager.get(key)
+            if runtime is None:
+                await self.chat_store.update_chat_session(key, model=model)
+                await self.hub(key).publish("model.changed", {"model": model})
+                return
+        await runtime.submit("set_model", model=model)
 
     async def set_permission_mode(self, key: str, mode: str) -> None:
         # First: an automation chat never takes a mode from a client, "allow everything" least of all.
