@@ -39,6 +39,8 @@
   min-height: 0;
   padding: var(--v3-chat-list-pad);
   overflow-y: auto;
+  /* Rows move while a chat loads: anchoring would follow them and lose the restored position. */
+  overflow-anchor: none;
   border: 1px solid var(--v3-line);
   border-radius: var(--v3-radius-2xl);
   background-color: var(--v3-surface);

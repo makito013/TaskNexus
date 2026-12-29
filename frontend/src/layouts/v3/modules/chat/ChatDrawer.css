@@ -40,6 +40,8 @@
   gap: var(--v3-space-3);
   min-height: 0;
   overflow-y: auto;
+  /* Rows move while a chat loads: anchoring would follow them and lose the restored position. */
+  overflow-anchor: none;
 }
 .v3-dialog--drawer .v3-chat-drawer__body > .v3-chat-list {
   flex: 0 0 auto;
