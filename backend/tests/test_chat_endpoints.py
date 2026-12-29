@@ -21,6 +21,7 @@ from app.chat import permissions
 from app.chat.availability import CliInfo, SdkStatus
 from app.chat.browser import SYSTEM_PROMPT as BROWSER_PROMPT
 from app.chat.engine import ResumeFailed, SpawnFailed
+from app.chat.errors import ChatCommandError, ChatError
 from tests.chat_fakes import FakeChatEngine, init_message
 
 PROJECT = "meu-projeto"
@@ -152,13 +153,92 @@ def test_two_chats_of_one_project_never_share_a_key_or_a_session_id(env):
     ({"project_ref": "nope", "agent_id": "claude"}, 404, "project_not_found"),
     ({"project_ref": PROJECT, "agent_id": "ghost"}, 404, "agent_not_found"),
     ({"project_ref": PROJECT, "agent_id": "claude", "permission_mode": "bypassPermissions"}, 422, "mode_not_allowed"),
-    ({"project_ref": PROJECT, "agent_id": "claude", "model": "--mcp-config=evil"}, 422, "model_not_allowed"),
+    ({"project_ref": PROJECT, "agent_id": "claude", "model": "--mcp-config=evil"}, 422, "invalid_model"),
+    ({"project_ref": PROJECT, "agent_id": "claude", "model": ""}, 422, "invalid_model"),
+    ({"project_ref": PROJECT, "agent_id": "claude", "model": "two words"}, 422, "invalid_model"),
 ])
 def test_create_refusals(env, body, status, code):
     response = env.client.post("/api/chat/sessions", json=body)
 
     assert response.status_code == status and response.json()["detail"]["code"] == code
     assert env.engine.spawns == 0
+    assert env.sql("SELECT COUNT(*) FROM chat_sessions") == [(0,)] and env.sql("SELECT COUNT(*) FROM sessions") == [(0,)]
+
+
+# -- the model of a new conversation (card 439) ---------------------------------------------------------------
+
+
+def _catalog(env):
+    return {m["value"]: m for m in env.client.get("/api/chat/models").json()}
+
+
+def test_a_chat_created_without_a_model_spawns_in_the_default_of_the_agent(env):
+    key = env.create()
+    wait_until(lambda: env.engine.specs)
+
+    assert env.engine.specs[0].model is None and env.session(key)["model"] is None
+
+
+def test_a_model_turned_off_in_the_catalog_is_refused_at_creation_and_stores_nothing(env):
+    env.client.put("/api/chat/models", json={"models": [{"value": "opus", "enabled": False}]})
+
+    response = env.client.post("/api/chat/sessions", json={
+        "project_ref": PROJECT, "agent_id": "claude", "model": "opus"})
+
+    assert response.status_code == 422 and response.json()["detail"]["code"] == "model_not_allowed"
+    assert env.engine.spawns == 0
+    assert env.sql("SELECT COUNT(*) FROM chat_sessions") == [(0,)] and env.sql("SELECT COUNT(*) FROM sessions") == [(0,)]
+
+
+def test_a_typed_model_outside_the_catalog_runs_the_chat_and_never_joins_the_catalog(env):
+    typed = "claude-haiku-4-5"
+    before = set(_catalog(env))
+    # The real CLI (2.1.358) adds the model it was started with to its own list, spelled as it was given. The other
+    # entry is news: once it is in the catalog, the `init` was handled.
+    env.engine.server_info = {"models": [{"value": "brand-new", "displayName": "New"},
+                                         {"value": typed, "displayName": "Haiku 4.5"}]}
+
+    key = env.create(model=typed, first_message="hello")
+    wait_until(lambda: "brand-new" in _catalog(env))
+
+    assert env.engine.specs[0].model == typed and env.session(key)["model"] == typed
+    assert set(_catalog(env)) == before | {"brand-new"}
+
+    # Neither does it after a resume, nor is it a model the other gate accepts.
+    env.client.post(f"/api/chat/sessions/{key}/close")
+    env.engine.server_info = {"models": [{"value": "newer", "displayName": "Newer"}, {"value": typed}]}
+    _send_by_ws(env, key, "again")
+    wait_until(lambda: "newer" in _catalog(env))
+    assert env.engine.specs[-1].resume and env.engine.specs[-1].model == typed
+    assert typed not in _catalog(env)
+    with pytest.raises(ChatCommandError) as refused:
+        env.client.portal.call(env.main.chat_service.set_model, key, typed)
+    assert refused.value.code == "model_not_allowed"
+
+
+def test_a_typed_model_switched_away_from_stays_out_of_the_catalog_after_a_reopen(env):
+    typed = "claude-haiku-4-5"
+    before = set(_catalog(env))
+    env.engine.server_info = {"models": [{"value": "brand-new"}, {"value": typed}]}
+    key = env.create(model=typed, first_message="hello")
+    wait_until(lambda: "turn.ended" in env.kinds(key))
+    wait_until(lambda: "brand-new" in _catalog(env))
+
+    # Same process after the switch: the CLI still lists the model it was started with.
+    env.engine.server_info = {"models": [{"value": "after-switch"}, {"value": typed}]}
+    env.client.portal.call(env.main.chat_service.set_model, key, "sonnet")
+    _send_by_ws(env, key, "after the switch")
+    wait_until(lambda: "after-switch" in _catalog(env))
+    assert env.session(key)["model"] == "sonnet"
+
+    env.client.post(f"/api/chat/sessions/{key}/close")
+    # Resumed in another model, the real CLI (2.1.358) no longer lists the typed one.
+    env.engine.server_info = {"models": [{"value": "after-reopen"}]}
+    _send_by_ws(env, key, "again")
+    wait_until(lambda: "after-reopen" in _catalog(env))
+
+    assert env.engine.specs[-1].resume and env.engine.specs[-1].model == "sonnet"
+    assert set(_catalog(env)) == before | {"brand-new", "after-switch", "after-reopen"}
 
 
 def test_creating_and_starting_a_chat_never_walks_the_projects_root(env, monkeypatch):
@@ -1644,6 +1724,132 @@ def test_two_clients_switching_during_the_start_end_with_one_mode_everywhere(env
         return modes[-1], runtime.permission_mode, row["permission_mode"], (await service.state_payload(key))["permission_mode"]
 
     assert len(set(env.client.portal.call(race))) == 1
+
+
+# -- a model switch that arrives while the process of the chat is coming up (card 439) ------------------------
+
+
+async def _until(predicate):
+    for _ in range(300):
+        if predicate():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition not reached in time")
+
+
+def _model_changes(env, key):
+    return [e["payload"]["model"] for e in env.events(key)["events"] if e["kind"] == "model.changed"]
+
+
+async def _held_start(env, via, *, resumed):
+    """A chat whose spawn is held at `engine.gate`, after the row was read. A new chat is created with the gate already
+    set, since its creation starts it. Returns (key, the pending start)."""
+    service, engine = env.main.chat_service, env.engine
+    key = None
+    if resumed:
+        key = (await service.create(PROJECT, "claude", first_message="hi"))["session_key"]
+        await _until(lambda: engine.processes and engine.last.queries)
+        await _until(lambda: not service.manager.get(key).turn_running)
+        await service.close(key)
+    spawns = engine.spawns
+    engine.gate = asyncio.Event()
+    if not resumed:
+        key = (await service.create(PROJECT, "claude"))["session_key"]
+        await _until(lambda: engine.spawns > spawns)
+    start = asyncio.ensure_future(service.open(key) if via == "open" else service.send(key, "first"))
+    await _until(lambda: engine.spawns > spawns)
+    await asyncio.sleep(0.05)
+    assert engine.specs[-1].model != "sonnet" and (engine.specs[-1].resume is not None) is resumed
+    return key, start
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+@pytest.mark.parametrize("via", ["send", "open"])
+def test_the_model_chosen_during_the_start_is_the_model_of_the_process(env, via, resumed):
+    service, engine = env.main.chat_service, env.engine
+
+    async def race():
+        key, start = await _held_start(env, via, resumed=resumed)
+        stored = (await service.chat_store.get_chat_session(key))["model"]
+        switch = asyncio.ensure_future(service.set_model(key, "sonnet"))
+        await asyncio.sleep(0.15)
+        waited = not switch.done()
+        still_stored = (await service.chat_store.get_chat_session(key))["model"] == stored
+        engine.gate.set()
+        await asyncio.gather(start, switch)
+        return key, waited and still_stored, (await service.state_payload(key))["model"]
+
+    key, waited, state_model = env.client.portal.call(race)
+
+    assert waited  # nothing is confirmed while the start can still run in the model it read before
+    assert ("set_model", "sonnet") in engine.last.calls and engine.last.model == "sonnet"
+    assert state_model == "sonnet" and env.session(key)["model"] == "sonnet"
+    assert _model_changes(env, key)[-1] == "sonnet" and _model_changes(env, key).count("sonnet") == 1
+    assert engine.violations == []
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+def test_a_message_sent_right_after_the_switch_during_the_start_runs_in_the_chosen_model(env, resumed):
+    service, engine = env.main.chat_service, env.engine
+
+    async def race():
+        key, start = await _held_start(env, "open", resumed=resumed)
+        switch = asyncio.ensure_future(service.set_model(key, "sonnet"))
+        send = asyncio.ensure_future(service.send(key, "after the switch"))
+        await asyncio.sleep(0.1)
+        engine.gate.set()
+        await asyncio.gather(start, switch, send)
+
+    env.client.portal.call(race)
+
+    calls = engine.last.calls
+    assert calls.index(("set_model", "sonnet")) < calls.index(("query", "after the switch"))
+
+
+def test_a_message_sent_right_after_the_switch_on_a_live_chat_runs_in_the_chosen_model(env):
+    service, engine = env.main.chat_service, env.engine
+
+    async def race():
+        key = (await service.create(PROJECT, "claude", first_message="hi"))["session_key"]
+        await _until(lambda: engine.processes and engine.last.queries)
+        await _until(lambda: not service.manager.get(key).turn_running)
+        switch = asyncio.ensure_future(service.set_model(key, "sonnet"))
+        send = asyncio.ensure_future(service.send(key, "after the switch"))
+        await asyncio.gather(switch, send)
+        await _until(lambda: ("query", "after the switch") in engine.last.calls)
+
+    env.client.portal.call(race)
+
+    calls = engine.last.calls
+    assert calls.index(("set_model", "sonnet")) < calls.index(("query", "after the switch"))
+
+
+@pytest.mark.parametrize("failure", [
+    SpawnFailed("process_error", "the process did not come up"), ResumeFailed("No conversation found")])
+@pytest.mark.parametrize("via", ["send", "open"])
+@pytest.mark.parametrize("resumed", [False, True])
+def test_the_model_chosen_during_a_start_that_fails_is_the_model_of_the_next_start(env, via, resumed, failure):
+    service, engine = env.main.chat_service, env.engine
+
+    async def race():
+        key, start = await _held_start(env, via, resumed=resumed)
+        engine.fail_with = failure
+        switch = asyncio.ensure_future(service.set_model(key, "sonnet"))
+        await asyncio.sleep(0.1)
+        engine.gate.set()
+        outcome, switched = await asyncio.gather(start, switch, return_exceptions=True)
+        row = await service.chat_store.get_chat_session(key)
+        engine.fail_with = engine.gate = None
+        reopened = await service.open(key)
+        return key, outcome, switched, row, reopened
+
+    key, outcome, switched, row, reopened = env.client.portal.call(race)
+
+    assert isinstance(outcome, ChatError) if via == "send" else outcome["status"] == "failed"
+    assert switched is None
+    assert (row["model"], row["status"]) == ("sonnet", "failed")
+    assert reopened == {"status": "idle"} and engine.specs[-1].model == "sonnet"
+    assert _model_changes(env, key)[-1] == "sonnet"
 
 
 # -- the push waits for the last turn of a queue -----------------------------------------------------------

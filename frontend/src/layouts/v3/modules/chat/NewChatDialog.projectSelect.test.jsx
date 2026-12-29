@@ -19,6 +19,7 @@ const PROJECTS = [
 
 beforeEach(() => {
   vi.spyOn(api, 'fetchAgents').mockResolvedValue(AGENTS)
+  vi.spyOn(chatApi, 'fetchModels').mockResolvedValue([])
   vi.spyOn(chatApi, 'createSession').mockResolvedValue({ session_key: 'Pessoal/beta::claude::new001', status: 'new' })
   vi.spyOn(chatApi, 'renameSession').mockResolvedValue({})
 })

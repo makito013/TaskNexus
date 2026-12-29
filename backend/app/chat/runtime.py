@@ -580,13 +580,20 @@ class ChatRuntime:
     async def _cmd_init_info(self, slash_commands: list[str]) -> None:
         """After an `init`: ask the process for its commands and models (only `commands` and
         `models` are read, A13) and tell the service. Never fails the loop: a catalog that could
-        not be refreshed is not a broken conversation."""
+        not be refreshed is not a broken conversation.
+
+        The CLI adds the model it was started with to its own list, spelled as it was given, even one that does not
+        exist (observed on 2.1.358). That entry is what the person typed, not news from the binary, so it is left out:
+        a typed model never joins the catalog (one already there is not affected)."""
         try:
             server_info = await self.process.get_server_info()
             info = InitInfo(
                 slash_commands=slash_commands,
                 commands=[item for item in server_info.get("commands") or [] if isinstance(item, dict)],
-                models=[item for item in server_info.get("models") or [] if isinstance(item, dict)],
+                models=[
+                    item for item in server_info.get("models") or []
+                    if isinstance(item, dict) and (self.spec.model is None or item.get("value") != self.spec.model)
+                ],
             )
             changed = info != self.init_info
             self.init_info = info
