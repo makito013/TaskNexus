@@ -1043,6 +1043,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
                   />
                 ) : null}
                 <MessageList
+                  key={sessionKey}
                   logRef={threadRef}
                   hidden={Boolean(detailEntry)}
                   live={state.replayComplete}

@@ -212,7 +212,7 @@ describe('ChatScreen without the opening replay (card 423)', () => {
     open()
     play(...replayed(KEY, turnStart(1)))
     expect(screen.queryByText(NOT_LOADED)).toBeNull()
-    expect(watched).toContain(screen.getByRole('log'))
+    expect(watched).toContain(screen.getByRole('log').closest('.v3-chat-thread'))
     expect(locked()).toBe(false)
   })
 
@@ -315,13 +315,14 @@ describe('ChatScreen conversation (CA35)', () => {
     expect(screen.getAllByRole('status').map((node) => node.textContent)).not.toContain('Resposta de Claude concluída.')
   })
 
-  it('the thread is a labelled, focusable log', async () => {
+  it('the thread is a labelled log inside a labelled area that scrolls with the keyboard', async () => {
     await ready()
     play(turnStart(1))
     const log = screen.getByRole('log', { name: 'Mensagens do chat' })
     expect(log.getAttribute('aria-live')).toBe('polite')
     expect(log.getAttribute('aria-relevant')).toBe('additions')
-    expect(log.tabIndex).toBe(0)
+    expect(log.closest('.v3-chat-thread')).toBe(screen.getByRole('group', { name: 'Conversa' }))
+    expect(screen.getByRole('group', { name: 'Conversa' }).tabIndex).toBe(0)
   })
 
   it('shows the user message as a right-hand bubble with "Você · hh:mm"', async () => {
@@ -361,6 +362,40 @@ describe('ChatScreen conversation (CA35)', () => {
     expect(screen.getByText('Histórico importado do terminal')).toBeTruthy()
     expect(screen.getByText('Modelo trocado para haiku.')).toBeTruthy()
     expect(screen.getByText('Conversa nova iniciada.')).toBeTruthy()
+  })
+})
+
+describe('ChatScreen long conversation (card 423)', () => {
+  const longLog = () => [
+    turnStart(1, 'primeira de todas'),
+    assistant(2, 'm0', [{ type: 'tool_use', id: 'tool-old', name: 'Bash', input: { command: 'npm test' } }]),
+    ...Array.from({ length: 98 }, (_item, index) => turnStart(index + 3, `mensagem ${index + 3}`)),
+  ]
+  const older = () => screen.queryByRole('button', { name: 'Carregar mensagens anteriores' })
+
+  it('opens with the last 50 messages and the title of the whole conversation, which loading does not change', async () => {
+    await renderScreen({ chats: [{ ...META, display_name: null }] })
+    open()
+    play(...replayed(KEY, ...longLog()))
+    const title = () => screen.getByRole('heading', { level: 1 }).textContent
+    expect(screen.getAllByRole('article')).toHaveLength(50)
+    expect(screen.getByText('mensagem 100')).toBeTruthy()
+    expect(title()).toBe('primeira de todas')
+    fireEvent.click(older())
+    expect(screen.getAllByRole('article')).toHaveLength(100)
+    expect(older()).toBeNull()
+    expect(title()).toBe('primeira de todas')
+  })
+
+  it('"Ver pedido" reaches a pending card of a message that is not on screen, and it can be decided there', async () => {
+    await renderScreen()
+    open()
+    play(...replayed(KEY, ...longLog(), card('p1', { tool_use_id: 'tool-old' })))
+    expect(document.querySelector('[data-tool-id="tool-old"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Ver pedido' }))
+    expect(document.activeElement.getAttribute('data-card-id')).toBe('p1')
+    fireEvent.click(screen.getByRole('button', { name: 'Permitir' }))
+    expect(chatApi.decidePermission).toHaveBeenCalledWith('p1', { behavior: 'allow', scope: 'once' })
   })
 })
 
