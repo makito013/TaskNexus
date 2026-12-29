@@ -10,7 +10,6 @@ import { createChatState, reduceChat, reduceChatEvents } from './chatEvents.js'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const FIXTURE = JSON.parse(readFileSync(path.join(HERE, '../../../backend/tests/fixtures/chat_replay_equivalence.json'), 'utf8'))
 const KEY = 'example::claude::abc123'
-const NESTED = 'toolu_nested'
 const omitted = new Set(FIXTURE.omitted_seqs)
 const LAST_SEQ = FIXTURE.events.at(-1).seq
 
@@ -25,19 +24,12 @@ const filtered = () => replay(FIXTURE.events.filter((row) => !omitted.has(row.se
 
 const mapValues = (object, map) => Object.fromEntries(Object.entries(object).map(([key, value]) => [key, map(value)]))
 
-// `type` of the nested sub-agent: its start does not say it, and the call that does is one of the omitted (accepted, C23).
-function withoutNestedType(state) {
-  const byId = mapValues(state.subagents.byId, (entry) => (entry.id === NESTED ? { ...entry, type: null } : entry))
-  return { ...state, subagents: { ...state.subagents, byId } }
-}
-
 // What the replay may leave out: the tools of the sub-agents and the lists that name them.
 function withoutInterior(state) {
-  const plain = withoutNestedType(state)
   return {
-    ...plain,
-    toolsById: Object.fromEntries(Object.entries(plain.toolsById).filter(([, tool]) => !tool.parentToolUseId)),
-    subagents: { ...plain.subagents, byId: mapValues(plain.subagents.byId, ({ items: _items, lastTool: _lastTool, ...entry }) => entry) },
+    ...state,
+    toolsById: Object.fromEntries(Object.entries(state.toolsById).filter(([, tool]) => !tool.parentToolUseId)),
+    subagents: { ...state.subagents, byId: mapValues(state.subagents.byId, ({ items: _items, lastTool: _lastTool, ...entry }) => entry) },
   }
 }
 
@@ -76,11 +68,14 @@ describe('a replay without the interior of the ended sub-agents', () => {
 
   it('is the whole log again once the interiors were read', () => {
     const joined = withInteriors(filtered())
-    expect(withoutNestedType(joined)).toEqual(withoutNestedType(withInteriors(whole())))
+    expect(joined).toEqual(withInteriors(whole()))
     // Against the plain log: the same tools, but for the open one of a sub-agent that is over.
     const log = whole()
     expect(joined.toolsById).toEqual({ ...log.toolsById, a3: { ...log.toolsById.a3, status: 'cancelled' } })
     expect(joined.subagents.byId.toolu_d.items).toEqual(['d1', 'd2', 'd3'])
+    // The call that started another sub-agent came in the replay and in the interior: it is there once, in its place.
+    expect(filtered().subagents.byId.toolu_a.items).toContain('toolu_nested')
+    expect(joined.subagents.byId.toolu_a.items).toEqual(['a1', 'toolu_nested', 'a2', 'a3'])
   })
 })
 
@@ -115,5 +110,33 @@ describe('events folded together', () => {
   it('give back the same state when there is nothing new', () => {
     const state = reduceChatEvents(createChatState(), events)
     expect(reduceChatEvents(state, events)).toBe(state)
+  })
+})
+
+describe('a nested background sub-agent whose start does not say it is in the background', () => {
+  const scenario = FIXTURE.unflagged_nested_background
+  const state = (rows) => reduceChatEvents(createChatState(), [
+    live('session.state', scenario.session_state),
+    ...rows.map(({ seq, ts, kind, payload }) => ({ type: kind, session_key: KEY, seq, ts, ...payload })),
+    live('replay.complete', { last_seq: scenario.events.at(-1).seq }),
+  ])
+  const kept = scenario.events.filter((row) => !scenario.omitted_seqs.includes(row.seq))
+  const statuses = (rows) => mapValues(state(rows).subagents.byId, (entry) => entry.status)
+
+  it('keeps running after a failed turn, with or without the interior of its ended parent', () => {
+    const expected = { toolu_parent: 'completed', toolu_child: 'running' }
+    expect(statuses(scenario.events)).toEqual(expected)
+    expect(statuses(kept)).toEqual(expected)
+  })
+
+  it('has its call once, with its result, when the detail of the parent is read', () => {
+    const joined = reduceChatEvents(state(kept), [{
+      type: 'local.subagent_interior',
+      parent_tool_use_id: 'toolu_parent',
+      events: scenario.events.filter((row) => row.payload.parent_tool_use_id === 'toolu_parent' && !row.kind.startsWith('subagent.')),
+    }])
+    expect(joined).toEqual(state(scenario.events))
+    expect(joined.subagents.byId.toolu_parent.items).toEqual(['toolu_child'])
+    expect(joined.toolsById.toolu_child).toMatchObject({ status: 'done', result: { content: 'ok' } })
   })
 })

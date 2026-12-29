@@ -1,7 +1,23 @@
 {
   "about": "Synthetic log read by tests/test_chat_ws.py and frontend/src/utils/chatEvents.replayEquivalence.test.js (card 423). omitted_seqs: what a replay with subagent_detail=active leaves out. interior_seqs: what the sub-agent route brings, by parent tool use.",
-  "omitted_seqs": [5, 6, 7, 10, 12, 14, 15, 20, 21, 27, 28, 43, 44, 51, 53, 58, 67, 69, 70, 81, 82],
+  "omitted_seqs": [5, 6, 10, 12, 14, 15, 20, 21, 27, 28, 43, 44, 51, 53, 58, 67, 69, 70, 81, 82],
   "interior_seqs": {"toolu_a": [5, 6, 7, 10, 12, 14, 15], "toolu_nested": [9], "toolu_b": [20, 21, 27, 28], "toolu_c": [32, 33, 39], "toolu_d": [43, 44, 51, 53, 81, 82], "toolu_e": [58], "toolu_f": [67, 69, 70]},
+  "unflagged_nested_background": {
+    "about": "A background sub-agent spawned by another one, whose start does not say it is in the background (no is_backgrounded), then the parent ends and the turn fails.",
+    "omitted_seqs": [6],
+    "session_state": {"engine": "chat", "process": "running", "turn": "idle", "queued": 0, "background_tasks": 1, "model": "example-model", "permission_mode": "default"},
+    "events": [
+      {"seq": 1, "ts": 1750000001, "kind": "message.user", "payload": {"client_msg_id": "c1", "message_id": "id-c1", "text": "Map it", "origin": "ui", "delivery": "sent"}},
+      {"seq": 2, "ts": 1750000002, "kind": "message.assistant", "payload": {"message_id": "m1", "model": "example-model", "blocks": [{"type": "tool_use", "id": "toolu_parent", "name": "Agent", "input": {"description": "Map the modules", "subagent_type": "Explore", "prompt": "Synthetic prompt"}}], "origin": "live"}},
+      {"seq": 3, "ts": 1750000003, "kind": "subagent.started", "payload": {"parent_tool_use_id": "toolu_parent", "task_id": "task_parent", "description": "Map the modules", "task_type": "local_agent", "subagent_type": "Explore", "background": false}},
+      {"seq": 4, "ts": 1750000004, "kind": "message.assistant", "payload": {"message_id": "m_p1", "model": "example-model", "blocks": [{"type": "tool_use", "id": "toolu_child", "name": "Agent", "input": {"description": "Look deeper", "subagent_type": "Explore", "prompt": "Synthetic prompt", "run_in_background": true}}], "origin": "live", "parent_tool_use_id": "toolu_parent"}},
+      {"seq": 5, "ts": 1750000005, "kind": "subagent.started", "payload": {"parent_tool_use_id": "toolu_child", "task_id": "task_child", "description": "Look deeper", "task_type": "local_agent", "subagent_type": "Explore", "background": false}},
+      {"seq": 6, "ts": 1750000006, "kind": "tool.result", "payload": {"tool_use_id": "toolu_child", "is_error": false, "summary": "ok", "content": "ok", "truncated": false, "parent_tool_use_id": "toolu_parent"}},
+      {"seq": 7, "ts": 1750000007, "kind": "subagent.ended", "payload": {"parent_tool_use_id": "toolu_parent", "task_id": "task_parent", "status": "completed", "summary": "done", "usage": {"tool_uses": 1}, "dropped": 0}},
+      {"seq": 8, "ts": 1750000008, "kind": "tool.result", "payload": {"tool_use_id": "toolu_parent", "is_error": false, "summary": "ok", "content": "ok", "truncated": false}},
+      {"seq": 9, "ts": 1750000009, "kind": "turn.ended", "payload": {"status": "error", "is_error": true}}
+    ]
+  },
   "session_state": {"engine": "chat", "process": "running", "turn": "running", "queued": 1, "background_tasks": 2, "model": "example-model", "permission_mode": "acceptEdits"},
   "events": [
     {"seq": 1, "ts": 1750000001, "kind": "session.started", "payload": {"claude_session_id": "55555555-5555-4555-8555-555555555555", "model": "example-model", "permission_mode": "default", "cwd": "C:/work/example", "additional_directories": [], "mcp_servers": [], "tools_count": 3}},

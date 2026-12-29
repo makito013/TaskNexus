@@ -287,8 +287,9 @@ def create_chat_router(service: ChatService) -> APIRouter:
             if not service.sdk_status().available:
                 await send(direct("status", code="engine_unavailable",
                                   detail=public_detail(service.sdk_status().detail)))
-            # `subagent_detail=active` (card 423): the replay leaves out what the ended sub-agents did. Read once per
-            # connection, and only the replay is filtered, never what comes live.
+            # `subagent_detail=active` (card 423): the replay leaves out what the ended sub-agents did, but for
+            # the calls that started other ones. Read once per connection, and only the replay is filtered, never what
+            # comes live.
             subagent_detail = websocket.query_params.get("subagent_detail")
             left_out = await service.subagents_left_out(session_key, cutoff, subagent_detail)
             # Who asks for it also reads a page of the replay as one message: thousands of small ones are what makes a

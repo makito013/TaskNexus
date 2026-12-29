@@ -637,6 +637,31 @@ def test_the_replay_of_active_sub_agents_leaves_out_only_the_calls_and_results_o
     assert complete["last_seq"] == 9  # the end of the log was left out, the cursor still covers it
 
 
+def test_the_replay_of_active_sub_agents_keeps_the_calls_that_started_another_one(env):
+    def call(*names):
+        return ("message.assistant", {"parent_tool_use_id": "p", "blocks": [
+            {"type": "tool_use", "id": f"{name}_id", "name": name} for name in names]})
+
+    key = seed_log(env, log_of(
+        ("subagent.started", {"parent_tool_use_id": "p", "task_id": "a1"}),
+        call("Read"),
+        call("Agent"),
+        call("Task"),
+        call("Read", "Agent"),
+        ("message.assistant", {"parent_tool_use_id": "p", "blocks": [{"type": "text", "text": "Agent"}]}),
+        ("message.assistant", {"parent_tool_use_id": "p"}),
+        ("tool.result", {"parent_tool_use_id": "p", "tool_use_id": "Agent_id"}),
+        ("subagent.ended", {"parent_tool_use_id": "p", "task_id": "a1", "status": "completed"}),
+    ))
+
+    frames, _ = replayed(env, key, "since=0&subagent_detail=active")
+
+    assert [f["seq"] for f in frames] == [1, 3, 4, 5, 9]
+    assert [block["name"] for block in frames[3]["blocks"]] == ["Read", "Agent"]  # as it was logged
+    detail = env.client.get(f"/api/chat/sessions/{key}/subagent-events", params={"parent_tool_use_id": "p"}).json()
+    assert [e["seq"] for e in detail["events"]] == [2, 3, 4, 5, 6, 7, 8]
+
+
 @pytest.mark.parametrize("query", ["since=0", "since=0&subagent_detail=", "since=0&subagent_detail=all"])
 def test_without_the_parameter_or_with_another_value_the_replay_is_the_whole_log(env, query):
     key = seed_log(env, ENDED_LOG)
@@ -752,3 +777,14 @@ def test_the_equivalence_fixture_is_what_the_server_leaves_out_and_brings_back(e
     for parent, seqs in fixture["interior_seqs"].items():
         page = env.client.get(f"/api/chat/sessions/{key}/subagent-events", params={"parent_tool_use_id": parent}).json()
         assert page["events"] == [e for e in fixture["events"] if e["seq"] in seqs], parent
+
+
+def test_the_equivalence_fixture_of_an_unflagged_nested_background_sub_agent(env):
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "chat_replay_equivalence.json").read_text("utf-8"))
+    scenario = fixture["unflagged_nested_background"]
+    key = seed_log(env, scenario["events"])
+
+    filtered, _ = replayed(env, key, "since=0&subagent_detail=active")
+
+    assert [f["seq"] for f in filtered] == [
+        e["seq"] for e in scenario["events"] if e["seq"] not in scenario["omitted_seqs"]]

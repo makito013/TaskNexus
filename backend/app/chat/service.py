@@ -60,13 +60,24 @@ def _automation_fields(row: dict) -> dict:
     }
 
 
+# The tools that start a sub-agent (`SPAWNING_TOOLS` of the frontend's chatEvents.js).
+SPAWNING_TOOLS = frozenset({"Agent", "Task"})
+
+
 def is_subagent_detail(event: dict, parents: set[str]) -> bool:
     """Whether a logged event is a tool call or a tool result of one of these sub-agents. Closed list (card 423):
-    its lifecycle, its approvals and everything else always go in a replay."""
-    return (
-        event["kind"] in ("message.assistant", "tool.result")
-        and event["payload"].get("parent_tool_use_id") in parents
-    )
+    its lifecycle, its approvals and everything else always go in a replay. So does a call that starts another
+    sub-agent: that one may still be running, and only the call says its type and that it is in the background when
+    its start does not."""
+    payload = event["payload"]
+    if payload.get("parent_tool_use_id") not in parents:
+        return False
+    if event["kind"] == "message.assistant":
+        return not any(
+            block.get("type") == "tool_use" and block.get("name") in SPAWNING_TOOLS
+            for block in payload.get("blocks") or []
+        )
+    return event["kind"] == "tool.result"
 
 
 class UnattendedObserver(Protocol):
@@ -892,8 +903,8 @@ class ChatService:
         return {"events": events, "last_seq": last_seq, "has_more": has_more}
 
     async def subagents_left_out(self, key: str, cutoff: int, subagent_detail: str | None) -> set[str]:
-        """The sub-agents whose tool calls and results a replay up to `cutoff` leaves out: the ended ones when the
-        client asks for `active` only, none for any other value (card 423)."""
+        """The sub-agents whose detail (`is_subagent_detail`) a replay up to `cutoff` leaves out: the ended ones when
+        the client asks for `active` only, none for any other value (card 423)."""
         if subagent_detail != "active":
             return set()
         return await self.chat_store.ended_subagent_parents(key, cutoff)

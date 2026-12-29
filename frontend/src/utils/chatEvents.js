@@ -268,7 +268,7 @@ function cancelOpenTools(state) {
 
 export const SPAWNING_TOOLS = new Set(['Agent', 'Task'])
 
-// What the Agent/Task tool use of the main agent says about the sub-agent it spawns.
+// What the Agent/Task tool use, of the main agent or of another sub-agent, says about the sub-agent it spawns.
 function spawnInfo(state, parent) {
   const tool = state.toolsById[parent]
   const input = tool && SPAWNING_TOOLS.has(tool.name) && tool.input && typeof tool.input === 'object' ? tool.input : {}
