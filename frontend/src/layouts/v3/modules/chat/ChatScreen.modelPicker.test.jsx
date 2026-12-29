@@ -153,8 +153,20 @@ describe('ChatScreen: the model picker before the first message', () => {
     expect(composerBlocked()).toBe(false)
   })
 
+  it('reconnects after a later drop once a failed start was reopened', async () => {
+    await ready()
+    spawnFailed()
+    await retry()
+    vi.useFakeTimers()
+
+    act(() => lastSocket().drop())
+    act(() => vi.advanceTimersByTime(BACKOFF_MS[0]))
+
+    expect(FakeWebSocket.instances).toHaveLength(2)
+  })
+
   it('keeps the failure banner when the reopen does not answer idle', async () => {
-    chatApi.openSession.mockResolvedValue({ status: 'error' })
+    chatApi.openSession.mockResolvedValue({ status: 'failed' })
     await ready()
     spawnFailed()
 
