@@ -250,9 +250,89 @@ describe('ModelCard', () => {
   })
 
   it('choosing the current model does nothing', async () => {
-    const { setModel } = await setup()
+    const { setModel } = await setup({ currentModel: 'haiku' })
     fireEvent.click(screen.getByRole('radio', { name: /Haiku/ }))
     expect(setModel).not.toHaveBeenCalled()
+  })
+
+  it('choosing the alias of a resolved name asks for it: only an exact value is ignored', async () => {
+    const { setModel } = await setup()
+    fireEvent.click(screen.getByRole('radio', { name: /Haiku/ }))
+    expect(setModel).toHaveBeenCalledWith('haiku')
+  })
+
+  it('an exact value wins over the contained-in rule', async () => {
+    const models = [
+      { value: 'opus', display_name: 'Opus', enabled: true },
+      { value: 'claude-opus-4', display_name: 'Opus 4', enabled: true },
+    ]
+    await setup({ currentModel: 'claude-opus-4' }, models)
+    expect(screen.getAllByRole('radio').map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true'])
+    expect(screen.getByText('Atual: Opus 4')).toBeTruthy()
+  })
+
+  it.each([
+    [null, 'Atual: Padrão do agente'],
+    ['claude-haiku-4-5', 'Atual: claude-haiku-4-5'],
+    ['fable', 'Atual: Fable'],
+  ])('the "Atual" line of model %s reads "%s"', async (currentModel, line) => {
+    await setup({ currentModel })
+    expect(screen.getByText(line)).toBeTruthy()
+  })
+
+  describe('waiting for the answer', () => {
+    afterEach(() => vi.useRealTimers())
+
+    const start = async () => {
+      const cancelRequest = vi.fn()
+      const onClose = vi.fn()
+      const utils = await setup({ currentModel: null, cancelRequest })
+      vi.useFakeTimers()
+      fireEvent.click(screen.getByRole('radio', { name: /Fable/ }))
+      const update = (props) => utils.rerender(
+        <ModelCard currentModel={null} setModel={utils.setModel} cancelRequest={cancelRequest} onClose={onClose} {...props} />,
+      )
+      return { ...utils, cancelRequest, update }
+    }
+    const wait = (ms) => act(() => vi.advanceTimersByTime(ms))
+
+    it('another model announced meanwhile neither confirms nor restarts the clock', async () => {
+      const { update, cancelRequest } = await start()
+      wait(20000)
+      update({ currentModel: 'claude-sonnet-5' })
+      expect(screen.getByText('Aplicando…')).toBeTruthy()
+      wait(14999)
+      expect(screen.queryByRole('alert')).toBeNull()
+      wait(1)
+      expect(screen.getByRole('alert').textContent).toBe('Não foi possível trocar o modelo. O modelo atual continua claude-sonnet-5.')
+      expect(cancelRequest).toHaveBeenCalledWith('req-1')
+      expect(screen.queryByText('Aplicando…')).toBeNull()
+    })
+
+    it('a confirmation after the time limit turns the error into success', async () => {
+      const { update } = await start()
+      wait(35000)
+      expect(screen.getByRole('alert').textContent).toContain('Padrão do agente')
+      update({ currentModel: 'fable' })
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByRole('status').textContent).toContain('Modelo trocado para Fable.')
+    })
+
+    it('a confirmation after a process_error of the request turns into success', async () => {
+      const { update } = await start()
+      update({ rejected: { requestId: 'req-1', code: 'process_error' } })
+      expect(screen.getByRole('alert')).toBeTruthy()
+      update({ currentModel: 'fable' })
+      expect(screen.getByRole('status').textContent).toContain('Modelo trocado para Fable.')
+    })
+
+    it('a model_not_allowed stays an error even if that model is announced later', async () => {
+      const { update } = await start()
+      update({ rejected: { requestId: 'req-1', code: 'model_not_allowed' } })
+      update({ currentModel: 'fable' })
+      expect(screen.getByRole('alert')).toBeTruthy()
+      expect(screen.queryByRole('status')).toBeNull()
+    })
   })
 
   it('a command.rejected with the request id of the apply is the error, naming the model that stays', async () => {

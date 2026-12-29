@@ -188,9 +188,10 @@ export function connect(sessionKey, {
     retryNow() {
       if (closedByCaller) return
       clearRetry()
+      // The user asked to start again, open socket or not: a later drop must reconnect.
+      terminalStatus = false
       if (socket) return // already connecting or open
       failures = 0
-      terminalStatus = false
       open()
     },
 

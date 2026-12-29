@@ -91,6 +91,7 @@ beforeEach(() => {
   resetSockets()
   vi.stubGlobal('WebSocket', FakeWebSocket)
   vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
+  vi.spyOn(chatApi, 'fetchModels').mockResolvedValue([])
   vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
   vi.spyOn(chatApi, 'openSession').mockResolvedValue({ status: 'idle' })
   vi.spyOn(chatApi, 'decidePermission').mockResolvedValue({})

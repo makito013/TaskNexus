@@ -891,10 +891,14 @@ class ChatStore:
         async with self._conn.execute("SELECT * FROM chat_models ORDER BY sort, value") as cursor:
             return [{**dict(row), "enabled": bool(row["enabled"])} async for row in cursor]
 
-    async def model_enabled(self, value: str) -> bool:
+    async def get_model_enabled(self, value: str) -> bool | None:
+        """Whether the catalog entry is enabled, or None when the catalog has no such entry."""
         async with self._conn.execute("SELECT enabled FROM chat_models WHERE value = ?", (value,)) as cursor:
             row = await cursor.fetchone()
-        return bool(row and row["enabled"])
+        return bool(row["enabled"]) if row else None
+
+    async def model_enabled(self, value: str) -> bool:
+        return bool(await self.get_model_enabled(value))
 
     async def put_models(self, items: list[dict]) -> None:
         """Upsert entries validated by `commands.validate_model_items`; they become the user's."""
