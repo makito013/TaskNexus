@@ -359,4 +359,21 @@ describe('chatSocket subagentDetail (card 423)', () => {
     vi.advanceTimersByTime(1000)
     expect(current().url).toMatch(/\?since=7$/)
   })
+
+  it('reads a page of the replay as its frames, in order, dropping the ones already seen', () => {
+    const socket = start({ subagentDetail: 'active' })
+    current().open()
+    current().receive([frame('message.user', 1), frame('turn.ended', 2)])
+    current().receive([frame('turn.ended', 2), 'not a frame', frame('message.user', 3)])
+    expect(events.map((event) => event.seq)).toEqual([1, 2, 3])
+    expect(socket.lastSeq).toBe(3)
+  })
+
+  it('stops in the middle of a page when it is closed by who receives the frames', () => {
+    const received = []
+    const socket = start({ onEvent: (event) => { received.push(event.seq); socket.close() } })
+    current().open()
+    current().receive([frame('message.user', 1), frame('message.user', 2)])
+    expect(received).toEqual([1])
+  })
 })

@@ -15,6 +15,7 @@
 //
 // subagentDetail: 'active' asks the server to leave out of the replay what the ended sub-agents did. It holds
 // for the opening only, drops included: once a replay ended, a reconnect asks for everything it missed.
+// That replay comes in pages: a message that is an array holds frames, in order.
 //
 // onStatus receives the connection state (never a server event):
 //   { state: 'connecting' | 'open' | 'closed' }
@@ -155,15 +156,18 @@ export function connect(sessionKey, {
     }
     current.onmessage = (message) => {
       if (current !== socket) return
-      let frame = null
+      let data = null
       try {
-        frame = JSON.parse(message.data)
+        data = JSON.parse(message.data)
       } catch {
-        frame = null // the server only sends JSON objects; anything else is not an event
+        data = null // the server only sends frames and pages of frames; anything else is not an event
       }
-      if (!frame || typeof frame !== 'object' || Array.isArray(frame)) return
-      failures = 0 // the server answered: the connection works
-      handleFrame(frame)
+      for (const frame of Array.isArray(data) ? data : [data]) {
+        if (!frame || typeof frame !== 'object' || Array.isArray(frame)) continue
+        failures = 0 // the server answered: the connection works
+        handleFrame(frame)
+        if (current !== socket) return // closed by who received the frame
+      }
     }
     current.onclose = (event) => handleClose(current, event?.code)
     // A failed connection is always followed by `close`, which is where it is handled.

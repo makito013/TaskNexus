@@ -201,6 +201,20 @@ function discardOrphans(state) {
 
 // -- tools -------------------------------------------------------------------------------------
 
+// While `reduceChatEvents` runs: the maps (`toolsById`, `shells`) it made, which no one else has yet. They are changed in
+// place, because a copy per event makes a long conversation slow to open (card 423). null outside a batch.
+let batchMaps = null
+
+function withEntry(map, id, value) {
+  if (batchMaps?.has(map)) {
+    map[id] = value
+    return map
+  }
+  const copy = { ...map, [id]: value }
+  batchMaps?.add(copy)
+  return copy
+}
+
 function upsertTool(state, id, patch) {
   if (!id) return state
   const existing = state.toolsById[id]
@@ -216,7 +230,7 @@ function upsertTool(state, id, patch) {
   }
   return {
     ...state,
-    toolsById: { ...state.toolsById, [id]: tool },
+    toolsById: withEntry(state.toolsById, id, tool),
     toolOrder: existing ? state.toolOrder : [...state.toolOrder, id],
   }
 }
@@ -244,7 +258,7 @@ function cancelOpenTools(state) {
   for (const id of state.toolOrder) {
     const tool = toolsById[id]
     if (OPEN_TOOL_STATUSES.has(tool.status)) {
-      toolsById = { ...toolsById, [id]: { ...tool, status: 'cancelled' } }
+      toolsById = withEntry(toolsById, id, { ...tool, status: 'cancelled' })
     }
   }
   return toolsById === state.toolsById ? state : { ...state, toolsById }
@@ -444,7 +458,7 @@ function stopSubagents(state, event, everything) {
     let toolsById = next.toolsById
     for (const toolId of entry.items) {
       const tool = toolsById[toolId]
-      if (tool && OPEN_TOOL_STATUSES.has(tool.status)) toolsById = { ...toolsById, [toolId]: { ...tool, status: 'cancelled' } }
+      if (tool && OPEN_TOOL_STATUSES.has(tool.status)) toolsById = withEntry(toolsById, toolId, { ...tool, status: 'cancelled' })
     }
     next = patchSubagent({ ...next, toolsById }, id, event, { status: 'stopped', endedAt: nowMs(event), lastTool: null })
   }
@@ -459,12 +473,12 @@ export function runningShellCount(state) {
 
 function onShellStarted(state, event) {
   if (!event.task_id || state.shells[event.task_id]) return state
-  return { ...state, shells: { ...state.shells, [event.task_id]: 'running' } }
+  return { ...state, shells: withEntry(state.shells, event.task_id, 'running') }
 }
 
 function onShellEnded(state, event) {
   if (state.shells[event.task_id] !== 'running') return state
-  return { ...state, shells: { ...state.shells, [event.task_id]: 'ended' } }
+  return { ...state, shells: withEntry(state.shells, event.task_id, 'ended') }
 }
 
 // The process is gone (closed, or a new one started): no shell of it runs on.
@@ -1048,6 +1062,12 @@ export function reduceChat(state, event) {
   return derived(next)
 }
 
+// Same result as `reduceChat` event by event, and `state` is not touched either.
 export function reduceChatEvents(state, events) {
-  return events.reduce(reduceChat, state)
+  batchMaps = new Set()
+  try {
+    return events.reduce(reduceChat, state)
+  } finally {
+    batchMaps = null
+  }
 }

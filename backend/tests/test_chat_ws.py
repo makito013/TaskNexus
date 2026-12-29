@@ -19,7 +19,7 @@ from tests.test_chat_endpoints import PROJECT, StubResolver, env, wait_until  # 
 def read_until(ws, kind, limit=60, timeout=15.0):
     """Frames up to and including the first of `kind`. When none comes within `timeout` the test FAILS (a guard that
     regressed leaves the socket silent, and a blocking read would hang the whole run instead)."""
-    frames = []
+    frames = []  # the frames of a page of the replay (`subagent_detail=active`) count one by one
     timed_out = threading.Event()
 
     def give_up():
@@ -31,13 +31,13 @@ def read_until(ws, kind, limit=60, timeout=15.0):
     try:
         for _ in range(limit):
             try:
-                frame = ws.receive_json()
+                message = ws.receive_json()
             except WebSocketDisconnect:
                 if timed_out.is_set():
                     raise AssertionError(f"no {kind} frame within {timeout:g}s: {[f['type'] for f in frames]}") from None
                 raise
-            frames.append(frame)
-            if frame["type"] == kind:
+            frames.extend(message if isinstance(message, list) else [message])
+            if frames[-1]["type"] == kind:
                 return frames
     finally:
         watchdog.cancel()
@@ -655,6 +655,23 @@ def test_a_page_with_nothing_to_send_does_not_stop_the_replay(env, monkeypatch):
     frames, _ = replayed(env, key, "since=0&subagent_detail=active")
 
     assert [f["seq"] for f in frames] == [1, 2, 4, 6, 7]
+
+
+def test_the_filtered_replay_sends_each_page_as_one_message_and_the_whole_log_frame_by_frame(env, monkeypatch):
+    monkeypatch.setattr("app.chat.api.WS_REPLAY_PAGE", 4)
+    key = seed_log(env, ENDED_LOG)
+
+    def messages(query):
+        received = []
+        with env.client.websocket_connect(f"/ws/chat/{key}?{query}") as ws:
+            while not received or isinstance(received[-1], list) or received[-1]["type"] != "replay.complete":
+                received.append(ws.receive_json())
+        return received
+
+    state, *pages, complete = messages("since=0&subagent_detail=active")
+    assert state["type"] == "session.state" and complete["last_seq"] == 9
+    assert [[f["seq"] for f in page] for page in pages] == [[1, 2, 4], [6, 7]]  # the third page had nothing to send
+    assert all(isinstance(message, dict) for message in messages("since=0"))
 
 
 def test_an_opening_that_dropped_goes_on_filtered_from_where_it_stopped(env):

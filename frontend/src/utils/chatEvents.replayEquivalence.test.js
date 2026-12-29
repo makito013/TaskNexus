@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createChatState, reduceChatEvents } from './chatEvents.js'
+import { createChatState, reduceChat, reduceChatEvents } from './chatEvents.js'
 
 // Card 423: a replay without what the ended sub-agents did gives the same screen as the whole log. The backend suite
 // (tests/test_chat_ws.py) reads the same file and proves that the server leaves out exactly `omitted_seqs` and that
@@ -81,5 +81,39 @@ describe('a replay without the interior of the ended sub-agents', () => {
     const log = whole()
     expect(joined.toolsById).toEqual({ ...log.toolsById, a3: { ...log.toolsById.a3, status: 'cancelled' } })
     expect(joined.subagents.byId.toolu_d.items).toEqual(['d1', 'd2', 'd3'])
+  })
+})
+
+// The batch changes its own maps in place, for speed. Nothing outside may notice.
+describe('events folded together', () => {
+  const events = [
+    ...FIXTURE.events.map(({ seq, ts, kind, payload }) => ({ type: kind, session_key: KEY, seq, ts, ...payload })),
+    { type: 'shell.started', session_key: KEY, seq: LAST_SEQ + 1, ts: 1750000000, task_id: 'extra_shell' },
+    { type: 'shell.ended', session_key: KEY, seq: LAST_SEQ + 2, ts: 1750000000, task_id: 'extra_shell' },
+  ]
+
+  it('give the same state as one by one, from any point', () => {
+    const oneByOne = events.reduce(reduceChat, createChatState())
+    for (let cut = 0; cut <= events.length; cut += 1) {
+      const first = reduceChatEvents(createChatState(), events.slice(0, cut))
+      expect(reduceChatEvents(first, events.slice(cut))).toEqual(oneByOne)
+    }
+  })
+
+  it('never change the state they start from, nor one already returned', () => {
+    for (let cut = 0; cut < events.length; cut += 1) {
+      const start = reduceChatEvents(createChatState(), events.slice(0, cut))
+      const before = structuredClone(start)
+      const next = reduceChatEvents(start, events.slice(cut))
+      const after = structuredClone(next)
+      reduceChat(next, { type: 'shell.started', session_key: KEY, seq: LAST_SEQ + 3, ts: 1750000000, task_id: 'later' })
+      expect(start).toEqual(before)
+      expect(next).toEqual(after)
+    }
+  })
+
+  it('give back the same state when there is nothing new', () => {
+    const state = reduceChatEvents(createChatState(), events)
+    expect(reduceChatEvents(state, events)).toBe(state)
   })
 })
