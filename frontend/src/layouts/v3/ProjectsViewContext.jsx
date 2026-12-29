@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react'
 import { DEFAULT_COLUMN_STATE, mergeColumnState } from './modules/projects/columnState.js'
 
 // What the Chats tab filters by when nothing was chosen. `folder` is the id of the one folder shown ('' = every folder).
@@ -17,6 +17,8 @@ const DEFAULT_CHATS_FILTERS = Object.freeze({ q: '', state: 'all', recent: 'all'
 // with "‹", and finds them here as they were.
 // columnState: what the chats column of a workspace remembers ({ query, state, collapsed, scrollTop }), one entry
 // per workspace key: getColumnState(key) always answers a full one, setColumnState(key, patch) merges the patch.
+// projectsRead: what Projetos last read ({ registryIndex, agents }), so the chat screen starts from it instead of from
+// nothing. A ref: nothing re-renders when Projetos polls; getProjectsRead() is meant for the mount of a screen.
 function useViewState() {
   const [tab, setTab] = useState('chats')
   const [workspaceKey, setWorkspaceKey] = useState('')
@@ -36,13 +38,20 @@ function useViewState() {
     setColumnStateMap((current) => ({ ...current, [key]: mergeColumnState(current[key], patch) }))
   }, [])
   const getColumnState = useCallback((key) => columnState[key] ?? DEFAULT_COLUMN_STATE, [columnState])
+  const projectsReadRef = useRef({ registryIndex: null, agents: null })
+  const rememberProjectsRead = useCallback((patch) => {
+    projectsReadRef.current = { ...projectsReadRef.current, ...patch }
+  }, [])
+  const getProjectsRead = useCallback(() => projectsReadRef.current, [])
   return useMemo(
     () => ({
       tab, setTab, workspaceKey, setWorkspaceKey, showArchived, setShowArchived,
       getChatsFilters, setChatsFilters, getOnlyWaiting, setOnlyWaiting, getColumnState, setColumnState,
+      rememberProjectsRead, getProjectsRead,
     }),
     [
       tab, workspaceKey, showArchived, getChatsFilters, setChatsFilters, getOnlyWaiting, setOnlyWaiting, getColumnState, setColumnState,
+      rememberProjectsRead, getProjectsRead,
     ],
   )
 }

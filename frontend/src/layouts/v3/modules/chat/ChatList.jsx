@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
 import NoticesButton from '../../components/NoticesButton/NoticesButton.jsx'
@@ -13,6 +13,8 @@ const SKELETON_ROWS = 3
 // The id of the <nav>: the "Chats" button of the header points at it (aria-controls).
 export const CHAT_LIST_ID = 'v3-chat-panel-list'
 const NO_IDS = new Set()
+// What scrolls the list: the list itself beside the chat, the body of the sheet in the drawer.
+export const listScroller = (list) => list?.closest('.v3-chat-drawer__body') ?? list
 
 // The one engine switch a row can offer: a conversation in the terminal goes to the chat, any other to the terminal.
 function engineItems(session, { onOpenTerminal, onOpenChat }) {
@@ -57,6 +59,7 @@ function PlusIcon() {
 //   othersEmpty     with a filter on, the only chat left is the open one (it is listed whatever the filters say):
 //                   a line under it says "no other chat for these filters", with the same way out
 //   listLabel / emptyText   the landmark name and the empty sentence (they name the scope: the project, or its folder)
+//   restoreScrollTop   where the list was before the chat was switched; applied once, as soon as the list can scroll
 export default function ChatList({
   chats,
   activeKey = null,
@@ -84,6 +87,7 @@ export default function ChatList({
   onClearFilters,
   listLabel = 'Chats da pasta',
   emptyText = 'Nenhum chat nesta pasta ainda.',
+  restoreScrollTop = null,
 }) {
   const [renamingKey, setRenamingKey] = useState(null)
   // What the persistent role="status" region says (the "Esconder todos" button speaks through it).
@@ -93,6 +97,23 @@ export default function ChatList({
   // A filter that empties the list is not a failure: the filter message (with its way out) says it.
   const failedTotal = loaded && !available && chats.length === 0 && !filtering
   const partial = loaded && !available && chats.length > 0
+
+  // The list remounts per chat. A hidden list (phone, a drawer not open yet) does not take a scroll: it is tried again
+  // on the next render and frame until it does.
+  const navRef = useRef(null)
+  const restoredRef = useRef(false)
+  useLayoutEffect(() => {
+    if (restoredRef.current || !restoreScrollTop || !loaded) return undefined
+    const apply = () => {
+      const scroller = listScroller(navRef.current)
+      if (restoredRef.current || !scroller) return
+      scroller.scrollTop = restoreScrollTop
+      restoredRef.current = scroller.scrollTop > 0
+    }
+    apply()
+    const frame = requestAnimationFrame(apply)
+    return () => cancelAnimationFrame(frame)
+  })
 
   const open = (event, key) => {
     event.preventDefault()
@@ -218,7 +239,7 @@ export default function ChatList({
   }
 
   return (
-    <nav id={CHAT_LIST_ID} className="v3-chat-list" aria-label={listLabel}>
+    <nav ref={navRef} id={CHAT_LIST_ID} className="v3-chat-list" aria-label={listLabel}>
       {onLeave ? (
         <Button variant="text" className="v3-chat-list__leave" onClick={onLeave}>{leaveLabel}</Button>
       ) : null}

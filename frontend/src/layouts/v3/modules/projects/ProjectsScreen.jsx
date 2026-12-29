@@ -78,6 +78,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     setOnlyWaiting: setOnlyWaitingFor,
     getColumnState,
     setColumnState,
+    rememberProjectsRead,
   } = useProjectsView()
   // The screen has no tabs: whatever `tab` an older view state holds, it shows the chats.
   const entering = contextWorkspaceKey !== routeKey
@@ -104,10 +105,17 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
   const arrivalHandledRef = useRef(false)
 
   const { projectsLive, hiddenKeys } = useProjectsSessions()
-  const { registry, board, sessions, loading, errors, liveAvailable, refetch } = useProjectsOverview({
+  const { registry, agents, board, sessions, loading, errors, liveAvailable, refetch } = useProjectsOverview({
     extraLive: projectsLive,
     hiddenKeys,
   })
+  // The chat screen starts from what was read here (the list beside the chat does not fill in piece by piece).
+  useEffect(() => {
+    if (registry) rememberProjectsRead({ registryIndex: registry })
+  }, [registry, rememberProjectsRead])
+  useEffect(() => {
+    if (agents.length > 0 && !errors.agents) rememberProjectsRead({ agents })
+  }, [agents, errors.agents, rememberProjectsRead])
   const mutations = useRegistryMutations({ onDone: refetch })
   const { goTo, chats, refresh } = useProjectsSessions()
   // Ending chats: one ("Encerrar" of a line: the row) or every chat of a folder ("Limpar conversas":
