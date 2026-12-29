@@ -256,8 +256,6 @@ def test_the_menu_of_a_chat_offers_the_command(env):  # noqa: F811
     assert items["chrome"]["handling"] == "dispatch"
 
 
-@pytest.mark.xfail(strict=True, reason="card 349 QA: the seed of /chrome is `dispatch` for every screen, so the editor of "
-                                       "automations offers a command that no automation expands")
 def test_the_editor_of_automations_does_not_offer_the_command(env):  # noqa: F811
     response = env.client.get("/api/automations/commands", params={"agent_id": "claude"})
     offered = {item["name"] for item in response.json() if item["handling"] == "dispatch"}

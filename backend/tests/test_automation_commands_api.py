@@ -66,6 +66,18 @@ def test_terminal_only_names_are_listed_as_terminal_only(commands_env):
     assert len([name for name in items if name in TERMINAL_ONLY]) == len(set(TERMINAL_ONLY))  # never twice
 
 
+def test_the_browser_command_of_the_app_is_listed_as_one_no_automation_runs(commands_env):
+    assert listed(commands_env)["chrome"]["handling"] == "ui"
+
+
+def test_a_chrome_command_of_the_user_is_still_offered(commands_env, tmp_path):
+    write_command(tmp_path / PROJECT / ".claude", "chrome", "My own command")
+
+    own = listed(commands_env, folder_ref=PROJECT)["chrome"]
+
+    assert (own["source"], own["handling"]) == ("project", "dispatch")
+
+
 def test_commands_respect_agent_claude_config_dir(commands_env, tmp_path):
     profile = tmp_path / "profile-b"
     write_command(profile, "profile-only", "Only in profile B")
