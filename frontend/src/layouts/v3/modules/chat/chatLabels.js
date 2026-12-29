@@ -222,7 +222,7 @@ export function reasonForbidsSession(reason) {
 const BROWSER_REASON = 'browser_action'
 const BROWSER_TOOL_PREFIX = 'mcp__claude-in-chrome__'
 const BROWSER_SESSION_LABEL = 'Permitir o navegador nesta conversa'
-const BROWSER_SESSION_HINT = 'Vale para este navegador, até a conversa ficar parada ou você trocar de navegador.'
+const BROWSER_SESSION_HINT = 'Vale até a conversa ficar parada ou você trocar de navegador. O agente clica sem pedir, até na tela do TaskNexus.'
 
 const listOf = (value) => (Array.isArray(value) ? value : [])
 const browserToolName = (name) => String(name ?? '').replace(BROWSER_TOOL_PREFIX, '')

@@ -11,7 +11,7 @@ afterEach(() => cleanup())
 
 const PREFIX = 'mcp__claude-in-chrome__'
 const GRANT = 'Permitir o navegador nesta conversa'
-const HINT = 'Vale para este navegador, até a conversa ficar parada ou você trocar de navegador.'
+const HINT = 'Vale até a conversa ficar parada ou você trocar de navegador. O agente clica sem pedir, até na tela do TaskNexus.'
 
 function cardOf(tool, input, extra = {}) {
   const event = {
