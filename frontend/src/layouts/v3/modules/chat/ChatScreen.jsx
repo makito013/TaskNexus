@@ -23,7 +23,7 @@ import { chatColumnScope, groupChatsByProject, singleProjectColumn, withExtraCha
 import { useChatSessionContext } from './ChatSessionHost.jsx'
 import ModelCard from './cards/ModelCard.jsx'
 import ChatBreadcrumb from './ChatBreadcrumb.jsx'
-import { chatBackTarget } from './chatBackTarget.js'
+import { chatBackTarget, hasScreenBehind } from './chatBackTarget.js'
 import ChatHeader, { BackButton, ExitArrow, chatsPanelAttributes } from './ChatHeader.jsx'
 import ChatList, { CHAT_LIST_ID, listScroller } from './ChatList.jsx'
 import { useChatPanelOpen } from './chatPanelStorage.js'
@@ -884,9 +884,9 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       const scroller = listScroller(screenRef.current?.querySelector('.v3-chat-list'))
       if (scroller) setColumnState(columnKey, { scrollTop: scroller.scrollTop })
       markPickedInPanel(key)
-      // With a screen to go back to, the browser's back leads there and not to the chat before. With none (a link, a
-      // reload) the chat before is what keeps the back inside the app.
-      if (replace && backTo) replace(chatPath(key))
+      // With a screen of the app behind this entry, the browser's back leads there and not to the chat before. With none
+      // (a link, a push notification) the chat before is what keeps the back inside the app.
+      if (replace && hasScreenBehind()) replace(chatPath(key))
       else openChat(key)
     }
   }

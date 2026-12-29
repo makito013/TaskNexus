@@ -409,6 +409,87 @@ describe('where the browser back leads', () => {
     expect(at()).toBe(addressOf(A))
   })
 
+  const forward = async () => {
+    await act(async () => {
+      window.history.forward()
+      await vi.advanceTimersByTimeAsync(50)
+    })
+    await settle()
+  }
+  const unfoldLab = () => press(within(list()).getByRole('button', { name: /^lab/, expanded: false }))
+
+  // An entry that is not the app's behind the link: a back that skips the chat before cannot land on it by chance.
+  const followLink = async (url) => {
+    window.history.pushState({}, '', '/outside')
+    window.history.pushState({}, '', url)
+    await start(url)
+  }
+
+  it('a link, A, Dashboard, back, C in the list: back to A', async () => {
+    await followLink(addressOf(A))
+    await press(inRail(/^Dashboard/))
+    await back()
+    expect(at()).toBe(addressOf(A))
+    await pickInList(C)
+    await back()
+    expect(at()).toBe(addressOf(A))
+  })
+
+  it('Projetos, A, Dashboard, back, C in the list: back to Projetos', async () => {
+    await start('/projects')
+    await press(rowInProjects(A))
+    await press(inRail(/^Dashboard/))
+    await back()
+    expect(at()).toBe(addressOf(A))
+    await pickInList(C)
+    await back()
+    expect(at()).toBe('/projects')
+  })
+
+  it('Projetos, A, B then C in the list: back to Projetos', async () => {
+    await start('/projects')
+    await press(rowInProjects(A))
+    await pickInList(B)
+    await pickInList(C)
+    expect(at()).toBe(addressOf(C))
+    await back()
+    expect(at()).toBe('/projects')
+  })
+
+  it('Projetos, A, C, back, forward, B: back to Projetos', async () => {
+    await start('/projects')
+    await press(rowInProjects(A))
+    await pickInList(C)
+    await back()
+    await forward()
+    expect(at()).toBe(addressOf(C))
+    await pickInList(B)
+    await back()
+    expect(at()).toBe('/projects')
+  })
+
+  it('Projetos, A, reload, C in the list: back to Projetos', async () => {
+    await start('/projects')
+    await press(rowInProjects(A))
+    cleanup()
+    // Not `start`: it rewrites the entry, and a reload keeps what the entry holds.
+    render(<AppV3 initialTheme="light" />)
+    await settle()
+    await pickInList(C)
+    await back()
+    expect(at()).toBe('/projects')
+  })
+
+  it('a link, A, C then B in the list: back to C', async () => {
+    await followLink(addressOf(A))
+    await pickInList(C)
+    await unfoldLab()
+    await pickInList(B)
+    expect(at()).toBe(addressOf(B))
+    await back()
+    expect(at()).toBe(addressOf(C))
+  })
+
   it('a chat opened by a notice in the middle keeps the one before it in the way back', async () => {
     rows = [A, B, { ...C, ...waiting }]
     await start('/projects')

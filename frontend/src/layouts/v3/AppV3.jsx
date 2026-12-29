@@ -22,7 +22,7 @@ import {
   workspacePath,
 } from './modules.js'
 import { locationToRemember, moduleEntryTarget } from './moduleMemory.js'
-import { chatEntryOf } from './modules/chat/chatBackTarget.js'
+import { chatEntryOf, pushedEntryState } from './modules/chat/chatBackTarget.js'
 import { ArtifactsViewProvider } from './ArtifactsViewContext.jsx'
 import { BoardViewProvider } from './BoardViewContext.jsx'
 import ArtifactsScreen from './modules/artifacts/ArtifactsScreen.jsx'
@@ -103,7 +103,7 @@ export default function AppV3({ initialTheme }) {
   pathRef.current = path
   const navigate = useCallback((to) => runGuarded(() => {
     const viewOf = (address) => routeForPath(new URL(address, window.location.origin).pathname)?.view
-    const swap = () => navigateNow(to)
+    const swap = () => navigateNow(to, pushedEntryState())
     if (viewOf(pathRef.current) === 'workspace' && viewOf(to) === 'chat') openChatWithTransition(swap, to)
     else {
       endChatOpenTransition()
@@ -113,7 +113,7 @@ export default function AppV3({ initialTheme }) {
   // A chat picked in the list beside another one takes its place in the history (ChatScreen says when).
   const replaceChat = useCallback((to) => {
     endChatOpenTransition()
-    replace(to)
+    replace(to, window.history.state)
   }, [replace])
   const [islandReport, setIslandReport] = useState(null)
 
