@@ -104,12 +104,17 @@ export default function AppV3({ initialTheme }) {
   const navigate = useCallback((to) => runGuarded(() => {
     const viewOf = (address) => routeForPath(new URL(address, window.location.origin).pathname)?.view
     const swap = () => navigateNow(to)
-    if (viewOf(pathRef.current) === 'workspace' && viewOf(to) === 'chat') openChatWithTransition(swap)
+    if (viewOf(pathRef.current) === 'workspace' && viewOf(to) === 'chat') openChatWithTransition(swap, to)
     else {
       endChatOpenTransition()
       swap()
     }
   }), [runGuarded, navigateNow])
+  // A chat picked in the list beside another one takes its place in the history (ChatScreen says when).
+  const replaceChat = useCallback((to) => {
+    endChatOpenTransition()
+    replace(to)
+  }, [replace])
   const [islandReport, setIslandReport] = useState(null)
 
   // Read once: after the redirect the query string is gone from the address.
@@ -181,6 +186,7 @@ export default function AppV3({ initialTheme }) {
       // person stays on a screen with unsaved work.
       runGuarded(() => {
         if (moduleId === 'projects') setArrival({ moduleId: 'projects', kind: entry.arrival, to: entry.to })
+        endChatOpenTransition()
         navigateNow(entry.to)
       })
     },
@@ -195,6 +201,7 @@ export default function AppV3({ initialTheme }) {
       runGuarded(() => {
         skipLevelFocusRef.current = true
         setArrival({ moduleId: 'projects', kind: 'scope', to })
+        endChatOpenTransition()
         navigateNow(to)
       })
     },
@@ -270,7 +277,7 @@ export default function AppV3({ initialTheme }) {
   let screenKey
   if (isChat) {
     Screen = ChatScreen
-    screenProps = { sessionKey: route.sessionKey, backTo: chatFrom }
+    screenProps = { sessionKey: route.sessionKey, backTo: chatFrom, replace: replaceChat }
   } else if (isWorkspace) {
     Screen = ProjectsScreen
     // A key per workspace: each one starts with a clean screen state.

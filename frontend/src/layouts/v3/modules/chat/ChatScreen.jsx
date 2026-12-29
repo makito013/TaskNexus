@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import NoticesButton from '../../components/NoticesButton/NoticesButton.jsx'
+import { useAnnounce } from '../../components/StatusAnnouncer/StatusAnnouncer.jsx'
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
 import { api } from '../../../../services/api.js'
 import { runningShellCount } from '../../../../utils/chatEvents.js'
 import { useIslandReport } from '../../IslandContext.jsx'
 import { useProjectsView } from '../../ProjectsViewContext.jsx'
 import { withoutKeys } from '../../sessions/automationChats.js'
+import { chatPath } from '../../sessions/chatPath.js'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { parseSessionKey } from '../projects/agentBoard.js'
 import { agentInitials } from '../projects/AgentCard.jsx'
@@ -65,6 +67,8 @@ const REFUSED_STATES = ['not_found']
 // of the "working" line.
 const AGENT_CONTROLS = '[data-agent-id], .v3-chat-agents-button, .v3-chat-working__open'
 const AGENTS_TITLE = '.v3-chat-agents__title'
+// Where the focus stays when the opened chat is ready: the person is already doing something there.
+const FOCUS_IN_USE = '.v3-chat, .v3-assistant__window'
 const HEADER_MENU_BUTTON = '.v3-chat-header .v3-chat-menu__button'
 const agentRow = (root, id) => [...(root?.querySelectorAll('[data-agent-id]') ?? [])].find((node) => node.getAttribute('data-agent-id') === id) ?? null
 const AGENTS_CLOSED = { level: 'closed', id: null, back: 'closed', from: null }
@@ -245,7 +249,7 @@ function usePtyLookup(sessionKey, refused, livePty) {
 // (reached by "Voltar"). Both stay mounted and the stylesheet shows one: switching views never touches
 // the socket (it lives in the host) nor the thread's scroll. The view is plain local state: it needs no
 // provider because nothing outside this screen reads it.
-function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOverride, backTo, visitRef, firstMessageStore }) {
+function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOverride, backTo, replace, visitRef, firstMessageStore }) {
   const sessions = useProjectsSessions()
   const { chats, hiddenChats, hiddenKeys, liveByKey, graceKeys, loaded, liveAvailable, refresh, openChat, registerCreated, setFocusedKey, goTo } = sessions
   const { state, connection } = session
@@ -635,10 +639,12 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   )
   const knownFirstMessages = useFirstMessages(projectChats, sessionKey, firstMessageStore)
   const { remember } = firstMessageStore
+  // On its first render the view still gets the thread of the chat that was open before (the host resets it in an effect).
+  const [messagesAtMount] = useState(state.messages)
   // The open chat's first message is kept too, so its row does not lose the title when another chat is opened.
   useEffect(() => {
-    if (firstMessage) remember(sessionKey, firstMessage)
-  }, [remember, sessionKey, firstMessage])
+    if (firstMessage && state.messages !== messagesAtMount) remember(sessionKey, firstMessage)
+  }, [remember, sessionKey, firstMessage, state.messages, messagesAtMount])
   const fallbackTitles = useMemo(
     () => ({ ...knownFirstMessages, [sessionKey]: firstMessage || knownFirstMessages[sessionKey] }),
     [knownFirstMessages, sessionKey, firstMessage],
@@ -685,6 +691,20 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     previousVisionRef.current = vision
     if (!wasPending) screenRef.current?.querySelector('.v3-chat-header__title')?.focus()
   }, [vision])
+
+  // A chat opened from Projetos takes the focus to its title, or says its name when the focus belongs elsewhere (the
+  // terminal takes it by itself). A layout effect: inside the opening transition, and before the assistant looks for a
+  // heading to focus. It waits for the motor of a chat just created.
+  const announce = useAnnounce()
+  useLayoutEffect(() => {
+    const visit = visitRef.current
+    if (visit.landed || visionPending) return
+    const heading = screenRef.current?.querySelector('.v3-chat-panel h1')
+    if (!heading) return
+    visit.landed = true
+    if (inTerminal || document.activeElement?.closest(FOCUS_IN_USE)) announce(`Conversa aberta: ${title}`)
+    else heading.focus({ preventScroll: true })
+  })
 
   // A switch to the chat answered and the terminal is gone: ask for the chat socket and a fresh poll.
   useEffect(() => {
@@ -864,7 +884,10 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
       const scroller = listScroller(screenRef.current?.querySelector('.v3-chat-list'))
       if (scroller) setColumnState(columnKey, { scrollTop: scroller.scrollTop })
       markPickedInPanel(key)
-      openChat(key)
+      // With a screen to go back to, the browser's back leads there and not to the chat before. With none (a link, a
+      // reload) the chat before is what keeps the back inside the app.
+      if (replace && backTo) replace(chatPath(key))
+      else openChat(key)
     }
   }
 
@@ -1218,7 +1241,8 @@ function useTabletWindow() {
 
 // backTo: path (with its query) of the last screen that is not a chat, where the header's "‹" arrow leads; null when
 // unknown (a link, a reload), and the arrow then leads to the workspace of the chat.
-export default function ChatScreen({ sessionKey, backTo = null }) {
+// replace(path): goes to a path in place of the current history entry; without it every chat adds one.
+export default function ChatScreen({ sessionKey, backTo = null, replace = null }) {
   const session = useChatSessionContext()
   const [engineOverrides, setEngineOverride] = useEngineOverrides()
   // ONE read of the workspace registry per visit to the chat route: this component is not remounted when the
@@ -1228,9 +1252,10 @@ export default function ChatScreen({ sessionKey, backTo = null }) {
   const [initialIndex] = useState(() => getProjectsRead().registryIndex)
   const registry = useWorkspaceRegistry({ initialIndex })
   const firstMessageStore = useFirstMessagesStore()
-  // A visit is this mount; `over` once its first chat set the panel up, or another chat was opened.
-  const visitRef = useRef({ firstKey: sessionKey, over: false })
-  if (sessionKey !== visitRef.current.firstKey) visitRef.current.over = true
+  // A visit is this mount; `over` once its first chat set the panel up, or another chat was opened. `landed` once that
+  // chat, when it came from Projetos, took the focus or said its name.
+  const visitRef = useRef({ firstKey: sessionKey, over: false, landed: projectsScopeKeyOf(backTo) === null })
+  if (sessionKey !== visitRef.current.firstKey) Object.assign(visitRef.current, { over: true, landed: true })
   const { goTo } = useProjectsSessions()
   const tablet = useTabletWindow()
   const phone = useMediaQuery(PHONE_QUERY)
@@ -1246,5 +1271,5 @@ export default function ChatScreen({ sessionKey, backTo = null }) {
       </section>
     )
   }
-  return <ChatView key={sessionKey} sessionKey={sessionKey} session={session} registry={registry} engineOverrides={engineOverrides} setEngineOverride={setEngineOverride} backTo={backTo} visitRef={visitRef} firstMessageStore={firstMessageStore} />
+  return <ChatView key={sessionKey} sessionKey={sessionKey} session={session} registry={registry} engineOverrides={engineOverrides} setEngineOverride={setEngineOverride} backTo={backTo} replace={replace} visitRef={visitRef} firstMessageStore={firstMessageStore} />
 }
