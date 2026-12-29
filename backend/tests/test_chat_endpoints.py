@@ -215,6 +215,31 @@ def test_a_typed_model_outside_the_catalog_runs_the_chat_and_never_joins_the_cat
     assert refused.value.code == "model_not_allowed"
 
 
+def test_a_typed_model_switched_away_from_stays_out_of_the_catalog_after_a_reopen(env):
+    typed = "claude-haiku-4-5"
+    before = set(_catalog(env))
+    env.engine.server_info = {"models": [{"value": "brand-new"}, {"value": typed}]}
+    key = env.create(model=typed, first_message="hello")
+    wait_until(lambda: "turn.ended" in env.kinds(key))
+    wait_until(lambda: "brand-new" in _catalog(env))
+
+    # Same process after the switch: the CLI still lists the model it was started with.
+    env.engine.server_info = {"models": [{"value": "after-switch"}, {"value": typed}]}
+    env.client.portal.call(env.main.chat_service.set_model, key, "sonnet")
+    _send_by_ws(env, key, "after the switch")
+    wait_until(lambda: "after-switch" in _catalog(env))
+    assert env.session(key)["model"] == "sonnet"
+
+    env.client.post(f"/api/chat/sessions/{key}/close")
+    # Resumed in another model, the real CLI (2.1.358) no longer lists the typed one.
+    env.engine.server_info = {"models": [{"value": "after-reopen"}]}
+    _send_by_ws(env, key, "again")
+    wait_until(lambda: "after-reopen" in _catalog(env))
+
+    assert env.engine.specs[-1].resume and env.engine.specs[-1].model == "sonnet"
+    assert set(_catalog(env)) == before | {"brand-new", "after-switch", "after-reopen"}
+
+
 def test_creating_and_starting_a_chat_never_walks_the_projects_root(env, monkeypatch):
     # The walk of PROJECTS_ROOT took 15 to 30 s on a real root and ran on the event loop, four times per chat.
     def no_scan(*_args, **_kwargs):
@@ -1773,6 +1798,24 @@ def test_a_message_sent_right_after_the_switch_during_the_start_runs_in_the_chos
         await asyncio.sleep(0.1)
         engine.gate.set()
         await asyncio.gather(start, switch, send)
+
+    env.client.portal.call(race)
+
+    calls = engine.last.calls
+    assert calls.index(("set_model", "sonnet")) < calls.index(("query", "after the switch"))
+
+
+def test_a_message_sent_right_after_the_switch_on_a_live_chat_runs_in_the_chosen_model(env):
+    service, engine = env.main.chat_service, env.engine
+
+    async def race():
+        key = (await service.create(PROJECT, "claude", first_message="hi"))["session_key"]
+        await _until(lambda: engine.processes and engine.last.queries)
+        await _until(lambda: not service.manager.get(key).turn_running)
+        switch = asyncio.ensure_future(service.set_model(key, "sonnet"))
+        send = asyncio.ensure_future(service.send(key, "after the switch"))
+        await asyncio.gather(switch, send)
+        await _until(lambda: ("query", "after the switch") in engine.last.calls)
 
     env.client.portal.call(race)
 

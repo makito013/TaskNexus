@@ -712,10 +712,12 @@ class ChatService:
 
     async def set_model(self, key: str, model: str) -> None:
         await self._refuse_during_run(key)
-        await self._require_model_in_catalog(model)
         # Same race and same answer as `set_permission_mode` below: a start in flight has already read the row, so a
         # model written now would be announced and never reach that process. The lock waits for the start to end.
         async with self.session_lock(key):
+            # Inside the lock on purpose: every read ahead of it lets a `send` that arrived later take the lock first,
+            # and its message would reach a live process before the switch.
+            await self._require_model_in_catalog(model)
             runtime = self.manager.get(key)
             if runtime is None:
                 await self.chat_store.update_chat_session(key, model=model)
