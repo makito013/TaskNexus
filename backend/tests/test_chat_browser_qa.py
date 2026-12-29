@@ -9,6 +9,8 @@ import pytest
 
 from app.chat import browser
 from app.chat.engine import SpawnFailed, UnattendedPolicy
+from app.chat.errors import ChatCommandError
+from app.chat.runtime import ChatRuntime
 from app.chat.sdk_engine import AgentSdkEngine
 from tests.chat_fakes import Rig
 from tests.test_chat_endpoints import env, wait_until  # noqa: F401  (fixture)
@@ -168,3 +170,97 @@ def test_the_command_in_a_closed_chat_opens_it_and_tells_the_state(env, start_fa
 
     assert env.engine.last.queries == [browser.chrome_command_prompt(status)]
     assert [e["payload"]["text"] for e in env.events(key)["events"] if e["kind"] == "message.user"] == ["hi", "/chrome"]
+
+
+# -- `/chrome` while its status query is still running ---------------------------------------------------------------
+
+
+@pytest.fixture
+def hanging_status(monkeypatch):
+    """A browser server whose state never arrives, with a short deadline."""
+    monkeypatch.setattr(ChatRuntime, "chrome_status_seconds", 0.3)
+
+    def hang(rig: Rig) -> asyncio.Event:
+        asked = asyncio.Event()
+
+        async def get_mcp_status():
+            asked.set()
+            await asyncio.Event().wait()
+
+        rig.engine.last.get_mcp_status = get_mcp_status
+        return asked
+
+    return hang
+
+
+@pytest.mark.asyncio
+async def test_an_interrupt_during_the_status_query_ends_the_turn_and_frees_the_chat(db, hanging_status):
+    async def silent(process, text):
+        return None
+
+    async with Rig(db) as rig:
+        rig.engine.on_query = silent
+        runtime = await rig.start(chrome=True)
+        asked = hanging_status(rig)
+        sending = asyncio.ensure_future(runtime.submit("send", text="/chrome"))
+        await asyncio.wait_for(asked.wait(), 2)
+        await runtime.submit("interrupt")
+        await sending
+        await rig.wait_for(lambda: not runtime.turn_running)
+        calls = [call[0] for call in rig.engine.last.calls]
+
+    assert calls[:2] == ["query", "interrupt"] and rig.engine.violations == []
+
+
+@pytest.mark.asyncio
+async def test_messages_sent_during_the_status_query_follow_it_in_order(db, hanging_status):
+    async with Rig(db) as rig:
+        runtime = await rig.start(chrome=True)
+        asked = hanging_status(rig)
+        sending = [asyncio.ensure_future(runtime.submit("send", text="/chrome"))]
+        await asyncio.wait_for(asked.wait(), 2)
+        sending += [asyncio.ensure_future(runtime.submit("send", text=text)) for text in ("second", "third")]
+        await asyncio.gather(*sending)
+        await rig.wait_for(lambda: len(rig.engine.last.queries) == 3 and not runtime.turn_running)
+        queries = list(rig.engine.last.queries)
+
+    assert queries == [browser.chrome_command_prompt(browser.UNCONFIRMED), "second", "third"]
+
+
+@pytest.mark.asyncio
+async def test_a_process_that_dies_during_the_status_query_does_not_leave_the_chat_running(db, hanging_status):
+    async with Rig(db) as rig:
+        runtime = await rig.start(chrome=True)
+        asked = hanging_status(rig)
+
+        async def refused(process, text):
+            raise RuntimeError("the process is gone")
+
+        rig.engine.on_query = refused
+        sending = asyncio.ensure_future(runtime.submit("send", text="/chrome"))
+        await asyncio.wait_for(asked.wait(), 2)
+        rig.engine.last.die()
+        (outcome,) = await asyncio.gather(sending, return_exceptions=True)
+        await rig.wait_for(lambda: not runtime.alive)
+
+    assert isinstance(outcome, ChatCommandError) and not runtime.turn_running
+
+
+# -- `/chrome` in the menus --------------------------------------------------------------------------------------------
+
+
+def test_the_menu_of_a_chat_offers_the_command(env):  # noqa: F811
+    key = env.create()
+    items = {item["name"]: item for item in env.client.get(f"/api/chat/sessions/{key}/commands").json()}
+
+    assert items["chrome"]["handling"] == "dispatch"
+
+
+@pytest.mark.xfail(strict=True, reason="card 349 QA: the seed of /chrome is `dispatch` for every screen, so the editor of "
+                                       "automations offers a command that no automation expands")
+def test_the_editor_of_automations_does_not_offer_the_command(env):  # noqa: F811
+    response = env.client.get("/api/automations/commands", params={"agent_id": "claude"})
+    offered = {item["name"] for item in response.json() if item["handling"] == "dispatch"}
+
+    assert response.status_code == 200 and "compact" in offered
+    assert "chrome" not in offered
