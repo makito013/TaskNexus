@@ -424,6 +424,9 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const loading = visionPending || (!state.replayComplete && !failureBanner && (WAITING_STATES.includes(connection.state) || graceKeys.includes(sessionKey)))
   const ptyLookup = usePtyLookup(sessionKey, notFound, liveByKey?.[sessionKey]?.engine === 'pty')
   const running = state.turn.running
+  const currentModel = state.model ?? meta?.model ?? null
+  // A spawn or resume that failed can still be fixed by another model; with no engine there is nothing to switch.
+  const modelBlocked = failureBanner?.kind === 'engine_unavailable'
   const pending = state.cards.filter((card) => card.status === 'pending')
   const commands = useChatCommands(sessionKey, state.commandsVersion)
   // "Enviar de novo" only while nothing else is in flight: during the opening replay, with no live socket
@@ -754,6 +757,13 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
     setModeFailed(false)
   }, [permissionMode, sessionKey])
 
+  // The socket queues a frame while it is closed; a switch declared refused must not leave later, so none is sent.
+  const { setModel: sendModel } = session
+  const chooseModel = useCallback(
+    (model) => (connection.state === 'open' ? sendModel(model) : null),
+    [connection.state, sendModel],
+  )
+
   const viewPending = () => {
     if (agentsLevel === 'detail') {
       // The thread is hidden behind the detail: go back to where the detail came from, then the card.
@@ -986,7 +996,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               title={title}
               agentName={agentName}
               projectName={projectName}
-              model={state.model ?? meta?.model ?? null}
+              model={currentModel}
               mode={permissionMode}
               modeControl={(
                 <PermissionModeControl
@@ -1012,10 +1022,10 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               renameError={actions.renameError === sessionKey}
               renameBusy={actions.busyKey === sessionKey}
               onRename={(name) => actions.renameChat(sessionKey, name)}
-              disabled={Boolean(failureBanner)}
+              disabled={modelBlocked}
               onEnd={() => setEndTarget(meta ?? { session_key: sessionKey, display_name: title })}
               onInterrupt={session.interrupt}
-              onOpenModel={() => setModelOpen(true)}
+              onOpenModel={currentModel || state.replayComplete ? () => setModelOpen(true) : undefined}
               onOpenConnectors={() => setConnectors({ origin: 'menu' })}
               onOpenTerminal={failureBanner?.kind === 'spawn_failed' ? undefined : () => setSwitchDialog({ key: sessionKey, direction: 'pty' })}
               onBack={phone ? () => setView('list') : undefined}
@@ -1088,10 +1098,11 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
             <SubagentsAnnouncer entries={subagentEntries} live={state.replayComplete} />
             {modelOpen ? (
               <ModelCard
-                currentModel={state.model ?? meta?.model ?? null}
+                currentModel={currentModel}
                 rejected={state.rejected}
-                disabled={Boolean(failureBanner)}
-                setModel={session.setModel}
+                disabled={modelBlocked}
+                setModel={chooseModel}
+                cancelRequest={cancelRequest}
                 onClose={() => {
                   setModelOpen(false)
                   focusComposer()

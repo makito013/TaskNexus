@@ -8,14 +8,18 @@ import { chatApi } from '../../../../../services/chatApi.js'
 //
 // Vocabulary: the conversation reports the model by the alias the user chose and then by the name the
 // CLI resolved ("haiku" then "claude-haiku-4-5-..."). A catalog entry is "the current one" when its
-// value equals the reported model or is contained in it. The first change of `currentModel` after an
-// apply is the confirmation, and the card shows the NAME OF THE ENTRY that was chosen (never the
-// resolved name). A `command.rejected` with the request id of the apply is the error.
+// value equals the reported model or, when no value equals it, is contained in it. An apply is confirmed
+// only when `currentModel` becomes exactly the requested value (other changes, like the `init` of the
+// default model, are not an answer), and the card shows the NAME OF THE ENTRY that was chosen (never the
+// resolved name). The error is a `command.rejected` with the request id of the apply, or no answer within
+// APPLY_TIMEOUT_MS. A confirmation that arrives after a timeout or a `process_error` still counts: a start
+// in flight can take longer than the card waits.
 //
 //   currentModel   state.model of the conversation
 //   rejected       state.rejected of the conversation ({ requestId, code, message } | null)
 //   disabled       the chat refused (spawn / resume / engine): the card cannot apply anything
 //   setModel(value) -> requestId | null
+//   cancelRequest(requestId)  takes back a frame still queued when the card gives up on it
 //   onClose()
 export function isCurrentModel(entryValue, currentModel) {
   if (!entryValue || !currentModel) return false
@@ -24,14 +28,20 @@ export function isCurrentModel(entryValue, currentModel) {
   return current === value || current.includes(value)
 }
 
+export const APPLY_TIMEOUT_MS = 35000
+
+// The failures after which the requested model may still be applied.
+const RECOVERABLE_REASONS = new Set(['timeout', 'process_error'])
+const noCancel = () => false
+
 function entryName(entry) {
   return entry.display_name || entry.value
 }
 
-export default function ModelCard({ currentModel, rejected = null, disabled = false, setModel, onClose }) {
+export default function ModelCard({ currentModel, rejected = null, disabled = false, setModel, cancelRequest = noCancel, onClose }) {
   const [catalog, setCatalog] = useState({ status: 'loading', entries: [] })
   const [attempt, setAttempt] = useState(0)
-  // { value, name, requestId, baseline, phase: 'applying' | 'applied' | 'error' }
+  // { value, name, requestId, phase: 'applying' | 'applied' | 'error', reason }
   const [apply, setApply] = useState(null)
   const [focusIndex, setFocusIndex] = useState(0)
   const itemRefs = useRef([])
@@ -59,17 +69,33 @@ export default function ModelCard({ currentModel, rejected = null, disabled = fa
     titleRef.current?.focus()
   }, [])
 
-  // The confirmation and the refusal of an apply in flight.
+  // The confirmation and the refusal of an apply. The confirmation is checked first.
   useEffect(() => {
-    if (!apply || apply.phase !== 'applying') return
-    if (rejected && rejected.requestId === apply.requestId) {
-      setApply((current) => (current ? { ...current, phase: 'error' } : current))
-    } else if (currentModel !== apply.baseline) {
+    if (!apply || apply.phase === 'applied') return
+    const awaited = apply.phase === 'applying'
+      || (apply.requestId !== null && RECOVERABLE_REASONS.has(apply.reason))
+    if (awaited && currentModel === apply.value) {
       setApply((current) => (current ? { ...current, phase: 'applied' } : current))
+    } else if (apply.phase === 'applying' && rejected && rejected.requestId === apply.requestId) {
+      setApply((current) => (current ? { ...current, phase: 'error', reason: rejected.code } : current))
     }
   }, [apply, currentModel, rejected])
 
-  const currentIndex = catalog.entries.findIndex((entry) => isCurrentModel(entry.value, currentModel))
+  // The clock of an apply in flight. Its own effect, so that other changes of the model never restart it.
+  const pendingRequestId = apply?.phase === 'applying' ? apply.requestId : null
+  useEffect(() => {
+    if (pendingRequestId === null) return undefined
+    const timer = setTimeout(() => {
+      cancelRequest(pendingRequestId)
+      setApply((current) => (current ? { ...current, phase: 'error', reason: 'timeout' } : current))
+    }, APPLY_TIMEOUT_MS)
+    return () => clearTimeout(timer)
+  }, [pendingRequestId, cancelRequest])
+
+  const exactIndex = catalog.entries.findIndex((entry) => entry.value === currentModel)
+  const currentIndex = exactIndex >= 0
+    ? exactIndex
+    : catalog.entries.findIndex((entry) => isCurrentModel(entry.value, currentModel))
   useEffect(() => {
     setFocusIndex(currentIndex >= 0 ? currentIndex : 0)
   }, [currentIndex, catalog.entries.length])
@@ -77,13 +103,9 @@ export default function ModelCard({ currentModel, rejected = null, disabled = fa
   const applying = apply?.phase === 'applying'
   const choose = useCallback(
     (entry) => {
-      if (disabled || applying || isCurrentModel(entry.value, currentModel)) return
+      if (disabled || applying || entry.value === currentModel) return
       const requestId = setModel(entry.value)
-      if (requestId === null) {
-        setApply({ value: entry.value, name: entryName(entry), requestId: null, baseline: currentModel, phase: 'error' })
-        return
-      }
-      setApply({ value: entry.value, name: entryName(entry), requestId, baseline: currentModel, phase: 'applying' })
+      setApply({ value: entry.value, name: entryName(entry), requestId, phase: requestId === null ? 'error' : 'applying' })
     },
     [applying, currentModel, disabled, setModel],
   )
@@ -115,6 +137,7 @@ export default function ModelCard({ currentModel, rejected = null, disabled = fa
   }
 
   const currentEntry = catalog.entries[currentIndex]
+  const exactEntry = catalog.entries[exactIndex]
   return (
     <section className="v3-chat-model" role="group" aria-label="Modelo desta conversa" onKeyDown={onKeyDown}>
       <header className="v3-chat-model__head">
@@ -122,6 +145,9 @@ export default function ModelCard({ currentModel, rejected = null, disabled = fa
         <Button size="sm" variant="text" onClick={onClose}>Fechar</Button>
       </header>
       <p className="v3-chat-model__sub v3-type-caption">A troca vale a partir da próxima resposta. A conversa não reinicia.</p>
+      <p className="v3-chat-model__note v3-type-body-sm">
+        Atual: {exactEntry ? entryName(exactEntry) : currentModel || 'Padrão do agente'}
+      </p>
 
       {disabled ? <p className="v3-chat-model__note v3-type-body-sm">O chat está indisponível.</p> : null}
 
@@ -142,7 +168,7 @@ export default function ModelCard({ currentModel, rejected = null, disabled = fa
       {catalog.status === 'ready' ? (
         <div role="radiogroup" aria-label="Modelos disponíveis" className="v3-chat-model__list">
           {catalog.entries.map((entry, index) => {
-            const current = isCurrentModel(entry.value, currentModel)
+            const current = exactIndex >= 0 ? index === exactIndex : isCurrentModel(entry.value, currentModel)
             const busy = applying && apply.value === entry.value
             return (
               <button
@@ -181,7 +207,7 @@ export default function ModelCard({ currentModel, rejected = null, disabled = fa
       ) : null}
       {apply?.phase === 'error' ? (
         <p className="v3-chat-model__result v3-chat-model__result--err v3-type-body-sm" role="alert">
-          Não foi possível trocar o modelo. O modelo atual continua {currentEntry ? entryName(currentEntry) : currentModel || 'o mesmo'}.
+          Não foi possível trocar o modelo. O modelo atual continua {currentEntry ? entryName(currentEntry) : currentModel || 'Padrão do agente'}.
         </p>
       ) : null}
     </section>
