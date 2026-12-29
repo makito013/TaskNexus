@@ -298,6 +298,7 @@ def test_a_selection_never_offers_the_conversation_grant():
     "https://example.com?@localhost", "example.com#@localhost", "https://example.com\\@localhost",
     "https://example.com/busca?q=a\u00e7\u00e3o", "example.com/\uff20x", "https://xn--caf-dma.example/", "https://1.example.com",
     "https://localhost.example.com", "https://notlocal.example", "https://ts.net.example.com",
+    "https://home.example.com", "https://localdomain.example.com",
 ])
 def test_addresses_the_grant_covers(url):
     assert browser.session_grant_possible(P + "navigate", {"url": url}, "default") is True
@@ -321,6 +322,7 @@ LOCAL_URLS = [
     "http://0x7f000001", "http://0177.0.0.1/", "http://127.0.0.0x1/", "http://192.168.0.10/", "http://8.8.8.8/", "8.8.8.8",
     "http://[::1]/", "http://[::1]:8000/", "http://[::ffff:127.0.0.1]/", "[::1]/x", "http://printer/", "intranet/x",
     "http://nas.local/", "nas.local.", "http://nas.lan/", "http://nas.internal/", "http://nas.home.arpa/",
+    "http://nas.home/", "http://nas.localdomain/", "http://localhost.localdomain./",
     "https://host.tail0000.ts.net/", "host.tail0000.ts.net", "https://HOST.tail0000.TS.NET.:8443/x",
 ]
 DISGUISED_LOCAL_URLS = [
@@ -335,6 +337,8 @@ DISGUISED_LOCAL_URLS = [
     "example.com\uff0f@localhost/x",
     "http://example.com:80:80/", "http://example.com:x/", "http://@/", "http://./", "http://*.example.com/",
     "ba\u200bck",
+    # Unassigned in the Unicode of Python 3.12, letters and digits for a newer URL parser.
+    "http://a.\U0001cce1ocalhost/", "http:/\U0001ccf2\U0001ccf1/example.com",
 ]
 
 

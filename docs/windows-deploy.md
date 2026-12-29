@@ -179,7 +179,7 @@ exemplo, depois de 30 minutos parado), e não vale no modo de planejamento.
 
 **Endereços locais.** Mesmo com essa liberação, abrir um endereço local ou do
 próprio TaskNexus pede cartão a cada vez: `localhost`, qualquer IP, nome sem ponto,
-`.local`, `.lan`, `.internal`, `.home.arpa`, `*.ts.net`, o nome da máquina e os hosts
+`.local`, `.lan`, `.internal`, `.home.arpa`, `.localdomain`, `.home`, `*.ts.net`, o nome da máquina e os hosts
 de `CHAT_ALLOWED_HOSTS`, `CHAT_ALLOWED_ORIGINS` e `HOOK_CALLBACK_BASE_URL`. Testar um
 app em `localhost` pede, portanto, um cartão por endereço aberto.
 

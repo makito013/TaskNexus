@@ -91,8 +91,11 @@ def _batch_is_forbidden(tool_input: object) -> bool:
     return any(name in _FORBIDDEN_IN_BATCH for name in names)
 
 
+# What a URL parser strips from both ends: C0 controls and space.
+_URL_EDGES = "".join(map(chr, range(33)))
+
 # Names that only a local network resolves.
-_LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".internal", ".home.arpa")
+_LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".internal", ".home.arpa", ".localdomain", ".home")
 
 
 def _host_is_public(host: str) -> bool:
@@ -110,12 +113,14 @@ def _url_is_grantable(url: object) -> bool:
     - any other scheme (`javascript:`, `file:`) and what could be read as one: `host:port` with no scheme, a leading slash;
     - local addresses and those of this app, whose screen could approve the cards of the agent (owner decision D1).
     The host is what Chrome would read. So no NFKC here: it would turn a fullwidth `/` or `?`, which Chrome keeps inside
-    the authority, into the end of it. An authority that is not plain ASCII asks."""
+    the authority, into the end of it. An authority that is not plain ASCII asks.
+    Only what a URL parser removes is removed: a character unknown to the Unicode of this Python may be a letter or a
+    digit for a newer browser."""
     if not isinstance(url, str):
         return False
     if url.strip().casefold() in ("back", "forward"):
         return True
-    plain = _without_invisible(url)
+    plain = re.sub(r"[\t\r\n]", "", url).strip(_URL_EDGES)
     scheme = re.match(r"https?://", plain, re.IGNORECASE)
     authority = re.split(r"[/\\?#]", plain[scheme.end():] if scheme else plain, maxsplit=1)[0]
     if not authority.isascii() or (scheme is None and ":" in authority):
