@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import json
+import logging
 import mimetypes
 import socket
 import sys
@@ -2679,9 +2680,31 @@ async def _require_valid_card_status(status: str | None) -> None:
         raise HTTPException(status_code=400, detail=erro)
 
 
+# Whether the last read of the runs of the board failed: the board is read every 5 s, so only the change is logged.
+_card_last_runs_failing = False
+
+
+async def _attach_last_runs(cards: list[dict]) -> None:
+    """Give every card and nested subcard its own `last_run`, with one read. A failure leaves them all without it: the
+    board (and its questions) matters more than the run signal."""
+    global _card_last_runs_failing
+    every_card = [card for top in cards for card in (top, *top.get("subcards", []))]
+    try:
+        runs = await automation_service.last_runs_of_cards([card["id"] for card in every_card])
+    except Exception as exc:
+        if not _card_last_runs_failing:
+            logging.getLogger(__name__).warning("could not read the last runs of the cards: %s", type(exc).__name__)
+        _card_last_runs_failing = True
+        return
+    _card_last_runs_failing = False
+    for card in every_card:
+        card["last_run"] = runs.get(card["id"])
+
+
 @app.get("/api/cards", response_model=list[Card])
 async def list_cards(projeto_id: list[str] | None = Query(default=None)):
     cards = await card_store.list_top_level(projeto_id)
+    await _attach_last_runs(cards)
     return [Card(**_hydrate_card_images(c)) for c in cards]
 
 
