@@ -9,7 +9,7 @@ import ToastHost from '../../components/Toast/ToastHost.jsx'
 import ViewerShell from '../viewer/ViewerShell.jsx'
 import ChatScreen from './ChatScreen.jsx'
 import ChatSessionHost from './ChatSessionHost.jsx'
-import { FakeWebSocket, frames, lastSocket, resetSockets } from './chatTestKit.js'
+import { FakeWebSocket, frames, lastSocket, openChip, resetSockets } from './chatTestKit.js'
 
 // The whole chat screen with the viewer shell: a path in the agent's text, in a tool chip and in the plan of an
 // approval card. What is checked is the request that goes out, to the conversation of THIS screen.
@@ -92,6 +92,7 @@ describe('ChatScreen: file links in the thread', () => {
         { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'cat src/app.py' } },
       ]),
     )
+    for (const chip of document.querySelectorAll('.v3-chat-chip')) await openChip(chip)
 
     const buttons = screen.getAllByRole('button', { name: /^Abrir .+ no visualizador$/ })
     expect(buttons).toHaveLength(1)
@@ -123,6 +124,7 @@ describe('ChatScreen: file links in the thread', () => {
         { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'src/app.py' } },
       ]),
     )
+    await openChip(document.querySelector('.v3-chat-chip'))
 
     expect(pathButtons()).toHaveLength(0)
     expect(screen.queryByRole('button', { name: /^Abrir .+ no visualizador$/ })).toBeNull()

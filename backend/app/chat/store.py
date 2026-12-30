@@ -553,6 +553,49 @@ class ChatStore:
                 parents.setdefault(row["task_id"], row["parent"])
         return parents
 
+    async def ended_subagent_parents(self, session_key: str, cutoff: int) -> set[str]:
+        """The parent tool uses whose last lifecycle event up to `cutoff` is a `subagent.ended` (card 423). One that
+        started again after its end is running, so it is not here."""
+        async with self._tx_lock:
+            async with self._conn.execute(
+                "SELECT kind, json_extract(payload, '$.parent_tool_use_id') AS parent FROM chat_events "
+                "WHERE session_key = ? AND seq <= ? AND kind IN ('subagent.started', 'subagent.ended') ORDER BY seq",
+                (session_key, cutoff),
+            ) as cursor:
+                rows = await cursor.fetchall()
+        last_kind = {row["parent"]: row["kind"] for row in rows if row["parent"]}
+        return {parent for parent, kind in last_kind.items() if kind == "subagent.ended"}
+
+    async def subagent_events_since(
+        self, session_key: str, parent_tool_use_id: str, since: int
+    ) -> tuple[list[dict], int, bool]:
+        """What one sub-agent did (its tool calls and results), oldest first, with seq > since: at most
+        `MAX_EVENTS_PAGE` events. Same shape as `events_since`: (events, last_seq of the session, has_more).
+        The log is read from the first start of the sub-agent on (from the beginning when it has none)."""
+        async with self._tx_lock:
+            async with self._conn.execute(
+                "SELECT MIN(seq) AS seq FROM chat_events WHERE session_key = ? AND kind = 'subagent.started' "
+                "AND json_extract(payload, '$.parent_tool_use_id') = ?",
+                (session_key, parent_tool_use_id),
+            ) as cursor:
+                first_start = (await cursor.fetchone())["seq"] or 0
+            async with self._conn.execute(
+                "SELECT seq, ts, kind, payload FROM chat_events WHERE session_key = ? AND seq > ? "
+                "AND kind IN ('message.assistant', 'tool.result') "
+                "AND json_extract(payload, '$.parent_tool_use_id') = ? ORDER BY seq LIMIT ?",
+                (session_key, max(since, first_start), parent_tool_use_id, MAX_EVENTS_PAGE + 1),
+            ) as cursor:
+                rows = await cursor.fetchall()
+            async with self._conn.execute(
+                "SELECT last_seq FROM chat_sessions WHERE session_key = ?", (session_key,)
+            ) as cursor:
+                session = await cursor.fetchone()
+        events = [
+            {"seq": r["seq"], "ts": r["ts"], "kind": r["kind"], "payload": json.loads(r["payload"])}
+            for r in rows[:MAX_EVENTS_PAGE]
+        ]
+        return events, (session["last_seq"] if session else 0), len(rows) > MAX_EVENTS_PAGE
+
     async def open_shells(self, session_key: str) -> list[str]:
         """The background shells the log still has running (card 339): a `shell.started` with no `shell.ended` for
         the same task after it. Their task ids, in start order."""

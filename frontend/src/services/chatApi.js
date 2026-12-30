@@ -89,6 +89,14 @@ export const chatApi = {
     )
   },
 
+  // What one sub-agent did (its tool calls and results), from its first start on: { events, last_seq, has_more },
+  // events as in fetchEvents. With has_more, go on with `since` = the seq of the last event received.
+  fetchSubagentEvents(sessionKey, parentToolUseId, { since = 0 } = {}) {
+    return request(
+      `/chat/sessions/${encodeSessionKey(sessionKey)}/subagent-events?parent_tool_use_id=${encodeURIComponent(parentToolUseId)}&since=${since}`,
+    )
+  },
+
   fetchSessionCommands(sessionKey) {
     return request(`/chat/sessions/${encodeSessionKey(sessionKey)}/commands`)
   },

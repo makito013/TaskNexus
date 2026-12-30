@@ -77,4 +77,16 @@ describe('copyTextToClipboard', () => {
     await expect(copyTextToClipboard('')).resolves.toBe(false);
     expect(execCommand).not.toHaveBeenCalled();
   });
+
+  it('gives the focus back to where it was, even when the fallback throws', async () => {
+    stubClipboard(undefined);
+    document.execCommand = vi.fn(() => { throw new Error('not supported'); });
+    const input = document.body.appendChild(document.createElement('input'));
+    input.focus();
+
+    await copyTextToClipboard('123');
+
+    expect(document.activeElement).toBe(input);
+    input.remove();
+  });
 });

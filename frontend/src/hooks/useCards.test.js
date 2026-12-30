@@ -471,6 +471,53 @@ describe('useCards — doneSlug threading', () => {
 });
 
 
+// The PATCH and /move answers bring `last_run: null` ("not read"), which the hook must not copy over the local run.
+describe('useCards — last_run survives the mutations', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  const run = { id: 'r1', status: 'running' };
+  const subRun = { id: 'r2', status: 'failed' };
+  const answer = (body) => vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve(body) }));
+
+  async function board() {
+    const parent = fakeCard({ id: 1, last_run: run, subcards: [fakeCard({ id: 2, parent_id: 1, last_run: subRun })] });
+    global.fetch = answer([parent]);
+    const { result } = renderHook(() => useCards(undefined, 'feito'));
+    await waitFor(() => expect(result.current.cards).toEqual([parent]));
+    return result;
+  }
+
+  it('updateCard keeps the run of a top card when the PATCH answers null', async () => {
+    const result = await board();
+    global.fetch = answer(fakeCard({ id: 1, titulo: 'Novo', last_run: null }));
+
+    await act(async () => { await result.current.updateCard(1, { titulo: 'Novo' }); });
+
+    expect(result.current.cards[0].titulo).toBe('Novo');
+    expect(result.current.cards[0].last_run).toEqual(run);
+  });
+
+  it('updateCard keeps the run of a subcard when the PATCH answers null', async () => {
+    const result = await board();
+    global.fetch = answer(fakeCard({ id: 2, parent_id: 1, titulo: 'Novo', last_run: null }));
+
+    await act(async () => { await result.current.updateCard(2, { titulo: 'Novo' }); });
+
+    expect(result.current.cards[0].subcards[0].titulo).toBe('Novo');
+    expect(result.current.cards[0].subcards[0].last_run).toEqual(subRun);
+  });
+
+  it('moveCard keeps the run of a top card when the move answers null', async () => {
+    const result = await board();
+    global.fetch = answer(fakeCard({ id: 1, status: 'feito', last_run: null }));
+
+    await act(async () => { await result.current.moveCard(1, { status: 'feito' }); });
+
+    expect(result.current.cards[0].status).toBe('feito');
+    expect(result.current.cards[0].last_run).toEqual(run);
+  });
+});
+
 // -- moveCard (task #43, phase 3) -------------------------------------------
 //
 // The ordering math itself lives in utils/boardCardOrder.test.js. What is

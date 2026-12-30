@@ -989,6 +989,38 @@ class AutomationStore:
         )
         return {row["automation_id"]: row for row in rows}
 
+    async def last_runs_by_card(self, card_ids) -> dict[int, dict]:
+        """The one run each card shows (card 424), across every automation; only the run's own `card_id` counts, never
+        the parent of the card. An active run wins (`running > queued > waiting_retry`); without one, the run that ended
+        last, a missing end date ordered last. A grouped refusal (`repeat_count > 0`) moves its `ended_at` on every
+        repeat, so it is placed by its creation. `skipped` never counts. The active runs are read first: a run that ends
+        between the two reads is then still seen by one of them."""
+        wanted = set(card_ids)
+        if not wanted:
+            return {}
+        columns = ("card_id, id, automation_id, automation_name, status, created_at, started_at, ended_at, triage, "
+                   "attention_at")
+        active = await self._query(
+            f"SELECT {columns} FROM automation_runs WHERE status IN ({_marks(ACTIVE_RUN_STATUSES)}) "
+            "AND card_id IS NOT NULL "
+            "ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, created_at DESC, rowid DESC",
+            ACTIVE_RUN_STATUSES,
+        )
+        ended = await self._query(
+            f"SELECT {columns} FROM (SELECT {columns}, ROW_NUMBER() OVER (PARTITION BY card_id ORDER BY "
+            "CASE WHEN repeat_count > 0 THEN created_at ELSE ended_at END DESC, created_at DESC, rowid DESC) AS position "
+            "FROM automation_runs WHERE card_id IN (SELECT value FROM json_each(?)) "
+            f"AND status NOT IN ({_marks(ACTIVE_RUN_STATUSES)}) AND status != 'skipped') WHERE position = 1",
+            (_dump(list(wanted)), *ACTIVE_RUN_STATUSES),
+        )
+        runs: dict[int, dict] = {}
+        for row in active:
+            if row["card_id"] in wanted:
+                runs.setdefault(row["card_id"], dict(row))
+        for row in ended:
+            runs.setdefault(row["card_id"], dict(row))
+        return runs
+
     # -- runs ------------------------------------------------------------------------------------------------
 
     def _run_row(self, values: dict, now: float) -> dict:
