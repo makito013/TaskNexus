@@ -205,6 +205,20 @@ class CardQuestionAnswerRequest(BaseModel):
     answer: str = ""
 
 
+class CardLastRun(BaseModel):
+    """The one automation run the face of a card shows. `status` is free text so a status this version does not know
+    never turns the board into a 500; `triage` is "done", "error" or None."""
+    id: str
+    automation_id: int
+    automation_name: str
+    status: str
+    created_at: float
+    started_at: float | None = None
+    ended_at: float | None = None
+    triage: str | None = None
+    attention_at: float | None = None
+
+
 class Card(BaseModel):
     """Card de board, persistente por projeto — DESACOPLADO de Task (tarefas
     de validação por sessão). `parent_id` NULL = card de topo. `subcards` e
@@ -246,6 +260,8 @@ class Card(BaseModel):
     imagens: list[CardImage] = []
     attachments: list[CardAttachment] = []
     questions: list[CardQuestion] = []
+    # Only GET /api/cards fills it, for the card itself: None elsewhere means "not read", not "no run".
+    last_run: CardLastRun | None = None
 
 
 # Necessário em Pydantic v2 quando o módulo usa `from __future__ import
