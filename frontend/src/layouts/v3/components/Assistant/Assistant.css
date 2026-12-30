@@ -16,10 +16,13 @@
   visibility: hidden;
 }
 
+/* One button with a pet per module that has something to tell, side by side. */
 .v3-assistant__robot {
+  display: flex;
+  gap: var(--v3-space-1);
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--v3-radius-pill);
   background: transparent;
   color: inherit;
   cursor: grab;
@@ -37,6 +40,7 @@
 }
 .v3-assistant__robot > svg {
   display: block;
+  animation: v3-assistant-in var(--v3-dur-fast) var(--v3-ease-out) both;
 }
 
 .v3-assistant__badge {
@@ -197,6 +201,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .v3-assistant__robot > svg,
   .v3-assistant-bubble {
     animation: none;
   }

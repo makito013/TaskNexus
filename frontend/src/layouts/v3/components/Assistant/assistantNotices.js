@@ -1,7 +1,7 @@
 // What the assistant has to say, in which order, and what the person already did about it. Pure: no React, no clock.
 //
 // A notice is { key, kind, label, text, ... }, of one of these kinds:
-//   request | problem | done   an item of the AttentionProvider (plus { id, title, name, target })
+//   request | problem | done   an item of the AttentionProvider (plus { id, product, title, name, target })
 //   sticky | brief             the report of the open screen that asks for a bubble (IslandContext.jsx)
 //   group                      four or more requests at once, only in the bubble
 //
@@ -37,6 +37,8 @@ export function noticesOf(items, openKey, held = []) {
       key: `${item.id}|${item.type}`,
       id: item.id,
       kind: item.type,
+      // Not `moduleId`: that is what tells a report apart (see markBase).
+      product: item.product,
       label: moduleById(item.product)?.label ?? '',
       text: itemText(item),
       title: item.name,
@@ -109,6 +111,7 @@ export function reportNotice(report) {
     actions: report.actions ?? [],
     moduleId: report.moduleId,
     action,
+    failed: Boolean(report.failed),
   }
 }
 
@@ -140,12 +143,12 @@ export function syncReport(marks, report, settled) {
 
 const reportMark = ({ moduleId, action }, marks, key) => ({ at: marks[key]?.at ?? null, moduleId, action, acted: false })
 
+// The mark of a report keeps its module and action: without them syncReport could never forget it.
+const markBase = (marks, notice) => ('moduleId' in notice ? reportMark(notice, marks, notice.key) : marks[notice.key])
+
 export function closeNotices(marks, notices) {
   const next = { ...marks }
-  for (const notice of notices) {
-    const base = 'moduleId' in notice ? reportMark(notice, marks, notice.key) : marks[notice.key]
-    next[notice.key] = { ...base, closed: true }
-  }
+  for (const notice of notices) next[notice.key] = { ...markBase(marks, notice), closed: true }
   return next
 }
 
@@ -157,7 +160,7 @@ export function actOnReport(marks, notice) {
 
 export function ignoreNotices(marks, notices) {
   const next = { ...marks }
-  for (const { key } of notices) next[key] = { ...marks[key], closed: true, ignored: true }
+  for (const notice of notices) next[notice.key] = { ...markBase(marks, notice), closed: true, ignored: true }
   return next
 }
 
@@ -188,15 +191,42 @@ export function pickBubble({ queue, waiting, shownKey, held }) {
   return { ...(kept ?? queue[0]), total: queue.length }
 }
 
-export function robotState({ busy, alert, talking, working, asleep }) {
+// Whose pets the assistant shows, and why: one `{ moduleId, kind }` per module, the first reason in this order winning.
+// What waits or failed in the open chat counts too, though it is never a notice. A "working" report has no owner.
+//   queue:    what still wants a bubble (bubbleQueue)
+//   openChat: { moduleId, waiting, failed }
+export function petOwners({ notices, marks, queue, openChat }) {
+  const pending = notices.filter((notice) => isPending(notice) && !isIgnored(marks, notice))
+  const owned = (list, kind) => list.filter((notice) => notice.kind === kind).map((notice) => ({ moduleId: notice.product, kind }))
+  const reasons = [
+    ...(openChat.waiting ? [{ moduleId: openChat.moduleId, kind: 'request' }] : []),
+    ...owned(pending, 'request'),
+    ...owned(pending, 'problem'),
+    ...owned(queue, 'done'),
+    ...(openChat.failed ? [{ moduleId: openChat.moduleId, kind: 'failure' }] : []),
+    ...queue.filter((notice) => notice.kind === 'sticky').map(({ moduleId, failed }) => ({ moduleId, kind: failed ? 'failure' : 'alert' })),
+  ]
+  return reasons.filter((reason, index) => reasons.findIndex((other) => other.moduleId === reason.moduleId) === index)
+}
+
+const NOTICE_STATES = { request: 'doubt', problem: 'error', failure: 'error', done: 'happy', alert: 'alert' }
+
+// Whether a state calls for attention: its movement stops once it was noticed.
+export const isNoticeState = (state) => Object.values(NOTICE_STATES).includes(state)
+
+// The state of one pet. `notice`: the kind of its owner (petOwners), or undefined with nothing to tell.
+export function robotState({ busy, notice, talking, working, asleep }) {
   if (busy) return 'listening'
-  if (alert) return 'alert'
+  if (notice) return NOTICE_STATES[notice]
   if (talking) return 'talking'
   if (working) return 'thinking'
   return asleep ? 'sleeping' : 'idle'
 }
 
-export const robotLabel = ({ name, stateLabel, count }) => `Assistente ${name}, ${stateLabel}. ${plural(count, 'aviso', 'avisos')}. Abrir`
+export function robotLabel({ robots, count }) {
+  const pets = robots.map(({ name, stateLabel }) => `${name}, ${stateLabel}`).join('; ')
+  return `Assistente ${pets}. ${plural(count, 'aviso', 'avisos')}. Abrir`
+}
 
 const FAILED_READ = 'Não consegui conferir todos os avisos agora.'
 

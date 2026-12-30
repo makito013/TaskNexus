@@ -395,7 +395,7 @@ describe('ArtifactsScreen: the registry', () => {
     workspacesApi.fetchWorkspaces.mockRejectedValueOnce(new Error('down'))
     const report = vi.fn()
     render(<Host report={report} />)
-    await waitFor(() => expect(report.mock.lastCall[0]).toMatchObject({ state: 'alert', bubble: 'sticky', announce: true }))
+    await waitFor(() => expect(report.mock.lastCall[0]).toMatchObject({ state: 'alert', bubble: 'sticky', failed: true, announce: true }))
     expect(screen.queryByRole('alert')).toBeNull()
   })
 

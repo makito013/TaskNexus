@@ -4,15 +4,15 @@ import { useAttention } from '../../sessions/useAttention.js'
 import { REPORT_SETTLE_MS, reportKey } from '../StatusAnnouncer/ScreenReportAnnouncer.jsx'
 import { useAnnounce } from '../StatusAnnouncer/StatusAnnouncer.jsx'
 import {
-  BUBBLE_MS, LEFT_CHAT_GRACE_MS, NOTHING_READ, actOnReport, arrivalTexts, bubbleQueue, closeNotices, ignoreNotices, isIgnored, noticesOf, pendingCount,
-  pickBubble, reportNotice, syncItems, syncReport, talkLines,
+  BUBBLE_MS, LEFT_CHAT_GRACE_MS, NOTHING_READ, actOnReport, arrivalTexts, bubbleQueue, closeNotices, ignoreNotices, isIgnored, isPending, noticesOf, pendingCount,
+  petOwners, pickBubble, reportNotice, syncItems, syncReport, talkLines,
 } from './assistantNotices.js'
 
 // The chats and the runs come from different reads: telling before both answered would tell one thing twice.
 export const FIRST_READ_LIMIT_MS = 5000
 
 const signatureOf = (report) => (report
-  ? JSON.stringify([reportKey(report), report.bubble ?? null, report.state, report.waiting ?? null, Boolean(report.loading), (report.actions ?? []).map((action) => action.label)])
+  ? JSON.stringify([reportKey(report), report.bubble ?? null, report.state, report.waiting ?? null, Boolean(report.failed), Boolean(report.loading), (report.actions ?? []).map((action) => action.label)])
   : null)
 
 // True once every source answered, or after the limit.
@@ -126,8 +126,9 @@ export function useAssistantNotices({ report, openKey, talkOpen, heldKey, hovere
   const ofScreen = reportNotice(report)
   // The bubble already on the screen follows its report at once, so that a new count does not make it blink.
   const screenNotice = ofScreen && (settled || ofScreen.key === shownKeyRef.current) ? ofScreen : null
+  const queue = bubbleQueue({ notices, marks, report: screenNotice, shownKey: shownKeyRef.current, now: Date.now() })
   const bubble = talkOpen ? null : pickBubble({
-    queue: bubbleQueue({ notices, marks, report: screenNotice, shownKey: shownKeyRef.current, now: Date.now() }),
+    queue,
     waiting: notices.filter((notice) => notice.kind === 'request').length,
     shownKey: heldKey,
     held: heldKey !== null,
@@ -169,8 +170,30 @@ export function useAssistantNotices({ report, openKey, talkOpen, heldKey, hovere
   const others = notices.filter((notice) => notice.kind !== 'request' && !isIgnored(marks, notice))
   const close = (targets) => update(closeNotices(marksRef.current, targets))
 
+  const openChatWaits = waiting === true
+  const owners = petOwners({
+    notices,
+    marks,
+    queue,
+    openChat: {
+      moduleId: report?.moduleId,
+      waiting: openChatWaits,
+      // A failure with a bubble counts through the queue, so that "Ignorar" also calms the pet.
+      failed: settled && openKey !== null && report?.scope === openKey && Boolean(report.failed) && !report.bubble,
+    },
+  })
+  // Changes with whatever the pets tell, so that they move again.
+  const noticeKey = [
+    ...owners.map(({ moduleId, kind }) => `${moduleId}:${kind}`),
+    ...notices.filter((notice) => isPending(notice) && !isIgnored(marks, notice)).map((notice) => notice.key),
+    ...queue.filter((notice) => notice.kind === 'done' || notice.kind === 'sticky').map((notice) => notice.key),
+  ].join(' ')
+
   return {
     bubble,
+    owners,
+    noticeKey,
+    openChatWaits,
     // The conversation lists an ignored request (it still waits), but not an ignored problem or end.
     requests: requests.map((notice) => ({ ...notice, ignored: isIgnored(marks, notice) })),
     others,
@@ -181,7 +204,6 @@ export function useAssistantNotices({ report, openKey, talkOpen, heldKey, hovere
       openChatWaits: Boolean(report?.waiting),
     }),
     count: pendingCount(notices, marks),
-    alertKey: requests.filter((notice) => !isIgnored(marks, notice)).map((notice) => notice.key).join(' '),
     close,
     // Everything that has or would have a bubble now.
     closeAll: () => close(ofScreen ? [...notices, ofScreen] : notices),

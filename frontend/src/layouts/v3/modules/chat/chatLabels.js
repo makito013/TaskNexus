@@ -236,7 +236,7 @@ export function islandFor({ agentName, pendingCount, running, subagentsWorking =
 // How the shell tells the report of the chat (the optional fields of IslandContext.jsx), in the order of islandFor. While
 // the log is still being replayed an old turn passes for a live one, so only what is over the log speaks before the end.
 export function islandNoticeOf({ pendingCount, running, turnKey, subagentsWorking = 0, shellsWorking = 0, failed, notFound, replayComplete }) {
-  if (notFound || failed) return { announce: true }
+  if (notFound || failed) return { announce: true, failed: true }
   if (!replayComplete) return {}
   if (pendingCount > 0) return { announce: true, waiting: true }
   if (running) return { bubble: 'brief', announce: true, turnKey, waiting: false }

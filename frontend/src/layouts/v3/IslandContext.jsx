@@ -12,6 +12,7 @@ import { createContext, useContext, useEffect } from 'react'
 //     turnKey?,   the turn a "working" report is about: it is told once per turn
 //     scope?,     what tells apart two reports of one module (the chat's key)
 //     waiting?,   only the chat: whether it is asking something of the person (absent: not known yet)
+//     failed?,    true: something really failed (the assistant wears an error face; late tasks are not a failure)
 //     loading? }  true while the source is being read: this report settles nothing
 //
 // The optional fields are the screen's decision, never deduced from `state`.

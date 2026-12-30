@@ -75,7 +75,7 @@ describe('BoardScreen: what it reports to the shell', () => {
     vi.spyOn(workspacesApi, 'fetchWorkspaces').mockRejectedValue(new Error('down'))
     const report = vi.fn()
     render(<IslandProvider value={report}><BoardScreen /></IslandProvider>)
-    await waitFor(() => expect(lastOf(report)).toMatchObject({ state: 'alert', bubble: 'sticky', announce: true }))
+    await waitFor(() => expect(lastOf(report)).toMatchObject({ state: 'alert', bubble: 'sticky', failed: true, announce: true }))
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   DONE_WAIT_MS, NOTHING_READ, actOnReport, arrivalTexts, bubbleQueue, closeNotices, ignoreNotices, noticesOf,
-  pendingCount, pickBubble, reportNotice, robotLabel, robotState, syncItems, syncReport, talkLines,
+  pendingCount, petOwners, pickBubble, reportNotice, robotLabel, robotState, syncItems, syncReport, talkLines,
 } from './assistantNotices.js'
 
 const READY = { chats: 'ready', terminals: 'ready', runs: 'ready' }
@@ -45,8 +45,10 @@ describe('the texts', () => {
   })
 
   it('names the robot with its state and how many notices there are', () => {
-    expect(robotLabel({ name: 'Kan', stateLabel: 'ocioso', count: 0 })).toBe('Assistente Kan, ocioso. 0 avisos. Abrir')
-    expect(robotLabel({ name: 'Kan', stateLabel: 'em alerta', count: 1 })).toBe('Assistente Kan, em alerta. 1 aviso. Abrir')
+    const kan = { name: 'Kan', stateLabel: 'ocioso' }
+    expect(robotLabel({ robots: [kan], count: 0 })).toBe('Assistente Kan, ocioso. 0 avisos. Abrir')
+    expect(robotLabel({ robots: [{ name: 'Kan', stateLabel: 'com dúvida' }, { name: 'Volt', stateLabel: 'com erro' }], count: 2 }))
+      .toBe('Assistente Kan, com dúvida; Volt, com erro. 2 avisos. Abrir')
   })
 })
 
@@ -235,13 +237,59 @@ describe('the report of the screen', () => {
 
 describe('the robot', () => {
   it('has one state at a time, in order', () => {
-    const all = { busy: true, alert: true, talking: true, working: true, asleep: true }
+    const all = { busy: true, notice: 'request', talking: true, working: true, asleep: true }
     expect(robotState(all)).toBe('listening')
-    expect(robotState({ ...all, busy: false })).toBe('alert')
-    expect(robotState({ ...all, busy: false, alert: false })).toBe('talking')
+    expect(robotState({ ...all, busy: false })).toBe('doubt')
+    expect(robotState({ ...all, busy: false, notice: undefined })).toBe('talking')
     expect(robotState({ working: true, asleep: true })).toBe('thinking')
     expect(robotState({ asleep: true })).toBe('sleeping')
     expect(robotState({})).toBe('idle')
+  })
+
+  it.each([['request', 'doubt'], ['problem', 'error'], ['failure', 'error'], ['done', 'happy'], ['alert', 'alert']])(
+    'wears the face of what its owner tells: %s', (notice, state) => {
+      expect(robotState({ notice, working: true })).toBe(state)
+    },
+  )
+})
+
+describe('whose pets the assistant shows', () => {
+  const closedChat = { moduleId: 'projects', waiting: false, failed: false }
+  const owners = ({ items = [], marks, report = null, openChat = closedChat }) => {
+    const notices = noticesOf(items, null)
+    const taken = marks ?? take({}, items).marks
+    const queue = bubbleQueue({ notices, marks: taken, report, shownKey: null, now: 0 })
+    return petOwners({ notices, marks: taken, queue, openChat })
+  }
+  const overdue = reportNotice({ moduleId: 'tasks', message: 'x', bubble: 'sticky', actions: [{ label: 'Ver atrasadas' }] })
+
+  it('gives one pet per module, the most urgent reason winning', () => {
+    expect(owners({ items: [chatItem('a', 'done'), chatItem('b'), chatItem('c'), runItem('1')], report: overdue })).toEqual([
+      { moduleId: 'projects', kind: 'request' },
+      { moduleId: 'automations', kind: 'problem' },
+      { moduleId: 'tasks', kind: 'alert' },
+    ])
+  })
+
+  it('leaves out what was ignored and the "working" report', () => {
+    const items = [chatItem('a'), runItem('1')]
+    const marks = ignoreNotices(take({}, items).marks, [noticesOf(items, null)[0]])
+    const brief = reportNotice({ moduleId: 'projects', message: 'x', bubble: 'brief', scope: 'k', turnKey: 1 })
+    expect(owners({ items, marks, report: brief })).toEqual([{ moduleId: 'automations', kind: 'problem' }])
+  })
+
+  it('counts the open chat that waits or failed, and a failed screen', () => {
+    expect(owners({ openChat: { ...closedChat, waiting: true } })).toEqual([{ moduleId: 'projects', kind: 'request' }])
+    expect(owners({ openChat: { ...closedChat, failed: true } })).toEqual([{ moduleId: 'projects', kind: 'failure' }])
+    const failure = reportNotice({ moduleId: 'board', message: 'x', bubble: 'sticky', failed: true })
+    expect(owners({ report: failure })).toEqual([{ moduleId: 'board', kind: 'failure' }])
+  })
+
+  it('tells an ignored "sticky" again once it was solved and came back', () => {
+    const report = { moduleId: 'tasks', message: 'x', state: 'alert', bubble: 'sticky', actions: [{ label: 'Ver atrasadas' }] }
+    const ignored = ignoreNotices({}, [reportNotice(report)])
+    expect(syncReport(ignored, report, true)).toBe(ignored)
+    expect(syncReport(ignored, { moduleId: 'tasks', message: 'ok', state: 'idle', actions: [] }, true)).toEqual({})
   })
 })
 

@@ -169,6 +169,7 @@ export default function AutomationsScreen({ route, navigate, replace = null, sea
         state: 'alert',
         actions: [{ label: 'Tentar de novo', onClick: automations.refetch }],
         bubble: 'sticky',
+        failed: true,
         // The panel of the failure is only on the tab of the list; the other tabs do not show it.
         ...(tab !== 'list' ? { announce: true } : null),
       }

@@ -126,9 +126,12 @@ export default function AttentionProvider({ openKey = null, children }) {
   const pending = useMemo(() => JSON.parse(built.pendingSignature), [built.pendingSignature])
   const chatsStatus = sourceStatus(loaded, liveAvailable)
   const terminalsStatus = sourceStatus(loaded, ptyAvailable)
+  // Only what is running: a queued run, or one waiting to try again, may stay so for hours. A failed read keeps the
+  // last runs, which say nothing about now.
+  const runsActive = runsStatus === 'ready' && runs.some((run) => run.status === 'running')
   const value = useMemo(
-    () => ({ items, pending, openType: built.openType, sources: { chats: chatsStatus, terminals: terminalsStatus, runs: runsStatus } }),
-    [items, pending, built.openType, chatsStatus, terminalsStatus, runsStatus],
+    () => ({ items, pending, openType: built.openType, runsActive, sources: { chats: chatsStatus, terminals: terminalsStatus, runs: runsStatus } }),
+    [items, pending, built.openType, runsActive, chatsStatus, terminalsStatus, runsStatus],
   )
 
   return <AttentionContext.Provider value={value}>{children}</AttentionContext.Provider>

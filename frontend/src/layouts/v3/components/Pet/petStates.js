@@ -24,12 +24,28 @@ const IDLE_MOTION = {
   shadow: { values: '11;10;11', dur: 3 },
 }
 
+const SHAKE_KEY_TIMES = '0;0.08;0.16;0.24;0.32;1'
+const HOPS_KEY_TIMES = '0;0.12;0.24;0.36;0.48;1'
+
 // Body bob (translate), floor shadow radius (rx) and the shadow key times.
 export const STATE_MOTION = {
   idle: IDLE_MOTION,
-  doubt: IDLE_MOTION,
-  error: IDLE_MOTION,
-  happy: IDLE_MOTION,
+  // Asking: a slow bob while the head swings around the tilt of its face (the animation replaces the static rotate).
+  doubt: {
+    bob: { values: '0 0;0 -1;0 0', keyTimes: BOB_KEY_TIMES, dur: 1.8 },
+    shadow: { values: '11;10.5;11', dur: 1.8 },
+    tilt: { values: '-7 24 30;4 24 30;-7 24 30', dur: 1.8 },
+  },
+  // A sideways shake, then rest.
+  error: {
+    bob: { values: '0 0;-2 0;2 0;-1 0;0 0;0 0', keyTimes: SHAKE_KEY_TIMES, dur: 1.2 },
+    shadow: { values: '11;11', dur: 1.2 },
+  },
+  // Two hops, then rest.
+  happy: {
+    bob: { values: '0 0;0 -5;0 0;0 -3;0 0;0 0', keyTimes: HOPS_KEY_TIMES, dur: 1.2 },
+    shadow: { values: '11;8.5;11;9.5;11;11', keyTimes: HOPS_KEY_TIMES, dur: 1.2 },
+  },
   listening: {
     bob: { values: '0 0;0 -1;0 0', keyTimes: BOB_KEY_TIMES, dur: 1.4 },
     shadow: { values: '11;10.5;11', dur: 1.4 },

@@ -152,7 +152,7 @@ export default function Pet({ pet, state = 'idle', size = 'front', decorative = 
           />
         )}
         <g className="v3-pet__tilt" transform={LED_SHAPES[state].tilt}>
-          {animated && state === 'thinking' && (
+          {animated && motion.tilt && (
             <animateTransform
               attributeName="transform"
               type="rotate"

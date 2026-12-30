@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
   BUBBLE_WIDTH, DEFAULT_PLACE, POSITION_KEY, TALK_WIDTH, clampPoint, fitWindow, isDegenerate, movePlace, placeToPoint,
-  placeWindow, pointToPlace, readPlace, toastLift, toastRoom, travelBounds, writePlace,
+  placeWindow, pointToPlace, readPlace, robotsWidth, toastLift, toastRoom, travelBounds, writePlace,
 } from './assistantGeometry.js'
 
 const DESKTOP = { width: 1280, height: 800 }
@@ -15,6 +15,20 @@ afterEach(() => {
 describe('the place of the robot', () => {
   it('keeps 12px from every edge', () => {
     expect(travelBounds(DESKTOP, 60)).toEqual({ minLeft: 12, minTop: 12, maxLeft: 1208, maxTop: 728 })
+  })
+
+  it('leaves room for a button of three pets on a 360px phone, window included', () => {
+    const viewport = { width: 360, height: 640 }
+    const width = robotsWidth(48, 3)
+    expect(width).toBe(152)
+    const bounds = travelBounds(viewport, 48, width)
+    expect(bounds.maxLeft).toBe(360 - 12 - 152)
+    const anchor = { point: { left: bounds.maxLeft, top: bounds.maxTop }, size: 48, anchorWidth: width }
+    const fit = fitWindow({ ...anchor, viewport, wantedWidth: BUBBLE_WIDTH })
+    const place = placeWindow({ ...anchor, viewport, fit, height: 120 })
+    expect(place.left).toBeGreaterThanOrEqual(8)
+    expect(place.left + fit.width).toBeLessThanOrEqual(352)
+    expect(place.top + 120).toBeLessThanOrEqual(bounds.maxTop)
   })
 
   it('stays exactly where it was dropped, with no snapping near a corner', () => {
