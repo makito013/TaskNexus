@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import threading
+from pathlib import Path
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -17,7 +19,7 @@ from tests.test_chat_endpoints import PROJECT, StubResolver, env, wait_until  # 
 def read_until(ws, kind, limit=60, timeout=15.0):
     """Frames up to and including the first of `kind`. When none comes within `timeout` the test FAILS (a guard that
     regressed leaves the socket silent, and a blocking read would hang the whole run instead)."""
-    frames = []
+    frames = []  # the frames of a page of the replay (`subagent_detail=active`) count one by one
     timed_out = threading.Event()
 
     def give_up():
@@ -29,13 +31,13 @@ def read_until(ws, kind, limit=60, timeout=15.0):
     try:
         for _ in range(limit):
             try:
-                frame = ws.receive_json()
+                message = ws.receive_json()
             except WebSocketDisconnect:
                 if timed_out.is_set():
                     raise AssertionError(f"no {kind} frame within {timeout:g}s: {[f['type'] for f in frames]}") from None
                 raise
-            frames.append(frame)
-            if frame["type"] == kind:
+            frames.extend(message if isinstance(message, list) else [message])
+            if frames[-1]["type"] == kind:
                 return frames
     finally:
         watchdog.cancel()
@@ -583,3 +585,206 @@ def test_full_access_without_a_process_is_persisted_and_announced_without_spawni
     assert changed["permission_mode"] == "fullAccess"
     assert env.session(key)["permission_mode"] == "fullAccess"
     assert env.engine.spawns == spawns
+
+
+# -- the replay without what the ended sub-agents did, and the route that brings it back (card 423) ----------
+
+
+def seed_log(env, events, key="Pessoal/tn-sandbox::claude::seeded"):
+    """A conversation whose log is exactly `events` (`{seq, ts, kind, payload}`), written straight to the database."""
+    conn = sqlite3.connect(env.db)
+    conn.execute("INSERT INTO sessions (session_key, claude_session_id, engine) VALUES (?, ?, 'chat')",
+                 (key, "44444444-4444-4444-8444-444444444444"))
+    conn.execute("INSERT INTO chat_sessions (session_key, project_ref, agent_id, cwd, last_seq, created_at, updated_at) "
+                 "VALUES (?, 'Pessoal/tn-sandbox', 'claude', 'x', ?, 1, 1)", (key, events[-1]["seq"]))
+    conn.executemany("INSERT INTO chat_events (session_key, seq, ts, kind, payload) VALUES (?, ?, ?, ?, ?)",
+                     [(key, e["seq"], e["ts"], e["kind"], json.dumps(e["payload"])) for e in events])
+    conn.commit()
+    conn.close()
+    return key
+
+
+def log_of(*events):
+    return [{"seq": n, "ts": 1000.0 + n, "kind": kind, "payload": payload} for n, (kind, payload) in enumerate(events, 1)]
+
+
+def replayed(env, key, query):
+    """The persisted frames of a replay, and its `replay.complete`."""
+    with env.client.websocket_connect(f"/ws/chat/{key}?{query}") as ws:
+        frames = read_until(ws, "replay.complete", limit=5000)
+    return [f for f in frames if f["seq"] is not None], frames[-1]
+
+
+ENDED_LOG = log_of(
+    ("message.user", {"text": "go"}),
+    ("subagent.started", {"parent_tool_use_id": "p", "task_id": "a1"}),
+    ("message.assistant", {"parent_tool_use_id": "p", "blocks": [{"type": "tool_use", "id": "t1", "name": "Read"}]}),
+    ("permission.request", {"parent_tool_use_id": "p", "id": "perm", "tool_use_id": "t1"}),
+    ("tool.result", {"parent_tool_use_id": "p", "tool_use_id": "t1"}),
+    ("subagent.ended", {"parent_tool_use_id": "p", "task_id": "a1", "status": "completed"}),
+    ("tool.result", {"tool_use_id": "p"}),
+    ("message.assistant", {"parent_tool_use_id": "p", "blocks": [{"type": "tool_use", "id": "t2", "name": "Read"}]}),
+    ("tool.result", {"parent_tool_use_id": "p", "tool_use_id": "t2"}),
+)
+
+
+def test_the_replay_of_active_sub_agents_leaves_out_only_the_calls_and_results_of_the_ended_ones(env):
+    key = seed_log(env, ENDED_LOG)
+
+    frames, complete = replayed(env, key, "since=0&subagent_detail=active")
+
+    assert [f["seq"] for f in frames] == [1, 2, 4, 6, 7]
+    assert complete["last_seq"] == 9  # the end of the log was left out, the cursor still covers it
+
+
+def test_the_replay_of_active_sub_agents_keeps_the_calls_that_started_another_one(env):
+    def call(*names):
+        return ("message.assistant", {"parent_tool_use_id": "p", "blocks": [
+            {"type": "tool_use", "id": f"{name}_id", "name": name} for name in names]})
+
+    key = seed_log(env, log_of(
+        ("subagent.started", {"parent_tool_use_id": "p", "task_id": "a1"}),
+        call("Read"),
+        call("Agent"),
+        call("Task"),
+        call("Read", "Agent"),
+        ("message.assistant", {"parent_tool_use_id": "p", "blocks": [{"type": "text", "text": "Agent"}]}),
+        ("message.assistant", {"parent_tool_use_id": "p"}),
+        ("tool.result", {"parent_tool_use_id": "p", "tool_use_id": "Agent_id"}),
+        ("subagent.ended", {"parent_tool_use_id": "p", "task_id": "a1", "status": "completed"}),
+    ))
+
+    frames, _ = replayed(env, key, "since=0&subagent_detail=active")
+
+    assert [f["seq"] for f in frames] == [1, 3, 4, 5, 9]
+    assert [block["name"] for block in frames[3]["blocks"]] == ["Read", "Agent"]  # as it was logged
+    detail = env.client.get(f"/api/chat/sessions/{key}/subagent-events", params={"parent_tool_use_id": "p"}).json()
+    assert [e["seq"] for e in detail["events"]] == [2, 3, 4, 5, 6, 7, 8]
+
+
+@pytest.mark.parametrize("query", ["since=0", "since=0&subagent_detail=", "since=0&subagent_detail=all"])
+def test_without_the_parameter_or_with_another_value_the_replay_is_the_whole_log(env, query):
+    key = seed_log(env, ENDED_LOG)
+
+    frames, complete = replayed(env, key, query)
+
+    assert frames == [
+        {"type": e["kind"], "session_key": key, "seq": e["seq"], "ts": e["ts"], **e["payload"]} for e in ENDED_LOG]
+    assert complete["last_seq"] == 9
+
+
+def test_a_page_with_nothing_to_send_does_not_stop_the_replay(env, monkeypatch):
+    monkeypatch.setattr("app.chat.api.WS_REPLAY_PAGE", 1)
+    key = seed_log(env, ENDED_LOG)
+
+    frames, _ = replayed(env, key, "since=0&subagent_detail=active")
+
+    assert [f["seq"] for f in frames] == [1, 2, 4, 6, 7]
+
+
+def test_the_filtered_replay_sends_each_page_as_one_message_and_the_whole_log_frame_by_frame(env, monkeypatch):
+    monkeypatch.setattr("app.chat.api.WS_REPLAY_PAGE", 4)
+    key = seed_log(env, ENDED_LOG)
+
+    def messages(query):
+        received = []
+        with env.client.websocket_connect(f"/ws/chat/{key}?{query}") as ws:
+            while not received or isinstance(received[-1], list) or received[-1]["type"] != "replay.complete":
+                received.append(ws.receive_json())
+        return received
+
+    state, *pages, complete = messages("since=0&subagent_detail=active")
+    assert state["type"] == "session.state" and complete["last_seq"] == 9
+    assert [[f["seq"] for f in page] for page in pages] == [[1, 2, 4], [6, 7]]  # the third page had nothing to send
+    assert all(isinstance(message, dict) for message in messages("since=0"))
+
+
+def test_an_opening_that_dropped_goes_on_filtered_from_where_it_stopped(env):
+    key = seed_log(env, ENDED_LOG)
+
+    frames, complete = replayed(env, key, "since=2&subagent_detail=active")
+
+    assert [f["seq"] for f in frames] == [4, 6, 7] and complete["last_seq"] == 9
+
+
+def test_what_comes_live_after_a_filtered_replay_is_never_left_out(env):
+    key = seed_log(env, ENDED_LOG)
+    late = {"parent_tool_use_id": "p", "tool_use_id": "t3"}
+
+    with env.client.websocket_connect(f"/ws/chat/{key}?since=0&subagent_detail=active") as ws:
+        read_until(ws, "replay.complete")
+        env.client.portal.call(env.main.chat_service.hub(key).publish, "tool.result", late)
+        frame = read_until(ws, "tool.result")[-1]
+
+    assert (frame["seq"], frame["tool_use_id"]) == (10, "t3")
+
+
+def test_the_events_route_is_not_filtered(env):
+    key = seed_log(env, ENDED_LOG)
+
+    assert [e["seq"] for e in env.events(key, subagent_detail="active")["events"]] == list(range(1, 10))
+
+
+def test_the_sub_agent_route_brings_what_the_replay_left_out(env):
+    key = seed_log(env, ENDED_LOG)
+
+    def ask(**params):
+        return env.client.get(f"/api/chat/sessions/{key}/subagent-events", params=params)
+
+    page = ask(parent_tool_use_id="p").json()
+    assert [e["seq"] for e in page["events"]] == [3, 5, 8, 9]
+    assert page["events"][0] == {k: ENDED_LOG[2][k] for k in ("seq", "ts", "kind", "payload")}
+    assert (page["last_seq"], page["has_more"]) == (9, False)
+    assert [e["seq"] for e in ask(parent_tool_use_id="p", since=5).json()["events"]] == [8, 9]
+    assert ask(parent_tool_use_id="ghost' OR 1=1").json() == {"events": [], "last_seq": 9, "has_more": False}
+
+
+def test_the_sub_agent_route_never_answers_500(env):
+    key = seed_log(env, ENDED_LOG)
+    route = f"/api/chat/sessions/{key}/subagent-events"
+
+    unknown = env.client.get("/api/chat/sessions/nope::claude::zzzzzz/subagent-events?parent_tool_use_id=p")
+    assert unknown.status_code == 404 and unknown.json()["detail"]["code"] == "session_not_found"
+    assert env.client.get(route).status_code == 422
+    assert env.client.get(route, params={"parent_tool_use_id": "p", "since": -1}).status_code == 422
+    assert env.client.get(route, params={"parent_tool_use_id": "p", "since": 10**30}).status_code == 422
+    assert env.client.get(f"{route}?parent_tool_use_id=%ff%00&since={2**63 - 1}").json()["events"] == []
+
+
+def test_the_sub_agent_route_says_when_there_is_more(env, monkeypatch):
+    monkeypatch.setattr("app.chat.store.MAX_EVENTS_PAGE", 3)
+    key = seed_log(env, ENDED_LOG)
+
+    page = env.client.get(f"/api/chat/sessions/{key}/subagent-events", params={"parent_tool_use_id": "p"}).json()
+
+    assert [e["seq"] for e in page["events"]] == [3, 5, 8] and page["has_more"] is True
+
+
+def test_the_equivalence_fixture_is_what_the_server_leaves_out_and_brings_back(env):
+    """The frontend reads the same file (chatEvents.replayEquivalence.test.js) to prove that the screen state of this
+    filtered replay is the one of the whole log."""
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "chat_replay_equivalence.json").read_text("utf-8"))
+    key = seed_log(env, fixture["events"])
+    every_seq = [e["seq"] for e in fixture["events"]]
+
+    whole, _ = replayed(env, key, "since=0")
+    filtered, complete = replayed(env, key, "since=0&subagent_detail=active")
+
+    assert [f["seq"] for f in whole] == every_seq
+    assert filtered == [f for f in whole if f["seq"] not in fixture["omitted_seqs"]]
+    assert [f["seq"] for f in filtered] == [seq for seq in every_seq if seq not in fixture["omitted_seqs"]]
+    assert complete["last_seq"] == every_seq[-1]
+    for parent, seqs in fixture["interior_seqs"].items():
+        page = env.client.get(f"/api/chat/sessions/{key}/subagent-events", params={"parent_tool_use_id": parent}).json()
+        assert page["events"] == [e for e in fixture["events"] if e["seq"] in seqs], parent
+
+
+def test_the_equivalence_fixture_of_an_unflagged_nested_background_sub_agent(env):
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "chat_replay_equivalence.json").read_text("utf-8"))
+    scenario = fixture["unflagged_nested_background"]
+    key = seed_log(env, scenario["events"])
+
+    filtered, _ = replayed(env, key, "since=0&subagent_detail=active")
+
+    assert [f["seq"] for f in filtered] == [
+        e["seq"] for e in scenario["events"] if e["seq"] not in scenario["omitted_seqs"]]

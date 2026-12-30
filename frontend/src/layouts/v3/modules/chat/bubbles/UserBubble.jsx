@@ -5,8 +5,9 @@ import { clockTime, queueMeta } from '../chatLabels.js'
 //   message: { text, status: 'sending' | 'sent' | 'failed' | 'queued' | 'discarded', discardReason, ts }
 //   queuePosition: 1-based place of a 'queued' message in the queue (the group of the thread passes it)
 //   flip: the list measures this bubble to slide it when it moves (`data-flip-id`; see MessageList)
+//   itemId: marks the row of the thread (`data-item-id`; the list looks for rows by it)
 //   onResend(text): "Enviar de novo" of a message the server refused or that was discarded
-export default function UserBubble({ message, queuePosition = null, flip = false, onResend }) {
+export default function UserBubble({ message, queuePosition = null, flip = false, itemId, onResend }) {
   const failed = message.status === 'failed'
   const waiting = message.status === 'queued'
   const discarded = message.status === 'discarded'
@@ -16,7 +17,7 @@ export default function UserBubble({ message, queuePosition = null, flip = false
   if (waiting || discarded) meta = queueMeta(message, queuePosition)
   const modifier = waiting ? ' v3-chat-bubble--queued' : discarded ? ' v3-chat-bubble--discarded' : ''
   return (
-    <article className="v3-chat-msg v3-chat-msg--user" role="article" aria-label="Mensagem de Você" data-flip-id={flip ? message.id : undefined}>
+    <article className="v3-chat-msg v3-chat-msg--user" role="article" aria-label="Mensagem de Você" data-item-id={itemId} data-flip-id={flip ? message.id : undefined}>
       <div className={`v3-chat-bubble v3-chat-bubble--user${modifier}`}>{message.text}</div>
       <div className="v3-chat-msg__meta v3-type-caption">
         {failed ? (

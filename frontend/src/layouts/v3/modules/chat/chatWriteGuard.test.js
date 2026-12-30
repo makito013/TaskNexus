@@ -21,7 +21,7 @@ const V3 = path.join(HERE, '../..')
 
 export const READERS = [
   'health', 'listSessions', 'listHiddenSessions', 'listLiveSessions', 'fetchEvents', 'fetchSessionCommands', 'fetchCommands',
-  'fetchModels', 'fetchConnectors',
+  'fetchModels', 'fetchConnectors', 'fetchSubagentEvents',
 ]
 export const WRITERS = [
   'createSession', 'openSession', 'closeSession', 'switchEngine', 'decidePermission', 'putCommands', 'putModels',

@@ -24,11 +24,12 @@ from ..request_guard import (  # noqa: F401 - re-exported: the V2 tests and call
 )
 from .errors import ChatCommandError, ChatError, public_detail
 from .hub import OVERFLOW, TooManyReaders
-from .service import ChatService
+from .service import ChatService, is_subagent_detail
 
 logger = logging.getLogger(__name__)
 
 WS_REPLAY_PAGE = 500
+MAX_SEQ = 2**63 - 1  # what SQLite can bind
 WS_CLOSE_NORMAL = 1000
 WS_CLOSE_NOT_FOUND = 4404
 WS_CLOSE_SLOW_READER = 4408
@@ -112,6 +113,13 @@ def create_chat_router(service: ChatService) -> APIRouter:
     async def chat_events(session_key: str, since: int = Query(0, ge=0), limit: int = Query(500, ge=1, le=1000)):
         return await guarded(service.events(session_key, since, limit))
 
+    # Not `/subagents/{id}/events`: the greedy `{session_key:path}/events` above would take it.
+    @router.get("/api/chat/sessions/{session_key:path}/subagent-events")
+    async def chat_subagent_events(
+        session_key: str, parent_tool_use_id: str, since: int = Query(0, ge=0, le=MAX_SEQ)
+    ):
+        return await guarded(service.subagent_events(session_key, parent_tool_use_id, since))
+
     @router.get("/api/chat/sessions/{session_key:path}/commands")
     async def chat_commands_of_session(session_key: str):
         return await guarded(service.session_commands(session_key))
@@ -193,9 +201,10 @@ def create_chat_router(service: ChatService) -> APIRouter:
         hub = service.hub(session_key)
         commands: set[asyncio.Task] = set()
 
-        async def send(frame: dict) -> None:
+        async def send(message: dict | list[dict]) -> None:
+            """One frame, or a page of the replay: the frames of a list, in order, in one message."""
             async with write_lock:
-                await websocket.send_text(json.dumps(frame, ensure_ascii=False, default=str))
+                await websocket.send_text(json.dumps(message, ensure_ascii=False, default=str))
 
         def direct(kind: str, **payload: Any) -> dict:
             return hub.frame(kind, payload, None, time.time())
@@ -278,15 +287,32 @@ def create_chat_router(service: ChatService) -> APIRouter:
             if not service.sdk_status().available:
                 await send(direct("status", code="engine_unavailable",
                                   detail=public_detail(service.sdk_status().detail)))
+            # `subagent_detail=active` (card 423): the replay leaves out what the ended sub-agents did, but for
+            # the calls that started other ones. Read once per connection, and only the replay is filtered, never what
+            # comes live.
+            subagent_detail = websocket.query_params.get("subagent_detail")
+            left_out = await service.subagents_left_out(session_key, cutoff, subagent_detail)
+            # Who asks for it also reads a page of the replay as one message: thousands of small ones are what makes a
+            # long conversation slow to open. Every other client still gets one frame per message.
+            paged = subagent_detail == "active"
             position = since
             while position < cutoff:
                 events, _, has_more = await service.chat_store.events_since(session_key, position, WS_REPLAY_PAGE)
+                page = []
                 for event in events:
                     if event["seq"] > cutoff:
                         has_more = False
                         break
-                    await send(hub.frame(event["kind"], event["payload"], event["seq"], event["ts"]))
                     position = event["seq"]
+                    if is_subagent_detail(event, left_out):
+                        continue
+                    frame = hub.frame(event["kind"], event["payload"], event["seq"], event["ts"])
+                    if paged:
+                        page.append(frame)
+                    else:
+                        await send(frame)
+                if page:
+                    await send(page)
                 if not events or not has_more:
                     break
             await send(direct("replay.complete", last_seq=cutoff))

@@ -230,3 +230,107 @@ describe('a sub-agent resumed by the main agent (card 423)', () => {
     expect(state.subagents.byId[P].status).toBe('running')
   })
 })
+
+describe('the interior of a sub-agent read over REST (card 423)', () => {
+  const row = (event) => {
+    const { type, session_key: _key, seq, ts, ...payload } = event
+    return { seq, ts, kind: type, payload }
+  }
+  const interior = (events, parent = P) => ({ type: 'local.subagent_interior', parent_tool_use_id: parent, events: events.map(row) })
+  const statuses = (state) => state.subagents.byId[P].items.map((id) => [id, state.toolsById[id].status])
+
+  it('fills an ended sub-agent in the order of the log, below lastSeq and without moving it', () => {
+    const calls = [subCall('t1'), subResult('t1'), subCall('t2'), subResult('t2', P, { is_error: true, content: 'no' })]
+    const state = fold([userSent(), spawn(), started(), ended()])
+    const next = reduceChat(state, interior(calls))
+
+    expect(statuses(next)).toEqual([['t1', 'done'], ['t2', 'failed']])
+    expect(next.toolsById.t1).toMatchObject({ name: 'Read', input: { file_path: 'a.txt' }, parentToolUseId: P, permissionId: null })
+    expect(next.toolsById.t2.result).toMatchObject({ content: 'no', isError: true })
+    expect(next.lastSeq).toBe(state.lastSeq)
+    expect(next.toolOrder).toEqual([P])
+    expect(next.messages).toBe(state.messages)
+    expect(next.subagents.byId[P]).toMatchObject({ status: 'completed', summary: 'done' })
+  })
+
+  it('puts what came live after the log that was read, and is the same when read twice', () => {
+    const [start, first, second] = [started(), subCall('t1'), subCall('t2')]
+    const state = fold([start, second, subCall('t3')])
+    expect(state.subagents.byId[P].items).toEqual(['t2', 't3'])
+    const once = reduceChat(state, interior([first, second]))
+
+    expect(once.subagents.byId[P].items).toEqual(['t1', 't2', 't3'])
+    expect(reduceChat(once, interior([first, second]))).toEqual(once)
+  })
+
+  it('never replaces a result that is already here', () => {
+    const state = fold([started(), subCall('t1'), subResult('t1', P, { content: 'live' })])
+    const next = reduceChat(state, interior([subCall('t1'), subResult('t1', P, { content: 'read', is_error: true })]))
+
+    expect(next.toolsById.t1).toMatchObject({ status: 'done', result: { content: 'live' } })
+  })
+
+  it('an open state left by an approval gives way to the result that was read, and gets its call', () => {
+    const state = fold([
+      started(),
+      ev('permission.request', { id: 'p1', kind: 'tool', tool_name: 'Bash', tool_use_id: 't1', input: {}, parent_tool_use_id: P }),
+      ev('permission.resolved', { id: 'p1', status: 'allowed' }),
+      ended(),
+    ])
+    expect(state.toolsById.t1.status).toBe('running')
+    const next = reduceChat(state, interior([subCall('t1', P, 'Bash'), subResult('t1')]))
+
+    expect(next.toolsById.t1).toMatchObject({ status: 'done', permissionId: 'p1', input: { file_path: 'a.txt' } })
+  })
+
+  it('keeps a denied and a cancelled tool as they are, with the result that was read', () => {
+    const asked = (id, tool) => ev('permission.request', { id, kind: 'tool', tool_name: 'Bash', tool_use_id: tool, input: {}, parent_tool_use_id: P })
+    const state = fold([
+      started(), asked('p1', 't1'), ev('permission.resolved', { id: 'p1', status: 'denied' }),
+      asked('p2', 't2'), ev('permission.resolved', { id: 'p2', status: 'cancelled' }), ended(),
+    ])
+    const next = reduceChat(state, interior([subCall('t1'), subResult('t1', P, { is_error: true }), subCall('t2'), subResult('t2')]))
+
+    expect(statuses(next)).toEqual([['t1', 'denied'], ['t2', 'cancelled']])
+    expect(next.toolsById.t1.result.isError).toBe(true)
+  })
+
+  it.each([
+    ['completed', 'cancelled'], ['failed', 'cancelled'], ['stopped', 'cancelled'], ['unresponsive', 'running'],
+  ])('a tool with no result of a sub-agent that ended as %s is %s', (status, expected) => {
+    const next = reduceChat(fold([started(), ended(P, { status })]), interior([subCall('t1')]))
+
+    expect(next.toolsById.t1.status).toBe(expected)
+  })
+
+  it('a tool with no result of a running sub-agent stays running, and its live result still arrives', () => {
+    const next = reduceChat(fold([started()]), interior([subCall('t1')]))
+    expect(next.toolsById.t1.status).toBe('running')
+
+    expect(fold([subResult('t1')], next).toolsById.t1.status).toBe('done')
+  })
+
+  it('is ignored for a sub-agent the conversation does not know', () => {
+    const state = fold([userSent()])
+
+    expect(reduceChat(state, interior([subCall('t1', 'ghost')], 'ghost'))).toBe(state)
+  })
+})
+
+describe('an approval whose sub-agent is known only by the asking agent (card 423)', () => {
+  const asked = (agentId) => ev('permission.request', { id: 'p1', kind: 'tool', tool_name: 'Bash', tool_use_id: 't1', input: {}, agent_id: agentId, parent_tool_use_id: null })
+
+  it('puts its tool in that sub-agent, never in the main turn', () => {
+    const state = fold([userSent(), spawn(), started(), asked(`task-${P}`)])
+
+    expect(state.toolOrder).toEqual([P])
+    expect(state.turn.tool).toBe('Agent')
+    expect(state.subagents.byId[P].items).toEqual(['t1'])
+  })
+
+  it('stays with the main agent when no sub-agent has that task', () => {
+    const state = fold([userSent(), started(), asked('unknown')])
+
+    expect(state.toolOrder).toEqual(['t1'])
+  })
+})

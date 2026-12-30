@@ -7,7 +7,7 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import ChatScreen from './ChatScreen.jsx'
 import ChatSessionHost from './ChatSessionHost.jsx'
-import { FakeWebSocket, frames, lastSocket, resetSockets } from './chatTestKit.js'
+import { FakeWebSocket, frames, lastSocket, openChip, replayed, resetSockets } from './chatTestKit.js'
 
 // The highlighter is heavy (wasm grammars): a stand-in that colours every line proves the upgrade path.
 vi.mock('shiki', () => ({
@@ -159,6 +159,75 @@ describe('ChatScreen opening states', () => {
   })
 })
 
+describe('ChatScreen without the opening replay (card 423)', () => {
+  const NOT_LOADED = 'A conversa ainda não foi carregada.'
+  const locked = () => composer().getAttribute('aria-disabled') === 'true' && composer().readOnly
+  const goOffline = () => {
+    act(() => lastSocket().drop())
+    for (let index = 0; index < 4; index += 1) {
+      act(() => { vi.advanceTimersByTime(40000) })
+      act(() => lastSocket().drop())
+    }
+  }
+
+  it('reconnecting keeps the skeleton, also with a part of the conversation already received', async () => {
+    await renderScreen()
+    open()
+    play(turnStart(1, 'parcial'))
+    act(() => lastSocket().drop())
+    expect(screen.getByText('Abrindo a conversa…')).toBeTruthy()
+    expect(screen.queryByText('parcial')).toBeNull()
+    expect(screen.queryByText(NOT_LOADED)).toBeNull()
+    expect(locked()).toBe(true)
+  })
+
+  it.each([
+    ['offline', () => goOffline()],
+    ['too many readers', () => act(() => lastSocket().drop(4429))],
+    ['forbidden', () => act(() => lastSocket().drop(4403))],
+  ])('%s: the banner and "not loaded" take the place of the thread, and the composer waits', async (_label, fail) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await renderScreen()
+    open()
+    fail()
+    expect(screen.getByText(NOT_LOADED)).toBeTruthy()
+    expect(screen.queryByText('Abrindo a conversa…')).toBeNull()
+    expect(screen.queryByRole('log')).toBeNull()
+    expect(document.querySelector('.v3-chat-banner')).toBeTruthy()
+    expect(locked()).toBe(true)
+  })
+
+  it('"Tentar agora" goes back to the skeleton and then to the conversation, whose end is followed again', async () => {
+    const watched = []
+    vi.stubGlobal('ResizeObserver', class {
+      observe(target) { watched.push(target) }
+      unobserve() {}
+      disconnect() {}
+    })
+    await renderScreen()
+    open()
+    act(() => lastSocket().drop(4429))
+    expect(screen.getByText(NOT_LOADED)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar agora' }))
+    expect(screen.getByText('Abrindo a conversa…')).toBeTruthy()
+    open()
+    play(...replayed(KEY, turnStart(1)))
+    expect(screen.queryByText(NOT_LOADED)).toBeNull()
+    expect(watched).toContain(screen.getByRole('log').closest('.v3-chat-thread'))
+    expect(locked()).toBe(false)
+  })
+
+  it('a connection refused halfway shows the messages that came, and the composer still waits', async () => {
+    await renderScreen()
+    open()
+    play(turnStart(1, 'parcial'))
+    act(() => lastSocket().drop(4429))
+    expect(screen.getByText('parcial')).toBeTruthy()
+    expect(screen.queryByText(NOT_LOADED)).toBeNull()
+    expect(locked()).toBe(true)
+  })
+})
+
 describe('ChatScreen conversation (CA35)', () => {
   it('streams a reply into one bubble with the cursor, then the final text replaces it', async () => {
     await ready()
@@ -206,11 +275,13 @@ describe('ChatScreen conversation (CA35)', () => {
   it('does not announce a turn that was only replayed from the log', async () => {
     await renderScreen()
     open()
-    // the thread is already on screen when the rest of the history arrives
+    // the thread is already on screen (the opening was cut short) when the rest of the history arrives
     play(turnStart(1))
-    play(assistant(2, 'm1', [{ type: 'text', text: 'antiga' }]), f('turn.ended', 3, { subtype: 'success', is_error: false, duration_ms: 1000 }))
-    expect(screen.getAllByRole('status').map((node) => node.textContent)).not.toContain('Resposta de Claude concluída.')
-    play(f('replay.complete', null, { last_seq: 3 }))
+    act(() => lastSocket().drop(4429))
+    expect(screen.getByRole('article', { name: 'Mensagem de Você' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar agora' }))
+    open()
+    play(...replayed(KEY, assistant(2, 'm1', [{ type: 'text', text: 'antiga' }]), f('turn.ended', 3, { subtype: 'success', is_error: false, duration_ms: 1000 })))
     expect(screen.getByText('antiga')).toBeTruthy()
     expect(screen.getAllByRole('status').map((node) => node.textContent)).not.toContain('Resposta de Claude concluída.')
   })
@@ -245,13 +316,14 @@ describe('ChatScreen conversation (CA35)', () => {
     expect(screen.getAllByRole('status').map((node) => node.textContent)).not.toContain('Resposta de Claude concluída.')
   })
 
-  it('the thread is a labelled, focusable log', async () => {
+  it('the thread is a labelled log inside a labelled area that scrolls with the keyboard', async () => {
     await ready()
     play(turnStart(1))
     const log = screen.getByRole('log', { name: 'Mensagens do chat' })
     expect(log.getAttribute('aria-live')).toBe('polite')
     expect(log.getAttribute('aria-relevant')).toBe('additions')
-    expect(log.tabIndex).toBe(0)
+    expect(log.closest('.v3-chat-thread')).toBe(screen.getByRole('group', { name: 'Conversa' }))
+    expect(screen.getByRole('group', { name: 'Conversa' }).tabIndex).toBe(0)
   })
 
   it('shows the user message as a right-hand bubble with "Você · hh:mm"', async () => {
@@ -291,6 +363,40 @@ describe('ChatScreen conversation (CA35)', () => {
     expect(screen.getByText('Histórico importado do terminal')).toBeTruthy()
     expect(screen.getByText('Modelo trocado para haiku.')).toBeTruthy()
     expect(screen.getByText('Conversa nova iniciada.')).toBeTruthy()
+  })
+})
+
+describe('ChatScreen long conversation (card 423)', () => {
+  const longLog = () => [
+    turnStart(1, 'primeira de todas'),
+    assistant(2, 'm0', [{ type: 'tool_use', id: 'tool-old', name: 'Bash', input: { command: 'npm test' } }]),
+    ...Array.from({ length: 98 }, (_item, index) => turnStart(index + 3, `mensagem ${index + 3}`)),
+  ]
+  const older = () => screen.queryByRole('button', { name: 'Carregar mensagens anteriores' })
+
+  it('opens with the last 50 messages and the title of the whole conversation, which loading does not change', async () => {
+    await renderScreen({ chats: [{ ...META, display_name: null }] })
+    open()
+    play(...replayed(KEY, ...longLog()))
+    const title = () => screen.getByRole('heading', { level: 1 }).textContent
+    expect(screen.getAllByRole('article')).toHaveLength(50)
+    expect(screen.getByText('mensagem 100')).toBeTruthy()
+    expect(title()).toBe('primeira de todas')
+    fireEvent.click(older())
+    expect(screen.getAllByRole('article')).toHaveLength(100)
+    expect(older()).toBeNull()
+    expect(title()).toBe('primeira de todas')
+  })
+
+  it('"Ver pedido" reaches a pending card of a message that is not on screen, and it can be decided there', async () => {
+    await renderScreen()
+    open()
+    play(...replayed(KEY, ...longLog(), card('p1', { tool_use_id: 'tool-old' })))
+    expect(document.querySelector('[data-tool-id="tool-old"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Ver pedido' }))
+    expect(document.activeElement.getAttribute('data-card-id')).toBe('p1')
+    fireEvent.click(screen.getByRole('button', { name: 'Permitir' }))
+    expect(chatApi.decidePermission).toHaveBeenCalledWith('p1', { behavior: 'allow', scope: 'once' })
   })
 })
 
@@ -366,8 +472,8 @@ describe('ChatScreen markdown, code and XSS', () => {
     )
     const mine = screen.getByRole('article', { name: 'Mensagem de Você' })
     expect(mine.textContent).toContain(payload)
+    const chip = await openChip(document.querySelector('.v3-chat-chip'))
     expect(document.querySelector('.v3-chat-thread img, .v3-chat-thread script')).toBeNull()
-    const chip = document.querySelector('.v3-chat-chip')
     expect([...chip.querySelectorAll('.v3-chat-chip__block')].map((block) => block.textContent)).toEqual([payload, payload])
     expect(window.__pwned).toBeUndefined()
   })
@@ -437,8 +543,7 @@ describe('ChatScreen tool chips (CA35)', () => {
       assistant(2, 'm1', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat a.txt' } }]),
       f('tool.result', 3, { tool_use_id: 't1', is_error: false, content: 'conteúdo do arquivo', truncated: true }),
     )
-    const chip = document.querySelector('.v3-chat-chip')
-    fireEvent.click(chip.querySelector('summary'))
+    const chip = await openChip(document.querySelector('.v3-chat-chip'))
     expect(chip.hasAttribute('open')).toBe(true)
     expect(within(chip).getByText('ENTRADA')).toBeTruthy()
     expect(within(chip).getByText('cat a.txt', { selector: 'pre' })).toBeTruthy()
@@ -919,9 +1024,14 @@ describe('ChatScreen header actions and the island', () => {
     const last = () => view.reports.filter(Boolean).at(-1)
     open()
     play(turnStart(1), card('p1'))
+    expect(last()?.message).not.toBe('Claude está esperando você.')
+    // The opening cut short shows the request, but it is not news yet.
+    act(() => lastSocket().drop(4429))
     expect(last()).toMatchObject({ message: 'Claude está esperando você.' })
     expect(last()).not.toHaveProperty('announce')
-    play(f('replay.complete', null, { last_seq: 102 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar agora' }))
+    open()
+    play(...replayed(KEY))
     expect(last()).toMatchObject({ message: 'Claude está esperando você.', announce: true })
   })
 

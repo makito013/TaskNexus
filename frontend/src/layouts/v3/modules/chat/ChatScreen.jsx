@@ -67,7 +67,8 @@ const AGENTS_TITLE = '.v3-chat-agents__title'
 const HEADER_MENU_BUTTON = '.v3-chat-header .v3-chat-menu__button'
 const agentRow = (root, id) => [...(root?.querySelectorAll('[data-agent-id]') ?? [])].find((node) => node.getAttribute('data-agent-id') === id) ?? null
 const AGENTS_CLOSED = { level: 'closed', id: null, back: 'closed', from: null }
-const WAITING_STATES = ['connecting', 'open', 'idle']
+// No way to read the conversation for now: the network banner says why (and offers what can be done about it).
+const UNREACHABLE_STATES = ['offline', 'too_many_readers', 'forbidden']
 
 function ThreadSkeleton() {
   return (
@@ -76,6 +77,15 @@ function ThreadSkeleton() {
       <span className="v3-chat-skeleton__bubble v3-chat-skeleton__bubble--short" aria-hidden="true" />
       <span className="v3-chat-skeleton__bubble" aria-hidden="true" />
       <span className="v3-chat-skeleton__bubble v3-chat-skeleton__bubble--short" aria-hidden="true" />
+    </div>
+  )
+}
+
+// The connection gave up before anything of the conversation arrived; the banner above it has the way out.
+function NotLoaded() {
+  return (
+    <div className="v3-chat-state">
+      <p className="v3-chat-state__text v3-type-body-sm">A conversa ainda não foi carregada.</p>
     </div>
   )
 }
@@ -407,7 +417,12 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const failureBanner = state.banner && FAILURE_BANNER_KINDS.includes(state.banner.kind) ? state.banner : null
   const visionPending = vision === 'pending'
   const notFound = !visionPending && REFUSED_STATES.includes(connection.state) && !graceKeys.includes(sessionKey)
-  const loading = visionPending || (!state.replayComplete && !failureBanner && (WAITING_STATES.includes(connection.state) || graceKeys.includes(sessionKey)))
+  const nothingToShow = state.messages.length === 0 && state.queue.length === 0 && state.cards.length === 0 && !failureBanner
+  // The opening has not ended. It can have brought a part of the conversation (the connection stopped halfway): that part
+  // stays on screen, and only the composer waits for the rest.
+  const opening = visionPending || (!state.replayComplete && !failureBanner)
+  const notLoaded = !visionPending && !notFound && opening && nothingToShow && UNREACHABLE_STATES.includes(connection.state)
+  const loading = visionPending || (opening && nothingToShow && !notLoaded)
   const ptyLookup = usePtyLookup(sessionKey, notFound, liveByKey?.[sessionKey]?.engine === 'pty')
   const running = state.turn.running
   const currentModel = state.model ?? meta?.model ?? null
@@ -422,10 +437,10 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   // has (C4 review, ressalva 3 and L2#4; ratified option B of the C5 report).
   const canResend = state.replayComplete && connection.state === 'open' && !state.resyncing && !running
   const queueCount = state.queue.length
-  // The thread element exists only when the conversation is shown (not the skeleton, the empty chat or
-  // the refusals): the observer of the stick-to-end hook is attached again each time that flips.
-  const emptyChat = state.replayComplete && state.messages.length === 0 && state.queue.length === 0 && state.cards.length === 0 && !failureBanner
-  useStickToEnd(threadRef, vision === 'chat' && !notFound && !loading && !emptyChat)
+  // The thread element exists only when the conversation is shown (not the skeleton, the empty chat, the
+  // conversation not loaded or the refusals): the observer of the stick-to-end hook is attached again each time that flips.
+  const emptyChat = state.replayComplete && nothingToShow
+  useStickToEnd(threadRef, vision === 'chat' && !notFound && !loading && !notLoaded && !emptyChat)
 
   const subagentEntries = useMemo(() => orderSubagents(state.subagents), [state.subagents])
   // Card 334: sub-agents still running keep the conversation active (row, report, the line over the composer) even
@@ -442,6 +457,15 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
   const active = running || subagentsWorking > 0 || shellsWorking > 0
   const detailEntry = agentsView.level === 'detail' ? shownSubagents[agentsView.id] ?? null : null
   const agentsLevel = agentsView.level === 'detail' && !detailEntry ? 'closed' : agentsView.level
+  // What a sub-agent did is read when its detail is on screen, never on the click: the detail comes back by itself after
+  // a visit to the terminal, with the state read again. Also when the opening stopped halfway: there may never be a rest to
+  // wait for, and if it comes the session forgets this reading, so it is read again.
+  const detailId = loading || notLoaded ? null : detailEntry?.id ?? null
+  const { loadInterior } = session
+  const detailInterior = detailId ? session.interior[detailId] : undefined
+  useEffect(() => {
+    if (detailId && detailInterior === undefined) loadInterior(detailId)
+  }, [detailId, detailInterior, loadInterior])
   const openSubagent = useCallback((id, from) => {
     agentsFocusRef.current = 'detail'
     setAgentsView((current) => (current.level === 'list'
@@ -1001,7 +1025,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
             {agentsLevel !== 'closed' ? (
               <SubagentsPanel
                 entries={runningSubagents}
-                loading={!state.replayComplete}
+                loading={loading || notLoaded}
                 queueCount={queueCount}
                 hidden={agentsLevel === 'detail'}
                 onOpen={openSubagent}
@@ -1010,15 +1034,26 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
             ) : null}
             {loading ? (
               <ThreadSkeleton />
+            ) : notLoaded ? (
+              <NotLoaded />
             ) : emptyChat ? (
               <EmptyThread agentName={agentName} />
             ) : (
               <FileLinkScope sessionKey={sessionKey}>
                 <UsageAutoOpenContext.Provider value={usageAutoOpen}>
                 {detailEntry ? (
-                  <SubagentDetail ref={agentsHeadingRef} entry={detailEntry} toolsById={state.toolsById} onBack={closeSubagentDetail} />
+                  <SubagentDetail
+                    key={detailEntry.id}
+                    ref={agentsHeadingRef}
+                    entry={detailEntry}
+                    toolsById={state.toolsById}
+                    interior={detailInterior}
+                    onRetry={() => loadInterior(detailEntry.id)}
+                    onBack={closeSubagentDetail}
+                  />
                 ) : null}
                 <MessageList
+                  key={sessionKey}
                   logRef={threadRef}
                   hidden={Boolean(detailEntry)}
                   live={state.replayComplete}
@@ -1077,7 +1112,7 @@ function ChatView({ sessionKey, session, registry, engineOverrides, setEngineOve
               queueCount={queueCount}
               pendingCount={state.pendingCount}
               disabled={Boolean(failureBanner)}
-              loading={loading}
+              loading={opening}
               describedBy={FAILURE_BANNER_ID}
               commands={commands}
               onCommandsWanted={commands.request}
