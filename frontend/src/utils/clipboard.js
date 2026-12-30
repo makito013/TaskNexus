@@ -21,6 +21,8 @@ function copyViaExecCommand(text) {
   textarea.style.top = '0';
   textarea.style.left = '0';
   textarea.style.opacity = '0';
+  // Selecting the textarea takes the focus; it goes back to where it was.
+  const focused = document.activeElement;
   document.body.appendChild(textarea);
   try {
     textarea.select();
@@ -30,6 +32,7 @@ function copyViaExecCommand(text) {
     return false;
   } finally {
     document.body.removeChild(textarea);
+    if (focused && focused !== document.activeElement) focused.focus?.({ preventScroll: true });
   }
 }
 
