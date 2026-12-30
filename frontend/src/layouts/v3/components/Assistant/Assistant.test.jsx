@@ -9,7 +9,7 @@ import { pushModal, pushOverlay } from '../Dialog/modalStack.js'
 import { REPORT_SETTLE_MS } from '../StatusAnnouncer/ScreenReportAnnouncer.jsx'
 import { POSITION_KEY } from './assistantGeometry.js'
 import { PREFS_KEY } from './assistantPrefs.js'
-import { LEFT_CHAT_GRACE_MS } from './assistantNotices.js'
+import { BUBBLE_MS, LEFT_CHAT_GRACE_MS } from './assistantNotices.js'
 import { FIRST_READ_LIMIT_MS } from './useAssistantNotices.js'
 import { MOVED_DELAY_MS, SWALLOW_CLICK_MS } from './useDragPosition.js'
 import { ALERT_MOVES_MS, ASLEEP_AFTER_MS, TALKING_MS } from './useRobotMood.js'
@@ -160,7 +160,9 @@ describe('the robot', () => {
     advance(REPORT_SETTLE_MS)
     expect(robot().getAttribute('aria-label')).toMatch(/falando/)
     advance(TALKING_MS)
-    expect(robot().getAttribute('aria-label')).toMatch(/ocioso/)
+    expect(robot().getAttribute('aria-label')).toMatch(/Kan, falando/)
+    advance(BUBBLE_MS.brief - TALKING_MS)
+    expect(robot().getAttribute('aria-label')).toMatch(/Tiq, ocioso/)
     change({ report: null })
     change({ active: { k: { status: 'running' } } })
     expect(robot().getAttribute('aria-label')).toMatch(/pensando/)
@@ -825,6 +827,56 @@ describe('the pets of who the notices come from (card 342)', () => {
     fireEvent.click(button('Ignorar'))
     expect(pets()).toEqual(['volt'])
     expect(robot().textContent).toBe('1')
+  })
+
+  describe('while the "working" bubble is on the screen', () => {
+    const brief = { moduleId: 'projects', scope: 'k', message: 'Claude está trabalhando.', state: 'thinking', bubble: 'brief', turnKey: 1, actions: [] }
+    const chooseFin = () => window.localStorage.setItem(PREFS_KEY, JSON.stringify({ enabled: true, pet: 'fin' }))
+
+    it('shows who is talking instead of the chosen pet, until the bubble is gone', () => {
+      chooseFin()
+      setup({ report: brief, active: { k: { status: 'running' } } })
+      expect(pets()).toEqual(['fin'])
+      advance(REPORT_SETTLE_MS)
+      expect(label()).toBe('Assistente Kan, falando. 0 avisos. Abrir')
+      advance(BUBBLE_MS.brief - 1)
+      expect(label()).toMatch(/Kan, falando/)
+      advance(1)
+      expect(bubble()).toBeNull()
+      expect(pets()).toEqual(['fin'])
+    })
+
+    it('shows the pet of the report instead of the one of the open module', () => {
+      setup({ report: brief })
+      expect(pets()).toEqual(['tiq'])
+      advance(REPORT_SETTLE_MS)
+      expect(pets()).toEqual(['kan'])
+      advance(BUBBLE_MS.brief)
+      expect(pets()).toEqual(['tiq'])
+    })
+
+    it('stands beside a pet with a notice, without moving that one again', () => {
+      const { change } = setup({ items: [problem] })
+      fireEvent.click(button('Fechar aviso'))
+      advance(ALERT_MOVES_MS)
+      const still = () => robot().querySelector('svg.v3-pet--volt animate, svg.v3-pet--volt animateTransform') === null
+      expect(still()).toBe(true)
+      change({ report: brief })
+      advance(REPORT_SETTLE_MS)
+      expect(label()).toBe('Assistente Volt, com erro; Kan, falando. 1 aviso. Abrir')
+      expect(still()).toBe(true)
+      advance(BUBBLE_MS.brief)
+      expect(pets()).toEqual(['volt'])
+      expect(still()).toBe(true)
+    })
+
+    it('keeps one pet with the stronger state when its module already has a notice', () => {
+      setup({ items: [chat('a')], report: brief })
+      fireEvent.click(button('Fechar aviso'))
+      advance(REPORT_SETTLE_MS)
+      expect(within(bubble()).getByText(brief.message)).toBeTruthy()
+      expect(label()).toBe('Assistente Kan, com dúvida. 1 aviso. Abrir')
+    })
   })
 
   it.each([

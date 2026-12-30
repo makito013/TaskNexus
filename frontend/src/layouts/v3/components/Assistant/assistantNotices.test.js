@@ -271,7 +271,18 @@ describe('whose pets the assistant shows', () => {
     ])
   })
 
-  it('leaves out what was ignored and the "working" report', () => {
+  it('gives the "working" report an owner only while its bubble is on the screen, after the others', () => {
+    const brief = reportNotice({ moduleId: 'projects', message: 'x', bubble: 'brief', scope: 'k', turnKey: 1 })
+    const notices = noticesOf([runItem('1')], null)
+    const base = { notices, marks: take({}, [runItem('1')]).marks, queue: [brief], openChat: closedChat }
+    expect(petOwners({ ...base, bubble: brief })).toEqual([
+      { moduleId: 'automations', kind: 'problem' },
+      { moduleId: 'projects', kind: 'talking' },
+    ])
+    expect(petOwners({ ...base, bubble: notices[0] })).toEqual([{ moduleId: 'automations', kind: 'problem' }])
+  })
+
+  it('leaves out what was ignored and a "working" report that is only queued', () => {
     const items = [chatItem('a'), runItem('1')]
     const marks = ignoreNotices(take({}, items).marks, [noticesOf(items, null)[0]])
     const brief = reportNotice({ moduleId: 'projects', message: 'x', bubble: 'brief', scope: 'k', turnKey: 1 })

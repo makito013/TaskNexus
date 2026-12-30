@@ -192,10 +192,12 @@ export function pickBubble({ queue, waiting, shownKey, held }) {
 }
 
 // Whose pets the assistant shows, and why: one `{ moduleId, kind }` per module, the first reason in this order winning.
-// What waits or failed in the open chat counts too, though it is never a notice. A "working" report has no owner.
+// What waits or failed in the open chat counts too, though it is never a notice. A "working" report has an owner only
+// while its bubble is on the screen, after every other reason.
 //   queue:    what still wants a bubble (bubbleQueue)
+//   bubble:   the one on the screen (pickBubble), or null
 //   openChat: { moduleId, waiting, failed }
-export function petOwners({ notices, marks, queue, openChat }) {
+export function petOwners({ notices, marks, queue, bubble = null, openChat }) {
   const pending = notices.filter((notice) => isPending(notice) && !isIgnored(marks, notice))
   const owned = (list, kind) => list.filter((notice) => notice.kind === kind).map((notice) => ({ moduleId: notice.product, kind }))
   const reasons = [
@@ -205,6 +207,7 @@ export function petOwners({ notices, marks, queue, openChat }) {
     ...owned(queue, 'done'),
     ...(openChat.failed ? [{ moduleId: openChat.moduleId, kind: 'failure' }] : []),
     ...queue.filter((notice) => notice.kind === 'sticky').map(({ moduleId, failed }) => ({ moduleId, kind: failed ? 'failure' : 'alert' })),
+    ...(bubble?.kind === 'brief' ? [{ moduleId: bubble.moduleId, kind: 'talking' }] : []),
   ]
   return reasons.filter((reason, index) => reasons.findIndex((other) => other.moduleId === reason.moduleId) === index)
 }

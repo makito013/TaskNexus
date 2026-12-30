@@ -98,7 +98,14 @@ export default function Assistant({ module, report, openKey, location, navigate 
   const robots = (owners.length > 0
     ? owners.map(({ moduleId, kind }) => ({ pet: petOf(moduleById(moduleId)), kind }))
     : [{ pet: ownPet }]
-  ).map(({ pet, kind }) => ({ pet, state: robotState({ busy: open || dragging, notice: kind, talking, working, asleep }) }))
+  ).map(({ pet, kind }) => {
+    // Its "working" bubble is on the screen: it talks for as long as that one stays.
+    const speaks = kind === 'talking'
+    return {
+      pet,
+      state: robotState({ busy: open || dragging, notice: speaks ? undefined : kind, talking: speaks || talking, working, asleep }),
+    }
+  })
   const petNames = joinNames(robots.map(({ pet }) => PET_NAMES[pet]))
 
   // What opens the conversation: the robot or, when it is off, the "Avisos" button. Always looked up: a navigation may

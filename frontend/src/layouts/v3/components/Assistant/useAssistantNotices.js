@@ -175,6 +175,7 @@ export function useAssistantNotices({ report, openKey, talkOpen, heldKey, hovere
     notices,
     marks,
     queue,
+    bubble,
     openChat: {
       moduleId: report?.moduleId,
       waiting: openChatWaits,
@@ -182,9 +183,9 @@ export function useAssistantNotices({ report, openKey, talkOpen, heldKey, hovere
       failed: settled && openKey !== null && report?.scope === openKey && Boolean(report.failed) && !report.bubble,
     },
   })
-  // Changes with whatever the pets tell, so that they move again.
+  // Changes with whatever the pets tell, so that they move again. A pet that is only talking tells nothing new.
   const noticeKey = [
-    ...owners.map(({ moduleId, kind }) => `${moduleId}:${kind}`),
+    ...owners.filter(({ kind }) => kind !== 'talking').map(({ moduleId, kind }) => `${moduleId}:${kind}`),
     ...notices.filter((notice) => isPending(notice) && !isIgnored(marks, notice)).map((notice) => notice.key),
     ...queue.filter((notice) => notice.kind === 'done' || notice.kind === 'sticky').map((notice) => notice.key),
   ].join(' ')
