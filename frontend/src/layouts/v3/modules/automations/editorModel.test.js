@@ -145,6 +145,25 @@ describe('editorModel', () => {
     expect(validateForm({ ...filled(), retryMax: '0' }, caps)).toEqual([])
   })
 
+  it('keeps an empty limit of simultaneous runs as no limit, and sends it as null', () => {
+    expect(emptyForm(caps).maxConcurrentRuns).toBe('')
+    expect(validateForm(filled(), caps)).toEqual([])
+    expect(toInput(filled(), caps).max_concurrent_runs).toBeNull()
+    expect(toInput(filled({ maxConcurrentRuns: '2' }), caps).max_concurrent_runs).toBe(2)
+    expect(formFromAutomation(automation()).maxConcurrentRuns).toBe('')
+    expect(formFromAutomation(automation({ max_concurrent_runs: 2 })).maxConcurrentRuns).toBe('2')
+  })
+
+  it('refuses a limit of simultaneous runs outside the server ceiling and says how to fix it', () => {
+    for (const maxConcurrentRuns of ['0', '4', '1.5', 'x']) {
+      expect(validateForm(filled({ maxConcurrentRuns }), caps)).toEqual([
+        { field: 'max_concurrent_runs', message: 'Use de 1 a 3, o teto do servidor, ou deixe vazio.' },
+      ])
+    }
+    expect(validateForm(filled({ maxConcurrentRuns: '3' }), caps)).toEqual([])
+    expect(isCloneOpenField('max_concurrent_runs')).toBe(true)
+  })
+
   it('opens an automation of phase 1 with retry_max zero, and keeps what the server stored', () => {
     const phase1 = automation()
     delete phase1.retry_max

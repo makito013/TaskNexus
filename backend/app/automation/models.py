@@ -137,6 +137,8 @@ class AutomationInput(BaseModel):
     trigger_config: Any = None
     on_finish: OnFinishInput = Field(default_factory=OnFinishInput)
     retry_max: int = RETRY_MAX_LIMITS[2]  # the range is checked by the service (`retry_max_out_of_range`)
+    # None = no limit of its own. The range (1..the global limit) is checked by the service.
+    max_concurrent_runs: int | None = None
 
     @field_validator("name")
     @classmethod

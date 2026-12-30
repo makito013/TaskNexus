@@ -46,6 +46,7 @@ export const FIELD_IDS = {
   'on_finish.move_to_column': 'v3-auto-f-onfinish-move',
   'on_finish.custom': 'v3-auto-f-onfinish-custom',
   retry_max: 'v3-auto-f-retry',
+  max_concurrent_runs: 'v3-auto-f-concurrency',
 }
 
 export const FIELD_LABELS = {
@@ -78,6 +79,7 @@ export const FIELD_LABELS = {
   'on_finish.move_to_column': 'Mover o card para',
   'on_finish.custom': 'Comando personalizado',
   retry_max: 'Tentativas extras',
+  max_concurrent_runs: 'Execuções simultâneas',
 }
 
 // A field of the server can be dotted (`params.target`, `on_finish.custom`): the control and the name are found by the
@@ -190,6 +192,9 @@ export function applyProjectMode(form, useCardFolder) {
 // {min, max, default} of the extra attempts; the server's own numbers, or the ones of the contract when it sent none.
 export const retryLimits = (capabilities) => capabilities?.limits?.retry_max ?? { min: 0, max: 20, default: 6 }
 
+// {min, max} of the runs of one automation at once; max is the server's global ceiling.
+export const concurrencyLimits = (capabilities) => capabilities?.limits?.max_concurrent_runs ?? { min: 1, max: 3 }
+
 // The most characters of the custom final step for a kind (the limit is per kind since the phase B), or null when the
 // server did not say.
 export function customMaxChars(capabilities, kind) {
@@ -259,6 +264,7 @@ export function emptyForm(capabilities) {
     schedule: emptySchedule(capabilities),
     onFinish: { notify: false, moveEnabled: false, moveColumn: '', customEnabled: false, custom: '' },
     retryMax: String(retryLimits(capabilities).default),
+    maxConcurrentRuns: '',
   }
   return withKindDefaults(form, capabilities)
 }
@@ -326,6 +332,7 @@ export function formFromAutomation(automation, capabilities = null) {
     },
     // An automation of the phase 1 has no `retry_max` of its own: it never tries again (the server migrated it to 0).
     retryMax: String(automation.retry_max ?? 0),
+    maxConcurrentRuns: automation.max_concurrent_runs ? String(automation.max_concurrent_runs) : '',
   }
 }
 
@@ -350,6 +357,7 @@ export function cloneForm(automation, capabilities) {
 // as it opens. Parameter values (`params.*`) are included too.
 export const CLONE_OPEN_FIELDS = [
   'agent_id', 'trigger_config.column', 'trigger_config.columns', 'on_finish.move_to_column', 'max_duration_seconds', 'idle_end_seconds',
+  'max_concurrent_runs',
 ]
 export const isCloneOpenField = (field) => CLONE_OPEN_FIELDS.includes(field) || field.startsWith('params.')
 
@@ -391,6 +399,7 @@ export function toInput(form, capabilities) {
     enabled: form.enabled,
     on_finish: onFinishOf(form, caps, triggerHasCard(form.triggerEvent)),
     retry_max: form.retryMax === '' ? retryLimits(capabilities).default : Number(form.retryMax),
+    max_concurrent_runs: form.maxConcurrentRuns === '' ? null : Number(form.maxConcurrentRuns),
   }
 }
 
@@ -641,6 +650,12 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
   const retryNumber = Number(form.retryMax)
   if (!/^\d+$/.test(String(form.retryMax).trim()) || !Number.isInteger(retryNumber) || retryNumber < retry.min || retryNumber > retry.max) {
     add('retry_max', `De ${retry.min} a ${retry.max}.`)
+  }
+
+  const concurrency = concurrencyLimits(capabilities)
+  const concurrent = String(form.maxConcurrentRuns).trim()
+  if (concurrent !== '' && (!/^\d+$/.test(concurrent) || Number(concurrent) < concurrency.min || Number(concurrent) > concurrency.max)) {
+    add('max_concurrent_runs', `Use de ${concurrency.min} a ${concurrency.max}, o teto do servidor, ou deixe vazio.`)
   }
 
   if (caps?.tool_allowlist && form.permissionMode === 'tool_list' && form.allowedTools.length === 0) {

@@ -204,6 +204,7 @@ class AutomationService:
             "codex_lossy_chars_hint": CODEX_LOSSY_CHARS_HINT,
             "limits": {
                 "retry_max": {"min": low, "max": high, "default": default},
+                "max_concurrent_runs": {"min": 1, "max": self.runner.max_concurrent},
                 "chain": {
                     "max_depth": CHAIN_MAX_DEPTH, "max_fires_per_hour": CHAIN_MAX_FIRES_PER_HOUR,
                     "queue_max": EVENT_QUEUE_MAX, "event_delay_seconds": int(EVENT_DELAY_SECONDS),
@@ -235,6 +236,7 @@ class AutomationService:
         previous = await self._require(automation_id)
         values = await self._validated(parse(AutomationInput, raw), previous)
         row = await self.store.update_automation(previous["id"], values, await self._schedule_write(values, previous))
+        self.runner.wake()  # a raised limit opens the queued runs now, not on the next tick
         return (await self._automations_out([row]))[0]
 
     async def set_enabled(self, automation_id: str, raw: object) -> dict:
@@ -494,7 +496,21 @@ class AutomationService:
             "permission_mode": data.permission_mode, "allowed_tools": tools, "approve_all_confirmed_at": confirmed_at,
             "max_duration_seconds": max_duration, "idle_end_seconds": idle_end, "enabled": data.enabled,
             "trigger_config": stored_trigger, "on_finish": on_finish, "retry_max": retry_max,
+            "max_concurrent_runs": self._max_concurrent_runs(data, previous),
         }
+
+    def _max_concurrent_runs(self, data: AutomationInput, previous: dict | None) -> int | None:
+        """The limit to store. A PUT that does not send the field keeps the stored one, even above a global limit
+        lowered since it was saved (the global one wins when the runs open)."""
+        if previous is not None and "max_concurrent_runs" not in data.model_fields_set:
+            return previous["max_concurrent_runs"]
+        value, ceiling = data.max_concurrent_runs, self.runner.max_concurrent
+        if value is not None and not 1 <= value <= ceiling:
+            raise AutomationError(
+                "max_concurrent_runs_out_of_range", f"max_concurrent_runs must be between 1 and {ceiling}",
+                field="max_concurrent_runs",
+            )
+        return value
 
     def _card_filter(self, data: AutomationInput, previous: dict | None, *, filterable: bool) -> dict | None:
         """The filter to store: None where it does not apply. A PUT that does not send the field keeps the stored one."""
@@ -746,7 +762,8 @@ class AutomationService:
             "max_duration_seconds": row["max_duration_seconds"], "idle_end_seconds": row["idle_end_seconds"],
             "enabled": row["enabled"], "active_runs": active_runs, "waiting_runs": waiting_runs,
             "trigger_config": row["trigger_config"] or {}, "on_finish": row["on_finish"] or {},
-            "retry_max": row["retry_max"], "fire_count": row["fire_count"], "last_fired_at": row["last_fired_at"],
+            "retry_max": row["retry_max"], "max_concurrent_runs": row["max_concurrent_runs"],
+            "fire_count": row["fire_count"], "last_fired_at": row["last_fired_at"],
             "dedup_discarded_count": row["dedup_discarded_count"],
             "problems": self._problems(row, slugs, models) + schedule_problems,
             "last_run": {

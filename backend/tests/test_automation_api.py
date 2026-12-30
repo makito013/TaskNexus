@@ -112,6 +112,7 @@ def test_capabilities_lists_triggers_and_limits(env):
     assert body["trigger_fields"] == ["titulo", "descricao", "tipo", "prioridade", "prazo", "projeto_id"]
     assert body["codex_lossy_chars_hint"]["range"] == "outside U+0000-U+00FF" and "—" in body["codex_lossy_chars_hint"]["examples"]
     assert body["limits"]["retry_max"] == {"min": 0, "max": 20, "default": 6}
+    assert body["limits"]["max_concurrent_runs"] == {"min": 1, "max": env.main.automation_runner.max_concurrent}
     assert body["limits"]["chain"] == {"max_depth": 3, "max_fires_per_hour": 3, "queue_max": 20, "event_delay_seconds": 5}
     assert body["limits"]["on_finish_custom_max_chars"] == {"claude": 20000, "codex": 4000}  # contingency C37
     assert body["limits"]["param_value_max_chars"] == 2000
@@ -1017,3 +1018,55 @@ def test_the_monitor_carries_the_triage_of_a_run(env):
     rows = env.client.get("/api/monitor/activity?source=automations").json()["rows"]
 
     assert [(row["triage"], row["triaged_at"] is not None) for row in rows if row["id"] == "w"] == [("done", True)]
+
+
+# -- the limit of simultaneous runs of an automation (card 441) -------------------------------------------------
+
+
+def put(env, automation_id, **overrides):
+    return env.client.put(f"/api/automations/{automation_id}", json={**BASE, **overrides})
+
+
+def test_max_concurrent_runs_is_stored_kept_when_omitted_and_cleared_by_null(env):
+    created = create(env)
+    assert created["max_concurrent_runs"] is None
+    automation_id = create(env, max_concurrent_runs=2)["id"]
+    url = f"/api/automations/{automation_id}"
+    assert env.client.get(url).json()["max_concurrent_runs"] == 2
+
+    assert put(env, automation_id, max_concurrent_runs=1).json()["max_concurrent_runs"] == 1
+    assert put(env, automation_id).json()["max_concurrent_runs"] == 1
+    assert put(env, automation_id, max_concurrent_runs=None).json()["max_concurrent_runs"] is None
+
+
+@pytest.mark.parametrize("value", [0, -1, 99])
+def test_max_concurrent_runs_out_of_range_is_refused(env, value):
+    automation_id = create(env)["id"]
+
+    for response in (env.client.post("/api/automations", json={**BASE, "max_concurrent_runs": value}),
+                     put(env, automation_id, max_concurrent_runs=value)):
+        assert response.status_code == 422, response.text
+        assert (response.json()["code"], response.json()["field"]) == (
+            "max_concurrent_runs_out_of_range", "max_concurrent_runs")
+
+
+def test_a_stored_limit_above_a_lowered_ceiling_survives_a_put_that_omits_it(env):
+    automation_id = create(env, max_concurrent_runs=3)["id"]
+    env.main.automation_runner.max_concurrent = 2
+
+    assert put(env, automation_id).json()["max_concurrent_runs"] == 3
+    refused = put(env, automation_id, max_concurrent_runs=3)
+    assert refused.status_code == 422 and "2" in refused.json()["detail"]
+
+
+def test_raising_the_limit_opens_a_queued_run_without_waiting_for_the_tick(env):
+    automation_id = create(env, max_concurrent_runs=1)["id"]
+    env.engine.on_query = reply()  # the turn never ends
+    first = run(env, automation_id, card_id=make_card(env, "one")).json()
+    second = run(env, automation_id, card_id=make_card(env, "two")).json()
+    wait_status(env, first["id"], "running")
+    assert get_run(env, second["id"])["status"] == "queued"
+
+    assert put(env, automation_id, max_concurrent_runs=2).status_code == 200
+
+    wait_status(env, second["id"], "running", timeout=5.0)
