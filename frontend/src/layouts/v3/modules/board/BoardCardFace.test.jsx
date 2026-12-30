@@ -29,11 +29,11 @@ describe('BoardCardFace: content and order', () => {
     expect(screen.getAllByRole('button')).toHaveLength(1)
   })
 
-  it('puts number, chips, priority, type, title, description, avatar and due date in this order', () => {
+  it('puts questions, number, chips, priority, type, title, description, avatar and due date in this order', () => {
     const { container } = face({ prioridade: 'alta', tipo: 'bug', descricao: 'Texto', prazo: '2026-12-12', questions: [{ answer: null }] })
     container.querySelector('.v3-board-card__summary').remove()
     const text = container.textContent
-    const positions = ['#128', 'Pessoal', 'tn-sandbox', '1 pergunta', 'BUG', 'Card 128', 'Texto', 'BR', '12 dez']
+    const positions = ['1 pergunta', '#128', 'Pessoal', 'tn-sandbox', 'BUG', 'Card 128', 'Texto', 'BR', '12 dez']
       .map((part) => text.indexOf(part))
     expect(positions.every((position) => position >= 0)).toBe(true)
     expect([...positions].sort((a, b) => a - b)).toEqual(positions)
@@ -108,12 +108,12 @@ describe('BoardCardFace: priority, type, questions', () => {
   })
 
   it('counts only unanswered questions, singular and plural', () => {
-    const chipText = (container) => container.querySelector('.v3-chip--state')?.textContent
+    const chipText = (container) => container.querySelector('.v3-board-card__questions')?.textContent
     const first = face({ questions: [{ answer: null }, { answer: 'sim' }] })
-    expect(chipText(first.container)).toBe('1 pergunta')
+    expect(chipText(first.container)).toBe('?1 pergunta')
     first.unmount()
     const second = face({ questions: [{ answer: null }, { answer: '' }, { answer: 'x' }] })
-    expect(chipText(second.container)).toBe('2 perguntas')
+    expect(chipText(second.container)).toBe('?2 perguntas')
   })
 
   it('shows no question chip when everything is answered', () => {
@@ -146,11 +146,11 @@ describe('BoardCardFace: due date', () => {
     expect(screen.queryByLabelText(/^Prazo/)).toBeNull()
   })
 
-  it('summarises priority, due date and questions for the screen reader', () => {
+  it('summarises questions, priority and due date for the screen reader', () => {
     face({ prioridade: 'alta', prazo: '2026-11-01', questions: [{ answer: null }] })
     const article = screen.getByRole('article')
     const summary = document.getElementById(article.getAttribute('aria-describedby'))
-    expect(summary.textContent).toBe('Prioridade Alta, prazo 1 nov, atrasado, 1 pergunta')
+    expect(summary.textContent).toBe('1 pergunta sem resposta, Prioridade Alta, prazo 1 nov, atrasado')
   })
 })
 
@@ -217,6 +217,90 @@ describe('BoardCardFace: card last changed by an automation', () => {
   it('keeps the initials for a person or an agent', () => {
     face({ ultima_atualizacao_por: 'agente:claude' })
     expect(screen.queryByRole('img')).toBeNull()
+  })
+})
+
+const runOf = (extra = {}) => ({
+  id: 'r1', automation_id: 7, automation_name: 'Revisar card', status: 'succeeded', created_at: 10, started_at: 11,
+  ended_at: 20, triage: null, attention_at: null, ...extra,
+})
+const signals = (container) => container.querySelector('.v3-board-card__signals')
+const summaryOf = (container) => container.querySelector('.v3-board-card__summary')?.textContent ?? ''
+const isQuiet = (container) => container.querySelector('.v3-board-card__run').classList.contains('v3-board-card__run--quiet')
+
+describe('BoardCardFace: signals of questions and runs', () => {
+  it.each([
+    ['running', {}, 'Rodando', true],
+    ['queued', {}, 'Na fila', true],
+    ['waiting_retry', {}, 'Em espera', true],
+    ['succeeded', {}, 'Run concluída', false],
+    ['succeeded_with_warnings', {}, 'Run concluída com avisos', true],
+    ['failed', {}, 'Run falhou', true],
+    ['interrupted', {}, 'Run interrompida', true],
+    ['cancelled', {}, 'Run cancelada', false],
+    ['exploded', {}, 'Estado desconhecido', false],
+    ['failed', { triage: 'done' }, 'Run falhou', false],
+    ['failed', { triage: 'error' }, 'Run falhou', true],
+    ['succeeded_with_warnings', { triage: 'done' }, 'Run concluída com avisos', false],
+    ['succeeded', { triage: 'error' }, 'Run concluída · marcada como erro', true],
+    ['cancelled', { triage: 'error' }, 'Run cancelada · marcada como erro', true],
+    ['succeeded', { triage: 'error', attention_at: 15 }, 'Run concluída · marcada como erro', true],
+    ['succeeded', { attention_at: 15 }, 'Run concluída · pede atenção', true],
+    ['cancelled', { attention_at: 15 }, 'Run cancelada · pede atenção', true],
+    ['succeeded', { attention_at: 15, triage: 'done' }, 'Run concluída', false],
+    ['failed', { attention_at: 15 }, 'Run falhou', true],
+  ])('a %s run %o reads "%s"', (status, extra, text, loud) => {
+    const { container } = face({ last_run: runOf({ status, ...extra }) })
+    expect(signals(container).textContent).toBe(text)
+    expect(summaryOf(container)).toBe(text)
+    expect(isQuiet(container)).toBe(!loud)
+    expect(container.querySelector('.v3-chip--state').getAttribute('data-status')).toBe(status)
+  })
+
+  it.each(['failed', 'succeeded_with_warnings', 'interrupted'])('a %s run is quiet in the done column', (status) => {
+    const { container } = face({ status: 'feito', last_run: runOf({ status }) })
+    expect(isQuiet(container)).toBe(true)
+  })
+
+  it('a running run and the questions stay loud in the done column', () => {
+    const { container } = face({ status: 'feito', questions: [{ answer: null }], last_run: runOf({ status: 'running' }) })
+    expect(isQuiet(container)).toBe(false)
+    expect(container.querySelector('article').classList.contains('v3-board-card--pending')).toBe(true)
+    expect(signals(container).textContent).toBe('?1 perguntaRodando')
+  })
+
+  it('is the first child of the card, hidden from screen readers, with questions before the run', () => {
+    const { container } = face({ questions: [{ answer: null }, { answer: null }], last_run: runOf() })
+    const line = container.querySelector('article').firstElementChild
+    expect(line).toBe(signals(container))
+    expect(line.getAttribute('aria-hidden')).toBe('true')
+    expect(line.textContent).toBe('?2 perguntasRun concluída')
+    expect(line.querySelector('.v3-board-card__questions-mark').getAttribute('aria-hidden')).toBe('true')
+    expect(line.querySelector('button, a, input, select, [tabindex]')).toBeNull()
+  })
+
+  it('summarises questions, run, priority, due date and automation in this order', () => {
+    const { container } = face({
+      questions: [{ answer: null }, { answer: null }], last_run: runOf({ status: 'failed' }), prioridade: 'alta',
+      prazo: '2026-12-12', ultima_atualizacao_por: 'automation:abc',
+    })
+    expect(summaryOf(container)).toBe('2 perguntas sem resposta, Run falhou, Prioridade Alta, prazo 12 dez, Última alteração: automação')
+  })
+
+  it.each([[{}], [{ last_run: null }], [{ last_run: null, questions: [{ answer: 'ok' }] }]])(
+    'a card with no signal %o has no signal line and is not pending', (extra) => {
+      const { container } = face(extra)
+      expect(signals(container)).toBeNull()
+      expect(container.querySelector('article').className).toBe('v3-board-card')
+      expect(container.querySelector('article').firstElementChild.className).toBe('v3-board-card__meta')
+    },
+  )
+
+  it('never shows the run of a subcard', () => {
+    const { container } = face({ last_run: null, subcards: [card(2, 'Pessoal', { parent_id: 128, last_run: runOf({ status: 'running' }) })] })
+    expect(signals(container)).toBeNull()
+    expect(summaryOf(container)).toBe('')
+    expect(container.textContent).not.toContain('Rodando')
   })
 })
 

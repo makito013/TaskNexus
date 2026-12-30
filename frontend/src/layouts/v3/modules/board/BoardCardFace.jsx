@@ -10,6 +10,7 @@ import { countPendingQuestions } from '../../../../utils/cardQuestions.js'
 import Chip from '../../components/Chip/Chip.jsx'
 import { useToast } from '../../components/Toast/toastContext.js'
 import { placeOf } from './boardScope.js'
+import CardSignals, { questionsText, runText } from './CardSignals.jsx'
 import PriorityBars from './PriorityBars.jsx'
 
 const BADGE_KIND = { bug: 'bug', hotfix: 'hotfix', historia: 'story' }
@@ -43,10 +44,6 @@ export function plainDescription(markdown) {
     .trim()
 }
 
-function pendingLabel(count) {
-  return count === 1 ? '1 pergunta' : `${count} perguntas`
-}
-
 // A press on the face opens the card, except on the controls that have their own meaning (a select, a link,
 // the copy button and whatever carries [data-card-control]).
 const OWN_CONTROLS = 'select, a, input, textarea, label, [data-card-control]'
@@ -69,10 +66,12 @@ export default function BoardCardFace({ card, registry, doneSlug, hideProject = 
     toast.push(ok ? { text: 'Copiado.' } : { text: 'Não consegui copiar.', kind: 'error' })
   }
 
+  const run = card.last_run
   const summary = [
+    pending > 0 ? `${questionsText(pending)} sem resposta` : null,
+    run ? runText(run) : null,
     card.prioridade ? `Prioridade ${CARD_PRIORIDADE_LABELS[card.prioridade]}` : null,
     card.prazo ? `prazo ${formatPrazo(card.prazo, today)}${overdue ? ', atrasado' : ''}` : null,
-    pending > 0 ? pendingLabel(pending) : null,
     automated ? 'Última alteração: automação' : null,
   ].filter(Boolean).join(', ')
   const summaryId = `board-card-${card.id}-summary`
@@ -85,11 +84,12 @@ export default function BoardCardFace({ card, registry, doneSlug, hideProject = 
   return (
     // eslint-disable-next-line jsx-a11y/click-events-have-key-ups, jsx-a11y/no-noninteractive-element-interactions
     <article
-      className={`v3-board-card${onOpen ? ' v3-board-card--openable' : ''}`}
+      className={`v3-board-card${onOpen ? ' v3-board-card--openable' : ''}${pending > 0 ? ' v3-board-card--pending' : ''}`}
       aria-labelledby={`board-card-${card.id}-title`}
       aria-describedby={summary ? summaryId : undefined}
       onClick={handleOpen}
     >
+      <CardSignals pending={pending} run={run} cardStatus={card.status} doneSlug={doneSlug} />
       <div className="v3-board-card__meta">
         <button
           type="button"
@@ -103,7 +103,6 @@ export default function BoardCardFace({ card, registry, doneSlug, hideProject = 
         </button>
         <Chip tone="neutral">{place.workspace}</Chip>
         {place.project && place.project !== place.workspace && !hideProject && <Chip tone="neutral">{place.project}</Chip>}
-        {pending > 0 && <Chip tone="state" accent="fin">{pendingLabel(pending)}</Chip>}
         <PriorityBars prioridade={card.prioridade} />
         {card.tipo && CARD_TIPO_LABELS[card.tipo] && (
           <Chip tone="badge" kind={BADGE_KIND[card.tipo]}>{CARD_TIPO_LABELS[card.tipo]}</Chip>

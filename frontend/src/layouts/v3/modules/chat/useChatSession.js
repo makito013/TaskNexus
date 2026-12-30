@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { api } from '../../../../services/api.js'
 import { chatApi } from '../../../../services/chatApi.js'
 import { connect } from '../../../../services/chatSocket.js'
-import { createChatState, reduceChat } from '../../../../utils/chatEvents.js'
+import { createChatState, reduceChat, reduceChatEvents } from '../../../../utils/chatEvents.js'
 import { shouldAckChat, shouldAckTerminal } from '../../../../utils/chatNotifications.js'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 
@@ -24,9 +24,13 @@ import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 const RESET_VIEW = { type: 'hook.reset' }
 const IDLE_CONNECTION = { state: 'idle' }
 const LIVE_STATES = new Set(['connecting', 'open'])
+const RETRYING_STATES = new Set(['reconnecting', 'offline'])
+// Frames folded in one go (`events`): the opening of a conversation is one render, however long its log is (card 423).
+const BATCH = 'hook.batch'
 
 function sessionReducer(state, action) {
   if (action.type === RESET_VIEW.type) return createChatState()
+  if (action.type === BATCH) return reduceChatEvents(state, action.events)
   return reduceChat(state, action)
 }
 
@@ -41,6 +45,18 @@ function isDocumentVisible() {
   return typeof document === 'undefined' || document.visibilityState !== 'hidden'
 }
 
+// Everything one sub-agent did, page by page. It joins the state at once: half of it would show a call whose result is
+// on the next page as one that never had any.
+async function fetchInterior(sessionKey, parent) {
+  const events = []
+  let page
+  do {
+    page = await chatApi.fetchSubagentEvents(sessionKey, parent, { since: events.at(-1)?.seq ?? 0 })
+    events.push(...page.events)
+  } while (page.has_more && page.events.length > 0)
+  return events
+}
+
 function decisionKind({ behavior, scope, interrupt }) {
   if (behavior === 'allow') return scope === 'session' ? 'allowSession' : 'allow'
   return interrupt ? 'denyStop' : 'deny'
@@ -50,48 +66,89 @@ function decisionKind({ behavior, scope, interrupt }) {
 // this key, and a chat reader left open behind it would be a second motor on the conversation.
 // `terminal: true` says the screen shows this key as the terminal: its `ack` then goes over REST
 // (`api.ackSession`), since the chat socket is closed.
+//
+// `interior`: { [parent tool use]: 'loading' | 'loaded' | 'error' }, what was asked of the log of each sub-agent since
+// the conversation was loaded; `loadInterior(parent)` asks for it once, and again only after an error (card 423).
+//
+// The opening: the frames wait until the replay ends and enter the state together, so `state` stays empty meanwhile. A
+// drop does not lose them (the next connection goes on from there). They enter earlier, still incomplete, when the
+// connection stops for good, or right before something this client does, which must come after them.
 export function useChatSession(sessionKey, { enabled = true, terminal = false } = {}) {
   const [state, dispatch] = useReducer(sessionReducer, undefined, createChatState)
   const [connection, setConnection] = useState(IDLE_CONNECTION)
   // { [permissionId]: { phase: 'sending' | 'sent' | 'error', kind } } for the decisions this client made.
   const [decisions, setDecisions] = useState({})
   const [actionError, setActionError] = useState(null)
+  const [interior, setInterior] = useState({})
   const [draft, setDraftState] = useState('')
   const socketRef = useRef(null)
+  // Folds the frames of the opening received so far into the state.
+  const flushOpeningRef = useRef(() => {})
   const draftsRef = useRef(new Map())
   const handedBackRef = useRef(null)
+  // The sub-agents asked for since the conversation was loaded: a new set each time, so an answer that comes after it
+  // was loaded again, or changed, finds another one and is dropped.
+  const interiorAskedRef = useRef(new Set())
+  const forgetInterior = useCallback(() => {
+    interiorAskedRef.current = new Set()
+    setInterior({})
+  }, [])
 
   useEffect(() => {
     dispatch(RESET_VIEW)
     setDecisions({})
     setActionError(null)
+    forgetInterior()
     setDraftState(sessionKey ? draftsRef.current.get(sessionKey) ?? '' : '')
     if (!sessionKey || !enabled) {
       setConnection(IDLE_CONNECTION)
       return undefined
     }
     let active = true
+    let opening = true
+    let received = []
+    const flushOpening = () => {
+      if (received.length === 0) return
+      const events = received
+      received = [] // a new array: the reducer reads `events` later, and more than once
+      dispatch({ type: BATCH, events })
+    }
+    flushOpeningRef.current = flushOpening
     const socket = connect(sessionKey, {
       since: 0,
+      subagentDetail: 'active',
       onEvent: (frame) => {
-        if (active) dispatch(frame)
+        if (!active) return
+        if (!opening) {
+          dispatch(frame)
+          return
+        }
+        received.push(frame)
+        if (frame.type !== 'replay.complete') return
+        opening = false
+        flushOpening()
+        // What was read of a sub-agent while the opening was cut short may be old by now, and this replay left out
+        // what it did since.
+        forgetInterior()
       },
       onStatus: (status) => {
         if (!active) return
         setConnection(status)
         if (LIVE_STATES.has(status.state)) return
+        const retrying = RETRYING_STATES.has(status.state)
+        if (!retrying) flushOpening()
         // A refusal never reconnects, so nothing queued will leave either.
-        const keep = status.state === 'reconnecting' || status.state === 'offline' ? socketRef.current?.pendingRequestIds() ?? [] : []
-        dispatch({ type: 'local.connection_lost', keep })
+        dispatch({ type: 'local.connection_lost', keep: retrying ? socketRef.current?.pendingRequestIds() ?? [] : [] })
       },
     })
     socketRef.current = socket
     return () => {
       active = false
+      flushOpeningRef.current = () => {}
       socket.close()
       if (socketRef.current === socket) socketRef.current = null
     }
-  }, [sessionKey, enabled])
+  }, [sessionKey, enabled, forgetInterior])
 
   // `ack`: the user is looking at this conversation (it is the open one of the screen, the tab is
   // visible, the socket is open) and the server still marks it "needs attention" (the "Turno
@@ -136,6 +193,7 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
     if (!socket || value.trim() === '') return false
     const clientMsgId = newClientId()
     const requestId = `q-${clientMsgId}`
+    flushOpeningRef.current()
     dispatch({ type: 'local.send', client_msg_id: clientMsgId, request_id: requestId, text: value })
     socket.send({ type: 'send', text: value, client_msg_id: clientMsgId, request_id: requestId })
     return true
@@ -144,6 +202,7 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
   const interrupt = useCallback(() => {
     const socket = socketRef.current
     if (!socket) return
+    flushOpeningRef.current()
     dispatch({ type: 'local.interrupt' })
     socket.send({ type: 'interrupt' })
   }, [])
@@ -168,6 +227,7 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
       ...(choice.answers ? { answers: choice.answers } : {}),
       ...(note ? { note } : {}),
     }
+    flushOpeningRef.current()
     dispatch({ type: 'local.decision', id: card.id, behavior: choice.behavior, scope, message: choice.message })
     setDecisions((current) => ({ ...current, [card.id]: { phase: 'sending', ...base } }))
     try {
@@ -179,13 +239,39 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
     }
   }, [])
 
+  const loadInterior = useCallback(async (parent) => {
+    const asked = interiorAskedRef.current
+    if (asked.has(parent)) return
+    asked.add(parent)
+    const settle = (phase) => setInterior((current) => ({ ...current, [parent]: phase }))
+    settle('loading')
+    try {
+      const events = await fetchInterior(sessionKey, parent)
+      if (interiorAskedRef.current !== asked) return
+      dispatch({ type: 'local.subagent_interior', parent_tool_use_id: parent, events })
+      settle('loaded')
+    } catch {
+      if (interiorAskedRef.current !== asked) return
+      asked.delete(parent)
+      settle('error')
+    }
+  }, [sessionKey])
+
   // "Tentar de novo" / "Abrir de novo": reconnect the socket if it is down and ask the server to
-  // start the conversation again. The outcome arrives as events (session.started or status).
+  // start the conversation again. The outcome arrives as events (session.started or status), except
+  // when the chat is simply idle again: no event comes before the next message, which a failed start
+  // banner blocks, so the banner is closed here.
   const open = useCallback(async () => {
     setActionError(null)
-    socketRef.current?.retryNow()
+    const socket = socketRef.current
+    socket?.retryNow()
     try {
-      await chatApi.openSession(sessionKey)
+      const result = await chatApi.openSession(sessionKey)
+      // Another conversation may have taken the hook while the request was in flight.
+      if (result?.status === 'idle' && socketRef.current === socket) {
+        dispatch({ type: 'local.banner_dismissed', kind: 'spawn_failed' })
+        dispatch({ type: 'local.banner_dismissed', kind: 'resume_failed' })
+      }
     } catch (error) {
       setActionError({ action: 'open', error })
     }
@@ -263,7 +349,9 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
       reset,
       retryNow,
       dismissBanner,
+      interior,
+      loadInterior,
     }),
-    [sessionKey, state, connection, decisions, actionError, draft, setDraft, queueDraft, send, interrupt, setModel, setPermissionMode, cancelRequest, decide, open, reset, retryNow, dismissBanner],
+    [sessionKey, state, connection, decisions, actionError, draft, setDraft, queueDraft, send, interrupt, setModel, setPermissionMode, cancelRequest, decide, open, reset, retryNow, dismissBanner, interior, loadInterior],
   )
 }

@@ -39,6 +39,8 @@
   min-height: 0;
   padding: var(--v3-chat-list-pad);
   overflow-y: auto;
+  /* Rows move while a chat loads: anchoring would follow them and lose the restored position. */
+  overflow-anchor: none;
   border: 1px solid var(--v3-line);
   border-radius: var(--v3-radius-2xl);
   background-color: var(--v3-surface);
@@ -339,6 +341,10 @@
   height: 28px;
 }
 .v3-chat-model-chip {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   height: var(--v3-control-sm);
   padding: 0 var(--v3-space-2);
   border: 1px solid var(--v3-line);
@@ -498,6 +504,25 @@
   min-height: 0;
   padding: var(--v3-space-5) var(--v3-space-6);
   overflow-y: auto;
+}
+.v3-chat-log {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--v3-space-4);
+}
+/* The top of a long conversation: the button that loads the messages before the ones on screen, or its beginning. */
+.v3-chat-older {
+  display: flex;
+  flex: none;
+  justify-content: center;
+}
+.v3-chat-older__button {
+  padding-block: var(--v3-space-2);
+}
+.v3-chat-older__start {
+  margin: 0;
+  color: var(--v3-ink-muted);
 }
 .v3-chat-skeleton {
   display: flex;
@@ -1732,7 +1757,8 @@
   .v3-chat-header__chips .v3-chat-model-chip {
     height: var(--v3-control);
   }
-  .v3-chat-msg__meta .v3-chat-link-button {
+  .v3-chat-msg__meta .v3-chat-link-button,
+  .v3-chat-agent-detail__error .v3-chat-link-button {
     min-height: var(--v3-control);
   }
   .v3-chat-chip .v3-chat-chip__summary {
@@ -2815,6 +2841,13 @@
   color: var(--v3-ink-muted);
 }
 
+.v3-chat-agent-detail__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--v3-space-2);
+}
+
 /* "Ver subagente" sits beside the chip of the Agent tool, never inside its summary. */
 .v3-chat-chip-row {
   display: flex;
@@ -2866,6 +2899,60 @@
   }
 }
 /* ==== sub-agents, end ==== */
+
+/* ---- copy buttons of the agent's messages: each code block and the whole reply ---- */
+:root[data-layout="v3"] .v3-chat-codeblock {
+  max-width: 100%;
+  margin: 0 0 var(--v3-space-3);
+  overflow: hidden;
+  border: 1px solid var(--v3-line);
+  border-radius: var(--v3-radius-lg);
+  background-color: var(--v3-surface-2);
+}
+.v3-chat-codeblock__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--v3-space-2);
+  padding: 0 var(--v3-space-2) 0 var(--v3-space-3);
+  border-bottom: 1px solid var(--v3-line);
+  color: var(--v3-ink-muted);
+  font-family: var(--v3-font-mono);
+  font-size: var(--v3-type-mono-sm-size);
+}
+/* The frame is the wrapper's; the focus ring of the block is drawn inward so the wrapper does not clip it. */
+:root[data-layout="v3"] .v3-chat-prose .v3-chat-codeblock > pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  outline-offset: -2px;
+}
+.v3-chat-copy {
+  min-width: var(--v3-control-sm);
+  min-height: var(--v3-control-sm);
+  padding: 0 var(--v3-space-2);
+  border: 0;
+  border-radius: var(--v3-radius-md);
+  background-color: transparent;
+  color: var(--v3-ink);
+  font-family: var(--v3-font-sans);
+  font-size: var(--v3-type-label-size);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+:root[data-layout="v3"] .v3-chat-codeblock .v3-chat-copy {
+  outline-offset: -2px;
+}
+.v3-chat-copy--reply {
+  color: var(--v3-ink-muted);
+}
+
+@media (pointer: coarse), (max-width: 1279px) {
+  .v3-chat-copy {
+    min-width: var(--v3-control);
+    min-height: var(--v3-control);
+  }
+}
 
 /* ---- file viewer docked beside the conversation (a 3rd column, only while it is open at >= 1280px) ----
    Every rule here starts with the attribute the screen writes while the dock exists. No width transition:

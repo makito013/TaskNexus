@@ -257,6 +257,66 @@
   color: var(--v3-danger-ink);
 }
 
+/* ---- signals of a card: unanswered questions and its own run ---- */
+/* a bar only: an outline would compete with the hover and focus borders */
+.v3-board-card--pending {
+  box-shadow: inset 4px 0 0 var(--v3-fin);
+}
+.v3-board-card__signals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--v3-space-1) var(--v3-space-2);
+}
+.v3-board-card__run {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+}
+/* a long label takes a second line inside its chip, never cut */
+.v3-board-card__signals .v3-chip {
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  white-space: normal;
+}
+.v3-board-card__signals .v3-chip__dot {
+  flex: none;
+}
+.v3-board-card__signals .v3-board-card__questions {
+  --v3-chip-bg: var(--v3-fin);
+  --v3-chip-fg: var(--v3-fin-on);
+}
+.v3-board-card__signals .v3-board-card__questions .v3-chip__dot {
+  display: none;
+}
+.v3-board-card__questions-mark {
+  font-weight: 700;
+}
+/* these three have no accent of their own */
+.v3-board-card__run .v3-chip[data-status="interrupted"],
+.v3-board-card__run .v3-chip[data-status="queued"],
+.v3-board-card__run .v3-chip[data-status="waiting_retry"] {
+  border-color: var(--v3-line-strong);
+}
+.v3-board-card__run--quiet .v3-chip,
+.v3-board-card__run--quiet .v3-chip[data-status] {
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--v3-ink-muted);
+}
+.v3-board-card__run .v3-chip[data-status="running"] .v3-chip__dot {
+  animation: v3-board-run-pulse 1.6s ease-in-out infinite;
+}
+@keyframes v3-board-run-pulse {
+  50% { opacity: 0.3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v3-board-card__run .v3-chip[data-status="running"] .v3-chip__dot {
+    animation: none;
+  }
+}
+
 /* ---- priority glyph ---- */
 .v3-board-priority {
   display: inline-flex;

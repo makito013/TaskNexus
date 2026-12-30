@@ -28,6 +28,7 @@ const INDEX_WITHOUT_ESTUDOS = indexOf(INDEX_WORKSPACES.map((workspace) => (works
 
 beforeEach(() => {
   vi.spyOn(api, 'fetchAgents').mockResolvedValue(AGENTS)
+  vi.spyOn(chatApi, 'fetchModels').mockResolvedValue([])
   vi.spyOn(chatApi, 'createSession').mockResolvedValue({ session_key: 'Estudos/xis::claude::new001', status: 'new' })
   vi.spyOn(chatApi, 'renameSession').mockResolvedValue({})
 })

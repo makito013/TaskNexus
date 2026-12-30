@@ -135,6 +135,8 @@ export default function ChatHeader({
   showNotices = false,
 }) {
   const [renaming, setRenaming] = useState(false)
+  // The screen offers the switch (`onOpenModel`) even before a model is known: the chat then runs the agent's default.
+  const modelLabel = model || (onOpenModel ? 'Padrão do agente' : null)
 
   const engineItems = [
     ...(onOpenTerminal ? [{ id: 'open-terminal', label: 'Abrir no terminal', onSelect: onOpenTerminal }] : []),
@@ -144,7 +146,7 @@ export default function ChatHeader({
     ...(terminal ? [] : [{ id: 'rename', label: 'Renomear chat', onSelect: () => setRenaming(true) }]),
     ...engineItems,
     // The model chip hides in the compact header, below 1280 and beside the docked viewer: the menu keeps the function.
-    ...(model && onOpenModel ? [{ id: 'model', label: 'Trocar modelo…', onSelect: () => !disabled && onOpenModel() }] : []),
+    ...(onOpenModel ? [{ id: 'model', label: 'Trocar modelo…', onSelect: () => !disabled && onOpenModel() }] : []),
     ...(onOpenConnectors ? [{ id: 'connectors', label: 'Conectores do agente…', onSelect: onOpenConnectors }] : []),
     ...(onOpenSubagents && !terminal ? [{ id: 'subagents', label: 'Subagentes', onSelect: onOpenSubagents }] : []),
     { id: 'end', label: 'Encerrar chat', tone: 'danger', separatorBefore: true, onSelect: onEnd },
@@ -201,19 +203,20 @@ export default function ChatHeader({
           <span className="v3-chat-chip-agent__name">{agentName}</span>
         </Chip>
         {projectName ? <Chip className="v3-chat-chip-secondary v3-chat-chip-project">{projectName}</Chip> : null}
-        {model ? (
+        {modelLabel ? (
           onOpenModel ? (
             <button
               type="button"
               className="v3-chat-model-chip v3-chat-chip-secondary v3-chat-chip-model"
-              aria-label={`Modelo atual: ${model}. Trocar modelo`}
+              aria-label={`Modelo atual: ${modelLabel}. Trocar modelo`}
+              title={modelLabel}
               aria-disabled={disabled ? 'true' : undefined}
               onClick={() => !disabled && onOpenModel()}
             >
-              {model}
+              {modelLabel}
             </button>
           ) : (
-            <Chip className="v3-chat-chip-secondary v3-chat-chip-model">{model}</Chip>
+            <Chip className="v3-chat-chip-secondary v3-chat-chip-model">{modelLabel}</Chip>
           )
         ) : null}
         {terminal || modeControl ? null : <Chip className="v3-chat-chip-secondary">{modeLabel(mode)}</Chip>}

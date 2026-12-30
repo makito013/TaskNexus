@@ -39,7 +39,7 @@ import { parseUsageLimitNotice, parseUsageReport, resolveResetTime } from './usa
 //                | { kind: 'engine_unavailable', detail } | { kind: 'history_import_failed', reason }
 //   closedReason null | 'idle' | 'terminated' | 'switched_to_pty' | 'shutdown' | 'capacity'
 //   model, mode  last model / permission mode announced (see "model vocabulary")
-//   lastSeq      highest persisted seq folded in (the `since` of a reconnect)
+//   lastSeq      highest persisted seq folded in, or covered by a replay that ended (the `since` of a reconnect)
 //   sessionState last `session.state` frame (ephemeral)
 //   replayComplete, resyncing (the socket dropped and the next connection's replay has not ended),
 //   commandsVersion (bumped by `commands.changed`), lastTurn, rejected, rateLimit
@@ -58,6 +58,8 @@ import { parseUsageLimitNotice, parseUsageReport, resolveResetTime } from './usa
 //   local.interrupt {}                               this client asked to interrupt
 //   local.refusal_returned { client_msg_id }         the text of a queue_full refusal went back to the field: its
 //                                                    "Não enviada" bubble goes away
+//   local.subagent_interior { parent_tool_use_id, events }   the whole log of what one sub-agent did, read over
+//                                                    REST (rows { seq, ts, kind, payload }): the replay may leave it out
 //   local.connection_lost { keep }                   the socket dropped: a "sending" message whose
 //                                                    request id is not in `keep` (still queued) was
 //                                                    handed to a socket that may be dead -> "failed"
@@ -199,6 +201,20 @@ function discardOrphans(state) {
 
 // -- tools -------------------------------------------------------------------------------------
 
+// While `reduceChatEvents` runs: the maps (`toolsById`, `shells`) it made, which no one else has yet. They are changed in
+// place, because a copy per event makes a long conversation slow to open (card 423). null outside a batch.
+let batchMaps = null
+
+function withEntry(map, id, value) {
+  if (batchMaps?.has(map)) {
+    map[id] = value
+    return map
+  }
+  const copy = { ...map, [id]: value }
+  batchMaps?.add(copy)
+  return copy
+}
+
 function upsertTool(state, id, patch) {
   if (!id) return state
   const existing = state.toolsById[id]
@@ -214,7 +230,7 @@ function upsertTool(state, id, patch) {
   }
   return {
     ...state,
-    toolsById: { ...state.toolsById, [id]: tool },
+    toolsById: withEntry(state.toolsById, id, tool),
     toolOrder: existing ? state.toolOrder : [...state.toolOrder, id],
   }
 }
@@ -242,7 +258,7 @@ function cancelOpenTools(state) {
   for (const id of state.toolOrder) {
     const tool = toolsById[id]
     if (OPEN_TOOL_STATUSES.has(tool.status)) {
-      toolsById = { ...toolsById, [id]: { ...tool, status: 'cancelled' } }
+      toolsById = withEntry(toolsById, id, { ...tool, status: 'cancelled' })
     }
   }
   return toolsById === state.toolsById ? state : { ...state, toolsById }
@@ -252,7 +268,7 @@ function cancelOpenTools(state) {
 
 export const SPAWNING_TOOLS = new Set(['Agent', 'Task'])
 
-// What the Agent/Task tool use of the main agent says about the sub-agent it spawns.
+// What the Agent/Task tool use, of the main agent or of another sub-agent, says about the sub-agent it spawns.
 function spawnInfo(state, parent) {
   const tool = state.toolsById[parent]
   const input = tool && SPAWNING_TOOLS.has(tool.name) && tool.input && typeof tool.input === 'object' ? tool.input : {}
@@ -367,6 +383,71 @@ function endedBySpawningResult(state, event) {
   return patchSubagent(state, entry.id, event, { status: event.is_error ? 'failed' : 'completed', endedAt: nowMs(event) })
 }
 
+// Ended for sure. Not `unresponsive`: that one may still be working.
+const SUBAGENT_OVER_STATUSES = new Set(['completed', 'failed', 'stopped'])
+
+// A tool with no result of a sub-agent that is over will never have one.
+export function isAbandonedTool(tool, subagentStatus) {
+  return SUBAGENT_OVER_STATUSES.has(subagentStatus) && !tool.result && OPEN_TOOL_STATUSES.has(tool.status)
+}
+
+// The calls and results of the fetched rows by tool use id, in log order.
+function readInterior(rows) {
+  const tools = new Map()
+  const patch = (id, fields) => tools.set(id, { name: null, input: null, result: null, ...tools.get(id), ...fields })
+  for (const { kind, payload } of rows) {
+    if (kind === 'message.assistant') {
+      for (const block of Array.isArray(payload.blocks) ? payload.blocks : []) {
+        if (block.type === 'tool_use' && block.id) patch(block.id, { name: block.name ?? null, input: block.input ?? null })
+      }
+    } else if (kind === 'tool.result' && payload.tool_use_id) {
+      patch(payload.tool_use_id, { result: toolResultOf(payload) })
+    }
+  }
+  return tools
+}
+
+// What the server read of one sub-agent joins what this screen already has of it. It is older than what came live, so
+// a result that is here stays; and it is the whole log, so its order comes first. Not an event of the conversation:
+// `lastSeq` does not move.
+//
+// The status of a tool gives way to a result only the log had: an open one always, and a cancelled one when it was
+// cancelled here for having no result (its turn was interrupted). A cancelled approval stays: that tool never ran.
+function onSubagentInterior(state, event) {
+  const parent = event.parent_tool_use_id
+  const entry = state.subagents.byId[parent]
+  if (!entry) return state
+  const fetched = readInterior(event.events ?? [])
+  const items = [...fetched.keys(), ...entry.items.filter((id) => !fetched.has(id))]
+  const refused = new Set(state.cards.filter((card) => card.status === 'cancelled' || card.status === 'expired').map((card) => card.toolUseId))
+  const toolsById = { ...state.toolsById }
+  for (const id of items) {
+    const known = toolsById[id]
+    const read = fetched.get(id)
+    const result = known?.result ?? read?.result ?? null
+    let status = known?.status ?? 'running'
+    const assumedOver = status === 'cancelled' && !known.result && !refused.has(id)
+    if (result && (OPEN_TOOL_STATUSES.has(status) || assumedOver)) status = result.isError ? 'failed' : 'done'
+    const tool = {
+      permissionId: null,
+      ...known,
+      id,
+      name: read?.name ?? known?.name ?? null,
+      input: read?.input ?? known?.input ?? null,
+      status,
+      result,
+      parentToolUseId: parent,
+    }
+    toolsById[id] = isAbandonedTool(tool, entry.status) ? { ...tool, status: 'cancelled' } : tool
+  }
+  return {
+    ...state,
+    toolsById,
+    toolOrder: state.toolOrder.filter((id) => !fetched.has(id)),
+    subagents: { ...state.subagents, byId: { ...state.subagents.byId, [parent]: { ...entry, items } } },
+  }
+}
+
 // The turn was interrupted or the process is gone: the sub-agents it ran in the foreground stop, and their
 // open tools are cancelled. `everything` (the process closed) also stops the background ones.
 function stopSubagents(state, event, everything) {
@@ -377,7 +458,7 @@ function stopSubagents(state, event, everything) {
     let toolsById = next.toolsById
     for (const toolId of entry.items) {
       const tool = toolsById[toolId]
-      if (tool && OPEN_TOOL_STATUSES.has(tool.status)) toolsById = { ...toolsById, [toolId]: { ...tool, status: 'cancelled' } }
+      if (tool && OPEN_TOOL_STATUSES.has(tool.status)) toolsById = withEntry(toolsById, toolId, { ...tool, status: 'cancelled' })
     }
     next = patchSubagent({ ...next, toolsById }, id, event, { status: 'stopped', endedAt: nowMs(event), lastTool: null })
   }
@@ -392,12 +473,12 @@ export function runningShellCount(state) {
 
 function onShellStarted(state, event) {
   if (!event.task_id || state.shells[event.task_id]) return state
-  return { ...state, shells: { ...state.shells, [event.task_id]: 'running' } }
+  return { ...state, shells: withEntry(state.shells, event.task_id, 'running') }
 }
 
 function onShellEnded(state, event) {
   if (state.shells[event.task_id] !== 'running') return state
-  return { ...state, shells: { ...state.shells, [event.task_id]: 'ended' } }
+  return { ...state, shells: withEntry(state.shells, event.task_id, 'ended') }
 }
 
 // The process is gone (closed, or a new one started): no shell of it runs on.
@@ -573,17 +654,21 @@ function onMessageAssistant(state, event) {
   return withMessages(next, index >= 0 ? replaceAt(next.messages, index, item) : [...next.messages, item])
 }
 
+function toolResultOf(event) {
+  return {
+    summary: event.summary ?? '',
+    content: event.content ?? '',
+    truncated: Boolean(event.truncated),
+    isError: Boolean(event.is_error),
+  }
+}
+
 function onToolResult(state, event) {
   const existing = state.toolsById[event.tool_use_id]
   const keepsStatus = existing && (existing.status === 'denied' || existing.status === 'cancelled')
   const patch = {
     status: keepsStatus ? existing.status : event.is_error ? 'failed' : 'done',
-    result: {
-      summary: event.summary ?? '',
-      content: event.content ?? '',
-      truncated: Boolean(event.truncated),
-      isError: Boolean(event.is_error),
-    },
+    result: toolResultOf(event),
   }
   const parent = event.parent_tool_use_id
   if (!parent || !event.tool_use_id) return endedBySpawningResult(upsertTool(state, event.tool_use_id, patch), event)
@@ -647,6 +732,13 @@ function onSystemNotice(state, event) {
   ])
 }
 
+// The sub-agent that asks, when the request does not name its parent and its call is not here (the replay left it out):
+// the asking agent is the task. The first entry, which is where a resumed one of an older log has its actions.
+function parentOfTask(state, taskId) {
+  if (!taskId) return null
+  return state.subagents.order.find((id) => state.subagents.byId[id].taskId === taskId) ?? null
+}
+
 function onPermissionRequest(state, event) {
   if (state.cards.some((card) => card.id === event.id)) return state
   const card = {
@@ -681,7 +773,7 @@ function onPermissionRequest(state, event) {
       status: 'waiting',
       permissionId: card.id,
     }
-    const parent = card.parentToolUseId ?? tool?.parentToolUseId ?? null
+    const parent = card.parentToolUseId ?? tool?.parentToolUseId ?? parentOfTask(state, card.agentId)
     next = parent
       ? patchSubagent(upsertSubagentTool(next, card.toolUseId, parent, patch), parent, event, withItem(card.toolUseId))
       : upsertTool(next, card.toolUseId, patch)
@@ -828,10 +920,12 @@ function onSessionState(state, event) {
   })
 }
 
-function onReplayComplete(state) {
+// `last_seq`: the end of the log this replay covered. Its last events may have been left out, so none brought that seq.
+function onReplayComplete(state, event) {
   const running = state.sessionState ? state.sessionState.turn === 'running' : state.turn.running
   return discardOrphans({
     ...state,
+    lastSeq: Math.max(state.lastSeq, event.last_seq ?? 0),
     replayComplete: true,
     resyncing: false,
     turn: running === state.turn.running ? state.turn : settledTurn(state, running),
@@ -950,6 +1044,7 @@ const HANDLERS = {
   }),
   'local.decision_failed': onDecisionFailed,
   'local.connection_lost': onConnectionLost,
+  'local.subagent_interior': onSubagentInterior,
   'local.refusal_returned': onRefusalReturned,
   'local.interrupt': (state) => ({ ...state, turn: { ...state.turn, interrupting: true } }),
   // The user closed a banner that offers it ("Fechar aviso"). The kind guards against closing a newer banner.
@@ -967,6 +1062,12 @@ export function reduceChat(state, event) {
   return derived(next)
 }
 
+// Same result as `reduceChat` event by event, and `state` is not touched either.
 export function reduceChatEvents(state, events) {
-  return events.reduce(reduceChat, state)
+  batchMaps = new Set()
+  try {
+    return events.reduce(reduceChat, state)
+  } finally {
+    batchMaps = null
+  }
 }

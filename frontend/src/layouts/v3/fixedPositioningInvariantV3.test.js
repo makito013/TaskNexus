@@ -25,6 +25,8 @@ const V3_CHAIN_SOURCES = [
   './bootV3.jsx',
   './AppV3.jsx',
   './AppV3.css',
+  './chatOpenTransition.js',
+  './chatOpenTransition.css',
   './theme/base.css',
   './theme/tokens.css',
   './theme/fonts.css',

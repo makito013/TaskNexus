@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { summarizeTool } from '../../../../../utils/toolSummaries.js'
 import Button from '../../../components/Button/Button.jsx'
 import { SPAWNING_TOOLS } from '../../../../../utils/chatEvents.js'
@@ -7,7 +8,8 @@ import '../ChatLeaf.css'
 
 // One tool of the conversation as a foldable chip (Designer 4.3): every tool the agent used appears,
 // with or without an approval card. The state is TEXT (the colour only helps). The input, the command
-// and the result are plain text nodes, never markup.
+// and the result are plain text nodes, never markup. They are built when the chip is first opened and then kept: a long
+// conversation has hundreds of closed chips, and what they hold is most of its text (card 423).
 //   tool: { id, name, input, status: running | waiting | done | failed | denied | cancelled, result }
 const STATE_TEXT = {
   running: 'em execução',
@@ -55,6 +57,7 @@ function ToolIcon({ name }) {
 export default function ToolChip({ tool }) {
   const fileLinks = useFileLinks()
   const subagentLinks = useSubagentLinks()
+  const [opened, setOpened] = useState(false)
   const subagent = subagentLinks && SPAWNING_TOOLS.has(tool.name) ? subagentLinks.byId[tool.id] ?? null : null
   const summary = summarizeTool(tool.name, tool.input)
   const [subagentText, subagentTone] = subagent ? SUBAGENT_STATE[subagent.status] ?? SUBAGENT_STATE.running : []
@@ -64,7 +67,11 @@ export default function ToolChip({ tool }) {
   const result = tool.result
 
   const chip = (
-    <details className={`v3-chat-chip v3-chat-chip--${status}`} data-tool-id={tool.id}>
+    <details
+      className={`v3-chat-chip v3-chat-chip--${status}`}
+      data-tool-id={tool.id}
+      onToggle={(event) => { if (event.currentTarget.open) setOpened(true) }}
+    >
       <summary className="v3-chat-chip__summary">
         <span className="v3-chat-chip__chevron" aria-hidden="true" />
         <ToolIcon name={tool.name} />
@@ -75,31 +82,33 @@ export default function ToolChip({ tool }) {
           {stateText}
         </span>
       </summary>
-      <div className="v3-chat-chip__detail">
-        {/* Outside the <summary> (an interactive element inside it would nest buttons). Read / Edit / Write only: the
-            server answers for a path outside the project (its message comes up as a toast). */}
-        {fileLinks && summary.file ? (
-          <div className="v3-chat-chip__actions">
-            <Button
-              variant="text"
-              size="sm"
-              aria-label={`Abrir ${summary.file} no visualizador`}
-              onClick={() => fileLinks.openPath(summary.file)}
-            >
-              Abrir arquivo
-            </Button>
-          </div>
-        ) : null}
-        <p className="v3-type-eyebrow v3-chat-chip__eyebrow">ENTRADA</p>
-        <pre className="v3-chat-chip__block v3-type-mono-sm">{summary.detail || 'Sem entrada.'}</pre>
-        {result ? (
-          <>
-            <p className="v3-type-eyebrow v3-chat-chip__eyebrow">RESULTADO</p>
-            <pre className="v3-chat-chip__block v3-type-mono-sm">{result.content || result.summary || 'Sem resultado.'}</pre>
-            {result.truncated ? <p className="v3-type-caption v3-chat-chip__note">Resultado resumido pelo chat.</p> : null}
-          </>
-        ) : null}
-      </div>
+      {opened ? (
+        <div className="v3-chat-chip__detail">
+          {/* Outside the <summary> (an interactive element inside it would nest buttons). Read / Edit / Write only: the
+              server answers for a path outside the project (its message comes up as a toast). */}
+          {fileLinks && summary.file ? (
+            <div className="v3-chat-chip__actions">
+              <Button
+                variant="text"
+                size="sm"
+                aria-label={`Abrir ${summary.file} no visualizador`}
+                onClick={() => fileLinks.openPath(summary.file)}
+              >
+                Abrir arquivo
+              </Button>
+            </div>
+          ) : null}
+          <p className="v3-type-eyebrow v3-chat-chip__eyebrow">ENTRADA</p>
+          <pre className="v3-chat-chip__block v3-type-mono-sm">{summary.detail || 'Sem entrada.'}</pre>
+          {result ? (
+            <>
+              <p className="v3-type-eyebrow v3-chat-chip__eyebrow">RESULTADO</p>
+              <pre className="v3-chat-chip__block v3-type-mono-sm">{result.content || result.summary || 'Sem resultado.'}</pre>
+              {result.truncated ? <p className="v3-type-caption v3-chat-chip__note">Resultado resumido pelo chat.</p> : null}
+            </>
+          ) : null}
+        </div>
+      ) : null}
     </details>
   )
   if (!subagent) return chip

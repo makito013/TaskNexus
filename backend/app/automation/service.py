@@ -940,6 +940,12 @@ class AutomationService:
         rows = await self.store.list_card_runs(card_id, limit)
         return {"runs": [self._card_run_out(row) for row in rows], "total": await self.store.count_card_runs(card_id)}
 
+    async def last_runs_of_cards(self, card_ids: list[int]) -> dict[int, dict]:
+        """The `last_run` of each card of the board that has one (card 424): the choice is the store's, the text of the
+        run (failures, warnings, conversation) stays out."""
+        runs = await self.store.last_runs_by_card(card_ids)
+        return {card_id: {k: v for k, v in run.items() if k != "card_id"} for card_id, run in runs.items()}
+
     @staticmethod
     def _card_run_out(run: dict) -> dict:
         """Compact and without the text of a conversation: the warnings go as their codes only."""

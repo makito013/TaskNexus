@@ -29,6 +29,7 @@ from .engine import (
     ResumeFailed,
     SpawnFailed,
     UnattendedPolicy,
+    is_valid_model,
     is_valid_session_id,
 )
 from .engine_switch import EngineSwitcher
@@ -57,6 +58,26 @@ def _automation_fields(row: dict) -> dict:
         "automation_run_id": row.get("automation_run_id"),
         "unattended": {"mode": policy.get("mode")} if isinstance(policy, dict) else None,
     }
+
+
+# The tools that start a sub-agent (`SPAWNING_TOOLS` of the frontend's chatEvents.js).
+SPAWNING_TOOLS = frozenset({"Agent", "Task"})
+
+
+def is_subagent_detail(event: dict, parents: set[str]) -> bool:
+    """Whether a logged event is a tool call or a tool result of one of these sub-agents. Closed list (card 423):
+    its lifecycle, its approvals and everything else always go in a replay. So does a call that starts another
+    sub-agent: that one may still be running, and only the call says its type and that it is in the background when
+    its start does not."""
+    payload = event["payload"]
+    if payload.get("parent_tool_use_id") not in parents:
+        return False
+    if event["kind"] == "message.assistant":
+        return not any(
+            block.get("type") == "tool_use" and block.get("name") in SPAWNING_TOOLS
+            for block in payload.get("blocks") or []
+        )
+    return event["kind"] == "tool.result"
 
 
 class UnattendedObserver(Protocol):
@@ -216,7 +237,7 @@ class ChatService:
             # fullAccess included: it is turned on only by the mode selector of the screen, after the chat exists.
             raise ChatError("mode_not_allowed", "a chat is created in default, acceptEdits or plan")
         if model is not None:
-            await self._require_model_in_catalog(model)
+            await self._require_model_for_new_chat(model)
         if first_message is not None and len(first_message) > MAX_SEND_CHARS:
             raise ChatError("first_message_too_long", f"first_message is at most {MAX_SEND_CHARS} characters")
         if first_message is not None:
@@ -687,9 +708,20 @@ class ChatService:
         if runtime is not None:
             await runtime.submit("interrupt")
 
+    async def _require_model_for_new_chat(self, model: str) -> None:
+        """The gate of `create`, looser than `_require_model_in_catalog` on purpose: the person may type a model the
+        catalog does not have yet, and it counts for that conversation only (it is never written to the catalog, see
+        `ChatRuntime._cmd_init_info`). An entry turned off stays refused. The syntax is checked here, and not only by
+        `ChatSpec.validate`, so an invalid value is an answer to the request and no conversation is stored."""
+        if not is_valid_model(model):
+            raise ChatError("invalid_model", "not a model alias or id")
+        if await self.chat_store.get_model_enabled(model) is False:
+            raise ChatError("model_not_allowed", "this model is turned off in the catalog")
+
     async def _require_model_in_catalog(self, model: str) -> None:
-        """The one gate of the model catalog (create and `set_model`); the syntax that may reach
-        the command line is `ChatSpec.validate`'s business, further down."""
+        """The gate of `set_model` and of the automation chats: only an enabled entry of the catalog. These choose from
+        a list, and an automation runs with nobody there to notice a mistyped model. The syntax that may reach the
+        command line is `ChatSpec.validate`'s business, further down."""
         if not await self.chat_store.model_enabled(model):
             raise ChatCommandError("model_not_allowed", "not a model of the catalog")
 
@@ -700,13 +732,18 @@ class ChatService:
 
     async def set_model(self, key: str, model: str) -> None:
         await self._refuse_during_run(key)
-        await self._require_model_in_catalog(model)
-        runtime = self.manager.get(key)
-        if runtime is not None:
-            await runtime.submit("set_model", model=model)
-        else:
-            await self.chat_store.update_chat_session(key, model=model)
-            await self.hub(key).publish("model.changed", {"model": model})
+        # Same race and same answer as `set_permission_mode` below: a start in flight has already read the row, so a
+        # model written now would be announced and never reach that process. The lock waits for the start to end.
+        async with self.session_lock(key):
+            # Inside the lock on purpose: every read ahead of it lets a `send` that arrived later take the lock first,
+            # and its message would reach a live process before the switch.
+            await self._require_model_in_catalog(model)
+            runtime = self.manager.get(key)
+            if runtime is None:
+                await self.chat_store.update_chat_session(key, model=model)
+                await self.hub(key).publish("model.changed", {"model": model})
+                return
+        await runtime.submit("set_model", model=model)
 
     async def set_permission_mode(self, key: str, mode: str) -> None:
         # First: an automation chat never takes a mode from a client, "allow everything" least of all.
@@ -857,6 +894,20 @@ class ChatService:
             raise ChatError("session_not_found")
         events, last_seq, has_more = await self.chat_store.events_since(key, since, limit)
         return {"events": events, "last_seq": last_seq, "has_more": has_more}
+
+    async def subagent_events(self, key: str, parent_tool_use_id: str, since: int) -> dict:
+        """What one sub-agent did, for its detail (card 423). An unknown sub-agent has an empty list."""
+        if await self.chat_store.get_chat_session(key) is None:
+            raise ChatError("session_not_found")
+        events, last_seq, has_more = await self.chat_store.subagent_events_since(key, parent_tool_use_id, since)
+        return {"events": events, "last_seq": last_seq, "has_more": has_more}
+
+    async def subagents_left_out(self, key: str, cutoff: int, subagent_detail: str | None) -> set[str]:
+        """The sub-agents whose detail (`is_subagent_detail`) a replay up to `cutoff` leaves out: the ended ones when
+        the client asks for `active` only, none for any other value (card 423)."""
+        if subagent_detail != "active":
+            return set()
+        return await self.chat_store.ended_subagent_parents(key, cutoff)
 
     async def health(self) -> dict:
         sdk = self.sdk_status()

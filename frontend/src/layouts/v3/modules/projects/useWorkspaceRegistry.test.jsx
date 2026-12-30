@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import * as React from 'react'
 import { act, renderHook, waitFor, cleanup } from '@testing-library/react'
 import { workspacesApi } from '../../../../services/workspacesApi.js'
+import { buildRegistryIndex } from './registryIndex.js'
 import { useWorkspaceRegistry } from './useWorkspaceRegistry.js'
 
 const REGISTRY = {
@@ -70,6 +71,39 @@ describe('useWorkspaceRegistry', () => {
     rejectFirst(new Error('down'))
     await new Promise((done) => setTimeout(done, 0))
     expect(result.current.status).toBe('ready')
+  })
+})
+
+describe('useWorkspaceRegistry with an index already read elsewhere', () => {
+  const known = buildRegistryIndex({ seeded: true, workspaces: [{ id: 8, key: '.w8', name: 'Known', origin: 'v3', archived: false, projects: [] }] })
+
+  it('is ready with it on the first render, still reads once and takes the new answer', async () => {
+    const fetchWorkspaces = vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(REGISTRY)
+    const states = []
+    const { result } = renderHook(() => {
+      const registry = useWorkspaceRegistry({ initialIndex: known })
+      states.push(registry.status)
+      return registry
+    })
+    expect(result.current.index).toBe(known)
+    await waitFor(() => expect(result.current.index.workspaceByKey.has('.w5')).toBe(true))
+    expect(new Set(states)).toEqual(new Set(['ready']))
+    expect(fetchWorkspaces).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps it when the read fails', async () => {
+    vi.spyOn(workspacesApi, 'fetchWorkspaces').mockRejectedValue(new Error('down'))
+    const { result } = renderHook(() => useWorkspaceRegistry({ initialIndex: known }))
+    await act(async () => {})
+    expect(result.current.status).toBe('ready')
+    expect(result.current.index).toBe(known)
+  })
+
+  it('without one (null) it starts loading', async () => {
+    vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(REGISTRY)
+    const { result } = renderHook(() => useWorkspaceRegistry({ initialIndex: null }))
+    expect(result.current.status).toBe('loading')
+    await waitFor(() => expect(result.current.status).toBe('ready'))
   })
 })
 

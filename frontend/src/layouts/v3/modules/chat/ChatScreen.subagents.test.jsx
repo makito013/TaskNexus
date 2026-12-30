@@ -7,7 +7,7 @@ import { IslandProvider } from '../../IslandContext.jsx'
 import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProjectsSessions.js'
 import ChatScreen from './ChatScreen.jsx'
 import ChatSessionHost from './ChatSessionHost.jsx'
-import { FakeWebSocket, frames, lastSocket, resetSockets } from './chatTestKit.js'
+import { FakeWebSocket, frames, lastSocket, replayed, resetSockets } from './chatTestKit.js'
 
 // The sub-agents on the screen (fatia 4): the header entry, the strip, the detail in three levels, the links from
 // the thread and from a permission card, and the keyboard (Esc in the detail never interrupts the turn).
@@ -34,6 +34,7 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', FakeWebSocket)
   vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
   vi.spyOn(chatApi, 'openSession').mockResolvedValue({ status: 'idle' })
+  vi.spyOn(chatApi, 'fetchSubagentEvents').mockResolvedValue({ events: [], last_seq: 0, has_more: false })
   vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
 })
 
@@ -210,7 +211,7 @@ describe('the thread and the detail', () => {
     await ready(userMessage(1), spawn(2), started(3))
     fireEvent.click(within(thread()).getByRole('button', { name: 'Ver subagente' }))
     const detail = () => screen.getByRole('region', { name: /^Subagente / })
-    expect(within(detail()).getByText('Esse subagente ainda não chamou nenhuma ferramenta.')).toBeTruthy()
+    expect(await within(detail()).findByText('Esse subagente ainda não chamou nenhuma ferramenta.')).toBeTruthy()
     play(subCall(4), f('subagent.truncated', 5, { parent_tool_use_id: P, dropped: 3 }))
     expect(detail().querySelector('[data-tool-id="t1"]')).not.toBeNull()
     expect(within(detail()).getByText('mais 3 eventos não exibidos')).toBeTruthy()
@@ -460,5 +461,148 @@ describe('a shell running in the background (card 339)', () => {
     await ready(userMessage(1), shellStarted(2), turnEnded(3))
     play({ type: 'session.state', session_key: KEY, process: 'stopped', turn: 'idle', queued: 0, background_tasks: 0, background_shells: 0 })
     expect(line()).toBeNull()
+  })
+})
+
+describe('the actions of the detail, read when it opens (card 423)', () => {
+  const rowOf = ({ type, session_key: _key, seq, ts, ...payload }) => ({ seq, ts, kind: type, payload })
+  const page = (events, extra = {}) => ({ events: events.map(rowOf), last_seq: 99, has_more: false, ...extra })
+  const LOADING = 'Carregando ações do subagente…'
+  const NONE_YET = 'Esse subagente ainda não chamou nenhuma ferramenta.'
+  const NONE = 'Esse subagente não chamou nenhuma ferramenta.'
+  const GONE = 'As ações deste subagente não estão disponíveis.'
+  const FAILED = 'Não foi possível carregar as ações deste subagente.'
+  const opened = () => screen.getByRole('region', { name: /^Subagente / })
+  const chips = () => [...opened().querySelectorAll('[data-tool-id]')].map((chip) => chip.getAttribute('data-tool-id'))
+  const open = () => fireEvent.click(within(thread()).getByRole('button', { name: 'Ver subagente' }))
+  const settle = () => act(async () => {})
+  // An answer the test gives when it wants to.
+  function pending() {
+    let answer
+    const promise = new Promise((resolve, reject) => { answer = { resolve, reject } })
+    chatApi.fetchSubagentEvents.mockReturnValueOnce(promise)
+    return (kind, value) => act(async () => answer[kind](value))
+  }
+  const withoutInterior = [userMessage(1), spawn(2), started(3), ended(8, { usage: { tool_uses: 2 } })]
+
+  it('says it is loading, then shows what an ended sub-agent did, and asks once', async () => {
+    const answer = pending()
+    await ready(...withoutInterior)
+    expect(chatApi.fetchSubagentEvents).not.toHaveBeenCalled()
+    open()
+    expect(within(opened()).getByRole('status').textContent).toBe(LOADING)
+    expect(within(opened()).getByRole('status').getAttribute('aria-busy')).toBe('true')
+    expect(chatApi.fetchSubagentEvents).toHaveBeenCalledWith(KEY, P, { since: 0 })
+
+    await answer('resolve', page([subCall(4), subResult(5), subCall(6, 't2')]))
+    expect(within(opened()).queryByText(LOADING)).toBeNull()
+    expect(chips()).toEqual(['t1', 't2'])
+    expect(opened().querySelector('[data-tool-id="t1"] .v3-chat-chip__state').textContent).toBe('feito')
+    expect(opened().querySelector('[data-tool-id="t2"] .v3-chat-chip__state').textContent).toBe('cancelado')
+    expect(within(opened()).queryByRole('button', { name: 'Novas ações ↓' })).toBeNull()
+
+    fireEvent.click(within(opened()).getByRole('button', { name: 'Subagentes' }))
+    open()
+    await settle()
+    expect(chips()).toEqual(['t1', 't2'])
+    expect(chatApi.fetchSubagentEvents).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['running', [userMessage(1), spawn(2), started(3)], NONE_YET],
+    ['ended', [userMessage(1), spawn(2), started(3), ended(4, { usage: { tool_uses: 0 } })], NONE],
+    ['ended after actions the log does not hold', withoutInterior, GONE],
+  ])('an empty list is said only once it was read: %s', async (_label, history, text) => {
+    const answer = pending()
+    await ready(...history)
+    open()
+    for (const other of [NONE_YET, NONE, GONE]) expect(within(opened()).queryByText(other)).toBeNull()
+    await answer('resolve', page([]))
+    expect(within(opened()).getByText(text)).toBeTruthy()
+  })
+
+  it('a reading that failed says so, keeps the way back and is tried again with the focus on the title', async () => {
+    chatApi.fetchSubagentEvents.mockRejectedValueOnce(new Error('network'))
+    await ready(...withoutInterior)
+    open()
+    await settle()
+    expect(within(opened()).getByRole('alert').textContent).toContain(FAILED)
+    expect(within(opened()).getByRole('button', { name: 'Subagentes' })).toBeTruthy()
+    expect(chatApi.fetchSubagentEvents).toHaveBeenCalledTimes(1)
+
+    const answer = pending()
+    const again = within(opened()).getByRole('button', { name: 'Tentar de novo' })
+    act(() => again.focus())
+    fireEvent.click(again)
+    const title = within(opened()).getByRole('heading', { level: 2 })
+    expect(document.activeElement).toBe(title)
+    expect(within(opened()).getByText(LOADING)).toBeTruthy()
+    await answer('resolve', page([subCall(4), subResult(5)]))
+    expect(within(opened()).queryByRole('alert')).toBeNull()
+    expect(chips()).toEqual(['t1'])
+    expect(document.activeElement).toBe(title)
+  })
+
+  it('keeps the known chips under the notice, without the ones whose call was not read', async () => {
+    chatApi.fetchSubagentEvents.mockRejectedValueOnce(new Error('network'))
+    await ready(...running, subResult(6, 't_nameless'))
+    open()
+    expect(chips()).toEqual(['t1'])
+    await settle()
+    expect(within(opened()).getByRole('alert')).toBeTruthy()
+    expect(chips()).toEqual(['t1'])
+  })
+
+  it('the past that arrives does not offer "Novas ações ↓" to a reader away from the end; a live action does', async () => {
+    const answer = pending()
+    await ready(...running)
+    open()
+    const body = opened().querySelector('.v3-chat-agent-detail__body')
+    Object.defineProperties(body, { scrollHeight: { value: 900 }, clientHeight: { value: 200 } })
+    body.scrollTop = 0
+    fireEvent.scroll(body)
+    await answer('resolve', page([subCall(3, 't0'), subCall(4), subResult(5)]))
+    expect(chips()).toEqual(['t0', 't1'])
+    expect(within(opened()).queryByRole('button', { name: 'Novas ações ↓' })).toBeNull()
+    play(subCall(6, 't2'))
+    expect(within(opened()).getByRole('button', { name: 'Novas ações ↓' })).toBeTruthy()
+  })
+
+  it('a tool left open stops when the sub-agent ends, or its process is gone, with the detail open', async () => {
+    const state = () => opened().querySelector('[data-tool-id="t1"] .v3-chat-chip__state').textContent
+    await ready(userMessage(1), spawn(2), started(3), subCall(4))
+    open()
+    await settle()
+    expect(state()).toBe('em execução')
+    play({ type: 'session.state', session_key: KEY, process: 'stopped', turn: 'idle', queued: 0, background_tasks: 0 })
+    expect(state()).toBe('cancelado')
+    play({ type: 'session.state', session_key: KEY, process: 'running', turn: 'idle', queued: 0, background_tasks: 0 })
+    expect(state()).toBe('em execução')
+    play(ended(5, { status: 'stopped' }))
+    expect(state()).toBe('cancelado')
+  })
+
+  it('an opening cut short reads what the detail needs, and reads it again once the replay ends', async () => {
+    chatApi.fetchSubagentEvents.mockResolvedValueOnce(page([subCall(4)]))
+    render(tree())
+    await settle()
+    act(() => lastSocket().open())
+    play(userMessage(1), spawn(2), started(3))
+    expect(screen.queryByRole('button', { name: 'Ver subagente' })).toBeNull()
+    expect(chatApi.fetchSubagentEvents).not.toHaveBeenCalled()
+    act(() => lastSocket().drop(4429))
+    open()
+    await settle()
+    expect(chips()).toEqual(['t1'])
+    expect(chatApi.fetchSubagentEvents).toHaveBeenCalledTimes(1)
+
+    chatApi.fetchSubagentEvents.mockResolvedValueOnce(page([subCall(4), subResult(5), subCall(6, 't2'), subResult(7, 't2')]))
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar agora' }))
+    act(() => lastSocket().open())
+    play(...replayed(KEY, ended(8, { usage: { tool_uses: 2 } })))
+    await settle()
+    expect(chatApi.fetchSubagentEvents).toHaveBeenCalledTimes(2)
+    expect(chips()).toEqual(['t1', 't2'])
+    expect(opened().querySelector('[data-tool-id="t1"] .v3-chat-chip__state').textContent).toBe('feito')
   })
 })
