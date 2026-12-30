@@ -226,7 +226,7 @@ export default function ProjectsScreen({ workspaceKey: routeKey = '', arrival = 
     : baseIsland
   const islandContent = useMemo(() => {
     const report = { message: island.text, state: island.state, actions: [] }
-    if (totalFailure) return { ...report, actions: [{ label: 'Tentar de novo', onClick: refetch }], bubble: 'sticky' }
+    if (totalFailure) return { ...report, actions: [{ label: 'Tentar de novo', onClick: refetch }], bubble: 'sticky', failed: true }
     // No bubble: each request already reaches the person through the AttentionProvider.
     if (!loading && waitingCount > 0) return { ...report, actions: [{ label: 'Ver quem espera', onClick: showWaiting }] }
     return report

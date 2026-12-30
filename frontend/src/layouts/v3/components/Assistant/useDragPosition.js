@@ -32,7 +32,7 @@ function useWindowSize() {
 //   onDragStart: a press became a drag
 //   onMoved:     the arrows stopped; receives the place, in fractions
 // -> { point, viewport, dragging, isDragClick(event), handlers }
-export function useDragPosition({ size, place, defaultPlace, onPlace, locked, onDragStart, onMoved }) {
+export function useDragPosition({ size, width, place, defaultPlace, onPlace, locked, onDragStart, onMoved }) {
   const viewport = useWindowSize()
   const [dragPoint, setDragPoint] = useState(null)
   const pressRef = useRef(null)
@@ -47,7 +47,7 @@ export function useDragPosition({ size, place, defaultPlace, onPlace, locked, on
     clearTimeout(movedTimerRef.current)
   }, [])
 
-  const bounds = travelBounds(viewport, size)
+  const bounds = travelBounds(viewport, size, width)
   const current = place ?? defaultPlace
   const point = dragPoint ? clampPoint(dragPoint, bounds) : placeToPoint(current, bounds)
 

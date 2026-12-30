@@ -8,6 +8,9 @@ const POSITION_VERSION = 1
 
 export const ROBOT_SIZE = 60
 export const PHONE_ROBOT_SIZE = 48
+// Between two pets of the button (--v3-space-1 in Assistant.css).
+const PET_GAP = 4
+export const robotsWidth = (size, count) => size * count + PET_GAP * (count - 1)
 // High enough to stay clear of "Enviar", "Ver pedido" and the floating "Arquivos" of the chat.
 export const DEFAULT_PLACE = Object.freeze({ x: 1, y: 0.7 })
 export const ARROW_STEP = 0.05
@@ -29,8 +32,9 @@ const NO_INSETS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 })
 const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max))
 const isFraction = (value) => Number.isFinite(value) && value >= 0 && value <= 1
 
-export function travelBounds(viewport, size) {
-  return getPositionBounds({ viewport: { left: 0, top: 0, ...viewport }, insets: NO_INSETS, width: size, height: size })
+// The robot button is `size` tall and `width` wide: wider than tall with more than one pet.
+export function travelBounds(viewport, size, width = size) {
+  return getPositionBounds({ viewport: { left: 0, top: 0, ...viewport }, insets: NO_INSETS, width, height: size })
 }
 
 // A screen smaller than the robot and its margins: a position measured there means nothing.
@@ -88,11 +92,11 @@ export function squareAround({ left, top, width, height }) {
 
 // The size the window may have, on the side with room: next to the robot when a readable width fits there, above or
 // below it otherwise. The height of the content is only known after drawing it at this width (see placeWindow).
-export function fitWindow({ point, size, viewport, wantedWidth }) {
+export function fitWindow({ point, size, anchorWidth = size, viewport, wantedWidth }) {
   const { width: screenWidth, height: screenHeight } = viewport
-  const onRight = point.left + size / 2 > screenWidth / 2
+  const onRight = point.left + anchorWidth / 2 > screenWidth / 2
   const onBottom = point.top + size / 2 > screenHeight / 2
-  const sideRoom = (onRight ? point.left : screenWidth - point.left - size) - WINDOW_GAP - WINDOW_EDGE
+  const sideRoom = (onRight ? point.left : screenWidth - point.left - anchorWidth) - WINDOW_GAP - WINDOW_EDGE
   const beside = sideRoom >= MIN_SIDE_WIDTH
   const width = Math.max(0, Math.min(wantedWidth, beside ? sideRoom : screenWidth - 2 * WINDOW_EDGE))
   const room = beside
@@ -102,15 +106,15 @@ export function fitWindow({ point, size, viewport, wantedWidth }) {
   return { width, maxHeight, onRight, onBottom, beside }
 }
 
-export function placeWindow({ point, size, viewport, fit, height }) {
+export function placeWindow({ point, size, anchorWidth = size, viewport, fit, height }) {
   const { width, onRight, onBottom, beside } = fit
   let left
   let top
   if (beside) {
-    left = onRight ? point.left - WINDOW_GAP - width : point.left + size + WINDOW_GAP
+    left = onRight ? point.left - WINDOW_GAP - width : point.left + anchorWidth + WINDOW_GAP
     top = onBottom ? point.top + size - height : point.top
   } else {
-    left = onRight ? point.left + size - width : point.left
+    left = onRight ? point.left + anchorWidth - width : point.left
     top = onBottom ? point.top - WINDOW_GAP - height : point.top + size + WINDOW_GAP
   }
   return {

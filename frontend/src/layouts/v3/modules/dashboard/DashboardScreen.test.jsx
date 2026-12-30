@@ -19,9 +19,11 @@ let api
 let said
 let observer
 let goToScreen
+let lastReport
 
 function Shell() {
   const [report, setReport] = useState(null)
+  lastReport = report
   const [home, setHome] = useState(true)
   goToScreen = (name) => act(async () => setHome(name === 'home'))
   return (
@@ -581,5 +583,16 @@ describe('useDashboard without the provider', () => {
     expect(await value.addGrid('x')).toEqual({ ok: false, code: 'request_failed' })
     expect(value.status).toBe('loading')
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('Dashboard: report of a failure', () => {
+  it('flags a failed load as a real failure', async () => {
+    server = createDashboardServer()
+    api = installServer(vi, monitorApi, server)
+    api.fetchGrids.mockRejectedValueOnce(noAnswer())
+    await mount()
+    await settle()
+    expect(lastReport.failed).toBe(true)
   })
 })

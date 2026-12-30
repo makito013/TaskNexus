@@ -56,6 +56,7 @@ export default function ArtifactsScreen() {
       state: 'alert',
       actions: [{ label: 'Tentar de novo', onClick: retry }],
       bubble: 'sticky',
+      failed: true,
       // A narrow window shows only its notice, so nothing on the screen tells the failure.
       ...(narrow ? { announce: true } : null),
     }

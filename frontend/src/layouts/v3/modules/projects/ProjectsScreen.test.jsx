@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, within, cleanup } from '@testing-library/react'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import ProjectsScreen from './ProjectsScreen.jsx'
+import { IslandProvider } from '../../IslandContext.jsx'
 import ProjectsScreenHost from '../../testHelpers/ProjectsScreenHost.jsx'
 import { chooseScope, findScopeCombobox } from '../../../../test/scopeCombobox.js'
 import { POLL_INTERVAL_MS } from './useProjectsOverview.js'
@@ -136,6 +137,14 @@ describe('ProjectsScreen over the network', () => {
     fireEvent.click(within(alert).getByRole('button', { name: 'Tentar de novo' }))
     expect(await screen.findByRole('button', { name: 'Gerenciar pastas' })).toBeTruthy()
     expect(screen.queryByText('Não foi possível carregar o cadastro de projetos')).toBeNull()
+  })
+
+  it('reports the total error as a real failure', async () => {
+    responses['/api/workspaces?include_archived=1'] = () => jsonResponse({ detail: 'down' }, 503)
+    const report = vi.fn()
+    render(<IslandProvider value={report}><ProjectsScreen /></IslandProvider>)
+    await screen.findByRole('alert')
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ failed: true })))
   })
 
   it('shows the partial banner when the active sessions cannot be read and never says "rodando"', async () => {

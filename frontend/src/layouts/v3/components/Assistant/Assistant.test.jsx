@@ -8,7 +8,8 @@ import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProje
 import { pushModal, pushOverlay } from '../Dialog/modalStack.js'
 import { REPORT_SETTLE_MS } from '../StatusAnnouncer/ScreenReportAnnouncer.jsx'
 import { POSITION_KEY } from './assistantGeometry.js'
-import { LEFT_CHAT_GRACE_MS } from './assistantNotices.js'
+import { PREFS_KEY } from './assistantPrefs.js'
+import { BUBBLE_MS, LEFT_CHAT_GRACE_MS } from './assistantNotices.js'
 import { FIRST_READ_LIMIT_MS } from './useAssistantNotices.js'
 import { MOVED_DELAY_MS, SWALLOW_CLICK_MS } from './useDragPosition.js'
 import { ALERT_MOVES_MS, ASLEEP_AFTER_MS, TALKING_MS } from './useRobotMood.js'
@@ -39,7 +40,7 @@ function setup({ items = [], strict = false, ...initial } = {}) {
     <Wrapper>
       <ProjectsSessionsContext.Provider value={{ ...INERT_SESSIONS, projectsLive: { active: current.active, persisted: {} } }}>
         <AssistantPrefsProvider>
-        <AttentionContext.Provider value={{ items: current.items, openType: current.openType, sources: current.sources }}>
+        <AttentionContext.Provider value={{ items: current.items, openType: current.openType, runsActive: current.runsActive, sources: current.sources }}>
           <main className="v3-shell__screen"><h1 tabIndex={-1}>Tela</h1><input aria-label="Campo" /></main>
           <Assistant
             module={moduleById(current.moduleId)}
@@ -139,7 +140,7 @@ describe('the robot', () => {
   it('counts requests and problems on the badge, not what finished', () => {
     setup({ items: [chat('a'), problem, chat('b', 'done')] })
     expect(robot().textContent).toBe('2')
-    expect(robot().getAttribute('aria-label')).toBe('Assistente Tiq, em alerta. 2 avisos. Abrir')
+    expect(robot().getAttribute('aria-label')).toBe('Assistente Kan, com dúvida; Volt, com erro. 2 avisos. Abrir')
   })
 
   it('stops moving after three cycles of alert, and moves again for a new request', () => {
@@ -148,17 +149,21 @@ describe('the robot', () => {
     expect(moving()).toBe(true)
     advance(ALERT_MOVES_MS)
     expect(moving()).toBe(false)
-    expect(robot().getAttribute('aria-label')).toMatch(/em alerta/)
+    expect(robot().getAttribute('aria-label')).toMatch(/com dúvida/)
     change({ items: [chat('a'), chat('b')] })
     expect(moving()).toBe(true)
   })
 
   it('talks for a moment, thinks while an agent works, and sleeps after a while with nobody around', () => {
     const { change } = setup()
-    change({ items: [problem] })
+    change({ report: { moduleId: 'projects', scope: 'k', message: 'x', state: 'idle', bubble: 'brief', turnKey: 1, actions: [] } })
+    advance(REPORT_SETTLE_MS)
     expect(robot().getAttribute('aria-label')).toMatch(/falando/)
     advance(TALKING_MS)
-    expect(robot().getAttribute('aria-label')).toMatch(/ocioso/)
+    expect(robot().getAttribute('aria-label')).toMatch(/Kan, falando/)
+    advance(BUBBLE_MS.brief - TALKING_MS)
+    expect(robot().getAttribute('aria-label')).toMatch(/Tiq, ocioso/)
+    change({ report: null })
     change({ active: { k: { status: 'running' } } })
     expect(robot().getAttribute('aria-label')).toMatch(/pensando/)
     advance(ASLEEP_AFTER_MS)
@@ -348,7 +353,7 @@ describe('the bubble', () => {
     expect(bubble()).toBeNull()
     change({ items: [chat('old', 'done'), chat('a', 'done')] })
     expect(within(bubble()).getByText('Claude terminou em site.')).toBeTruthy()
-    expect(within(bubble()).queryByRole('button', { name: /^Ignorar/ })).toBeNull()
+    expect(within(bubble()).getByRole('button', { name: 'Ignorar: Chat a, site' })).toBeTruthy()
     advance(7999)
     expect(bubble()).toBeTruthy()
     advance(1)
@@ -771,5 +776,187 @@ describe('what is over or under the assistant', () => {
     expect(vi.getTimerCount()).toBe(0)
     expect(removed.mock.calls.map(([type]) => type)).toEqual(expect.arrayContaining(['keydown', 'pointerdown', 'visibilitychange']))
     removed.mockRestore()
+  })
+})
+
+describe('the pets of who the notices come from (card 342)', () => {
+  const label = () => robot().getAttribute('aria-label')
+  const pets = () => [...robot().querySelectorAll('svg.v3-pet')].map((svg) => svg.getAttribute('class').match(/v3-pet--(\w+)/)[1])
+  const overdue = {
+    moduleId: 'tasks', message: '2 tarefas atrasadas.', state: 'alert', bubble: 'sticky', actions: [{ label: 'Ver atrasadas', onClick: vi.fn() }],
+  }
+  const openChat = { moduleId: 'projects', scope: 'a', message: 'Chat aberto com Claude.', state: 'idle', waiting: false }
+  const phone = () => {
+    vi.stubGlobal('matchMedia', (query) => ({ matches: query.includes('767px'), addEventListener() {}, removeEventListener() {} }))
+    window.innerWidth = 360
+    window.innerHeight = 640
+  }
+
+  it('wears the pet of the owner over the chosen one, which comes back after it', () => {
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ enabled: true, pet: 'fin' }))
+    const { change } = setup()
+    expect(pets()).toEqual(['fin'])
+    change({ items: [chat('a')] })
+    expect(pets()).toEqual(['kan'])
+    fireEvent.click(button('Ignorar: Chat a, site'))
+    expect(pets()).toEqual(['fin'])
+  })
+
+  it('stands one pet per module side by side, inside a 360px screen', () => {
+    phone()
+    setup({ items: [chat('a'), problem], report: overdue })
+    advance(REPORT_SETTLE_MS)
+    expect(pets()).toEqual(['kan', 'volt', 'tiq'])
+    expect(robot().style.width).toBe('152px')
+    expect(place().left).toBeGreaterThanOrEqual(12)
+    expect(place().left + 152).toBeLessThanOrEqual(348)
+    const window_ = bubble().parentElement.style
+    expect(parseFloat(window_.left)).toBeGreaterThanOrEqual(8)
+    expect(parseFloat(window_.left) + parseFloat(window_.width)).toBeLessThanOrEqual(352)
+    fireEvent.click(robot())
+    expect(talk().getAttribute('aria-label')).toBe('Conversa com Kan e Volt')
+  })
+
+  it('keeps one Kan for any number of chats, and drops only the pet of what was ignored', () => {
+    const { change } = setup({ items: [chat('a'), chat('b', 'request', { agentName: 'Codex' })] })
+    expect(pets()).toEqual(['kan'])
+    expect(robot().textContent).toBe('2')
+    change({ items: ['a', 'b', 'c', 'd'].map((key) => chat(key)).concat(problem) })
+    expect(pets()).toEqual(['kan', 'volt'])
+    expect(within(bubble()).queryByRole('button', { name: 'Ver: undefined' })).toBeNull()
+    fireEvent.click(button('Ignorar'))
+    expect(pets()).toEqual(['volt'])
+    expect(robot().textContent).toBe('1')
+  })
+
+  describe('while the "working" bubble is on the screen', () => {
+    const brief = { moduleId: 'projects', scope: 'k', message: 'Claude está trabalhando.', state: 'thinking', bubble: 'brief', turnKey: 1, actions: [] }
+    const chooseFin = () => window.localStorage.setItem(PREFS_KEY, JSON.stringify({ enabled: true, pet: 'fin' }))
+
+    it('shows who is talking instead of the chosen pet, until the bubble is gone', () => {
+      chooseFin()
+      setup({ report: brief, active: { k: { status: 'running' } } })
+      expect(pets()).toEqual(['fin'])
+      advance(REPORT_SETTLE_MS)
+      expect(label()).toBe('Assistente Kan, falando. 0 avisos. Abrir')
+      advance(BUBBLE_MS.brief - 1)
+      expect(label()).toMatch(/Kan, falando/)
+      advance(1)
+      expect(bubble()).toBeNull()
+      expect(pets()).toEqual(['fin'])
+    })
+
+    it('shows the pet of the report instead of the one of the open module', () => {
+      setup({ report: brief })
+      expect(pets()).toEqual(['tiq'])
+      advance(REPORT_SETTLE_MS)
+      expect(pets()).toEqual(['kan'])
+      advance(BUBBLE_MS.brief)
+      expect(pets()).toEqual(['tiq'])
+    })
+
+    it('stands beside a pet with a notice, without moving that one again', () => {
+      const { change } = setup({ items: [problem] })
+      fireEvent.click(button('Fechar aviso'))
+      advance(ALERT_MOVES_MS)
+      const still = () => robot().querySelector('svg.v3-pet--volt animate, svg.v3-pet--volt animateTransform') === null
+      expect(still()).toBe(true)
+      change({ report: brief })
+      advance(REPORT_SETTLE_MS)
+      expect(label()).toBe('Assistente Volt, com erro; Kan, falando. 1 aviso. Abrir')
+      expect(still()).toBe(true)
+      advance(BUBBLE_MS.brief)
+      expect(pets()).toEqual(['volt'])
+      expect(still()).toBe(true)
+    })
+
+    it('keeps one pet with the stronger state when its module already has a notice', () => {
+      setup({ items: [chat('a')], report: brief })
+      fireEvent.click(button('Fechar aviso'))
+      advance(REPORT_SETTLE_MS)
+      expect(within(bubble()).getByText(brief.message)).toBeTruthy()
+      expect(label()).toBe('Assistente Kan, com dúvida. 1 aviso. Abrir')
+    })
+  })
+
+  it.each([
+    ['sub-agents or shells of the open chat', { openKey: 'a', report: { ...openChat, state: 'thinking' } }],
+    ['a running automation', { runsActive: true }],
+  ])('works and does not sleep with %s', (_label, situation) => {
+    setup(situation)
+    expect(label()).toMatch(/pensando/)
+    advance(ASLEEP_AFTER_MS)
+    expect(label()).toMatch(/pensando/)
+  })
+
+  it('does not believe a turn of a chat still being replayed', () => {
+    setup({ openKey: 'a', report: { ...openChat, state: 'thinking', waiting: undefined } })
+    expect(label()).toMatch(/ocioso/)
+    advance(ASLEEP_AFTER_MS)
+    expect(label()).toMatch(/dormindo/)
+  })
+
+  it('asks while the open chat waits, with no bubble nor badge, and goes back once answered', () => {
+    const waiting = { ...openChat, state: 'alert', waiting: true }
+    const { change } = setup({ openKey: 'a', report: waiting })
+    advance(REPORT_SETTLE_MS)
+    expect(label()).toBe('Assistente Kan, com dúvida. 0 avisos. Abrir')
+    expect(bubble()).toBeNull()
+    advance(ASLEEP_AFTER_MS)
+    expect(label()).toMatch(/com dúvida/)
+    change({ report: openChat })
+    advance(REPORT_SETTLE_MS)
+    expect(label()).toBe('Assistente Tiq, ocioso. 0 avisos. Abrir')
+  })
+
+  it('shows an error for the open chat that failed', () => {
+    setup({ openKey: 'a', report: { ...openChat, state: 'alert', failed: true, waiting: undefined } })
+    advance(REPORT_SETTLE_MS)
+    expect(label()).toMatch(/Kan, com erro/)
+  })
+
+  it('is happy while a "finished" has its bubble, and "Ignorar" takes it off the conversation too', () => {
+    const { change } = setup()
+    change({ items: [chat('a', 'done')] })
+    expect(label()).toMatch(/Kan, feliz/)
+    fireEvent.click(button('Ignorar: Chat a, site'))
+    expect(label()).toMatch(/Tiq/)
+    fireEvent.click(robot())
+    expect(within(talk()).queryByRole('button', { name: /Chat a/ })).toBeNull()
+  })
+
+  it('offers "Ignorar" on each "finished" of the conversation', () => {
+    setup({ items: [chat('a', 'done')] })
+    fireEvent.click(robot())
+    fireEvent.click(button('Ignorar: Chat a, site'))
+    expect(within(talk()).queryByRole('button', { name: /Chat a/ })).toBeNull()
+  })
+
+  it('ignores a "sticky" until its situation is over, and tells it when it comes back', () => {
+    const { change } = setup({ report: overdue, items: [chat('a')] })
+    advance(REPORT_SETTLE_MS)
+    expect(pets()).toEqual(['kan', 'tiq'])
+    // The request leaves the bubble; its pet stays, and the "sticky" comes next.
+    fireEvent.click(button('Fechar aviso'))
+    expect(pets()).toEqual(['kan', 'tiq'])
+    const settle = (report) => {
+      change({ report })
+      advance(REPORT_SETTLE_MS)
+    }
+    expect(button('Ver atrasadas')).toBeTruthy()
+    fireEvent.click(button('Ignorar'))
+    expect(pets()).toEqual(['kan'])
+    settle({ ...overdue, message: '3 tarefas atrasadas.' })
+    expect(pets()).toEqual(['kan'])
+    settle({ moduleId: 'tasks', message: 'Tudo em dia.', state: 'idle', actions: [] })
+    settle(overdue)
+    expect(pets()).toEqual(['kan', 'tiq'])
+  })
+
+  it('renders no animation with reduced motion, and still tells each situation', () => {
+    vi.stubGlobal('matchMedia', (query) => ({ matches: query.includes('reduced-motion'), addEventListener() {}, removeEventListener() {} }))
+    setup({ items: [chat('a'), problem] })
+    expect(robot().querySelectorAll('animate, animateTransform')).toHaveLength(0)
+    expect(label()).toMatch(/Kan, com dúvida; Volt, com erro/)
   })
 })
