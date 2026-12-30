@@ -18,6 +18,7 @@ function Probe() {
 }
 
 let notifier
+let navigate
 let rows
 const row = (key, extra = {}) => ({ session_key: key, needs_attention: false, push_notified: false, display_name: null, ...extra })
 const pendingRows = (extra = {}) => [row(KEY, { needs_attention: true, attention_kind: 'finished', ...extra }), row(OTHER)]
@@ -27,7 +28,7 @@ const WINDOW_NOON = { ...SETTINGS, quiet_hours_enabled: true, quiet_hours_start:
 
 function mount() {
   render(
-    <ProjectsSessionsProvider navigate={vi.fn()} notifier={notifier}>
+    <ProjectsSessionsProvider navigate={navigate} notifier={notifier}>
       <Probe />
     </ProjectsSessionsProvider>,
   )
@@ -43,6 +44,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   // 12:00 UTC: outside the 22:00-07:00 window
   vi.setSystemTime(new Date(Date.UTC(2026, 0, 1, 12, 0, 0)))
+  navigate = vi.fn()
   notifier = { unlock: vi.fn(), playSound: vi.fn(), notify: vi.fn(), permission: 'granted' }
   rows = [row(KEY), row(OTHER)]
   vi.spyOn(chatApi, 'listLiveSessions').mockResolvedValue({})
@@ -250,3 +252,75 @@ describe('ProjectsSessionsProvider notifications (card 95: kinds, switch, shared
   })
 })
 
+describe('a click on the browser notification of the open tab (card 438)', () => {
+  const HIDDEN = 'Pessoal/p::claude::hid111'
+  const TERMINAL = 'Pessoal/p::codex::ab12cd'
+  const pathOf = (key) => `/projects/chat/${encodeURIComponent(key)}`
+  let shown
+
+  beforeEach(() => {
+    shown = { close: vi.fn() }
+    notifier.notify.mockReturnValue(shown)
+    vi.spyOn(window, 'focus').mockImplementation(() => {})
+  })
+  afterEach(() => window.history.replaceState({}, '', '/'))
+
+  const notifyFor = async (key) => {
+    mount()
+    await flush()
+    if (key === KEY) rows = pendingRows()
+    else api.fetchPersistedSessions.mockResolvedValue({ [key]: { needs_attention: true, attention_kind: 'finished' } })
+    await pollOnce()
+    expect(notifier.notify.mock.calls.at(-1)[0].tag).toBe(key)
+  }
+
+  it('focuses the window, closes the notification and opens the chat without marking it as looked at', async () => {
+    await notifyFor(KEY)
+    expect(navigate).not.toHaveBeenCalled()
+    act(() => shown.onclick())
+    expect(window.focus).toHaveBeenCalledTimes(1)
+    expect(shown.close).toHaveBeenCalledTimes(1)
+    expect(navigate.mock.calls).toEqual([[pathOf(KEY)]])
+    expect(latest.focusedKey).toBeNull()
+  })
+
+  it('opens a terminal session', async () => {
+    await notifyFor(TERMINAL)
+    act(() => shown.onclick())
+    expect(navigate).toHaveBeenCalledWith(pathOf(TERMINAL))
+  })
+
+  it('opens a chat that became hidden after it was shown', async () => {
+    vi.spyOn(chatApi, 'listHiddenSessions').mockResolvedValue([])
+    await notifyFor(KEY)
+    rows = [row(OTHER)]
+    chatApi.listHiddenSessions.mockResolvedValue([row(KEY), row(HIDDEN)])
+    await pollOnce()
+    act(() => shown.onclick())
+    expect(navigate).toHaveBeenCalledWith(pathOf(KEY))
+  })
+
+  it('goes to Projetos when the session is gone by the time of the click', async () => {
+    await notifyFor(KEY)
+    rows = [row(OTHER)]
+    await pollOnce()
+    act(() => shown.onclick())
+    expect(navigate.mock.calls).toEqual([['/projects']])
+  })
+
+  it('only brings the window back when that chat is already on the screen', async () => {
+    await notifyFor(KEY)
+    window.history.replaceState({}, '', pathOf(KEY))
+    act(() => shown.onclick())
+    expect(window.focus).toHaveBeenCalledTimes(1)
+    expect(shown.close).toHaveBeenCalledTimes(1)
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('a notifier that shows nothing (null) breaks nothing', async () => {
+    notifier.notify.mockReturnValue(null)
+    await notifyFor(KEY)
+    await pollOnce()
+    expect(latest.liveAvailable).toBe(true)
+  })
+})

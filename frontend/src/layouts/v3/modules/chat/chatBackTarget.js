@@ -28,6 +28,21 @@ export function chatEntryOf({ route, path, search }) {
   return { from: path + search }
 }
 
+// Mark of a chat's history entry: going back from it passes through a screen of the app that is not a chat, so another
+// chat may take its place without the back leaving the app. An entry reached by a link or a push has none.
+const SCREEN_BEHIND = 'v3ScreenBehind'
+
+export function hasScreenBehind() {
+  return window.history.state?.[SCREEN_BEHIND] === true
+}
+
+// The state of the entry about to be pushed on top of the current one: marked when the current screen is not a chat, or
+// when its entry is already marked.
+export function pushedEntryState() {
+  const fromChat = routeForPath(window.location.pathname)?.view === 'chat'
+  return !fromChat || hasScreenBehind() ? { [SCREEN_BEHIND]: true } : {}
+}
+
 function workspaceLabel(workspaceKey, place, registry) {
   if (workspaceKey === '') return 'Projetos'
   if (place.workspace?.key === workspaceKey) return place.workspace.name

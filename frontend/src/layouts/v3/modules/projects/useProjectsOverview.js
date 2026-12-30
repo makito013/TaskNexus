@@ -140,6 +140,7 @@ export function useProjectsOverview({ extraLive = NO_EXTRA_LIVE, hiddenKeys } = 
   )
   return {
     registry,
+    agents: stat.agents,
     board,
     sessions,
     loading: !stat.loaded || !live.loaded,

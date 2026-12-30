@@ -54,15 +54,16 @@ export function useRoute({ blockPop = null } = {}) {
     return () => window.removeEventListener('popstate', onPop);
   }, [show]);
 
-  const navigate = useCallback((to) => {
-    window.history.pushState({}, '', to);
+  // `state` is what the history entry keeps, through a reload and back/forward too.
+  const navigate = useCallback((to, state = {}) => {
+    window.history.pushState(state, '', to);
     show(splitTarget(to));
   }, [show]);
 
   // Like navigate, but swaps the current history entry instead of adding one
   // (redirects). Additive third element: App.jsx destructures only two.
-  const replace = useCallback((to) => {
-    window.history.replaceState({}, '', to);
+  const replace = useCallback((to, state = {}) => {
+    window.history.replaceState(state, '', to);
     show(splitTarget(to));
   }, [show]);
 
