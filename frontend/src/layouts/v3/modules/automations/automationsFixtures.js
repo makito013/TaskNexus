@@ -57,6 +57,7 @@ export const CAPABILITIES = {
   codex_lossy_chars_hint: { range: 'outside U+0000-U+00FF', examples: ['—', '–', '“', '”', '‘', '’', '…', '•', '€', '✓', '→'] },
   limits: {
     retry_max: { min: 0, max: 20, default: 6 },
+    max_concurrent_runs: { min: 1, max: 3 },
     chain: { max_depth: 3, max_fires_per_hour: 3, queue_max: 20, event_delay_seconds: 5 },
     on_finish_custom_max_chars: { claude: 20000, codex: 4000 },
     param_value_max_chars: 2000,
@@ -88,7 +89,7 @@ export const automation = (extra = {}) => ({
   allowed_tools: ['Read'], approve_all_confirmed: false, model: null, max_duration_seconds: 7200, idle_end_seconds: null,
   enabled: true, active_runs: 0, last_run: null,
   // Phase 2: an automation of phase 1 has no trigger config, no final step and (after the migration) no retries.
-  trigger_config: {}, on_finish: {}, retry_max: 0, fire_count: 0, last_fired_at: null, dedup_discarded_count: 0, waiting_runs: 0, problems: [],
+  trigger_config: {}, on_finish: {}, retry_max: 0, max_concurrent_runs: null, fire_count: 0, last_fired_at: null, dedup_discarded_count: 0, waiting_runs: 0, problems: [],
   ...extra,
 })
 

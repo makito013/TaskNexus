@@ -402,6 +402,44 @@ describe('AutomationEditor', () => {
   })
 })
 
+describe('AutomationEditor: limit of simultaneous runs (card 441)', () => {
+  const field = () => screen.getByLabelText('Máximo ao mesmo tempo')
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+
+  async function openWith(max_concurrent_runs) {
+    automationsApi.fetchAutomations.mockResolvedValue([automation({ max_concurrent_runs })])
+    automationsApi.updateAutomation.mockResolvedValue(automation())
+    renderEditor(7)
+    await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
+  }
+
+  it('loads the stored limit and saves the new one', async () => {
+    await openWith(2)
+    expect(field().value).toBe('2')
+    fireEvent.change(field(), { target: { value: '1' } })
+    save()
+    await waitFor(() => expect(automationsApi.updateAutomation).toHaveBeenCalled())
+    expect(automationsApi.updateAutomation.mock.calls[0][1].max_concurrent_runs).toBe(1)
+  })
+
+  it('sends null when the field is cleared', async () => {
+    await openWith(2)
+    fireEvent.change(field(), { target: { value: '' } })
+    save()
+    await waitFor(() => expect(automationsApi.updateAutomation).toHaveBeenCalled())
+    expect(automationsApi.updateAutomation.mock.calls[0][1].max_concurrent_runs).toBeNull()
+  })
+
+  it('explains a stored limit above the ceiling and does not save it', async () => {
+    await openWith(5)
+    expect(screen.getByText(/O teto do servidor hoje é 3/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Nome da automação'), { target: { value: 'Other name' } })
+    save()
+    expect(await screen.findAllByText('Use de 1 a 3, o teto do servidor, ou deixe vazio.')).not.toHaveLength(0)
+    expect(automationsApi.updateAutomation).not.toHaveBeenCalled()
+  })
+})
+
 describe('AutomationEditor: save and leave (card 412)', () => {
   const nameField = () => screen.getByLabelText('Nome da automação')
   const rename = (value) => fireEvent.change(nameField(), { target: { value } })

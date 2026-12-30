@@ -196,6 +196,27 @@ async def test_a_failed_reset_rolls_the_new_column_back_and_the_next_boot_does_b
 
 
 @pytest.mark.asyncio
+async def test_an_existing_database_gains_max_concurrent_runs_as_no_limit(tmp_path):
+    path = str(tmp_path / "sessions.db")
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    await store.create_automation(_automation_values("old"))
+    await store.close()
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute("ALTER TABLE automations DROP COLUMN max_concurrent_runs")
+    conn.close()
+
+    for _ in range(2):
+        store = AutomationStore(db_path=path)
+        await store.initialize()
+        (old,) = await store.list_automations()
+        assert old["max_concurrent_runs"] is None
+        await store.update_automation(old["id"], {"max_concurrent_runs": None})
+        await store.close()
+
+
+@pytest.mark.asyncio
 async def test_wake_index_exists(tmp_path):
     path = str(tmp_path / "sessions.db")
     store = AutomationStore(db_path=path)

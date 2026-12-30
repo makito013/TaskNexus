@@ -12,6 +12,7 @@ import json
 import logging
 import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal
@@ -206,6 +207,15 @@ def _count(value: object) -> int:
     return number if number >= 0 else 0
 
 
+class _AttemptQueue(asyncio.Queue):
+    """The events of one claimed run. Holding it in `_queues` is what takes a slot, so the automation it counts
+    against travels with it and is released together with it."""
+
+    def __init__(self, automation_id: int):
+        super().__init__()
+        self.automation_id = automation_id
+
+
 class AutomationRunner:
     def __init__(
         self, *, store: AutomationStore, registry: ExecutorRegistry, deps: RunnerDeps, events: EventBus | None = None,
@@ -235,7 +245,7 @@ class AutomationRunner:
         self._wake = asyncio.Event()
         self._pump_task: asyncio.Task | None = None
         self._tasks: dict[str, asyncio.Task] = {}  # run id -> its attempt task
-        self._queues: dict[str, asyncio.Queue] = {}  # run id -> events of its attempt
+        self._queues: dict[str, _AttemptQueue] = {}  # run id -> events of its attempt
         self._hold_until = 0.0
         self._stopping = False
 
@@ -786,7 +796,8 @@ class AutomationRunner:
         while not self._stopping and len(self._queues) < self.max_concurrent:
             if self._clock_monotonic() < self._hold_until:
                 return
-            run = await self.store.next_queued(self._clock())
+            live_runs = Counter(queue.automation_id for queue in self._queues.values())
+            run = await self.store.next_queued(self._clock(), live_runs)
             if run is None:
                 return
             if run["cancel_requested_at"]:  # a cancel that raced a requeue: never open it again
@@ -809,7 +820,7 @@ class AutomationRunner:
 
     async def _claim(self, run: dict, executor) -> None:
         run_id = run["id"]
-        queue: asyncio.Queue = asyncio.Queue()
+        queue = _AttemptQueue(run["automation_id"])
         self._queues[run_id] = queue
         try:
             await self._open_attempt(run, executor, queue)

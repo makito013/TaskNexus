@@ -79,6 +79,7 @@ const SAVE_REFUSALS = {
   timezone_invalid: () => 'Esse fuso não existe. Use o formato Região/Cidade, como America/Sao_Paulo.',
   tzdata_missing: () => 'O servidor está sem o pacote de fusos horários (tzdata). Instale o pacote no servidor e reinicie.',
   retry_max_out_of_range: () => 'De 0 a 20.',
+  max_concurrent_runs_out_of_range: () => 'Use de 1 até o teto do servidor, ou deixe vazio.',
   automation_not_found: () => 'Esta automação não existe mais.',
 }
 

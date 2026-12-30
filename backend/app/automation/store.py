@@ -45,6 +45,7 @@ _SCHEMA = (
         idle_end_seconds INTEGER,
         on_finish TEXT NOT NULL DEFAULT '{}',
         retry_max INTEGER NOT NULL DEFAULT 6,
+        max_concurrent_runs INTEGER,
         enabled INTEGER NOT NULL DEFAULT 1,
         next_fire_at REAL,
         fire_count INTEGER NOT NULL DEFAULT 0,
@@ -159,6 +160,7 @@ _AUTOMATION_COLUMNS_PHASE3 = {
     "schedule_zone": "TEXT",  # the IANA name `next_fire_at` was computed with (NULL for `interval`, C59)
 }
 _AUTOMATION_COLUMNS_CARD_FILTER = {"card_filter": "TEXT"}  # JSON {kind, keys}; NULL = no filter
+_AUTOMATION_COLUMNS_CONCURRENCY = {"max_concurrent_runs": "INTEGER"}  # NULL = only the global limit
 # The schedule columns a save writes together with the automation (decision T3).
 _SCHEDULE_COLUMNS = ("next_fire_at", "schedule_checked_at", "schedule_zone")
 
@@ -232,10 +234,10 @@ _AUTOMATION_COLUMNS = (
     "name", "product", "trigger_type", "command", "params", "agent_id", "agent_kind", "model", "folder_ref",
     "use_card_folder", "card_filter", "permission_mode", "allowed_tools", "approve_all_confirmed_at",
     "max_duration_seconds",
-    "idle_end_seconds", "enabled", "trigger_config", "on_finish", "retry_max",
+    "idle_end_seconds", "enabled", "trigger_config", "on_finish", "retry_max", "max_concurrent_runs",
 )
-# Columns a caller may leave out of `create_automation`: the table default applies ({}, {}, 6).
-_AUTOMATION_OPTIONAL = frozenset({"trigger_config", "on_finish", "retry_max", "card_filter"})
+# Columns a caller may leave out of `create_automation`: the table default applies ({}, {}, 6, NULL).
+_AUTOMATION_OPTIONAL = frozenset({"trigger_config", "on_finish", "retry_max", "card_filter", "max_concurrent_runs"})
 # The fields `insert_run` takes besides the required ones, with their default.
 _RUN_INSERT_OPTIONAL = {
     "trigger_event_id": None, "dedupe_key": None, "chain_depth": 0, "parent_run_id": None, "card_id": None,
@@ -432,6 +434,7 @@ class AutomationStore:
         await self._add_triage_columns_and_backfill()  # after phase 2: the backfill reads `attention_at`
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_PHASE3)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_CARD_FILTER)
+        await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_CONCURRENCY)
         await self._migrate_layouts_phase4()
         await self._add_missing_columns("monitor_layouts", _LAYOUT_COLUMNS_DASHBOARD)
         await self._create_dashboard_terminals()
@@ -1276,16 +1279,20 @@ class AutomationStore:
             (*ACTIVE_RUN_STATUSES, since),
         )
 
-    async def next_queued(self, now: float | None = None) -> dict | None:
+    async def next_queued(self, now: float | None = None, live_runs: dict[int, int] | None = None) -> dict | None:
         """The oldest queued run that is due: no `next_attempt_at` (a manual run) or one that has passed (the 5 s
         wait of an event, ADR-AUT-14). Equal `queued_at` go in insertion order (`rowid`), never by the random id.
-        `now` defaults to the store's clock."""
-        return await self._one(
-            "automation_runs",
-            "SELECT * FROM automation_runs WHERE status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "
-            "ORDER BY queued_at, rowid LIMIT 1",
-            (self._clock() if now is None else now,),
-        )
+        `now` defaults to the store's clock.
+
+        `live_runs` (automation id -> attempts alive now) leaves out the runs of an automation that reached its
+        `max_concurrent_runs`, read from its row as it is now, so it never holds the queue of the others."""
+        query = "SELECT * FROM automation_runs WHERE status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)"
+        params: list = [self._clock() if now is None else now]
+        if live_runs:
+            full = " OR ".join("(id = ? AND max_concurrent_runs <= ?)" for _ in live_runs)
+            query += f" AND automation_id NOT IN (SELECT id FROM automations WHERE {full})"
+            params += [value for pair in live_runs.items() for value in pair]
+        return await self._one("automation_runs", query + " ORDER BY queued_at, rowid LIMIT 1", tuple(params))
 
     async def cardless_run_number(self, run_id: str) -> int:
         """The position of this run among the started runs without a card of its automation, itself included. Stable:

@@ -9,6 +9,7 @@ import CapabilityNotice from './CapabilityNotice.jsx'
 import CommandField from './CommandField.jsx'
 import OnFinishCard from './OnFinishCard.jsx'
 import RetryField from './RetryField.jsx'
+import ConcurrencyField from './ConcurrencyField.jsx'
 import ScheduleCard from './ScheduleCard.jsx'
 import SentenceGaps from './SentenceGaps.jsx'
 import ToolPermissionList from './ToolPermissionList.jsx'
@@ -769,6 +770,13 @@ function EditorBody({ existing, source = null, capabilities }) {
           capabilities={caps}
           error={problemOf('retry_max')}
           onChange={(retryMax) => setForm({ retryMax })}
+        />
+
+        <ConcurrencyField
+          value={form.maxConcurrentRuns}
+          capabilities={caps}
+          error={problemOf('max_concurrent_runs')}
+          onChange={(maxConcurrentRuns) => setForm({ maxConcurrentRuns })}
         />
 
         <OnFinishCard
