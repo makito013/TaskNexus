@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from app.automation.retry_policy import RETRYABLE, backoff_seconds, is_retryable, next_attempt_at
+from app.automation.errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES
+from app.automation.retry_policy import (
+    RETRYABLE, WaitDecision, backoff_seconds, decide_failure, decide_postponement, is_limit_wait, is_retryable,
+    limit_waits, next_attempt_at, restart_reason, resumable_chat_key, tries_used, wait_deadline,
+)
 
 NOW = 1_800_000_000.0
 
@@ -115,3 +119,167 @@ def test_resets_at_waits_until_plus_one_minute():
 @pytest.mark.parametrize("resets_at", [NOW - 1, NOW, NOW + 7 * 24 * 3600 + 1, None])
 def test_resets_at_in_past_or_beyond_seven_days_uses_table(resets_at):
     assert next_attempt_at(NOW, 2, resets_at) == NOW + 300
+
+
+# -- card 443: decisions taken from the attempts of the run ---------------------------------------------------------
+
+DAY = 24 * 3600
+
+
+def _attempt(ended_at=NOW, *, kind=None, resets_at=None, key="chat-1", agent="a", agent_kind="claude", status="failed"):
+    return {
+        "status": status, "agent_kind": agent_kind, "agent_id": agent, "chat_session_key": key, "error_kind": kind,
+        "resets_at": resets_at, "started_at": NOW - 30 * DAY if ended_at is None else ended_at - 10, "ended_at": ended_at,
+    }
+
+
+def _limit(ended_at=NOW, resets_in=3600, **fields):
+    return _attempt(ended_at, kind="rate_limited", resets_at=ended_at + resets_in, **fields)
+
+
+def _abandoned(kind=None, ended_at=NOW, key=None, **fields):
+    return _attempt(ended_at, kind=kind, key=key, status="abandoned", **fields)
+
+
+def _decide(attempts, *, retry_max=0, kind="rate_limited", status=None, now=NOW, agent_kind="claude"):
+    return decide_failure(agent_kind, attempts, len(attempts), retry_max, kind, status, now)
+
+
+def test_a_limit_with_a_known_end_waits_even_without_retries():
+    assert _decide([_limit()]) == WaitDecision(next_attempt_at=NOW + 3600 + 60)
+
+
+def test_a_limit_beyond_the_seven_days_of_the_table_still_waits_for_its_end():
+    resets_in = 7 * DAY + 3600
+    assert _decide([_limit(resets_in=resets_in)]).next_attempt_at == NOW + resets_in + 60
+
+
+def test_a_limit_without_an_end_is_an_ordinary_failure():
+    attempts = [_attempt(kind="rate_limited")]
+    assert _decide(attempts) == WaitDecision(failure_kind="rate_limited")
+    assert _decide(attempts, retry_max=1) == WaitDecision(next_attempt_at=NOW + 60)
+    assert tries_used(1, attempts) == 1
+
+
+def test_an_end_more_than_thirty_days_away_is_ignored():
+    attempts = [_limit(resets_in=30 * DAY + 1)]
+    assert not is_limit_wait(attempts[0])
+    assert _decide(attempts, retry_max=1).next_attempt_at == NOW + 60
+    assert is_limit_wait(_limit(resets_in=30 * DAY))
+
+
+def test_only_claude_waits_for_a_limit():
+    assert not is_limit_wait(_limit(agent_kind="codex"))
+    assert _decide([_limit(agent_kind="codex")], agent_kind="codex") == WaitDecision(failure_kind="rate_limited")
+
+
+def test_waiting_for_a_limit_keeps_the_tries_already_used():
+    attempts = [_attempt(kind="turn_failed"), _attempt(kind="turn_failed"), _limit()]
+    assert tries_used(3, attempts) == 2 and limit_waits(attempts) == 1
+    attempts.append(_attempt(kind="process_exited"))
+    # The 3rd try used: it waits what the 3rd try waits, not the 4th.
+    assert _decide(attempts, retry_max=3, kind="process_exited").next_attempt_at == NOW + 900
+    assert _decide(attempts, retry_max=2, kind="process_exited") == WaitDecision(
+        failure_kind="process_exited", retries_exhausted=True)
+
+
+def test_a_run_that_only_waited_for_limits_used_no_try():
+    assert tries_used(2, [_limit(), _limit()]) == 0
+    assert tries_used(0, []) == 0
+
+
+def test_a_failure_after_a_limit_does_not_take_the_wait_of_the_limit():
+    """A boot: the failure is the restart, with the limit row still behind it."""
+    attempts = [_limit(), _attempt(kind="server_restart", status="interrupted")]
+    assert _decide(attempts, kind="server_restart") == WaitDecision(failure_kind="server_restart")
+    assert _decide(attempts, kind="server_restart", retry_max=1).next_attempt_at == NOW + 60
+
+
+def test_the_second_limit_does_not_restart_the_deadline():
+    first = NOW - 7 * DAY
+    attempts = [_limit(first), _abandoned("conversation_busy"), _limit(NOW, resets_in=2 * DAY)]
+    assert wait_deadline(attempts) == first + 8 * DAY
+    assert _decide(attempts) == WaitDecision(failure_kind="limit_wait_expired")
+    attempts[-1] = _limit(NOW, resets_in=3600)
+    assert _decide(attempts).next_attempt_at == NOW + 3660
+
+
+def test_another_failure_between_two_limits_starts_a_new_sequence():
+    attempts = [_limit(NOW - 7 * DAY), _attempt(NOW - DAY, kind="turn_failed"), _limit(NOW, resets_in=2 * DAY)]
+    assert _decide(attempts).waits
+
+
+def test_a_limit_past_the_deadline_ends_at_once_and_never_as_exhausted_retries():
+    decision = _decide([_limit(resets_in=8 * DAY)], retry_max=6)
+    assert decision == WaitDecision(failure_kind="limit_wait_expired") and not decision.waits
+
+
+def test_an_end_already_past_waits_the_table_by_the_number_of_limits():
+    assert _decide([_limit(resets_in=-5)]).next_attempt_at == NOW + 60
+    assert _decide([_limit(resets_in=-5), _limit(resets_in=0)]).next_attempt_at == NOW + 300
+
+
+def test_a_refusal_is_not_an_exhausted_retry():
+    assert _decide([_attempt(kind="turn_failed")], kind="turn_failed", status=400, retry_max=6) == WaitDecision(
+        failure_kind="turn_failed")
+
+
+def test_a_busy_conversation_is_looked_at_again_in_a_minute_until_the_deadline():
+    first = NOW - 2 * DAY
+    attempts = [_limit(first), _limit(NOW - DAY), _abandoned("conversation_busy")]
+    assert decide_postponement(attempts, NOW) == WaitDecision(next_attempt_at=NOW + 60)
+    assert decide_postponement(attempts, first + 8 * DAY - 1).waits
+    assert decide_postponement(attempts, first + 8 * DAY) == WaitDecision(failure_kind="chat_busy_expired")
+
+
+def test_outside_a_limit_the_busy_deadline_counts_from_the_last_attempt_that_ran():
+    ended = NOW - 3 * DAY
+    attempts = [_limit(NOW - 7 * DAY), _attempt(ended, kind="turn_failed"), _abandoned("conversation_busy", NOW)]
+    assert wait_deadline(attempts) == ended + 8 * DAY
+    assert wait_deadline([_abandoned()]) is None
+
+
+@pytest.mark.parametrize("attempts,key", [
+    ([], None),
+    ([_attempt(key="one"), _attempt(key="two")], "two"),
+    ([_attempt(key="one"), _abandoned()], "one"),
+    ([_attempt(key="one"), _abandoned("conversation_busy", key="one")], "one"),
+    ([_attempt(key="one"), _attempt(key=None, kind="spawn_failed")], "one"),
+    ([_abandoned(key="never-opened")], None),
+    ([_attempt(key="one", agent="b")], None),
+    ([_attempt(key="old"), _attempt(key="one", agent="b")], None),  # never an older one of the same agent
+    ([_attempt(key="one", agent_kind="codex")], None),
+])
+def test_the_conversation_to_resume(attempts, key):
+    assert resumable_chat_key(attempts, "a") == key
+    assert restart_reason(attempts) is None
+
+
+@pytest.mark.parametrize("kind", ["resume_unavailable", "resume_rejected"])
+def test_a_refused_conversation_is_given_up_at_once(kind):
+    attempts = [_attempt(key="one"), _abandoned(kind, key="one"), _abandoned()]
+    assert resumable_chat_key(attempts, "a") is None and restart_reason(attempts) == kind
+    attempts.append(_attempt(key="two", kind="process_exited"))
+    assert resumable_chat_key(attempts, "a") == "two" and restart_reason(attempts) is None
+
+
+def test_only_the_second_failed_resume_in_a_row_gives_the_conversation_up():
+    failed = _abandoned("resume_failed", key="one")
+    attempts = [_attempt(key="one"), failed]
+    assert resumable_chat_key(attempts, "a") == "one" and restart_reason(attempts) is None
+    # A busy conversation or a missing slot in between neither counts nor breaks the sequence.
+    attempts += [_abandoned("conversation_busy", key="one"), _abandoned()]
+    assert resumable_chat_key(attempts, "a") == "one"
+    attempts.append(failed)
+    assert resumable_chat_key(attempts, "a") is None and restart_reason(attempts) == "resume_failed"
+
+
+def test_a_resume_that_worked_breaks_the_sequence_of_failed_ones():
+    failed = _abandoned("resume_failed", key="one")
+    attempts = [_attempt(key="one"), failed, _attempt(key="one", kind="turn_failed"), failed]
+    assert resumable_chat_key(attempts, "a") == "one" and restart_reason(attempts) is None
+
+
+def test_the_new_codes_are_in_the_contract_and_never_promote():
+    assert {"limit_wait_expired", "chat_busy_expired"} <= set(REASON_CODES)
+    assert "conversation_restarted" in set(WARNING_CODES) - PROMOTING_WARNING_CODES
