@@ -154,6 +154,13 @@ automática não roda e "Excluir agora" é recusado (`unsafe_instance`). A cópi
 os números dos cards e apagaria os arquivos reais. Uma instalação de verdade com o
 banco em outro caminho, portanto, só usa a limpeza se também tiver pastas próprias.
 
+`-V3` e `--v3` param com erro se alguma das duas pastas for a padrão da produção.
+
+A trava só conhece as pastas padrão do próprio checkout. Se a produção usa pastas
+personalizadas, ou se a instância sobe de um worktree apontando para as pastas do
+checkout principal, nada a reconhece: nesses casos, defina pastas próprias antes de
+subir a instância de teste.
+
 ### Binário do `claude` no chat
 
 O chat fala com o `claude` instalado na máquina, nunca com o binário embutido no
