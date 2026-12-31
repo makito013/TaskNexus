@@ -242,6 +242,8 @@ class ChatRuntime:
         self._last_turn: dict = {}
         self._run_denials: list[str] = []  # tool names denied during the run, every turn, in order
         self._settle_timer: asyncio.Task | None = None
+        # Whether the agent did anything (an answer, a tool) since the last message handed to the process.
+        self._worked = False
 
     # -- lifecycle ------------------------------------------------------------------------------
 
@@ -279,9 +281,14 @@ class ChatRuntime:
     @property
     def idle(self) -> bool:
         """Nobody reading, no turn, nothing waiting, nothing to approve: safe to evict (ADR-39, SA10)."""
-        return (
-            not self.hub.readers and not self.turn.busy and not self.pending
-            and not self.turn.background_tasks and not self.turn.background_shells
+        return not self.hub.readers and not self.working
+
+    @property
+    def working(self) -> bool:
+        """Closing the process now would cut something short: `idle` without the readers (a screen left open cuts
+        nothing). The shells marked to keep running count: they die with the process."""
+        return bool(
+            self.turn.busy or self.pending or self.turn.background_tasks or self.turn.background_shells
         )
 
     @property
@@ -366,6 +373,7 @@ class ChatRuntime:
                 self._forget_client_id(client_msg_id)  # not written: a resend must not be taken as a duplicate
                 raise
             await self._emit_state()
+            self._worked = False
             await self.process.query(text)
         except BaseException as exc:
             # A turn that never started must not hold the chat "running" (and the queue shut) for ever.
@@ -413,6 +421,7 @@ class ChatRuntime:
             try:
                 await self.hub.publish("message.dequeued", {"message_id": item.message_id})
                 await self._emit_state()
+                self._worked = False
                 await self.process.query(item.text)
             except Exception:  # noqa: BLE001 - the turn did not start: tell the user, free the chat
                 logger.warning("chat %s: could not hand a queued message to the process", self.session_key,
@@ -733,6 +742,7 @@ class ChatRuntime:
     async def _handle_message(self, message: EngineMessage) -> None:
         self.last_activity = self._last_process_message = self.clock()
         self._note_injected_turn(message)
+        self._note_work(message)
         background_changed = message.kind == "task" and self._track_background_task(message.data)
         if background_changed:
             await self._emit_state()
@@ -770,6 +780,14 @@ class ChatRuntime:
         ):
             self.turn.active = True
             self.turn.injected = True
+
+    def _note_work(self, message: EngineMessage) -> None:
+        """An answer or a tool result since the last message is work done; the CLI's own words for a refused call
+        (synthetic, or carrying the error) are not."""
+        if message.kind == "user_tool_result" or (
+            message.kind == "assistant" and message.model != "<synthetic>" and not (message.data or {}).get("error")
+        ):
+            self._worked = True
 
     def _track_background_task(self, data: dict) -> bool:
         """Sub-agents in the background keep the process from being evicted (S6). One enters on its
@@ -964,8 +982,8 @@ class ChatRuntime:
                 self._note_denial(name)
 
     async def _cmd_followup(self, text: str) -> None:
-        """A second turn of the automation chat, the custom text of "Ao finalizar" (ADR-AUT-16, contract C11). In
-        the owner task, BEFORE the text goes: the settled of the main turn is forgotten (so this turn's end tells the
+        """A new turn of the automation chat: the custom text of "Ao finalizar" (ADR-AUT-16, contract C11) or the
+        message that resumes the run (card 443). In the owner task, BEFORE the text goes: the settled of the main turn is forgotten (so this turn's end tells the
         observer once more), with its summary and its denials (the step reports its own), and a settle check still
         pending from the main turn is dropped. Then the same path as a message; the policy and its gate are
         untouched."""
@@ -1003,7 +1021,7 @@ class ChatRuntime:
             "is_error": bool(last.get("is_error")), "subtype": last.get("subtype"),
             "terminal_reason": last.get("terminal_reason"), "api_error_status": last.get("api_error_status"),
             "assistant_error": last.get("assistant_error"), "permission_denials": list(self._run_denials),
-            "num_turns": last.get("num_turns"), "cost_usd": last.get("cost_usd"),
+            "num_turns": last.get("num_turns"), "cost_usd": last.get("cost_usd"), "worked": self._worked,
         }
         try:
             self.hooks.on_settled(self.session_key, summary)

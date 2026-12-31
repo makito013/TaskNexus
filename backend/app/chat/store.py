@@ -621,15 +621,25 @@ class ChatStore:
         ) as cursor:
             return await cursor.fetchone() is not None
 
-    async def started_since_last_reset(self, session_key: str, kinds: tuple[str, ...]) -> bool:
-        """Is there an event of one of `kinds` after the last `session.reset`? A reset gives the
-        conversation a new id that no transcript knows yet."""
+    async def has_event_after(self, session_key: str, kinds: tuple[str, ...], ts: float) -> bool:
+        marks = ", ".join("?" for _ in kinds)
+        async with self._conn.execute(
+            f"SELECT 1 FROM chat_events WHERE session_key = ? AND kind IN ({marks}) AND ts > ? LIMIT 1",
+            (session_key, *kinds, ts),
+        ) as cursor:
+            return await cursor.fetchone() is not None
+
+    async def started_since_last_reset(
+        self, session_key: str, kinds: tuple[str, ...], until: float | None = None,
+    ) -> bool:
+        """Is there an event of one of `kinds` after the last `session.reset` (and, with `until`, not later than that
+        instant)? A reset gives the conversation a new id that no transcript knows yet."""
         marks = ", ".join("?" for _ in kinds)
         async with self._conn.execute(
             f"SELECT 1 FROM chat_events WHERE session_key = ? AND kind IN ({marks}) AND seq > "
             "COALESCE((SELECT MAX(seq) FROM chat_events WHERE session_key = ? AND kind = 'session.reset'), 0) "
-            "LIMIT 1",
-            (session_key, *kinds, session_key),
+            "AND (? IS NULL OR ts <= ?) LIMIT 1",
+            (session_key, *kinds, session_key, until, until),
         ) as cursor:
             return await cursor.fetchone() is not None
 
