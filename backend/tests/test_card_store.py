@@ -1012,7 +1012,7 @@ _EXPECTED_CARD_COLUMNS_IN_ORDER = [
     "id", "titulo", "projeto_id", "parent_id", "status", "origem",
     "ultima_atualizacao_por", "descricao", "session_key", "criado_em",
     "atualizado_em", "deleted_at", "tipo", "prazo", "board_position",
-    "prioridade",
+    "prioridade", "done_at",
 ]
 
 

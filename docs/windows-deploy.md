@@ -94,12 +94,19 @@ produção serve ao vivo), e sobe o uvicorn com `FRONTEND_DIST` apontando para e
 dist; os logs vão para `logs\uvicorn-v3.log`. Sem a flag, `FRONTEND_DIST` é
 zerado e a produção serve `frontend\dist`.
 
-`-V3` protege a produção em três pontos:
+`-V3` protege a produção em quatro pontos:
 
 - **Banco:** exige `SESSIONS_DB` apontando para uma **cópia** do banco e aborta
   antes do build se a variável faltar ou resolver para o `backend\sessions.db`
   real. Dois backends no mesmo SQLite disputam escrita e rodam os mesmos jobs de
   fundo.
+- **Arquivos dos cards:** anexos e imagens ficam em `board_attachments-v3` e
+  `board_uploads-v3`, ao lado da cópia do banco, e não em `backend\`. Para usar
+  outras pastas, defina `BOARD_ATTACHMENTS_ROOT` e `BOARD_UPLOADS_ROOT` antes (com
+  um nome que não termine em `-v3`: esses o script recalcula). Um deploy normal no
+  mesmo terminal limpa as que terminam em `-v3` e volta às pastas padrão. O script
+  mostra as duas em uso. Detalhes abaixo, em "Arquivos dos cards na instância de
+  teste".
 - **venv:** pula o `pip install`. O `backend\.venv` é o mesmo da produção. Uma
   dependência nova de backend (como o `claude-agent-sdk`, do chat da V3) só entra
   no `.venv` pelo **deploy normal** (`.\deploy.ps1` sem `-V3`, que roda
@@ -128,6 +135,24 @@ $env:SESSIONS_DB = "C:/tmp/tn-v3/sessions-v3.db"
 `$env:SESSIONS_DB` persiste na sessão do terminal: feche-o (ou rode
 `$env:SESSIONS_DB = $null`) antes de voltar a subir a produção nele.
 `./deploy.sh --v3` é o equivalente no macOS/Linux, com as mesmas proteções.
+
+### Arquivos dos cards na instância de teste
+
+A cópia do banco lista os anexos da produção, mas as pastas novas começam vazias:
+os anexos antigos **não abrem** na instância de teste, e **Ajustes > Board** mostra
+um erro no lugar do espaço ocupado enquanto a pasta de um tipo que tem registros no
+banco não existir. Para testar com eles, copie as pastas (nunca mova) **antes** da primeira subida:
+
+```powershell
+Copy-Item -Recurse backend\board_attachments C:/tmp/tn-v3/board_attachments-v3
+Copy-Item -Recurse backend\board_uploads C:/tmp/tn-v3/board_uploads-v3
+```
+
+O backend tem uma trava própria, que vale para qualquer forma de subir: se o banco
+em uso não é o `backend\sessions.db` e alguma das duas pastas é a padrão, a limpeza
+automática não roda e "Excluir agora" é recusado (`unsafe_instance`). A cópia repete
+os números dos cards e apagaria os arquivos reais. Uma instalação de verdade com o
+banco em outro caminho, portanto, só usa a limpeza se também tiver pastas próprias.
 
 ### Binário do `claude` no chat
 
