@@ -1945,6 +1945,7 @@ class CardStore:
             await self._conn.execute(f"DELETE FROM {table} WHERE id = ?", (file.file_id,))
             await self._conn.commit()
         except BaseException:
+            await self._conn.rollback()
             raise
 
     # -- questions (agent asks, user answers) --------------------------------

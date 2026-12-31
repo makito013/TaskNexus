@@ -103,6 +103,19 @@ if [[ "$V3" == true ]]; then
   export BOARD_UPLOADS_ROOT="${BOARD_UPLOADS_ROOT:-$(dirname "$v3_db")/board_uploads-v3}"
   echo "==> V3 usando BOARD_ATTACHMENTS_ROOT=$BOARD_ATTACHMENTS_ROOT"
   echo "==> V3 usando BOARD_UPLOADS_ROOT=$BOARD_UPLOADS_ROOT"
+  # Same rule as the database: this instance would write and erase files there.
+  for pair in "$BOARD_ATTACHMENTS_ROOT:board_attachments" "$BOARD_UPLOADS_ROOT:board_uploads"; do
+    root="${pair%:*}"
+    case "$root" in
+      /*) ;;
+      *) root="$BACKEND_DIR/$root" ;;
+    esac
+    real_root="$(cd "$BACKEND_DIR" && pwd -P)/${pair##*:}"
+    if [[ "${root%/}" == "$real_root" || ( -e "$root" && "$root" -ef "$real_root" ) ]]; then
+      echo "ERRO: --v3 não pode usar a pasta de arquivos da produção ($real_root). Rode unset BOARD_ATTACHMENTS_ROOT BOARD_UPLOADS_ROOT e repita." >&2
+      exit 1
+    fi
+  done
 else
   BUILD_SCRIPT="build"
 fi

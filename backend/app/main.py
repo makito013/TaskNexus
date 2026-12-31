@@ -160,13 +160,13 @@ FRONTEND_DIST = os.getenv(
 # integração (mesmo padrão de SESSIONS_DB acima), sem escrever no
 # board_uploads/ real do repo.
 DEFAULT_BOARD_UPLOADS_ROOT = os.path.join(os.path.dirname(__file__), "..", "board_uploads")
-BOARD_UPLOADS_ROOT = os.getenv("BOARD_UPLOADS_ROOT", DEFAULT_BOARD_UPLOADS_ROOT)
+BOARD_UPLOADS_ROOT = os.getenv("BOARD_UPLOADS_ROOT") or DEFAULT_BOARD_UPLOADS_ROOT
 # Card file attachments (any type: .md, .pdf, .html…). Deliberately NOT under
 # BOARD_UPLOADS_ROOT, which is a plain StaticFiles mount: an uploaded .html
 # there would run same-origin. These are served only through
 # /api/card-attachments/{id}/..., which adds the sandbox CSP (file_serving).
 DEFAULT_BOARD_ATTACHMENTS_ROOT = os.path.join(os.path.dirname(__file__), "..", "board_attachments")
-BOARD_ATTACHMENTS_ROOT = os.getenv("BOARD_ATTACHMENTS_ROOT", DEFAULT_BOARD_ATTACHMENTS_ROOT)
+BOARD_ATTACHMENTS_ROOT = os.getenv("BOARD_ATTACHMENTS_ROOT") or DEFAULT_BOARD_ATTACHMENTS_ROOT
 CARD_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024
 
 # --- Canal de callback dos hooks (Fase 0) -----------------------------------
