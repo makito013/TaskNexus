@@ -302,7 +302,7 @@ export default function AppV3({ initialTheme }) {
   } else if (activeId === 'home') {
     screenProps = { search, replace }
   } else if (activeId === 'settings') {
-    screenProps = { theme, setTheme, themeUnsaved }
+    screenProps = { search, navigate, theme, setTheme, themeUnsaved }
   }
 
   return (

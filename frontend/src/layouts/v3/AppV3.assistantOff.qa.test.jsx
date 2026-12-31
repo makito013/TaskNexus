@@ -150,7 +150,7 @@ const runningTurn = async (id) => {
 
 describe('the switch, with the window open and from the keyboard', () => {
   it('turning off closes the conversation of the robot and leaves the focus on the switch', async () => {
-    await open('/settings')
+    await open('/settings?section=assistant')
     await press(robot())
     await keyboardClick(showSwitch())
     expect(document.querySelector('.v3-assistant__window')).toBeNull()
@@ -160,7 +160,7 @@ describe('the switch, with the window open and from the keyboard', () => {
 
   it('turning on closes the list and takes the "Avisos" button away', async () => {
     startOff()
-    await open('/settings')
+    await open('/settings?section=assistant')
     await press(avisos())
     await keyboardClick(showSwitch())
     expect(document.querySelector('.v3-assistant__window')).toBeNull()
@@ -174,7 +174,7 @@ describe('what arrives while it is off', () => {
   it('raises no bubble when it is turned on again, and what arrives after that does', async () => {
     startOff()
     chats = [chatOf('z', { attention_kind: null, needs_attention: false })]
-    await open('/settings')
+    await open('/settings?section=assistant')
     chats = [chatOf('z', { attention_kind: 'finished' }), chatOf('a')]
     await pass(POLL_INTERVAL_MS + 400)
     expect(spoken.join(' ')).toContain(REQUEST_TEXT)
@@ -192,7 +192,7 @@ describe('what arrives while it is off', () => {
   it('a notice ignored in the list stays ignored through on and off, and the focus is not lost', async () => {
     startOff()
     chats = [chatOf('a')]
-    await open('/settings')
+    await open('/settings?section=assistant')
     await press(avisos())
     await press(within(list()).getByRole('button', { name: /^Ignorar/ }))
     expect(document.activeElement).not.toBe(document.body)
@@ -211,7 +211,7 @@ describe('a browser that refuses to save, through the shell', () => {
 
   it('the switch holds while the page is open and is forgotten by a reload', async () => {
     const denied = refuse('setItem')
-    const view = await open('/settings')
+    const view = await open('/settings?section=assistant')
     await press(showSwitch())
     expect(robot()).toBeNull()
     expect(warning().textContent).toBe('Este navegador não salvou a escolha. Ela vale até você recarregar.')
@@ -222,14 +222,14 @@ describe('a browser that refuses to save, through the shell', () => {
 
     view.unmount()
     denied.mockRestore()
-    await open('/settings')
+    await open('/settings?section=assistant')
     expect(robot()).toBeTruthy()
     expect(warning()).toBeNull()
   })
 
   it('the warning goes away once the choice is kept', async () => {
     const denied = refuse('setItem')
-    await open('/settings')
+    await open('/settings?section=assistant')
     await press(showSwitch())
     expect(warning()).toBeTruthy()
     denied.mockRestore()
@@ -250,7 +250,7 @@ describe('a browser that refuses to save, through the shell', () => {
   it('a position that cannot be erased still goes back to the default, and says it was not kept', async () => {
     window.localStorage.setItem(POSITION_KEY, JSON.stringify({ v: 1, x: 0, y: 0 }))
     refuse('removeItem')
-    await open('/settings')
+    await open('/settings?section=assistant')
     await press(resetButton())
     expect(place()).toEqual(defaultPoint())
     expect(warning()).toBeTruthy()
@@ -261,14 +261,14 @@ describe('the default position, around the switch', () => {
   it('reset while off: the robot is born at the default place', async () => {
     startOff()
     window.localStorage.setItem(POSITION_KEY, JSON.stringify({ v: 1, x: 0, y: 0 }))
-    await open('/settings')
+    await open('/settings?section=assistant')
     await press(resetButton())
     await press(showSwitch())
     expect(place()).toEqual(defaultPoint())
   })
 
   it('with nothing to reset, the button announces nothing', async () => {
-    await open('/settings')
+    await open('/settings?section=assistant')
     await press(resetButton())
     await pass(400)
     expect(spoken).not.toContain('Assistente na posição padrão.')

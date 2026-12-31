@@ -118,7 +118,7 @@ afterEach(() => {
 describe('turning the assistant off', () => {
   it('takes the robot away, puts "Avisos" with the count in the rail, writes nothing to the server and lasts', async () => {
     chats = [chatOf('a'), chatOf('b')]
-    const view = await open('/settings')
+    const view = await open('/settings?section=assistant')
     expect(robot()).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^Avisos/ })).toBeNull()
     requests.mockClear()
@@ -168,7 +168,7 @@ describe('turning the assistant off', () => {
 
   it('on again: says so, and tells none of the old news', async () => {
     chats = [chatOf('z', { attention_kind: null, needs_attention: false })]
-    await open('/settings')
+    await open('/settings?section=assistant')
     chats = [chatOf('z', { attention_kind: 'finished' }), chatOf('a')]
     await pass(POLL_INTERVAL_MS)
     expect(bubble()).toBeTruthy()
@@ -190,7 +190,7 @@ describe('turning the assistant off', () => {
 
   it('an ignored notice stays ignored, off and on again', async () => {
     chats = [chatOf('a')]
-    await open('/settings')
+    await open('/settings?section=assistant')
     await press(within(bubble()).getByRole('button', { name: /^Ignorar/ }))
     await press(showSwitch())
     expect(avisos().getAttribute('aria-label')).toBe('Avisos, 0 novos')
@@ -376,7 +376,7 @@ it('above a phone the chat header has no "Avisos": the rail has it', async () =>
 
 describe('the robot of the settings', () => {
   it('offers every robot by its name only and wears the chosen one on every module', async () => {
-    await open('/settings')
+    await open('/settings?section=assistant')
     const group = screen.getByRole('group', { name: 'Robô' })
     expect(within(group).getAllByRole('radio').map((node) => node.closest('label').textContent)).toEqual([
       'Automático (robô do produto aberto)', ...PET_IDS.map((id) => PET_NAMES[id]),
@@ -394,7 +394,7 @@ describe('the robot of the settings', () => {
 
   it('goes back to the default position at once, and the button keeps the focus', async () => {
     window.localStorage.setItem(POSITION_KEY, JSON.stringify({ v: 1, x: 0, y: 0 }))
-    await open('/settings')
+    await open('/settings?section=assistant')
     const node = robot()
     expect(place()).not.toEqual(defaultPoint())
     act(() => resetButton().focus())
