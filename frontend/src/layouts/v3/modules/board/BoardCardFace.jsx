@@ -68,7 +68,7 @@ export default function BoardCardFace({ card, registry, doneSlug, hideProject = 
 
   const run = card.last_run
   const summary = [
-    pending > 0 ? `${questionsText(pending)} sem resposta` : null,
+    pending > 0 ? questionsText(pending) : null,
     run ? runText(run) : null,
     card.prioridade ? `Prioridade ${CARD_PRIORIDADE_LABELS[card.prioridade]}` : null,
     card.prazo ? `prazo ${formatPrazo(card.prazo, today)}${overdue ? ', atrasado' : ''}` : null,

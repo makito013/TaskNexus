@@ -110,10 +110,10 @@ describe('BoardCardFace: priority, type, questions', () => {
   it('counts only unanswered questions, singular and plural', () => {
     const chipText = (container) => container.querySelector('.v3-board-card__questions')?.textContent
     const first = face({ questions: [{ answer: null }, { answer: 'sim' }] })
-    expect(chipText(first.container)).toBe('?1 pergunta')
+    expect(chipText(first.container)).toBe('?1 pergunta sem resposta')
     first.unmount()
     const second = face({ questions: [{ answer: null }, { answer: '' }, { answer: 'x' }] })
-    expect(chipText(second.container)).toBe('?2 perguntas')
+    expect(chipText(second.container)).toBe('?2 perguntas sem resposta')
   })
 
   it('shows no question chip when everything is answered', () => {
@@ -266,7 +266,7 @@ describe('BoardCardFace: signals of questions and runs', () => {
     const { container } = face({ status: 'feito', questions: [{ answer: null }], last_run: runOf({ status: 'running' }) })
     expect(isQuiet(container)).toBe(false)
     expect(container.querySelector('article').classList.contains('v3-board-card--pending')).toBe(true)
-    expect(signals(container).textContent).toBe('?1 perguntaRodando')
+    expect(signals(container).textContent).toBe('?1 pergunta sem respostaRodando')
   })
 
   it('is the first child of the card, hidden from screen readers, with questions before the run', () => {
@@ -274,7 +274,7 @@ describe('BoardCardFace: signals of questions and runs', () => {
     const line = container.querySelector('article').firstElementChild
     expect(line).toBe(signals(container))
     expect(line.getAttribute('aria-hidden')).toBe('true')
-    expect(line.textContent).toBe('?2 perguntasRun concluída')
+    expect(line.textContent).toBe('?2 perguntas sem respostaRun concluída')
     expect(line.querySelector('.v3-board-card__questions-mark').getAttribute('aria-hidden')).toBe('true')
     expect(line.querySelector('button, a, input, select, [tabindex]')).toBeNull()
   })

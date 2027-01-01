@@ -730,7 +730,9 @@ const styles = {
     alignItems: 'center',
     gap: '6px',
     marginLeft: 'auto',
-    flexShrink: 0,
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    minWidth: 0,
   },
   // "The agent is waiting on you" marker: pending questions on the card.
   questionsChip: {
@@ -740,7 +742,6 @@ const styles = {
     fontWeight: 700,
     background: 'var(--v2-warn-soft)',
     color: 'var(--v2-warn)',
-    whiteSpace: 'nowrap',
   },
   tipoChip: (tipo) => ({
     padding: '2px 7px',
@@ -1555,8 +1556,8 @@ export function BoardV2({ projects = [], selectedClienteId = null, selectedProje
                               title="Perguntas do agente aguardando sua resposta"
                             >
                               {countPendingQuestions(card.questions) === 1
-                                ? '1 pergunta'
-                                : `${countPendingQuestions(card.questions)} perguntas`}
+                                ? '1 pergunta sem resposta'
+                                : `${countPendingQuestions(card.questions)} perguntas sem resposta`}
                             </span>
                           )}
                           <PriorityIcon prioridade={card.prioridade} />
