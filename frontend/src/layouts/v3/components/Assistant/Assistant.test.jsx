@@ -8,7 +8,7 @@ import { INERT_SESSIONS, ProjectsSessionsContext } from '../../sessions/useProje
 import { pushModal, pushOverlay } from '../Dialog/modalStack.js'
 import { REPORT_SETTLE_MS } from '../StatusAnnouncer/ScreenReportAnnouncer.jsx'
 import { POSITION_KEY } from './assistantGeometry.js'
-import { PREFS_KEY } from './assistantPrefs.js'
+import { IGNORED_QUESTION_KEY, PREFS_KEY } from './assistantPrefs.js'
 import { BUBBLE_MS, LEFT_CHAT_GRACE_MS } from './assistantNotices.js'
 import { FIRST_READ_LIMIT_MS } from './useAssistantNotices.js'
 import { MOVED_DELAY_MS, SWALLOW_CLICK_MS } from './useDragPosition.js'
@@ -958,5 +958,95 @@ describe('the pets of who the notices come from (card 342)', () => {
     setup({ items: [chat('a'), problem] })
     expect(robot().querySelectorAll('animate, animateTransform')).toHaveLength(0)
     expect(label()).toMatch(/Kan, com dúvida; Volt, com erro/)
+  })
+})
+
+describe('cards with questions', () => {
+  const ONE = 'Tem um card que precisa da sua atenção.'
+  const card = (id, lastQuestionId) => ({
+    id: `card:${id}`, type: 'request', product: 'board', agentName: null, name: `Card ${id}`, projectName: 'site', since: 1,
+    target: `/board?card=${id}`, lastQuestionId,
+  })
+  const readyWithCards = { ...READY, cards: 'ready' }
+  const open = (state) => setup({ sources: readyWithCards, ...state })
+
+  it('says the sentence once, and "Ver" opens the card', () => {
+    open({ items: [card(1, 4)] })
+    advance(0)
+    expect(said()).toEqual([ONE])
+    expect(within(bubble()).getByText(ONE)).toBeTruthy()
+    expect(robot().textContent).toBe('1')
+    expect(robot().getAttribute('aria-label')).toMatch(/Navi, com dúvida/)
+    fireEvent.click(button('Ver: Card 1, site'))
+    expect(navigate).toHaveBeenCalledWith('/board?card=1')
+    expect(bubble()).toBeNull()
+  })
+
+  it('with several cards there is one bubble, and "Ver todos" lists each one', () => {
+    open({ items: [1, 2, 3, 4].map((id) => card(id, id)) })
+    advance(0)
+    expect(said()).toEqual(['Tem 4 cards precisando da sua atenção.'])
+    expect(within(bubble()).queryByRole('button', { name: /^Ver:/ })).toBeNull()
+    fireEvent.click(button('Ver todos'))
+    expect(within(talk()).getByText('Tem 4 cards precisando da sua atenção.')).toBeTruthy()
+    expect(within(talk()).getAllByRole('button', { name: /^Ir para lá: Card/ })).toHaveLength(4)
+    expect(within(talk()).queryByText('Ninguém está esperando você agora.')).toBeNull()
+  })
+
+  it('does not count the cards as chats', () => {
+    open({ items: [chat('a'), card(1, 1), card(2, 2)] })
+    fireEvent.click(robot())
+    expect(within(talk()).getByText('Um chat está esperando você. Quer ir até lá?')).toBeTruthy()
+  })
+
+  it('"Ignorar" survives a reload; a partial answer stays quiet and a new question comes back', () => {
+    const first = open({ items: [card(1, 4), card(2, 9)] })
+    advance(0)
+    fireEvent.click(button('Ignorar'))
+    expect(bubble()).toBeNull()
+    expect(robot().textContent).toBe('')
+    expect(window.localStorage.getItem(IGNORED_QUESTION_KEY)).toBe('9')
+    first.unmount()
+    announce.mockClear()
+
+    const { change } = open({ items: [card(1, 4), card(2, 7)] })
+    advance(0)
+    expect(bubble()).toBeNull()
+    expect(said()).toEqual([])
+    change({ items: [card(1, 4), card(2, 7), card(3, 10)] })
+    advance(0)
+    expect(within(bubble()).getByText('Tem 3 cards precisando da sua atenção.')).toBeTruthy()
+    expect(said()).toEqual(['Tem 3 cards precisando da sua atenção.'])
+  })
+
+  it('a failed read keeps what was ignored and does not claim that nobody waits', () => {
+    const { change } = open({ items: [card(1, 4)] })
+    advance(0)
+    fireEvent.click(button('Ignorar: Card 1, site'))
+    change({ items: [], sources: { ...READY, cards: 'failed' } })
+    fireEvent.click(robot())
+    expect(within(talk()).queryByText('Ninguém está esperando você agora.')).toBeNull()
+    change({ items: [card(1, 4)], sources: readyWithCards })
+    expect(window.localStorage.getItem(IGNORED_QUESTION_KEY)).toBe('4')
+    expect(robot().textContent).toBe('')
+  })
+
+  it('keeps "Ignorar" in memory when the device refuses the storage', () => {
+    const refused = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('refused') })
+    const { change } = open({ items: [card(1, 4)] })
+    advance(0)
+    fireEvent.click(button('Ignorar: Card 1, site'))
+    change({ items: [card(1, 4)] })
+    expect(bubble()).toBeNull()
+    expect(robot().textContent).toBe('')
+    refused.mockRestore()
+  })
+
+  it('turned off, the "Avisos" list has the cards, said once, and they get no bubble when turned on', () => {
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ enabled: false }))
+    open({ items: [card(1, 4)] })
+    advance(0)
+    expect(said()).toEqual([ONE])
+    expect(bubble()).toBeNull()
   })
 })

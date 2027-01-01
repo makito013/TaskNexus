@@ -359,6 +359,14 @@ export const api = {
     return r.json()
   },
 
+  // The cards that have a question without an answer, without the text of the questions (card 465):
+  // [{ card_id, parent_id, titulo, projeto_id, count, last_question_id, since }].
+  async fetchOpenQuestions() {
+    const r = await fetch(`${BASE}/cards/open-questions`)
+    if (!r.ok) throw new Error('Falha ao buscar perguntas sem resposta')
+    return r.json()
+  },
+
   // -- Colunas do board (task #43, fase 1) --
   //
   // Escopo global: não há coluna por projeto, então nenhuma destas chamadas

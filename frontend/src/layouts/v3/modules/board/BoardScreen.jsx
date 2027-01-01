@@ -5,7 +5,7 @@ import NarrowNotice, { BOARD_NARROW_WINDOW_QUERY, useNarrowWindow } from '../../
 import Panel from '../../components/Panel/Panel.jsx'
 import { useBoardView } from '../../BoardViewContext.jsx'
 import { useIslandReport } from '../../IslandContext.jsx'
-import { DEFAULT_BOARD_ID, PROJECTS_HOME_PATH, moduleById } from '../../modules.js'
+import { BOARD_PATH, DEFAULT_BOARD_ID, PROJECTS_HOME_PATH, boardCardIdOf, moduleById } from '../../modules.js'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
 import { listSessions } from '../projects/agentBoard.js'
 import { internalLinkHandler } from '../projects/internalLink.js'
@@ -28,7 +28,8 @@ const NO_AGENTS = []
 // over the board. The h1 renders in every state, outside the lazy chunk: the shell moves the focus to it.
 const PHONE_MESSAGE = 'O Board precisa de uma janela de pelo menos 768 px de largura. Abra o TaskNexus no computador ou no tablet.'
 
-export default function BoardScreen({ boardId = DEFAULT_BOARD_ID }) {
+//   search, replace  the query of the address and the shell's redirect: `?card=<id>` asks for that card
+export default function BoardScreen({ boardId = DEFAULT_BOARD_ID, search = '', replace }) {
   const registry = useWorkspaceRegistry()
   const { index, status: registryStatus, refetch } = registry
   const { showArchived, setShowArchived, unassignedKnown, setUnassignedKnown } = useBoardView(boardId)
@@ -67,6 +68,9 @@ export default function BoardScreen({ boardId = DEFAULT_BOARD_ID }) {
       : null),
     [index, projectsLive, ptyPersisted, hiddenKeys],
   )
+
+  // The request of the address is over: a reload or a trip back to the module must not repeat it.
+  const endCardRequest = useCallback(() => replace?.(BOARD_PATH, window.history.state), [replace])
 
   const retry = useCallback(() => refetch().catch(() => {}), [refetch])
   const failed = registryStatus === 'failed'
@@ -183,6 +187,8 @@ export default function BoardScreen({ boardId = DEFAULT_BOARD_ID }) {
               createReturnFocus={createTriggerRef}
               headingRef={h1Ref}
               addCardDescribedBy={noDestination ? NOTICE_ID : undefined}
+              requestedCardId={boardCardIdOf(search)}
+              onCardRequestEnd={endCardRequest}
             />
           </LazyBoundary>
         </>

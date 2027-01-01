@@ -291,7 +291,7 @@ export default function AppV3({ initialTheme }) {
   } else if (route?.view === 'board') {
     Screen = BoardScreen
     screenKey = route.boardId
-    screenProps = { boardId: route.boardId }
+    screenProps = { boardId: route.boardId, search, replace }
   } else if (route?.view === 'artifacts') {
     Screen = ArtifactsScreen
     screenKey = 'artifacts'

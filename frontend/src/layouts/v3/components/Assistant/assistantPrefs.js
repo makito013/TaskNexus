@@ -32,3 +32,25 @@ export function writePrefs({ enabled, pet, railStyle }) {
     return false
   }
 }
+
+// The newest card question the person ignored: one number, so that a reload does not bring the notice back.
+export const IGNORED_QUESTION_KEY = 'tasknexus.v3.assistant.ignoredQuestion'
+
+export function readIgnoredQuestionId() {
+  try {
+    const id = Number(window.localStorage.getItem(IGNORED_QUESTION_KEY))
+    return Number.isSafeInteger(id) && id > 0 ? id : 0
+  } catch {
+    return 0
+  }
+}
+
+// Never lowered, whatever another tab wrote. A refused storage leaves the number in the memory of the caller.
+export function writeIgnoredQuestionId(id) {
+  try {
+    window.localStorage.setItem(IGNORED_QUESTION_KEY, String(Math.max(id, readIgnoredQuestionId())))
+    return true
+  } catch {
+    return false
+  }
+}

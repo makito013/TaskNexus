@@ -325,6 +325,7 @@ export default function Assistant({ module, report, openKey, location, navigate 
               logRef={logRef}
               screen={{ label: module.label, text: report?.message ?? module.islandMessage, actions: report?.actions ?? [] }}
               requests={notices.requests}
+              cards={notices.cards}
               others={notices.others}
               lines={notices.lines}
               onGo={goTo}

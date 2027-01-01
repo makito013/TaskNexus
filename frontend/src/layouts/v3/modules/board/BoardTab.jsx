@@ -156,6 +156,8 @@ function useCardAttachmentViewer(editingId) {
 //   createReturnFocus  where the focus goes back after that dialog
 //   headingRef       the h1 of the screen, where the focus falls when its target is gone
 //   addCardDescribedBy  id of the notice that says why a card cannot be added
+//   requestedCardId  the card (or subcard) the address asks to open, or null
+//   onCardRequestEnd  that request is over: its dialog closed, or the card cannot be opened here
 export default function BoardTab({
   boardId = DEFAULT_BOARD_ID,
   registry,
@@ -170,6 +172,8 @@ export default function BoardTab({
   createReturnFocus = null,
   headingRef = null,
   addCardDescribedBy,
+  requestedCardId = null,
+  onCardRequestEnd,
 }) {
   const [view, setView] = useState(() => readBoardView())
   // The folder refinement belongs to the project it was chosen in: changing
@@ -474,7 +478,60 @@ export default function BoardTab({
     openCardRef.current = entry
     setCardDialog({ mode: 'edit', id: entry.id })
   }
-  const closeCardDialog = () => setCardDialog(null)
+  const closeCardDialog = () => {
+    setCardDialog(null)
+    if (requestedCardId != null) onCardRequestEnd?.()
+  }
+
+  // -- the card asked for by the address. Each request is served once, after the board was read; the filter
+  // of the person is never changed to reach a card.
+  const servedCardRef = useRef(null)
+  const mountedRef = useRef(false)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  const refuseCardRequest = (text) => {
+    toast.push({ text })
+    onCardRequestEnd?.()
+  }
+  const serveCardRequest = async (id) => {
+    const held = findCardById(data.fetchedCards, id)
+    if (held) {
+      openCard(held)
+      return
+    }
+    const all = await data.fetchAllCards().catch(() => null)
+    // The person may have left the board, or asked for another card, while it was read.
+    if (!mountedRef.current || servedCardRef.current !== id) return
+    if (!Array.isArray(all)) {
+      refuseCardRequest('Não consegui abrir o card. Tente de novo.')
+      return
+    }
+    const found = findCardById(all, id)
+    if (!found) {
+      refuseCardRequest('Não encontrei esse card. Ele pode ter sido excluído.')
+      return
+    }
+    if (leavesView(found.projeto_id)) {
+      const place = placeOf(found.projeto_id, registry)
+      const folder = [place.workspace, place.project].filter(Boolean).join(' / ')
+      refuseCardRequest(`O card “${found.titulo}” está fora do filtro atual. Pasta: ${folder}.`)
+      return
+    }
+    // It belongs to what is on screen, which was read before the card existed.
+    data.refetchCards()
+    openCard(found)
+  }
+  useEffect(() => {
+    if (requestedCardId == null) {
+      servedCardRef.current = null
+      return
+    }
+    if (!dataReady || servedCardRef.current === requestedCardId) return
+    servedCardRef.current = requestedCardId
+    void serveCardRequest(requestedCardId)
+  })
   const clearDone = (count) => toast.push({ text: count === 1 ? '1 card excluído.' : `${count} cards excluídos.` })
 
   const retry = async (read) => {

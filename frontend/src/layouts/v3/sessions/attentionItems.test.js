@@ -237,3 +237,18 @@ describe('pendingOf', () => {
     expect(pending({ runs }).problems).toEqual(expect.arrayContaining([{ runId: 'r1', at: 50 }, { runId: 'r2', at: 70 }]))
   })
 })
+
+describe('buildAttentionItems: cards', () => {
+  const cardRow = { card_id: 3, titulo: 'Fix login', projeto_id: '', count: 1, last_question_id: 9, since: 5 }
+
+  it('makes one request of the board per card', () => {
+    expect(buildAttentionItems({ cards: [cardRow] })).toEqual([{
+      id: 'card:3', type: 'request', product: 'board', agentName: null, name: 'Fix login', projectName: '', since: 5,
+      target: '/board?card=3', lastQuestionId: 9,
+    }])
+  })
+
+  it('leaves the counts of the rail as numbers', () => {
+    expect(pendingOf(buildAttentionItems({ cards: [cardRow] }), []).requests).toEqual({ projects: 0, automations: 0 })
+  })
+})

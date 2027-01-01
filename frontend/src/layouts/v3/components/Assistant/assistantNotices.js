@@ -4,6 +4,9 @@
 //   request | problem | done   an item of the AttentionProvider (plus { id, product, title, name, target })
 //   sticky | brief             the report of the open screen that asks for a bubble (IslandContext.jsx)
 //   group                      four or more requests at once, only in the bubble
+//   card | cards               a card with a question without an answer, and the ONE bubble of all of them
+//
+// The cards have no mark of their own: two question ids remember them (see cardsBubble).
 //
 // The marks are what is remembered of each key while the page lives: { at, closed, ignored } for an item, and
 // { closed, moduleId, action, acted } for a report. An item with no mark was not taken in yet: it has no bubble.
@@ -17,6 +20,7 @@ export const DONE_WAIT_MS = 60_000
 export const LEFT_CHAT_GRACE_MS = 10_000
 export const GROUP_SIZE = 4
 export const GROUP_KEY = 'group'
+export const CARDS_KEY = 'cards'
 
 const ITEM_KEY = /^(chat|run):/
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
@@ -31,7 +35,7 @@ function itemText({ type, agentName, name, projectName }) {
 // never one of them, although the provider lists it while the tab is hidden, nor what is `held` (see LEFT_CHAT_GRACE_MS).
 export function noticesOf(items, openKey, held = []) {
   return items
-    .filter((item) => (openKey === null || item.id !== `chat:${openKey}`) && !held.includes(`${item.id}|${item.type}`))
+    .filter((item) => item.product !== 'board' && (openKey === null || item.id !== `chat:${openKey}`) && !held.includes(`${item.id}|${item.type}`))
     .map((item) => ({
       // A chat goes from finished to asking under the same id.
       key: `${item.id}|${item.type}`,
@@ -45,6 +49,47 @@ export function noticesOf(items, openKey, held = []) {
       name: [item.name, item.projectName].filter(Boolean).join(', '),
       target: item.target,
     }))
+}
+
+export const cardsText = (count) => (count === 1
+  ? 'Tem um card que precisa da sua atenção.'
+  : `Tem ${count} cards precisando da sua atenção.`)
+
+// The cards among the items, one notice each. `ignoredId`: the newest question the person ignored.
+export function cardNoticesOf(items, ignoredId) {
+  return items
+    .filter((item) => item.product === 'board')
+    .map((item) => ({
+      key: `${item.id}|card`,
+      id: item.id,
+      kind: 'card',
+      product: item.product,
+      label: moduleById(item.product).label,
+      text: `Tem pergunta sem resposta${item.projectName ? ` em ${item.projectName}` : ''}.`,
+      title: item.name,
+      name: [item.name, item.projectName].filter(Boolean).join(', '),
+      target: item.target,
+      lastQuestionId: item.lastQuestionId,
+      ignored: item.lastQuestionId <= ignoredId,
+    }))
+}
+
+// Question ids only grow: a higher one is a new question.
+export const newestQuestionId = (cards) => cards.reduce((newest, card) => Math.max(newest, card.lastQuestionId), 0)
+
+// The one bubble of the cards, or null while no question is newer than what was ignored or closed. It counts every
+// card, the ignored ones included.
+export function cardsBubble(cards, { ignoredId, closedId }) {
+  if (newestQuestionId(cards) <= Math.max(ignoredId, closedId)) return null
+  const only = cards.length === 1 ? cards[0] : null
+  return {
+    key: CARDS_KEY,
+    kind: 'cards',
+    label: cards[0].label,
+    text: cardsText(cards.length),
+    members: cards,
+    ...(only ? { name: only.name, target: only.target } : null),
+  }
 }
 
 // Which groups of sources were read at least once: before that, what already finished is not news.
@@ -168,15 +213,16 @@ export const isIgnored = (marks, notice) => Boolean(marks[notice.key]?.ignored)
 export const isPending = (notice) => notice.kind === 'request' || notice.kind === 'problem'
 export const pendingCount = (notices, marks) => notices.filter((notice) => isPending(notice) && !isIgnored(marks, notice)).length
 
-// What still wants a bubble, in order. The report of the screen goes last: an error that stays would hold the ones
-// that go away by themselves.
-export function bubbleQueue({ notices, marks, report, shownKey, now }) {
+// What still wants a bubble, in order. The cards come after the items (their bubble stays until answered) and the
+// report of the screen goes last: an error that stays would hold the ones that go away by themselves.
+export function bubbleQueue({ notices, marks, cards = null, report, shownKey, now }) {
   const open = notices.filter((notice) => {
     const mark = marks[notice.key]
     if (!mark || mark.closed) return false
     return notice.kind !== 'done' || notice.key === shownKey || now - mark.at <= DONE_WAIT_MS
   })
-  return report && !marks[report.key]?.closed ? [...open, report] : open
+  const items = cards ? [...open, cards] : open
+  return report && !marks[report.key]?.closed ? [...items, report] : items
 }
 
 // The one notice of the bubble. `held`: the focus is inside the bubble of `shownKey`, which then stays while it can.
@@ -197,12 +243,13 @@ export function pickBubble({ queue, waiting, shownKey, held }) {
 //   queue:    what still wants a bubble (bubbleQueue)
 //   bubble:   the one on the screen (pickBubble), or null
 //   openChat: { moduleId, waiting, failed }
-export function petOwners({ notices, marks, queue, bubble = null, openChat }) {
+export function petOwners({ notices, cards = [], marks, queue, bubble = null, openChat }) {
   const pending = notices.filter((notice) => isPending(notice) && !isIgnored(marks, notice))
   const owned = (list, kind) => list.filter((notice) => notice.kind === kind).map((notice) => ({ moduleId: notice.product, kind }))
   const reasons = [
     ...(openChat.waiting ? [{ moduleId: openChat.moduleId, kind: 'request' }] : []),
     ...owned(pending, 'request'),
+    ...cards.filter((card) => !card.ignored).map((card) => ({ moduleId: card.product, kind: 'request' })),
     ...owned(pending, 'problem'),
     ...owned(queue, 'done'),
     ...(openChat.failed ? [{ moduleId: openChat.moduleId, kind: 'failure' }] : []),
@@ -234,21 +281,23 @@ export function robotLabel({ robots, count }) {
 const FAILED_READ = 'Não consegui conferir todos os avisos agora.'
 
 // The lines the robot says around the list. `openChatWaits`: the chat on the screen is asking, and it is not listed.
-export function talkLines({ requests, others, sources, openChatWaits }) {
+export function talkLines({ requests, others, cards = 0, sources, openChatWaits }) {
   const states = Object.values(sources)
   const failed = states.includes('failed')
   const sure = !failed && !states.includes('loading')
   const intro = () => {
     if (requests === 1) return 'Um chat está esperando você. Quer ir até lá?'
     if (requests > 1) return `${requests} chats estão esperando você. Quer ir até algum deles?`
+    // The cards have a message of their own.
+    if (cards > 0) return null
     if (sure) return openChatWaits ? 'Nenhum outro chat está esperando você agora.' : 'Ninguém está esperando você agora.'
     if (others > 0) return null
     return failed ? FAILED_READ : 'Ainda estou conferindo os avisos.'
   }
   const heading = () => {
     if (others === 0) return null
-    if (requests > 0) return 'Também tenho isto para contar:'
+    if (requests > 0 || cards > 0) return 'Também tenho isto para contar:'
     return sure ? 'Mas tenho isto para contar:' : 'Tenho isto para contar:'
   }
-  return { intro: intro(), heading: heading(), warning: failed && requests + others > 0 ? FAILED_READ : null }
+  return { intro: intro(), heading: heading(), warning: failed && requests + others + cards > 0 ? FAILED_READ : null }
 }

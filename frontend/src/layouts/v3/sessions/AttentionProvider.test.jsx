@@ -54,6 +54,7 @@ beforeEach(() => {
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden)
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => (hidden ? 'hidden' : 'visible'))
   vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude' }])
+  vi.spyOn(api, 'fetchOpenQuestions').mockResolvedValue([])
   vi.spyOn(workspacesApi, 'fetchWorkspaces').mockResolvedValue(registry('acme/site'))
   vi.spyOn(automationsApi, 'fetchRuns').mockResolvedValue({ runs: [failed], next_before: null })
 })
@@ -74,7 +75,7 @@ describe('AttentionProvider', () => {
 
   it('joins chats and runs, with the names of the agent and of the project', async () => {
     const { result } = await mount()
-    expect(result.current.sources).toEqual({ chats: 'ready', terminals: 'ready', runs: 'ready' })
+    expect(result.current.sources).toEqual({ chats: 'ready', terminals: 'ready', runs: 'ready', cards: 'ready' })
     expect(result.current.items).toEqual([
       expect.objectContaining({ id: `chat:${KEY}`, agentName: 'Claude', projectName: 'Projeto acme/site' }),
       expect.objectContaining({ id: 'run:r1', projectName: 'Projeto acme/site' }),
@@ -253,5 +254,36 @@ describe('AttentionProvider: lifecycle and cost', () => {
     await setHidden(false)
     await nextTick()
     expect(result.current.items[0]).toMatchObject({ agentName: 'Claude', projectName: 'Projeto acme/site' })
+  })
+})
+
+describe('AttentionProvider: cards with questions', () => {
+  const waiting = {
+    card_id: 7, parent_id: null, titulo: 'Fix login', projeto_id: 'acme/site', count: 2, last_question_id: 31, since: 10,
+  }
+
+  it('lists one request of the board per card, read again every cycle, without counting it on the rail', async () => {
+    api.fetchOpenQuestions.mockResolvedValue([waiting])
+    const { result } = await mount()
+    expect(result.current.items).toContainEqual(expect.objectContaining({
+      id: 'card:7', type: 'request', product: 'board', name: 'Fix login', projectName: 'Projeto acme/site',
+      target: '/board?card=7', lastQuestionId: 31,
+    }))
+    expect(result.current.pending.requests).toEqual({ projects: 1, automations: 0 })
+    api.fetchOpenQuestions.mockResolvedValue([])
+    await nextTick()
+    expect(ids(result)).not.toContain('card:7')
+  })
+
+  it.each([
+    ['a failed request', () => api.fetchOpenQuestions.mockRejectedValue(new Error('down'))],
+    ['an answer that is no list', () => api.fetchOpenQuestions.mockResolvedValue({ detail: 'x' })],
+  ])('keeps the last cards after %s', async (_label, fail) => {
+    api.fetchOpenQuestions.mockResolvedValue([waiting])
+    const { result } = await mount()
+    fail()
+    await nextTick()
+    expect(ids(result)).toContain('card:7')
+    expect(result.current.sources.cards).toBe('failed')
   })
 })
