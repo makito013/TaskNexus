@@ -95,6 +95,12 @@ def limit_waits(attempts: list[dict]) -> int:
     return sum(1 for attempt in attempts if is_limit_wait(attempt))
 
 
+def waits_for_limit(attempts: list[dict]) -> bool:
+    """Whether what a waiting run is waiting for is the usage limit: its last attempt that reached the agent."""
+    counted = _counted(attempts)
+    return bool(counted) and is_limit_wait(counted[-1])
+
+
 def tries_used(attempt_count: int, attempts: list[dict]) -> int:
     """The tries spent by a run: `attempt_count` (which never goes down) without the waits for a limit."""
     return max(attempt_count - limit_waits(attempts), 0)

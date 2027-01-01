@@ -12,6 +12,7 @@ import pytest
 
 from app.automation.executors.base import Closed, Failed, RateLimited, StartError, TurnEnded
 from app.automation.models import TriggerContext
+from app.chat.engine import EngineMessage
 from app.chat.service import RESUME_MESSAGE
 from tests.automation_event_rig import automation_values
 from tests.chat_fakes import assistant_text, default_on_query, init_message, result_message
@@ -647,3 +648,58 @@ def test_a_person_in_the_chat_makes_the_run_wait_and_is_never_cut(env, profile):
     env.client.portal.call(env.main.automation_runner.retry_now, run_id)
     assert _reaches(env, run_id, "succeeded", "failed")["status"] == "succeeded"
     assert env.engine.last.queries[0] == RESUME_MESSAGE
+
+
+# -- what the screens are told (T10) -------------------------------------------------------------------------------
+
+_RESUME_FIELDS = ("tries_used", "limit_waits", "limit_wait", "waiting_for_chat", "chat_session_key", "resumes_chat")
+
+
+def _listed(env, run_id) -> dict:
+    return next(run for run in env.client.get("/api/automations/runs").json()["runs"] if run["id"] == run_id)
+
+
+def _told(payload: dict) -> tuple:
+    return tuple(payload[name] for name in _RESUME_FIELDS)
+
+
+def test_the_screens_are_told_how_a_run_waits_and_where_it_goes_on(env, profile):
+    async def limited_with_reset(process, text):
+        info = {"rate_limit_info": {"status": "rejected", "resets_at": time.time() + HOUR}}
+        process.push(init_message(process.session_id), assistant_text("half of it"),
+                     EngineMessage(kind="rate_limit", data=info), result_message(is_error=True, api_error_status=429))
+
+    env.engine.on_query = limited_with_reset
+    run_id = _start_run(env, retry_max=0)
+    assert _reaches(env, run_id, "waiting_retry", "failed")["status"] == "waiting_retry"
+    first = _attempts(env, run_id)[0]
+    key = first["chat_session_key"]
+
+    expected = (0, 1, True, False, key, True)
+    assert _told(_listed(env, run_id)) == expected
+    assert _told(env.client.get(f"/api/automations/runs/{run_id}").json()) == expected
+    row = next(row for row in env.client.get("/api/monitor/activity?source=automations").json()["rows"]
+               if row["id"] == run_id)
+    assert _told(row) == expected and row["refs"]["chat_session_key"] == key
+
+    # An attempt that never got into the conversation is not what the run waits for, and one without a chat does not
+    # take "Abrir chat" away.
+    env.client.portal.call(env.main.automation_store.insert_attempt, run_id, 2, first["agent_id"], "claude")
+    abandoned = _attempts(env, run_id)[1]
+    env.client.portal.call(lambda: env.main.automation_store.update_attempt(
+        abandoned["id"], status="abandoned", error_kind="conversation_busy", ended_at=time.time()))
+    env.main.automation_runner._waiting_for_chat.add(run_id)
+
+    assert _told(_listed(env, run_id)) == (0, 1, True, True, key, True)
+    row = next(row for row in env.client.get("/api/monitor/activity?source=automations").json()["rows"]
+               if row["id"] == run_id)
+    assert row["refs"]["chat_session_key"] == key and row["refs"]["attempt_id"] == abandoned["id"]
+
+
+def test_a_run_that_does_not_wait_never_says_it_waits_for_its_chat(env, profile):
+    run_id = _start_run(env, retry_max=0)
+    _reaches(env, run_id, "succeeded")
+    env.main.automation_runner._waiting_for_chat.add(run_id)
+
+    told = _listed(env, run_id)
+    assert (told["tries_used"], told["limit_waits"], told["limit_wait"], told["waiting_for_chat"]) == (1, 0, False, False)
