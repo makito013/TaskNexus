@@ -14,7 +14,9 @@ const WARNING_TEXTS = {
   ask_not_allowed: () => 'O agente não tem permissão para perguntar no card. A condição só vale para perguntas que já estavam lá.',
   agent_cannot_ask: ({ kind }) => `Com o ${AGENT_KIND_LABELS[kind] ?? kind} o agente não consegue perguntar no card. A condição só vale para perguntas que já estavam lá.`,
   start_is_trigger: () => 'A coluna de início é a mesma do gatilho: o movimento não tem efeito.',
-  destination_is_trigger: () => 'Esta automação é disparada pela coluna que você escolheu para mover o card. Ela não dispara de novo por causa do próprio movimento, mas outras automações podem.',
+  destination_is_trigger: ({ event }) => (event === 'entered_column'
+    ? 'Esta automação é disparada pela coluna que você escolheu para mover o card. Ela não dispara de novo por causa do próprio movimento, mas outras automações podem.'
+    : 'Este destino é a coluna do gatilho: o card volta para ela. Esta automação não dispara de novo por causa do próprio movimento, mas outras podem.'),
   agent_can_move: () => 'O agente também pode mover o card. Se ele tirar o card da coluna onde a automação o espera, o movimento seguinte é pulado e a execução registra “Mover pulado”.',
   codex_card_tools: () => 'No codex, as ferramentas de card do Escritório não funcionam dentro da automação. Para mover o card, use estes passos.',
   command_need_not_move: () => 'O comando não precisa mais pedir para o agente mover o card: se pedir, ele ainda pode mover por conta própria.',
@@ -124,7 +126,7 @@ export default function OnFinishCard({ form, kind, columns, problem, onChange, h
               onChange={(startColumn) => onChange({ startColumn })}
             />
           </div>
-          <p className="v3-type-caption v3-auto-muted">Quem move é a automação, antes de o agente começar e sem gastar tokens.</p>
+          <p className="v3-type-caption v3-auto-muted">Quem move é a automação, assim que o trabalho começa, sem gastar tokens.</p>
           {warningList(at('on_start.move_to_column'))}
         </fieldset>
       ) : null}

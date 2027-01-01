@@ -55,6 +55,14 @@ describe('onFinishRows and the column the card was left in', () => {
     ])
   })
 
+  it('does not say the move failed when the card is in its destination', () => {
+    const warnings = [{ code: 'on_finish_failed', step: 'notify' }]
+    expect(rows({ status: 'succeeded_with_warnings', card_column: 'done', warnings }, { move_to_column: 'done' })).toEqual([['Card deixado em', 'DONE']])
+    expect(rows({ status: 'succeeded_with_warnings', card_column: 'doing', warnings }, { move_to_column: 'done' })).toEqual([
+      ['Mover o card', 'não rodou (a execução não terminou bem)'], ['Card deixado em', 'DOING'],
+    ])
+  })
+
   it('does not invent a move for a run without the column', () => {
     expect(rows({ status: 'succeeded' }, { move_by_questions: { none: 'done' } })).toEqual([['Mover o card', 'não moveu']])
     expect(rows({ status: 'succeeded', card_column: null }, { move_to_column: 'done' })).toEqual([['Mover o card', 'movido para DONE']])

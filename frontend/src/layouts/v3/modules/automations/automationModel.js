@@ -127,12 +127,13 @@ export function summarySentence(automation, columnLabel = (slug) => slug) {
   const verb = automation.agent_kind === 'terminal' ? 'roda' : 'executa'
   const finish = onFinishPhrase(automation.on_finish, columnLabel)
   const startColumn = automation.on_start?.move_to_column
-  const start = startColumn ? `, move o card para ${columnLabel(startColumn)} ao começar` : ''
+  // Its own sentence, after the rest: the automation moves the card, not the agent.
+  const start = startColumn ? `. Ao começar, a automação move o card para ${columnLabel(startColumn)}` : ''
   // A time trigger is the whole opening oration ("Todo dia às 09:00, no Board, …"); only the event ones start with "Quando".
   const opening = automation.trigger_type === 'schedule'
     ? (schedulePhrase(automation.trigger_config) ?? 'Horário incompleto')
     : `Quando ${triggerPhrase(automation, columnLabel)}`
-  return `${opening}, no Board, o ${who} ${verb} ${automation.command}${start}${finish ? ` e, ao terminar, ${finish}` : ''}`
+  return `${opening}, no Board, o ${who} ${verb} ${automation.command}${finish ? ` e, ao terminar, ${finish}` : ''}${start}`
 }
 
 const MINUTE = 60

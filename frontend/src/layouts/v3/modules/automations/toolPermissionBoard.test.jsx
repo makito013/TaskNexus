@@ -131,12 +131,12 @@ describe('OnFinishCard, note when the agent may move the card', () => {
 })
 
 describe('TriggerCard, attribution text', () => {
-  it('says only Claude in the chat and "Mover card" are recognised, and the hourly limit protects the rest', () => {
+  it('says only Claude in the chat and the automation itself are recognised, and the hourly limit protects the rest', () => {
     render(<TriggerCard capabilities={CAPABILITIES} enabled onEnabledChange={vi.fn()} projectName="TaskNexus" />)
     const note = screen.getByRole('note')
     expect(note.textContent).toBe(
-      'Só dá para saber que um card foi movido por uma automação quando foi o Claude (dentro do chat) ou o “Mover card” do '
-      + 'ao finalizar. Se um agente de terminal (como o codex), o terminal ou um script mover cards, o limite de 3 por hora '
+      'Só dá para saber que um card foi movido por uma automação quando foi o Claude (dentro do chat) ou a própria automação, ao '
+      + 'iniciar e ao finalizar. Se um agente de terminal (como o codex), o terminal ou um script mover cards, o limite de 3 por hora '
       + 'é a única proteção.',
     )
   })

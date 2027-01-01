@@ -580,8 +580,14 @@ describe('card moves of the editor (card 465)', () => {
       const form = { ...trigger, startColumn: 'review', onFinish: { ...trigger.onFinish, failureColumn: 'review' } }
       expect(flowWarnings(form).filter((warning) => warning.code.endsWith('_is_trigger'))).toEqual([
         { code: 'start_is_trigger', field: 'on_start.move_to_column', params: {} },
-        { code: 'destination_is_trigger', field: 'on_finish.move_on_failure', params: {} },
+        { code: 'destination_is_trigger', field: 'on_finish.move_on_failure', params: { event: 'entered_column' } },
       ])
+    })
+
+    it('warns about a destination on the column a card left, but not about the start', () => {
+      const trigger = { ...applyTrigger(filled(), 'left_column', { capabilities: caps }), triggerColumn: 'review' }
+      const form = { ...trigger, startColumn: 'review', onFinish: { ...trigger.onFinish, alwaysColumn: 'review' } }
+      expect(codes(form).filter((code) => code.endsWith('_is_trigger'))).toEqual(['destination_is_trigger'])
     })
 
     it('says, for any move, that the command need not ask for it and that other automations may react', () => {
@@ -604,7 +610,7 @@ describe('card moves of the editor (card 465)', () => {
     })
 
     it('says the start in the sentence of the list', () => {
-      expect(summarySentence(automation({ on_start: { move_to_column: 'a' } }), label)).toMatch(/\{\{card\.id\}\}, move o card para A ao começar$/)
+      expect(summarySentence(automation({ on_start: { move_to_column: 'a' } }), label)).toMatch(/\{\{card\.id\}\}\. Ao começar, a automação move o card para A$/)
       expect(summarySentence(automation(), label)).toMatch(/\{\{card\.id\}\}$/)
     })
   })

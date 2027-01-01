@@ -49,8 +49,8 @@ export default function TriggerCard({ capabilities, enabled, onEnabledChange, pr
       <div className="v3-callout v3-callout--warn" role="note">
         <DialogIcon name="alert" />
         <p>
-          Só dá para saber que um card foi movido por uma automação quando foi o Claude (dentro do chat) ou o “Mover card” do
-          ao finalizar. Se um agente de terminal (como o codex), o terminal ou um script mover cards, o limite de{' '}
+          Só dá para saber que um card foi movido por uma automação quando foi o Claude (dentro do chat) ou a própria automação, ao
+          iniciar e ao finalizar. Se um agente de terminal (como o codex), o terminal ou um script mover cards, o limite de{' '}
           {chain.max_fires_per_hour} por hora é a única proteção.
         </p>
       </div>

@@ -246,15 +246,16 @@ export default function SentenceGaps({ form, capabilities, projects, workspaces 
         {gap('permissions', 'Permissões', permissionValue, { warn: approveAll && caps?.approve_all, danger: flagged.has('allowed_tools') })}
         <span>, por até</span>
         {gap('time', 'Tempo máximo', timeValue, { danger: flagged.has('max_duration_seconds') })}
-        {startColumn ? (
-          <>
-            <span>, movendo o card ao começar</span>
-            {gap('start', 'Ao iniciar', `para ${columnLabel(startColumn)}`, { danger: flagged.has('on_start.move_to_column') })}
-          </>
-        ) : null}
         <span>, e, ao terminar,</span>
         {gap('finish', 'Ao terminar', finishText, { danger: [...flagged].some((field) => field.startsWith('on_finish.')) })}
         <span>.</span>
+        {startColumn ? (
+          <>
+            <span>Ao começar, a automação move o card</span>
+            {gap('start', 'Ao iniciar', `para ${columnLabel(startColumn)}`, { danger: flagged.has('on_start.move_to_column') })}
+            <span>.</span>
+          </>
+        ) : null}
       </div>
       {cardFolder && event === 'manual' && !form.folderRef && !form.savedFolderRef ? (
         <p className="v3-type-caption v3-auto-muted">

@@ -468,9 +468,11 @@ export function flowWarnings(form, { kind = null } = {}) {
     if (kind === 'claude' && !agentMayUse(form, ASK_CARD_TOOL)) add('ask_not_allowed', 'on_finish.move_by_questions.open')
     if (kind && kind !== 'claude') add('agent_cannot_ask', 'on_finish.move_by_questions.open', { kind })
   }
-  const firesOnColumn = (form.triggerEvent === 'entered_column' || form.triggerEvent === 'created') && form.triggerColumn
-  for (const { field, column } of firesOnColumn ? moves.filter((move) => move.column === form.triggerColumn) : []) {
-    add(field === 'on_start.move_to_column' ? 'start_is_trigger' : 'destination_is_trigger', field)
+  const namesColumn = ['entered_column', 'created', 'left_column'].includes(form.triggerEvent) && form.triggerColumn
+  for (const { field, column } of namesColumn ? moves.filter((move) => move.column === form.triggerColumn) : []) {
+    if (field !== 'on_start.move_to_column') add('destination_is_trigger', field, { event: form.triggerEvent })
+    // The card already left that column when a `left_column` run starts: moving it back there does have an effect.
+    else if (form.triggerEvent !== 'left_column') add('start_is_trigger', field)
   }
   if (moves.length > 0) {
     if (kind === 'claude' && agentMayUse(form, MOVE_CARD_TOOL)) add('agent_can_move', 'on_finish')

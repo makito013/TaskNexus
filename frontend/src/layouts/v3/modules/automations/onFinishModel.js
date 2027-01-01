@@ -41,8 +41,12 @@ export function onFinishRows(run, config, columnLabel = (slug) => slug) {
     rows.push({ label: 'Avisar', value })
   }
 
-  // When the column is known, the row below says it better than "movido para" of the configuration.
-  if (moves && (skipped || failedStep || !leftIn)) {
+  // When the column is known, the row below says it better than "movido para" of the configuration. A final step that
+  // failed only keeps this row when the card is not in one of its destinations (a recovered end moves it anyway).
+  const arrived = Boolean(leftIn) && [
+    config?.move_to_column, config?.move_by_questions?.open, config?.move_by_questions?.none, config?.move_on_failure,
+  ].includes(leftIn)
+  if (moves && (skipped || !leftIn || (failedStep && !arrived))) {
     let value = 'ainda não'
     if (skipped) value = `pulado${MOVE_REASONS[skipped.reason] ? `: ${MOVE_REASONS[skipped.reason]}` : ''}`
     else if (config.move_to_column && ENDED_OK.includes(run.status) && !failedStep) value = `movido para ${columnLabel(config.move_to_column)}`
