@@ -6,7 +6,8 @@ import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-libra
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import { AutomationsProvider } from './AutomationsContext.jsx'
 import RunRow from './RunRow.jsx'
-import { automation, eventAutomation, run, waitingRun } from './automationsFixtures.js'
+import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
+import { automation, eventAutomation, limitWaitRun, run, waitingRun } from './automationsFixtures.js'
 
 installDialogElementStub()
 afterEach(() => cleanup())
@@ -164,8 +165,7 @@ describe('RunRow', () => {
       vi.useFakeTimers({ now: new Date(1765302400 * 1000) })
       setup(waitingRun())
       expect(screen.getByText(/^Tentativa 2 de 3 às \d{2}:\d{2} · em 10 min$/)).toBeTruthy()
-      expect(screen.getByText(/Última falha: Limite de uso do Claude atingido/)).toBeTruthy()
-      expect(screen.getByText(/Espera o limite do Claude voltar/)).toBeTruthy()
+      expect(screen.getByText('Última falha: O processo do agente terminou antes da hora.')).toBeTruthy()
     })
 
     it('moves the relative time on every 30 seconds without announcing it', () => {
@@ -363,5 +363,46 @@ describe('RunRow', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Detalhes' }))
       expect(screen.getByText(/Roda a versão da automação de .* Editar a automação só vale para disparos novos/)).toBeTruthy()
     })
+  })
+})
+
+describe('RunRow while it waits (card 443)', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const text = () => document.querySelector('.v3-auto-run__wait').textContent
+
+  it('says a retry goes on in the same chat and counts the tries really spent', () => {
+    setup(waitingRun({ attempt_count: 3, tries_used: 1, limit_waits: 2, resumes_chat: true }))
+    expect(screen.getByText('Última falha: O processo do agente terminou antes da hora. Continua no mesmo chat.')).toBeTruthy()
+    expect(screen.getByText(/^Tentativa 2 de 3/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Detalhes' }))
+    expect(screen.getByText('Tentativas').nextSibling.textContent).toBe('1')
+    expect(screen.getByText('Esperas pelo limite').nextSibling.textContent).toBe('2')
+  })
+
+  it('shows a wait for the usage limit with no try counter and no last failure', () => {
+    vi.useFakeTimers({ now: new Date(1765302400 * 1000) })
+    setup(limitWaitRun())
+    expect(text()).toMatch(/^Aguardando o limite de uso do Claude\. Continua .+ às \d{2}:\d{2}.* · em 10 min/)
+    expect(text()).toContain('No mesmo chat. Esta espera não gasta tentativa.')
+    expect(text()).not.toMatch(/Tentativa |Última falha|chat novo|do zero/)
+  })
+
+  it('says a new chat only when there is none to go on in, and no relative time a day or more ahead', () => {
+    vi.useFakeTimers({ now: new Date(1765302400 * 1000) })
+    setup(limitWaitRun({ resumes_chat: false, next_attempt_at: 1765302400 + 3 * 86400 }))
+    expect(text()).toContain('Em um chat novo. Esta espera não gasta tentativa.')
+    expect(text()).not.toContain(' · em ')
+  })
+
+  it('says only that the conversation is busy, even after a limit', () => {
+    setup(limitWaitRun({ waiting_for_chat: true }))
+    expect(text()).toBe('Esperando a conversa ficar livre.')
+  })
+
+  it('opens the last chat the server names, even if the newest attempt has none', () => {
+    const data = setup(waitingRun({ chat_session_key: 'chat-9' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir chat' }))
+    expect(data.go).toHaveBeenCalledWith(chatPath('chat-9'))
   })
 })

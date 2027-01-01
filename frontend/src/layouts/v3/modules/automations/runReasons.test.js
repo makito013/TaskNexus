@@ -27,8 +27,8 @@ describe('runReasons', () => {
 
   it('reads the phase 2 codes of the backend list (the parser is not cut short by a comment)', () => {
     expect(backendReasonCodes()).toEqual(expect.arrayContaining(['card_gone', 'card_left_column', 'chain_depth_exceeded', 'chain_rate_limited', 'automation_rate_limited', 'queue_full']))
-    // 9 since lot 3.5: `slash_command_unknown` (contract C20)
-    expect(backendWarningCodes()).toHaveLength(9)
+    // 9 since lot 3.5: `slash_command_unknown` (contract C20); 10 with `conversation_restarted` (card 443)
+    expect(backendWarningCodes()).toHaveLength(10)
   })
 
   it('has a text for every warning code the backend can answer', () => {
@@ -200,5 +200,40 @@ describe('runReasons: a run skipped after it already tried', () => {
     expect(reason.text).toContain('antes de a execução abrir')
     expect(reason.hint).toContain('Nada foi feito')
     expect(reasonText(code)).toBe(reason.text)
+  })
+})
+
+describe('the reasons and warnings of a run that resumes its chat (card 443)', () => {
+  it.each([
+    ['limit_wait_expired', 'Espera pelo limite de uso do Claude encerrada: o prazo é de 8 dias.'],
+    ['chat_busy_expired', 'Espera encerrada: o prazo de 8 dias venceu com a conversa ainda ocupada.'],
+  ])('says why %s ended the run and points at the chat', (code, text) => {
+    const reason = reasonFor({ status: 'failed', failure_kind: code })
+    expect(reason).toEqual({ text, hint: 'O que já foi feito não é desfeito.', action: 'open_chat' })
+  })
+
+  it.each([
+    ['resume_unavailable', 'o chat anterior não está mais disponível'],
+    ['resume_failed', 'não deu para retomar o chat anterior'],
+    ['resume_rejected', 'o chat anterior não aceitou continuar'],
+    ['something_new', 'não deu para continuar o chat anterior'],
+  ])('tells why the run left its chat (%s)', (code, motive) => {
+    const [line] = warningLines({ warnings: [{ code: 'conversation_restarted', reason: code }] })
+    expect(line.text).toBe(`A execução segue em um chat novo, com o comando original: ${motive}.`)
+    expect(line.tone).toBeNull()
+  })
+
+  it('takes the last failure from the last attempt that reached the agent', () => {
+    const run = {
+      status: 'waiting_retry',
+      attempts: [{ status: 'failed', error_kind: 'process_exited' }, { status: 'abandoned', error_kind: 'conversation_busy' }],
+    }
+    expect(lastFailureReason(run).text).toBe('O processo do agente terminou antes da hora.')
+  })
+
+  it('does not say a run that still waits was not resumed after a restart', () => {
+    const attempts = [{ status: 'failed', error_kind: 'server_restart' }]
+    expect(lastFailureReason({ status: 'waiting_retry', attempts }).text).toBe('O servidor reiniciou durante a execução.')
+    expect(reasonFor({ status: 'interrupted', failure_kind: 'server_restart' }).text).toContain('Ela não foi retomada.')
   })
 })

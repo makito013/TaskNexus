@@ -45,6 +45,7 @@ export const isWaitingRow = (row) => row?.kind === 'run' && row.status === 'wait
 const RUN_DETAIL_FIELDS = [
   'automation_name', 'card_id', 'agent_kind', 'attempt_count', 'retry_max', 'next_attempt_at', 'chain_depth', 'parent_run_id',
   'warnings', 'attention_at', 'triage', 'attempts', 'main_outcome', 'on_finish_state', 'queued_at',
+  'tries_used', 'limit_waits', 'limit_wait', 'waiting_for_chat', 'chat_session_key', 'resumes_chat',
 ]
 export function withRunDetails(rows, details) {
   if (!details || details.size === 0) return rows

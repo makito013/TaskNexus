@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { formatClock, reasonText } from './runReasons.js'
+import { continuesAt, formatClock, reasonText, waitKind } from './runReasons.js'
 import { serverNow } from './serverClock.js'
 
 export const ANNOUNCE_EVERY_MS = 2000
@@ -15,6 +15,10 @@ const isFresh = (run) => {
 function sentenceOf(run) {
   const subject = `A execução de ${run.automation_name}${run.card_id != null ? ` (card #${run.card_id})` : ''}`
   if (run.status === 'waiting_retry') {
+    if (waitKind(run) === 'limit') {
+      const when = continuesAt(run)
+      return `${subject} entrou em espera pelo limite de uso do Claude.${when ? ` ${when}.` : ''}`
+    }
     const at = formatClock(run.next_attempt_at)
     return `${subject} entrou em espera.${at ? ` Nova tentativa às ${at}.` : ''}`
   }
@@ -35,7 +39,9 @@ export function useRunAnnouncer(runs, ready) {
     const previous = previousRef.current
     previousRef.current = new Map(runs.map((run) => [run.id, run.status]))
     if (!previous) return
-    const news = runs.filter((run) => (run.status === 'waiting_retry' || run.status === 'skipped') && (previous.has(run.id) ? previous.get(run.id) !== run.status : isFresh(run)))
+    // A run that waits for a busy conversation goes back to the queue and to the wait every minute: never news.
+    const news = runs.filter((run) => ((run.status === 'waiting_retry' && waitKind(run) !== 'chat') || run.status === 'skipped')
+      && (previous.has(run.id) ? previous.get(run.id) !== run.status : isFresh(run)))
     if (news.length === 0) return
     pendingRef.current = sentenceOf(news.at(-1))
     const flush = () => {
