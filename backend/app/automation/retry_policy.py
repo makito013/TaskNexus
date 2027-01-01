@@ -147,7 +147,8 @@ def decide_postponement(attempts: list[dict], now: float) -> WaitDecision:
 
 def last_ended_at(attempts: list[dict]) -> float | None:
     """The end of the last attempt that ran in its conversation: what happened in the chat after it is the person's.
-    One that failed to start did nothing there, and what the person did before it must still be seen."""
+    One that failed to start is left out, or a reset the person made before it would go unseen. The price: when its
+    message did reach the process before the error, the work it did there is not counted."""
     counted = _counted(attempts)
     ran = [attempt for attempt in counted if attempt["error_kind"] != "spawn_failed"] or counted
     return _ended_at(ran[-1]) if ran else None
