@@ -38,6 +38,10 @@ POSTPONE_SECONDS = 60
 RESTART_KINDS = frozenset({"resume_unavailable", "resume_rejected"})
 RESUME_FAILED = "resume_failed"
 RESUME_FAILURES_TO_RESTART = 2
+# Somebody was working in the conversation when the attempt would send its message.
+CONVERSATION_BUSY = "conversation_busy"
+# An attempt that ends with one of these is `abandoned`: the run goes on without using a try.
+NO_TRY_KINDS = RESTART_KINDS | {RESUME_FAILED, CONVERSATION_BUSY}
 
 
 def is_retryable(agent_kind: str, failure_kind: str | None, api_error_status: int | None = None) -> bool:

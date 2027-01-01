@@ -26,6 +26,8 @@ def spec(**kw) -> AttemptSpec:
 class FakeService:
     def __init__(self):
         self.created, self.ended, self.detached = [], [], 0
+        self.resumed = []
+        self.busy = {}
         self.error: Exception | None = None
         self.observer = None
         self.manager = SimpleNamespace(can_reserve=lambda: True)
@@ -41,6 +43,16 @@ class FakeService:
         self.created.append(kw)
         self.observer = kw["observer"]
         return "chat-key"
+
+    async def resume_unattended(self, key, **kw):
+        if self.error:
+            raise self.error
+        self.resumed.append((key, kw))
+        self.observer = kw["observer"]
+        return key
+
+    async def conversation_busy(self, key):
+        return self.busy.get(key, False)
 
     async def end_unattended(self, key, reason):
         self.ended.append((key, reason))
@@ -201,3 +213,82 @@ async def test_the_title_of_the_attempt_names_the_chat(rig):
     await rig.executor.start(spec(title="Fix the login"), lambda e: None)
 
     assert rig.service.created[0]["title"] == "Fix the login"
+
+
+# -- card 443: the attempt that goes on in the conversation of an earlier one ------------------------------------
+
+RESUME = {"resume_session_key": "chat-key", "resume_ended_at": 123.0}
+
+
+@pytest.mark.asyncio
+async def test_an_attempt_with_a_conversation_resumes_it_under_the_snapshot_policy(rig):
+    handle = await rig.executor.start(spec(**RESUME), lambda e: None)
+
+    [(key, call)] = rig.service.resumed
+    assert rig.service.created == [] and key == "chat-key" and handle.refs == {"chat_session_key": "chat-key"}
+    assert (call["policy"].mode, call["policy"].allowed_tools, call["policy"].run_id) == ("tool_list", ("Read", "Grep"), "r1")
+    assert call["run_id"] == "r1" and call["model"] == "haiku"
+    assert call["original_message"] == "do it" and call["last_ended_at"] == 123.0
+
+
+@pytest.mark.parametrize("code", ["resume_unavailable", "resume_failed", "conversation_busy"])
+@pytest.mark.asyncio
+async def test_a_conversation_that_cannot_go_on_keeps_its_code_and_never_holds_the_queue(rig, code):
+    rig.service.error = ChatError(code, "why")
+    with pytest.raises(StartError) as error:
+        await rig.executor.start(spec(**RESUME), lambda e: None)
+
+    # `retry_later` would hold the queue of every automation; the chat was left as it must stay.
+    assert (error.value.code, error.value.retry_later, error.value.session_key) == (code, False, None)
+    assert rig.service.ended == []
+
+
+@pytest.mark.asyncio
+async def test_the_other_refusals_of_a_resume_map_like_the_ones_of_a_new_chat(rig):
+    rig.service.error = ChatError("capacity_exceeded", "full")
+    with pytest.raises(StartError) as capacity:
+        await rig.executor.start(spec(**RESUME), lambda e: None)
+    rig.service.error = ChatError("model_not_allowed", "no")
+    with pytest.raises(PreflightError) as model:
+        await rig.executor.start(spec(**RESUME), lambda e: None)
+    rig.service.error = ChatError("process_error", "boom")
+    with pytest.raises(StartError) as process:
+        await rig.executor.start(spec(**RESUME), lambda e: None)
+
+    assert capacity.value.retry_later and capacity.value.code == "capacity"
+    assert model.value.code == "model_not_allowed"
+    assert process.value.code == "spawn_failed" and not process.value.retry_later
+
+
+@pytest.mark.parametrize("resumed,generation,status,worked,kind", [
+    (True, 0, 400, False, "resume_rejected"),
+    (True, 0, 413, False, "resume_rejected"),
+    (True, 0, 400, True, "turn_failed"),  # it did work: a new chat would do it again
+    (True, 0, 401, False, "turn_failed"),  # the credential, not the conversation (C11)
+    (True, 0, 403, False, "turn_failed"),
+    (True, 0, 500, False, "turn_failed"),
+    (True, 1, 400, False, "turn_failed"),  # the custom text of "Ao finalizar"
+    (False, 0, 400, False, "turn_failed"),
+])
+def test_only_a_refusal_of_the_resumed_conversation_itself_gives_it_up(resumed, generation, status, worked, kind):
+    events = []
+    observer = _Observer(events.append, resumed=resumed)
+    observer.generation = generation
+    observer.on_settled({"is_error": True, "api_error_status": status, "worked": worked})
+
+    assert [event.kind for event in events] == [kind] and events[0].api_error_status == status
+
+
+def test_a_429_of_a_resumed_turn_is_still_a_limit():
+    events = []
+    _Observer(events.append, resumed=True).on_settled({"is_error": True, "api_error_status": 429, "worked": False})
+
+    assert isinstance(events[0], RateLimited)
+
+
+@pytest.mark.asyncio
+async def test_the_executor_tells_whether_the_conversation_is_busy(rig):
+    rig.service.busy["chat-key"] = True
+
+    assert await rig.executor.conversation_busy("chat-key") is True
+    assert await rig.executor.conversation_busy("other") is False

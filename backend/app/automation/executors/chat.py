@@ -16,6 +16,7 @@ from ...chat.engine import UnattendedPolicy
 from ...chat.errors import ChatError, public_detail
 from ...chat.runtime import MAX_SEND_CHARS
 from .. import capabilities, catalog
+from ..retry_policy import CONVERSATION_BUSY, RESUME_FAILED
 from .base import (
     AttemptSpec, CapabilityUnavailable, Closed, ExecutorCapabilities, Failed, PreflightError, RateLimited, RunWarning,
     Sink, StartError, TurnEnded,
@@ -29,14 +30,19 @@ _PREFLIGHT_CODES = {
     "agent_not_chat_capable": "agent_unavailable", "project_not_found": "folder_unavailable",
     "first_message_too_long": "prompt_too_long", "invalid_frame": "command_not_dispatchable",
 }
+# What `resume_unattended` raises when the conversation itself could not go on: the runner decides what follows.
+_RESUME_CODES = frozenset({"resume_unavailable", RESUME_FAILED, CONVERSATION_BUSY})
+# A refusal of the API that says nothing about the conversation: the credential (contingency C11) or the limit.
+_NOT_A_REJECTION = frozenset({401, 403, 429})
 
 
 class _Observer:
     """Translates what the chat reports into events of the contract. Called from the runtime's own task: it only
     puts in the sink."""
 
-    def __init__(self, sink: Sink):
+    def __init__(self, sink: Sink, resumed: bool = False):
         self._sink = sink
+        self._resumed = resumed  # the attempt goes on in the conversation of an earlier one
         self._resets_at: float | None = None
         self.generation = 0  # the turn the next events belong to: 1 once the custom text was sent
 
@@ -49,12 +55,20 @@ class _Observer:
             else:
                 subtype = summary.get("subtype") or "error"
                 self._sink(Failed(
-                    kind="turn_failed", detail=f"subtype={public_detail(subtype)[:60]}",
+                    kind="resume_rejected" if self._conversation_refused(status, summary) else "turn_failed", detail=f"subtype={public_detail(subtype)[:60]}",
                     api_error_status=status if http_error else None, generation=self.generation,
                 ))
             return
         denials = tuple(str(name) for name in summary.get("permission_denials") or [])
         self._sink(TurnEnded(outcome="warnings" if denials else "ok", denials=denials, generation=self.generation))
+
+    def _conversation_refused(self, status: Any, summary: dict) -> bool:
+        """The API refused the request before any work of the resumed turn: what it refuses is the history the
+        conversation carries, and it would refuse it again."""
+        return (
+            self._resumed and self.generation == 0 and isinstance(status, int) and 400 <= status < 500
+            and status not in _NOT_A_REJECTION and not summary.get("worked")
+        )
 
     def on_live_event(self, kind: str, payload: dict) -> None:
         if kind != "rate_limit":
@@ -141,14 +155,22 @@ class ChatExecutor:
         policy = UnattendedPolicy(
             mode=spec.policy["mode"], allowed_tools=tuple(spec.policy["allowed_tools"]), run_id=spec.run_id,
         )
-        observer = _Observer(sink)
+        observer = _Observer(sink, resumed=spec.resume_session_key is not None)
         try:
-            key = await self._service.create_unattended(
-                project_ref=spec.project_ref, agent_id=spec.agent_id, model=spec.model, policy=policy,
-                run_id=spec.run_id, first_message=spec.prompt, observer=observer,
-                title=spec.title,
-            )
+            if spec.resume_session_key is not None:
+                key = await self._service.resume_unattended(
+                    spec.resume_session_key, model=spec.model, policy=policy, run_id=spec.run_id,
+                    original_message=spec.prompt, last_ended_at=spec.resume_ended_at, observer=observer,
+                )
+            else:
+                key = await self._service.create_unattended(
+                    project_ref=spec.project_ref, agent_id=spec.agent_id, model=spec.model, policy=policy,
+                    run_id=spec.run_id, first_message=spec.prompt, observer=observer,
+                    title=spec.title,
+                )
         except ChatError as exc:
+            if spec.resume_session_key is not None and exc.code in _RESUME_CODES:
+                raise StartError(exc.code, public_detail(exc.message)) from None
             if exc.code == "capacity_exceeded":
                 raise StartError("capacity", "no free slot for a conversation", retry_later=True) from None
             if exc.code in _PREFLIGHT_CODES:
@@ -158,6 +180,9 @@ class ChatExecutor:
             logger.warning("automation run %s: opening the chat failed (%s)", spec.run_id, type(exc).__name__)
             raise StartError("spawn_failed", type(exc).__name__, session_key=getattr(exc, "session_key", None)) from None
         return ChatHandle(self._service, key, observer)
+
+    async def conversation_busy(self, session_key: str) -> bool:
+        return await self._service.conversation_busy(session_key)
 
     async def reconcile(self, attempt: dict) -> None:
         key = attempt.get("chat_session_key")
