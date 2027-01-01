@@ -695,6 +695,11 @@ def test_the_screens_are_told_how_a_run_waits_and_where_it_goes_on(env, profile)
                if row["id"] == run_id)
     assert row["refs"]["chat_session_key"] == key and row["refs"]["attempt_id"] == abandoned["id"]
 
+    switched = {**_run(env, run_id)["automation_snapshot"], "agent_id": "codex-main", "agent_kind": "codex"}
+    env.client.portal.call(lambda: env.main.automation_store.update_run(run_id, automation_snapshot=switched))
+    told = _listed(env, run_id)
+    assert (told["limit_wait"], told["resumes_chat"]) == (False, False)
+
 
 def test_a_run_that_does_not_wait_never_says_it_waits_for_its_chat(env, profile):
     run_id = _start_run(env, retry_max=0)

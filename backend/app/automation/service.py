@@ -937,7 +937,9 @@ class AutomationService:
         return {
             "tries_used": retry_policy.tries_used(run["attempt_count"], attempts),
             "limit_waits": retry_policy.limit_waits(attempts),
-            "limit_wait": waiting and retry_policy.waits_for_limit(attempts),
+            # A run switched to another engine while it waited no longer speaks of the claude limit.
+            "limit_wait": (waiting and run["automation_snapshot"].get("agent_kind") == "claude"
+                           and retry_policy.waits_for_limit(attempts)),
             # The mark of the runner only means something while the run waits.
             "waiting_for_chat": waiting and self.runner.waits_for_chat(run["id"]),
             "chat_session_key": _last_chat_key(attempts),
