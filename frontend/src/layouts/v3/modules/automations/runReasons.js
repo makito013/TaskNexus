@@ -2,7 +2,7 @@
 // closed list REASON_CODES of backend/app/automation/errors.py) and this file owns the text. A code that is not here
 // shows the `unknown` text. runReasons.test.js reads the backend list and fails when a code has no text.
 
-import { formatServerClock } from './serverClock.js'
+import { formatServerClock, formatServerWhen } from './serverClock.js'
 
 // "14:30" in the zone of the SERVER (the device's while the zone is unknown), never the device's own: the times of the
 // waits and of the limits are the server's. `withSuffix` adds "(hora do servidor)" when the device's offset differs.
@@ -15,6 +15,15 @@ const notResumed = (what) => ({ text: `${what} antes da nova tentativa, e a exec
 const skippedOnOpen = (run, what, hint = 'Nada foi feito.') => (run?.attempt_count > 0
   ? notResumed(what)
   : { text: `${what} antes de a execução abrir.`, hint })
+
+// The last attempt that reached the agent: an `abandoned` one could not go into its conversation and says nothing about
+// how the run failed or is waiting.
+export function lastCountedAttempt(run) {
+  return [...(run?.attempts ?? [])].reverse().find((attempt) => attempt.status !== 'abandoned') ?? null
+}
+
+// The tries the server says were spent (a wait for the usage limit is not one).
+export const triesUsed = (run) => run?.tries_used ?? run?.attempt_count
 
 const minutesOf = (seconds) => (typeof seconds === 'number' && seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : null)
 
@@ -48,7 +57,19 @@ const REASONS = {
   }),
   spawn_failed: ({ run }) => ({ text: `Não consegui abrir o chat${run?.failure_detail ? `: ${shortDetail(run.failure_detail)}` : ''}.` }),
   capacity: () => ({ text: 'Não havia vaga para abrir o chat agora.', hint: 'Rode de novo em instantes.' }),
-  server_restart: () => ({ text: 'O servidor reiniciou durante a execução. Ela não foi retomada.', hint: 'Rode de novo se ainda for preciso.' }),
+  server_restart: ({ run }) => (run?.status === 'waiting_retry'
+    ? { text: 'O servidor reiniciou durante a execução.' }
+    : { text: 'O servidor reiniciou durante a execução. Ela não foi retomada.', hint: 'Rode de novo se ainda for preciso.' }),
+  limit_wait_expired: () => ({
+    text: 'Espera pelo limite de uso do Claude encerrada: o prazo é de 8 dias.',
+    hint: 'O que já foi feito não é desfeito.',
+    action: 'open_chat',
+  }),
+  chat_busy_expired: () => ({
+    text: 'Espera encerrada: o prazo de 8 dias venceu com a conversa ainda ocupada.',
+    hint: 'O que já foi feito não é desfeito.',
+    action: 'open_chat',
+  }),
   user_cancelled: ({ run }) => {
     const at = formatClock(run?.cancel_requested_at ?? run?.ended_at)
     return { text: at ? `Cancelada por você às ${at}.` : 'Cancelada por você.' }
@@ -204,10 +225,45 @@ export const REASON_CODES_WITH_TEXT = Object.keys(REASONS)
 // The reason of the LAST attempt of a run that waits for another (the run has no `failure_kind` while it waits): the
 // same table, so a new reason of the server enters by one line.
 export function lastFailureReason(run, automation = null, { projectName = null } = {}) {
-  const attempt = run?.attempts?.at(-1) ?? null
+  const attempt = lastCountedAttempt(run)
   const code = run?.failure_kind ?? attempt?.error_kind ?? null
   if (!code) return null
   return reasonFor({ ...run, failure_kind: code }, { attempt, automation, projectName })
+}
+
+// -- what a run in `waiting_retry` waits for (row, monitor and announcer) --------------------------------------------
+
+export const LIMIT_WAIT_TEXT = 'Aguardando o limite de uso do Claude.'
+export const CHAT_WAIT_TEXT = 'Esperando a conversa ficar livre.'
+
+// 'chat' | 'limit' | 'retry'. A run whose limit ended and found its conversation busy is both: the conversation is what
+// it waits for now.
+export function waitKind(run) {
+  if (run?.waiting_for_chat) return 'chat'
+  return run?.limit_wait ? 'limit' : 'retry'
+}
+
+// "Continua qua, 30/12 às 14:00", or null without a time.
+export function continuesAt(run) {
+  const when = formatServerWhen(run?.next_attempt_at)
+  return when ? `Continua ${when}` : null
+}
+
+// A run that left its first conversation goes on in the new one: calling it "the same chat" would contradict the warning.
+const restartedChat = (run) => (run?.warnings ?? []).some((warning) => warning?.code === 'conversation_restarted')
+
+export function limitWaitNote(run) {
+  let where = 'Em um chat novo.'
+  if (run?.resumes_chat) where = restartedChat(run) ? 'No chat novo.' : 'No mesmo chat.'
+  return `${where} Esta espera não gasta tentativa.`
+}
+
+// "Última falha: …" of a run that waits to try again, or null.
+export function lastFailureNote(run, automation = null, options = {}) {
+  const last = lastFailureReason(run, automation, options)
+  if (!last) return null
+  const where = restartedChat(run) ? ' Continua no chat novo.' : ' Continua no mesmo chat.'
+  return `Última falha: ${last.text}${run.resumes_chat ? where : ''}`
 }
 
 // The name of a project shown in a reason: the registry's name by `projectName(key)`, else the key itself.
@@ -223,7 +279,7 @@ export function reasonFor(run, { attempt = null, automation = null, projectName 
   if (!code) return null
   const build = REASONS[code]
   const project = projectLabel(run?.project_ref, projectName)
-  const reason = (build ?? (() => UNKNOWN))({ run, attempt: attempt ?? run?.attempts?.at(-1) ?? null, automation, project })
+  const reason = (build ?? (() => UNKNOWN))({ run, attempt: attempt ?? lastCountedAttempt(run), automation, project })
   return { hint: null, action: null, ...reason }
 }
 
@@ -243,18 +299,28 @@ const MOVE_SKIP_REASONS = {
   step_failed: 'um passo anterior falhou',
 }
 
+// Why the run left its conversation for a new one (`reason` of `conversation_restarted`).
+const RESTART_MOTIVES = {
+  resume_unavailable: 'o chat anterior não estava mais disponível',
+  resume_failed: 'não deu para retomar o chat anterior',
+  resume_rejected: 'o chat anterior não aceitou continuar',
+}
+
 // One text per warning code of the server (WARNING_CODES of backend/app/automation/errors.py). `tools_denied` is not
 // here: the list "O que foi negado" of the row owns it. Each entry: (warning, { run, agentName }) -> { text, hint?, tone? }.
 const WARNINGS = {
   retries_exhausted: (warning, { run }) => {
-    const last = lastFailureReason({ ...run, failure_kind: run?.failure_kind ?? run?.attempts?.at(-1)?.error_kind ?? null })
-    const count = typeof warning.attempts === 'number' ? warning.attempts : run?.attempt_count
+    const last = lastFailureReason(run)
+    const count = typeof warning.attempts === 'number' ? warning.attempts : triesUsed(run)
     return {
       text: `Tentativas esgotadas${count ? ` (${count})` : ''}.${last ? ` Última falha: ${last.text}` : ''}`,
       hint: 'Use “Rodar de novo” ou aumente as tentativas extras na automação.',
       action: 'edit_automation',
     }
   },
+  conversation_restarted: (warning) => ({
+    text: `A execução passou para um chat novo, com o comando original: ${RESTART_MOTIVES[warning.reason] ?? 'não deu para continuar o chat anterior'}.`,
+  }),
   agent_switched: (warning, { agentName }) => ({
     text: `Agente trocado de ${agentName(warning.from)} para ${agentName(warning.to)} nesta execução.`,
   }),

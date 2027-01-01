@@ -3,14 +3,15 @@ to the same conversation in the runtime's owner task, under the same policy, and
 is settled once more. Real runtime and store, scripted engine."""
 from __future__ import annotations
 
+import asyncio
 import os
 
 import pytest
 
 from app.chat import runtime as runtime_mod
-from app.chat.engine import UnattendedPolicy
+from app.chat.engine import EngineMessage, UnattendedPolicy
 from app.chat.permissions import REASON_NOT_IN_ALLOWLIST
-from tests.chat_fakes import Rig, assistant_text, result_message
+from tests.chat_fakes import Rig, assistant_text, init_message, result_message, subagent_tool_result
 from tests.test_chat_service_unattended import _call, _code, _create, _row
 from tests.test_chat_endpoints import env, wait_until  # noqa: F401  (fixture)
 
@@ -60,6 +61,136 @@ async def test_followup_rearms_settled_once(db):
         await runtime.submit("check_settled")
 
     assert len(rig.settled) == 2
+
+
+@pytest.mark.parametrize("messages,worked", [
+    ([], False),
+    ([assistant_text("API Error: 400", model="<synthetic>")], False),
+    ([EngineMessage(kind="assistant", model="haiku", blocks=[{"type": "text", "text": "x"}],
+                    data={"error": "invalid_request"})], False),
+    ([assistant_text("I looked at it")], True),
+    ([EngineMessage(kind="user_tool_result", results=[{"tool_use_id": "t", "is_error": False, "content": ""}])], True),
+    ([subagent_tool_result("t1", "t2")], True),
+])
+@pytest.mark.asyncio
+async def test_settled_tells_whether_the_last_message_led_to_any_work(db, messages, worked):
+    """Card 443: a refusal of the API with no work done means the conversation cannot go on."""
+    async with Rig(db) as rig:
+        runtime = await _settled_run(rig)  # this turn did work: it must not count for the next one
+
+        async def refused(process, text):
+            process.push(*messages, result_message(is_error=True, api_error_status=400))
+
+        rig.engine.on_query = refused
+        await runtime.submit("followup", text="go on")
+        await rig.wait_for(lambda: len(rig.settled) == 2)
+
+    assert [summary["worked"] for _key, summary in rig.settled] == [True, worked]
+
+
+@pytest.mark.asyncio
+async def test_the_work_of_a_turn_the_cli_opened_first_is_not_of_the_queued_message(db):
+    async def refused(process, text):
+        process.push(result_message(is_error=True, api_error_status=400))
+
+    async with Rig(db) as rig:
+        runtime = await rig.start(cwd=CWD, unattended=UnattendedPolicy(mode="tool_list", run_id="r"))
+        rig.engine.on_query = refused
+        rig.engine.last.push(assistant_text("a task of before ended"))
+        await rig.wait_for(lambda: runtime.turn.active)
+        await runtime.submit("followup", text="go on")
+        assert rig.engine.last.queries == []
+        rig.engine.last.push(result_message())
+        await rig.wait_for(lambda: rig.settled)
+
+    assert len(rig.settled) == 1
+    assert rig.settled[0][1]["worked"] is False and rig.settled[0][1]["api_error_status"] == 400
+
+
+def _empty_end(**data):
+    """What the CLI sends for the notice of a shell that stopped with the process before (real CLI 2.1.358)."""
+    return result_message(num_turns=0, cost_usd=0, terminal_reason=None, **data)
+
+
+async def _resumed(rig, *messages, resuming=True):
+    """A run resumed by a followup that is answered with `messages`."""
+    async def answer(process, text):
+        process.push(*messages)
+
+    runtime = await rig.start(cwd=CWD, unattended=UnattendedPolicy(mode="tool_list", run_id="r"))
+    rig.engine.on_query = answer
+    await runtime.submit("followup", text="go on", resuming=resuming)
+    return runtime
+
+
+@pytest.mark.asyncio
+async def test_an_empty_end_right_after_the_resume_is_not_the_end_of_the_run(db):
+    """Card 443, contingency C1: the run would end as a success with nothing done."""
+    async with Rig(db) as rig:
+        await _resumed(rig, init_message("s"), _empty_end(), init_message("s"), assistant_text("done"), result_message())
+        await rig.wait_for(lambda: rig.settled)
+        await asyncio.sleep(0.15)
+
+    assert len(rig.settled) == 1
+    assert rig.settled[0][1]["worked"] is True and rig.settled[0][1]["num_turns"] == 1
+
+
+@pytest.mark.parametrize("later", [
+    [assistant_text("done"), result_message()],
+    [result_message(is_error=True, api_error_status=400)],  # a refusal after the empty end is not swallowed
+    [_empty_end(), init_message("s"), assistant_text("done"), result_message()],  # one notice per shell
+])
+@pytest.mark.asyncio
+async def test_the_turn_that_answers_the_resume_may_take_longer_than_the_grace(db, later):
+    async with Rig(db) as rig:
+        runtime = await _resumed(rig, init_message("s"), _empty_end(), init_message("s"))
+        await rig.wait_for(lambda: runtime.turn.active)
+        await asyncio.sleep(0.2)  # four times the grace
+        assert rig.settled == [] and runtime.turn.active and not runtime.turn.injected
+        rig.engine.last.push(*later)
+        await rig.wait_for(lambda: rig.settled)
+
+    assert len(rig.settled) == 1 and rig.settled[0][1]["num_turns"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_second_empty_end_restarts_the_grace(db, monkeypatch):
+    monkeypatch.setattr(runtime_mod, "UNATTENDED_SETTLE_GRACE_SECONDS", 0.4)
+    async with Rig(db) as rig:
+        await _resumed(rig, _empty_end())
+        await asyncio.sleep(0.25)
+        rig.engine.last.push(_empty_end())
+        await asyncio.sleep(0.25)  # past the grace of the first end, not of the second
+        assert rig.settled == []
+        await rig.wait_for(lambda: rig.settled)
+
+    assert len(rig.settled) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_empty_end_with_no_turn_after_it_ends_the_run_after_the_grace(db):
+    async with Rig(db) as rig:
+        await _resumed(rig, init_message("s"), _empty_end())
+        await rig.wait_for(lambda: rig.settled)
+
+    assert len(rig.settled) == 1 and rig.settled[0][1]["worked"] is False
+
+
+@pytest.mark.parametrize("messages,resuming", [
+    ([assistant_text("done"), result_message()], True),
+    ([result_message(is_error=True, api_error_status=400)], True),
+    ([result_message(is_error=False, api_error_status=529)], True),
+    ([result_message(is_error=True, subtype="error_during_execution")], True),
+    ([_empty_end()], False),  # the custom text of "Ao finalizar"
+])
+@pytest.mark.asyncio
+async def test_an_answer_or_a_failure_of_the_resumed_turn_ends_the_run_at_once(db, monkeypatch, messages, resuming):
+    monkeypatch.setattr(runtime_mod, "UNATTENDED_SETTLE_GRACE_SECONDS", 3600)
+    async with Rig(db) as rig:
+        await _resumed(rig, *messages, resuming=resuming)
+        await rig.wait_for(lambda: rig.settled)
+
+    assert len(rig.settled) == 1
 
 
 @pytest.mark.asyncio

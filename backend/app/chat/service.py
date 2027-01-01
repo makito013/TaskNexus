@@ -34,6 +34,7 @@ from .engine import (
 )
 from .engine_switch import EngineSwitcher
 from .errors import ChatCommandError, ChatError, public_detail, public_last_error
+from .external_session import ExternalSession, ExternalSessionProbe
 from .hub import Reader, SessionHub
 from .manager import ChatManager, ClosedWhileStarting
 from .runtime import MAX_SEND_CHARS, ChatRuntime, InitInfo, RuntimeHooks
@@ -44,6 +45,17 @@ logger = logging.getLogger(__name__)
 _BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
 RESOLVE_TIMEOUT_SECONDS = 15.0
 AUTOMATION_ORIGIN = "automation"
+# In the environment of the CLI of every automation chat, for as long as the chat exists: whoever looks at the process
+# from outside (a hook of the CLI, a tool that resumes stopped conversations) can tell that the product owns it.
+AUTOMATION_RUN_ENV = "TASKNEXUS_AUTOMATION_RUN_ID"
+# Shown in the chat as the message that resumes the run, so it is in the language of the product.
+RESUME_MESSAGE = (
+    "Mensagem automática do TaskNexus: esta automação foi interrompida e está sendo retomada neste chat. Antes de agir, "
+    "confira o que já foi feito (arquivos, comandos, commits e cards) e não repita. Um comando iniciado antes da "
+    "interrupção pode ainda estar rodando, mesmo que apareça como parado: verifique antes de repeti-lo. Leve em conta "
+    "o que a pessoa tiver escrito aqui enquanto isso. Depois siga o pedido original até o fim. Se tudo já estiver feito, "
+    "apenas resuma o resultado."
+)
 # Waits between the looks for the title the CLI writes for a new conversation (30 s in all).
 AI_TITLE_DELAYS = (1, 2, 3, 5, 9, 10)
 # The Stop hook of a terminal never waits longer than this for its transcript.
@@ -135,6 +147,7 @@ class ChatService:
         self.config = config or ChatConfig()
         self.history_reader = history_reader
         self.catalog = command_catalog or commands.CommandCatalog(chat_store, Path.home())
+        self.external_sessions = ExternalSessionProbe()
         self._hubs: dict[str, SessionHub] = {}
         self._background: set[asyncio.Task] = set()
         # Automatic names (card 413), swappable like `engine_factory`. Their tasks are kept apart: shutdown cancels only them.
@@ -172,6 +185,7 @@ class ChatService:
             pty_evict=lambda key: self.pty_evict(key),
             history_reader=lambda claude_id, cwd: self.history_reader(claude_id, cwd),
             hub=self.hub, require_sdk=self._require_sdk,
+            refuse_during_run=lambda key: self._refuse_during_run(key),
         )
 
     # -- small helpers ----------------------------------------------------------------------------
@@ -388,24 +402,8 @@ class ChatService:
         with the code, `capacity_exceeded` included) and leaves no policy behind. The CLI mode comes from the
         policy alone. Returns the session key."""
         self._require_sdk()
-        if not isinstance(policy, UnattendedPolicy):
-            raise ChatError("invalid_frame", "an automation chat needs its policy")
-        try:
-            policy.validate()
-            cli_mode = permissions.unattended_cli_mode(policy)
-        except ValueError as exc:
-            raise ChatError("invalid_frame", str(exc)) from None
-        if model is not None:
-            await self._require_model_in_catalog(model)
-        if not first_message or len(first_message) > MAX_SEND_CHARS:
-            raise ChatError("first_message_too_long", f"first_message is 1 to {MAX_SEND_CHARS} characters")
-        await self._reject_ui_command(first_message)
-        project, agent = self.resolve_agent(project_ref, agent_id)
-        if project is None:
-            raise ChatError("project_not_found")
-        if agent is None or agent.id != agent_id:
-            raise ChatError("agent_not_found")
-        require_chat_capable(agent)
+        cli_mode = await self._check_unattended_request(policy, model, first_message)
+        self._require_unattended_agent(project_ref, agent_id)
 
         try:
             cwd, add_dirs, _ = self.resolve_project(project_ref, agent_id)
@@ -448,6 +446,185 @@ class ChatService:
             raise
         return key
 
+    async def _check_unattended_request(self, policy: UnattendedPolicy, model: str | None, message: str) -> str:
+        """What a run must bring to open or resume its chat. Returns the CLI mode of the policy."""
+        if not isinstance(policy, UnattendedPolicy):
+            raise ChatError("invalid_frame", "an automation chat needs its policy")
+        try:
+            policy.validate()
+            cli_mode = permissions.unattended_cli_mode(policy)
+        except ValueError as exc:
+            raise ChatError("invalid_frame", str(exc)) from None
+        if model is not None:
+            await self._require_model_in_catalog(model)
+        if not message or len(message) > MAX_SEND_CHARS:
+            raise ChatError("first_message_too_long", f"first_message is 1 to {MAX_SEND_CHARS} characters")
+        await self._reject_ui_command(message)
+        return cli_mode
+
+    def _require_unattended_agent(self, project_ref: str, agent_id: str) -> Any:
+        project, agent = self.resolve_agent(project_ref, agent_id)
+        if project is None:
+            raise ChatError("project_not_found")
+        if agent is None or agent.id != agent_id:
+            raise ChatError("agent_not_found")
+        require_chat_capable(agent)
+        return agent
+
+    async def resume_unattended(
+        self, key: str, *, model: str | None, policy: UnattendedPolicy, run_id: str, original_message: str,
+        last_ended_at: float, observer: UnattendedObserver,
+    ) -> str:
+        """Go on with a run in the chat it already has (card 443), under its policy again. `last_ended_at` is the end of
+        the last attempt that really ran (never an `abandoned` one): an answer given after it is the person's, not work
+        of the run. Returns the key; a failure is a `ChatError` and never erases anything of the chat:
+
+        - `resume_unavailable`: this conversation cannot be resumed, only a new one can go on;
+        - `resume_failed`: the process did not pick the conversation up this time;
+        - `conversation_busy`: somebody is working in it (this app or another process), nothing was sent;
+        - `capacity_exceeded`: no slot for a process;
+        - the refusals of `create_unattended`, `ensure_runtime` and `ChatRuntime.submit` for the rest. Only a
+          `process_error` leaves in doubt whether the message reached the process, which is closed either way."""
+        self._require_sdk()
+        cli_mode = await self._check_unattended_request(policy, model, original_message)
+        armed, was_hidden, given_up = False, True, False
+
+        def listen() -> None:
+            # In the task of the runtime, right before the message goes: a turn the CLI opened by itself and ended
+            # before it must not end the run, and a message nobody waits for any more must not go.
+            if given_up:
+                raise ChatCommandError("followup_unavailable", "the resume was given up")
+            self._observers[key] = observer
+
+        try:
+            async with self.session_lock(key):
+                row, claude_id = await self._resumable_conversation(key, run_id)
+                self._require_unattended_agent(row["project_ref"], row["agent_id"])
+                previous = self.manager.get(key)
+                self._refuse_if_working(key, previous)
+                ignored_pids = {previous.pid} if previous is not None else set()
+                if await self._external_session(row, claude_id, ignored_pids) is not None:
+                    raise ChatError("conversation_busy", "another process is working in the conversation")
+                if previous is None and not self.manager.can_reserve():
+                    raise ChatError("capacity_exceeded", "no free slot for a conversation")
+                worked = await self.chat_store.started_since_last_reset(
+                    key, ("message.assistant",), until=last_ended_at
+                )
+                was_hidden = row.get("hidden_at") is not None
+                # Again, with nothing awaited before the close: a message of the person may have come in meanwhile.
+                self._refuse_if_working(key, previous)
+                # Its process has no policy, and what the person allowed "for this conversation" goes with it.
+                await self.manager.close(key, "automation_resume")
+                armed = True  # before the write: a cancelled write may still have been committed
+                await self.chat_store.update_chat_session(
+                    key, unattended_policy=policy.to_json(), permission_mode=cli_mode, model=model
+                )
+            runtime = await self.ensure_runtime(key)
+            if runtime.spec.unattended != policy:
+                raise ChatError("spawn_failed", "the conversation did not come up under the policy of the run")
+            if runtime.spec.resume != claude_id:
+                raise ChatError("resume_unavailable", "the conversation was replaced while it was resumed")
+            await self._refuse_external_session(row, claude_id, ignored_pids, runtime)
+            await self.chat_store.clear_hidden(key)
+            await runtime.submit(
+                "followup", text=RESUME_MESSAGE if worked else original_message, before_send=listen, resuming=True
+            )
+        except BaseException as exc:
+            given_up = True
+            if not armed:
+                raise
+            code = await self._resume_failure(key, exc)
+            await self.end_unattended(key, "start_failed", hide=was_hidden)
+            if code is not None:
+                raise ChatError(code, getattr(exc, "message", "") or code) from exc
+            raise
+        return key
+
+    async def _resumable_conversation(self, key: str, run_id: str) -> tuple[dict, str]:
+        """The row and the CLI id of the conversation of this run, or `resume_unavailable`."""
+        row = await self.chat_store.get_chat_session(key)
+        if row is None or row.get("origin") != AUTOMATION_ORIGIN or row.get("automation_run_id") != run_id:
+            raise ChatError("resume_unavailable", "the run has no such conversation")
+        if await self.store.get_engine(key) != "chat" or self.pty_is_alive(key):
+            raise ChatError("resume_unavailable", "the conversation went to the terminal")
+        claude_id = await self.store.get(key)
+        if not is_valid_session_id(claude_id) or not await self.chat_store.started_since_last_reset(
+            key, ("session.started", "session.resumed")
+        ):
+            raise ChatError("resume_unavailable", "the conversation never started")
+        # A reset or a `/clear` of the person, whenever it was: the chat was born for the run, so the conversation there
+        # now does not hold its request. Never compared with the end of an attempt: one that did not run in this chat
+        # (another agent, a stop of the server) may have ended after the clear.
+        if await self.chat_store.has_event(key, ("session.reset", "session.id_changed")):
+            raise ChatError("resume_unavailable", "the conversation was cleared")
+        return row, claude_id
+
+    def _is_working(self, key: str, runtime: ChatRuntime | None) -> bool:
+        """Whether a resume has to wait for this app. A shell marked to keep running does not count (contingency C5):
+        a dev server never ends, and the run would wait for it until its deadline."""
+        if key in self._observers:
+            return True  # an attempt of the run still listens to it
+        return runtime is not None and (runtime.working_besides_kept_shells or runtime.spec.unattended is not None)
+
+    def _refuse_if_working(self, key: str, runtime: ChatRuntime | None) -> None:
+        if self._is_working(key, runtime):
+            raise ChatError("conversation_busy", "the conversation is working")
+
+    async def conversation_busy(self, key: str) -> bool:
+        """Whether a resume of this automation chat has to wait: this app or another process is working in it. For the
+        runner to ask before it opens an attempt; a question that fails is a "no" (contingency C6), because
+        `resume_unattended` looks again."""
+        try:
+            runtime = self.manager.get(key)
+            if self._is_working(key, runtime):
+                return True
+            row, claude_id = await self.chat_store.get_chat_session(key), await self.store.get(key)
+            if row is None or not is_valid_session_id(claude_id):
+                return False
+            ignored_pids = {runtime.pid} if runtime is not None else set()
+            return await self._external_session(row, claude_id, ignored_pids) is not None
+        except Exception:  # noqa: BLE001
+            logger.exception("chat %s: could not tell whether the conversation is busy", key)
+            return False
+
+    async def _external_session(self, row: dict, claude_id: str, ignored_pids: set) -> ExternalSession | None:
+        """Another process working in this conversation. Off the event loop; a search that fails finds nobody."""
+        try:
+            _, agent = self.resolve_agent(row["project_ref"], row["agent_id"])
+            return await asyncio.to_thread(
+                self.external_sessions.find_busy, claude_id, naming.claude_config_dir(agent), ignored_pids
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("chat %s: could not look for another process in the conversation", row["session_key"])
+            return None
+
+    async def _refuse_external_session(
+        self, row: dict, claude_id: str, ignored_pids: set, runtime: ChatRuntime,
+    ) -> None:
+        """The second look, with our process connected and nothing sent yet: another one may have come up meanwhile."""
+        if runtime.pid is None:
+            logger.warning("chat %s: the PID of its process is unknown, so another one cannot be told from it",
+                           row["session_key"])
+            return
+        found = await self._external_session(row, claude_id, ignored_pids | {runtime.pid})
+        if found is not None:
+            logger.warning(
+                "chat %s: another process took the conversation while it was resumed (pid=%s, entrypoint=%s, status=%s)",
+                row["session_key"], found.pid, found.entrypoint, found.status,
+            )
+            raise ChatError("conversation_busy", "another process is working in the conversation")
+
+    async def _resume_failure(self, key: str, exc: BaseException) -> str | None:
+        """The code a failed resume is told with, when it is not the one of the error itself."""
+        if isinstance(exc, ChatError):
+            if exc.code == "resume_failed" and sdk_engine.RESUME_REFUSED_MARK in exc.message:
+                return "resume_unavailable"  # the CLI does not have this conversation any more
+            if exc.code in ("session_not_found", "engine_conflict"):
+                return "resume_unavailable"  # erased, or taken to the terminal, at that moment
+            if exc.code == "closed_while_starting":
+                return "conversation_busy"  # a person reset or ended it at that moment: the next look tells which
+        return await self._unattended_start_failure(key, exc)
+
     async def discard_unattended(self, key: str) -> None:
         """Remove an automation chat that never ran: its events, permissions, row and key mapping."""
         await self.chat_store.delete_session_data(key)
@@ -471,16 +648,17 @@ class ChatService:
         reason = ((row or {}).get("last_error") or {}).get("reason")
         return "capacity_exceeded" if reason == "capacity_exceeded" else None
 
-    async def end_unattended(self, key: str, reason: str) -> None:
+    async def end_unattended(self, key: str, reason: str, *, hide: bool = True) -> None:
         """The run is over (any terminal state, and the boot): the observer goes first (it hears no close of its
         own doing), then the process, then the policy, and the row is back in `default`. From here on the chat is an
-        ordinary chat, with cards (ADR-44 unchanged). Idempotent; works with no live process."""
+        ordinary chat, with cards (ADR-44 unchanged). Idempotent; works with no live process. `hide=False` leaves it
+        in the lists: a resume that did not happen does not take away a chat the person is using."""
         self._observers.pop(key, None)
         await self.manager.close(key, reason)
         row = await self.chat_store.get_chat_session(key)
         if row is not None:
             await self.chat_store.update_chat_session(key, unattended_policy=None, permission_mode="default")
-            if row.get("origin") == AUTOMATION_ORIGIN:
+            if hide and row.get("origin") == AUTOMATION_ORIGIN:
                 # Card 415: the chat leaves the lists at the end of the run; it stays readable by its key (the
                 # monitor panel, "Abrir chat" of the run) until the retention erases it. The first instant is kept.
                 await self.chat_store.mark_hidden([(key, time.time())])
@@ -517,6 +695,13 @@ class ChatService:
             return
         row = await self.chat_store.get_chat_session(key)
         if row is not None and row.get("unattended_policy"):
+            raise ChatCommandError("automation_running", "an automation is running in this conversation")
+
+    @staticmethod
+    def _refuse_runtime_of_a_run(runtime: ChatRuntime) -> None:
+        """The same refusal for a command that passed the check above and then waited while a run resumed the chat:
+        its message must never reach a process that runs with nobody watching (contingency C3)."""
+        if runtime.spec.unattended is not None:
             raise ChatCommandError("automation_running", "an automation is running in this conversation")
 
     async def refuse_during_run(self, key: str) -> None:
@@ -607,8 +792,11 @@ class ChatService:
             # never saw neither stays off nor ends the run as `connector_exposed`. The known names stay in `allowed`
             # so the start still waits for them to load.
             policy = replace(policy, allowed=tuple(entry["name"] for entry in policy.known), probe=True)
+        env = expanded_env(agent)
+        if row["origin"] == AUTOMATION_ORIGIN and row.get("automation_run_id"):
+            env[AUTOMATION_RUN_ENV] = row["automation_run_id"]  # by the origin: also while no run is active
         spec = ChatSpec(
-            cli_path=cli.path, cwd=cwd, add_dirs=list(add_dirs), env=expanded_env(agent), session_id=session_id, resume=resume,
+            cli_path=cli.path, cwd=cwd, add_dirs=list(add_dirs), env=env, session_id=session_id, resume=resume,
             model=row["model"], permission_mode=permission_mode, unattended=unattended,
             # An automation chat notifies nothing, so it is not taught the keep-running marker (card 95).
             system_prompt_append=agent.system_prompt if unattended else with_keep_running_instruction(agent.system_prompt),
@@ -686,6 +874,7 @@ class ChatService:
         if not text or len(text) > MAX_SEND_CHARS:
             raise ChatCommandError("invalid_frame", f"text must be 1 to {MAX_SEND_CHARS} characters")
         runtime = await self.ensure_runtime(key)
+        self._refuse_runtime_of_a_run(runtime)
         await self._unhide_for_person(key)
         await runtime.submit("send", text=text, client_msg_id=client_msg_id)
         await self._name_after_send(key, text)
@@ -737,6 +926,7 @@ class ChatService:
         async with self.session_lock(key):
             # Inside the lock on purpose: every read ahead of it lets a `send` that arrived later take the lock first,
             # and its message would reach a live process before the switch.
+            await self._refuse_during_run(key)  # again: a run may have resumed the chat while this waited (C3)
             await self._require_model_in_catalog(model)
             runtime = self.manager.get(key)
             if runtime is None:
@@ -761,6 +951,7 @@ class ChatService:
         # serialised here too. Only the check and the row write run under the lock: the command
         # to a live process is awaited outside it, so a slow process cannot hold up a start.
         async with self.session_lock(key):
+            await self._refuse_during_run(key)  # again: a run may have resumed the chat while this waited (C3)
             runtime = self.manager.get(key)
             if runtime is None:
                 await self.chat_store.update_chat_session(key, permission_mode=mode)

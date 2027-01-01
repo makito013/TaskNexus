@@ -121,6 +121,7 @@ def test_capabilities_lists_triggers_and_limits(env):
         "tools_denied", "retries_exhausted", "move_skipped", "on_finish_failed", "on_finish_interrupted",
         "on_finish_tools_denied", "notify_unavailable", "agent_switched",
         "slash_command_unknown",  # lot 3.5 (contract C20)
+        "conversation_restarted",  # card 443
     ]
     assert {"name": "card.previous_column", "label": "Coluna anterior do card", "source": "card", "kind": "controlled",
             "env": "TN_CARD_PREVIOUS_COLUMN"} in body["variables"]
@@ -693,7 +694,7 @@ def test_retry_now_route_202_and_409(env):
     final = wait_status(env, waiting["id"], "succeeded")
     assert final["attempt_count"] == 2 and final["warnings"] == []
     keys = [attempt["chat_session_key"] for attempt in final["attempts"]]
-    assert len(set(keys)) == 2  # every attempt has its own chat
+    assert keys[0] and len(set(keys)) == 1  # the run goes on in its chat (card 443)
     again = env.client.post(f"/api/automations/runs/{waiting['id']}/retry-now")
     assert (again.status_code, again.json()["code"]) == (409, "run_not_waiting")
     ghost = env.client.post(f"/api/automations/runs/{'f' * 32}/retry-now")

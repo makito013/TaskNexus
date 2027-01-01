@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from ..card_events import TRIGGER_FIELDS
 from ..chat import commands as chat_commands
 from . import capabilities as caps_module
-from . import catalog, context as run_context, dashboard_grid, schedule_rules, templating
+from . import catalog, context as run_context, dashboard_grid, retry_policy, schedule_rules, templating
 from .clock import AutomationClock, ZoneState
 from .errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
@@ -917,8 +917,7 @@ class AutomationService:
             })
         return {"agents": options}
 
-    @staticmethod
-    def _run_progress(run: dict) -> dict:
+    def _run_progress(self, run: dict, attempts: list[dict]) -> dict:
         """The phase 2 fields a run shows in the list of runs and in the monitor alike (contract C12). A snapshot
         of phase 1 has no `retry_max`: it never retries (ADR-AUT-17)."""
         return {
@@ -928,6 +927,23 @@ class AutomationService:
             "main_outcome": run["main_outcome"], "on_finish_state": run["on_finish_state"],
             # Card 414: the user's decision; `triaged_at` is None when the migration filed the run.
             "triage": run["triage"], "triaged_at": run["triaged_at"],
+            # Card 443: decided here so that no screen repeats the rules of `retry_policy`.
+            **self._resume_progress(run, attempts),
+        }
+
+    def _resume_progress(self, run: dict, attempts: list[dict]) -> dict:
+        waiting = run["status"] == "waiting_retry"
+        agent_id = run["automation_snapshot"].get("agent_id")
+        return {
+            "tries_used": retry_policy.tries_used(run["attempt_count"], attempts),
+            "limit_waits": retry_policy.limit_waits(attempts),
+            # A run switched to another engine while it waited no longer speaks of the claude limit.
+            "limit_wait": (waiting and run["automation_snapshot"].get("agent_kind") == "claude"
+                           and retry_policy.waits_for_limit(attempts)),
+            # The mark of the runner only means something while the run waits.
+            "waiting_for_chat": waiting and self.runner.waits_for_chat(run["id"]),
+            "chat_session_key": _last_chat_key(attempts),
+            "resumes_chat": retry_policy.resumable_chat_key(attempts, agent_id) is not None,
         }
 
     def _run_out(self, run: dict, attempts: list[dict]) -> dict:
@@ -943,7 +959,7 @@ class AutomationService:
             "queued_at": run["queued_at"], "started_at": run["started_at"], "ended_at": run["ended_at"],
             "cancel_requested_at": run["cancel_requested_at"],
             # Phase 2 (contract C12).
-            **self._run_progress(run),
+            **self._run_progress(run, attempts),
             "repeat_count": run["repeat_count"], "trigger_detail": run["trigger_detail"] or {},
             # Phase 3: the rule of a time run as it was when it fired (the snapshot), so the row can say "Todo dia às
             # 09:00" even after the automation changed. Only kinds, times, days and column slugs: no text of a card.
@@ -955,7 +971,9 @@ class AutomationService:
         """The automation runs of one card, newest first (card 415): the "Runs" section of the card and `ver_card`. The
         history outlives the chats of the runs, which the retention erases."""
         rows = await self.store.list_card_runs(card_id, limit)
-        return {"runs": [self._card_run_out(row) for row in rows], "total": await self.store.count_card_runs(card_id)}
+        attempts = await self.store.attempts_of_runs([row["id"] for row in rows])
+        runs = [self._card_run_out(row, attempts[row["id"]]) for row in rows]
+        return {"runs": runs, "total": await self.store.count_card_runs(card_id)}
 
     async def last_runs_of_cards(self, card_ids: list[int]) -> dict[int, dict]:
         """The `last_run` of each card of the board that has one (card 424): the choice is the store's, the text of the
@@ -964,7 +982,7 @@ class AutomationService:
         return {card_id: {k: v for k, v in run.items() if k != "card_id"} for card_id, run in runs.items()}
 
     @staticmethod
-    def _card_run_out(run: dict) -> dict:
+    def _card_run_out(run: dict, attempts: list[dict]) -> dict:
         """Compact and without the text of a conversation: the warnings go as their codes only."""
         return {
             "id": run["id"], "automation_id": run["automation_id"], "automation_name": run["automation_name"],
@@ -972,7 +990,9 @@ class AutomationService:
             "on_finish_state": run["on_finish_state"], "failure_kind": run["failure_kind"],
             "failure_detail": run["failure_detail"],
             "warnings": [w["code"] for w in run["warnings"] or [] if isinstance(w, dict) and w.get("code")],
-            "attempt_count": run["attempt_count"], "queued_at": run["queued_at"], "started_at": run["started_at"],
+            "attempt_count": run["attempt_count"],
+            "tries_used": retry_policy.tries_used(run["attempt_count"], attempts),
+            "queued_at": run["queued_at"], "started_at": run["started_at"],
             "ended_at": run["ended_at"], "repeat_count": run["repeat_count"],
         }
 
@@ -1328,8 +1348,9 @@ class AutomationService:
             refs = {"run_id": run["id"]}
             if latest:
                 refs["attempt_id"] = latest["id"]
-                if latest["chat_session_key"]:
-                    refs["chat_session_key"] = latest["chat_session_key"]
+            chat_key = _last_chat_key(attempts[run["id"]])
+            if chat_key:
+                refs["chat_session_key"] = chat_key
             row = {
                 "kind": "run", "id": run["id"], "title": title, "status": run["status"], "origin": "automation",
                 "agent_kind": kind, "panel": "chat" if kind == "claude" else "terminal", "refs": refs,
@@ -1341,7 +1362,7 @@ class AutomationService:
             )
             # Phase 2, additive (carry-over of phase E): the waiting, the chain, the warnings and the attention of
             # the run, the same values as `GET /api/automations/runs`.
-            row.update(self._run_progress(run))
+            row.update(self._run_progress(run, attempts[run["id"]]))
             # Phase 3 (contract C17): what fired the run, and the occurrence of a time trigger.
             row.update(
                 trigger_source=run["trigger_source"], occurrence_at=(run["trigger_detail"] or {}).get("occurrence_at"),
@@ -1753,6 +1774,11 @@ def _grid_out(row: dict) -> dict:
         "position": row["position"], "revision": row["revision"], "persisted": row["revision"] > 0,
         "panels": row["panels"], "updated_at": row["updated_at"], **dashboard,
     }
+
+
+def _last_chat_key(attempts: list[dict]) -> str | None:
+    """The conversation "Abrir chat" goes to: a newer attempt may not have opened one."""
+    return next((a["chat_session_key"] for a in reversed(attempts) if a["chat_session_key"]), None)
 
 
 def _run_item(run: dict) -> dashboard_grid.Item:

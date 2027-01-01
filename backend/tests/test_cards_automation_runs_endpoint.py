@@ -58,7 +58,7 @@ def test_the_runs_of_a_card_come_newest_first_with_the_skipped_and_the_total(cli
     assert first == {
         "id": new, "automation_id": 7, "automation_name": "Revisar card", "trigger_source": "card_event",
         "status": "succeeded_with_warnings", "main_outcome": "succeeded", "on_finish_state": "done",
-        "failure_kind": None, "failure_detail": None, "warnings": ["tools_denied"], "attempt_count": 0,
+        "failure_kind": None, "failure_detail": None, "warnings": ["tools_denied"], "attempt_count": 0, "tries_used": 0,
         "queued_at": now - 100, "started_at": now - 99, "ended_at": now - 40, "repeat_count": 0,
     }
     assert body["runs"][2]["failure_kind"] == "timeout"

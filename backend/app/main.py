@@ -50,7 +50,7 @@ from app.chat.engine import SpawnFailed
 from app.chat.errors import ChatCommandError
 from app.chat.manager import ChatManager
 from app.chat.sdk_engine import AgentSdkEngine
-from app.chat.service import ChatConfig, ChatService
+from app.chat.service import AUTOMATION_RUN_ENV, ChatConfig, ChatService
 from app.chat.store import ChatStore
 from app.task_store import TaskStore
 from app.agent_store import GlobalAgentStore
@@ -626,6 +626,9 @@ async def _configure_automation_zone() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # A backend restarted by the agent of an automation inherits its mark (card 443): every ordinary chat and terminal
+    # opened from here would carry it.
+    os.environ.pop(AUTOMATION_RUN_ENV, None)
     warn_if_session_env_inherited()
     await store.initialize()
     await task_store.initialize()

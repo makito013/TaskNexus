@@ -33,3 +33,32 @@ describe('waiting panel', () => {
     expect(screen.getByText('Nova tentativa começou. Abrindo o chat…')).toBeTruthy()
   })
 })
+
+describe('what the waiting panel says (card 443)', () => {
+  const show = (extra) => {
+    const { container } = render(<ChatPanel panelId="p" row={waitingRow('w', extra)} title="t" caption="" sessionKey="old-w" />)
+    return container.querySelector('.v3-mon-waiting').textContent
+  }
+
+  it('shows a wait for the usage limit without a counter or a last failure', () => {
+    const shown = show({ limit_wait: true, resumes_chat: true, tries_used: 0, attempts: [{ status: 'failed', error_kind: 'rate_limited' }] })
+    expect(shown).toMatch(/^Aguardando o limite de uso do Claude\. Continua .+\.No mesmo chat\. Esta espera não gasta tentativa\./)
+    expect(shown).not.toMatch(/Tentativa |Última falha/)
+  })
+
+  it('says the conversation is busy', () => {
+    expect(show({ waiting_for_chat: true, limit_wait: true })).toBe('Esperando a conversa ficar livre.')
+  })
+
+  it('counts the tries really spent and says the chat goes on', () => {
+    const shown = show({ attempt_count: 3, tries_used: 1, resumes_chat: true, attempts: [{ status: 'failed', error_kind: 'process_exited' }] })
+    expect(shown).toContain('Tentativa 2 de 3.')
+    expect(shown).toContain('Última falha: O processo do agente terminou antes da hora. Continua no mesmo chat.')
+  })
+
+  it('takes the fields of the wait from the run of the list of runs', () => {
+    const fields = { tries_used: 0, limit_waits: 1, limit_wait: true, waiting_for_chat: false, chat_session_key: 'k', resumes_chat: true }
+    const [row] = withRunDetails([{ kind: 'run', id: 'a', status: 'waiting_retry' }], new Map([['a', { id: 'a', ...fields }]]))
+    expect(row).toMatchObject(fields)
+  })
+})

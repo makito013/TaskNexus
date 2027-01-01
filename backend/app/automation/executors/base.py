@@ -51,6 +51,10 @@ class AttemptSpec:
     max_duration_seconds: int
     idle_end_seconds: int | None
     title: str | None = None  # the name of the conversation the attempt opens (claude chat only)
+    # Card 443 (claude chat only): the conversation the attempt goes on in, and the end of the last attempt that really
+    # ran in it. None opens a new one. `prompt` is the original command either way.
+    resume_session_key: str | None = None
+    resume_ended_at: float | None = None
 
 
 # A warning of an attempt that does not stop it (contract C20): `{"code": <one of WARNING_CODES>, ...}`, never text of a
@@ -124,7 +128,9 @@ class PreflightError(Exception):
 
 
 class StartError(Exception):
-    """Opening the attempt failed. `retry_later` (capacity) puts the run back in the queue without using up a try."""
+    """Opening the attempt failed. `retry_later` (capacity) puts the run back in the queue without using up a try. An
+    attempt that could not go on in its conversation has one of the codes of `retry_policy.NO_TRY_KINDS`; the
+    conversation was left as it must stay, so nobody closes it."""
 
     def __init__(self, code: str, detail: str = "", retry_later: bool = False, session_key: str | None = None):
         super().__init__(detail or code)
@@ -166,6 +172,10 @@ class RunExecutor(Protocol):
         executor written before lot 3.5."""
 
     async def start(self, spec: AttemptSpec, sink: Sink) -> AttemptHandle: ...
+
+    async def conversation_busy(self, session_key: str) -> bool:
+        """Whether somebody is working in the conversation an attempt would go on in. Only asked of the kind that
+        resumes one (claude)."""
 
     async def reconcile(self, attempt: dict) -> None: ...
 

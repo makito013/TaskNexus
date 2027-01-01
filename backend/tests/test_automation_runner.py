@@ -61,6 +61,8 @@ class FakeExecutor:
         self.reconciled = []
         self.shut_down = 0
         self.hang_on_cancel = False
+        self.busy_keys: set[str] = set()  # the conversations somebody is working in
+        self.busy_asked: list[str] = []
 
     def capabilities(self):
         return CAPS
@@ -78,9 +80,13 @@ class FakeExecutor:
             raise self.start_errors.pop(0)
         self.specs.append(spec)
         self.sinks.append(sink)
-        handle = FakeHandle(f"chat-{len(self.handles) + 1}", self.hang_on_cancel)
+        handle = FakeHandle(spec.resume_session_key or f"chat-{len(self.handles) + 1}", self.hang_on_cancel)
         self.handles.append(handle)
         return handle
+
+    async def conversation_busy(self, session_key):
+        self.busy_asked.append(session_key)
+        return session_key in self.busy_keys
 
     async def reconcile(self, attempt):
         self.reconciled.append(attempt["id"])

@@ -73,7 +73,7 @@ export const CAPABILITIES = {
     { value: 'sonnet', display_name: 'Sonnet' },
     { value: 'haiku', display_name: 'Haiku' },
   ],
-  warning_codes: ['tools_denied', 'retries_exhausted', 'move_skipped', 'on_finish_failed', 'on_finish_interrupted', 'on_finish_tools_denied', 'notify_unavailable', 'agent_switched', 'slash_command_unknown'],
+  warning_codes: ['tools_denied', 'retries_exhausted', 'move_skipped', 'on_finish_failed', 'on_finish_interrupted', 'on_finish_tools_denied', 'notify_unavailable', 'agent_switched', 'slash_command_unknown', 'conversation_restarted'],
 }
 
 // The columns of the Board the editor and the dialogs read (GET /api/board/columns).
@@ -99,19 +99,30 @@ export const eventAutomation = (extra = {}) => automation({
   command: 'Revise {{card.title}} (veio de {{card.previous_column}})', enabled: false, retry_max: 1, ...extra,
 })
 
+// The chat the server says "Abrir chat" goes to: the one of the last attempt that opened one.
+const lastChatKey = (attempts = []) => [...attempts].reverse().find((attempt) => attempt.chat_session_key)?.chat_session_key ?? null
+
 export const run = (extra = {}) => ({
   id: 'run-1', automation_id: 7, automation_name: 'Revisar card', status: 'queued', trigger_source: 'manual', agent_kind: 'claude',
   permission_mode: 'tool_list', card_id: 132, card: { id: 132, title: 'Corrigir login' }, project_ref: 'tasknexus', attempt_count: 0,
   warnings: [], failure_kind: null, attempts: [], queued_at: 1765300100, started_at: null, ended_at: null,
   retry_max: 0, next_attempt_at: null, chain_depth: 0, parent_run_id: null, repeat_count: 0, trigger_detail: {},
-  main_outcome: null, on_finish_state: null, attention_at: null, ...extra,
+  main_outcome: null, on_finish_state: null, attention_at: null, limit_waits: 0, limit_wait: false, waiting_for_chat: false,
+  resumes_chat: false, chat_session_key: lastChatKey(extra.attempts), ...extra,
 })
 
 // A run that failed with a passing error and waits for its next attempt (3 attempts allowed, 1 done).
 export const waitingRun = (extra = {}) => run({
   id: 'run-wait', status: 'waiting_retry', trigger_source: 'card_event', attempt_count: 1, retry_max: 2, next_attempt_at: 1765303000,
-  failure_kind: null, attempts: [{ attempt_no: 1, agent_id: 'claude-main', status: 'failed', error_kind: 'rate_limited', resets_at: 1765302940 }],
+  failure_kind: null, attempts: [{ attempt_no: 1, agent_id: 'claude-main', status: 'failed', error_kind: 'process_exited' }],
   trigger_detail: { event: 'entered_column', from_column: 'doing', to_column: 'review', field: null, cause_run_id: null }, ...extra,
+})
+
+// A run refused by the usage limit, waiting for it to end in the chat it was in: no try was spent.
+export const limitWaitRun = (extra = {}) => waitingRun({
+  id: 'run-limit', retry_max: 0, tries_used: 0, limit_waits: 1, limit_wait: true, resumes_chat: true,
+  attempts: [{ attempt_no: 1, agent_id: 'claude-main', status: 'failed', error_kind: 'rate_limited', resets_at: 1765302940, chat_session_key: 'chat-1' }],
+  ...extra,
 })
 
 // -- phase 3: time triggers (shapes answered by the instance of the B9, `live-p3/b9-*.json`) -------------------------------

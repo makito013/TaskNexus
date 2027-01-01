@@ -34,6 +34,10 @@ export default function ConcurrencyField({ value, capabilities, error, onChange 
         O servidor roda no máximo {max} execuções ao mesmo tempo, somando todas as automações. As que passarem do limite
         esperam na fila.
       </p>
+      <p className="v3-type-caption v3-auto-muted">
+        Em automação com card: uma execução que está esperando não ocupa vaga, e outro card pode abrir na mesma pasta com o
+        trabalho do primeiro pela metade.
+      </p>
     </section>
   )
 }
