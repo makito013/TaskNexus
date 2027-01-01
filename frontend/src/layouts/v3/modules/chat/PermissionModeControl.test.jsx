@@ -34,7 +34,7 @@ describe('PermissionModeControl button', () => {
     ['default', 'Pergunta antes de editar arquivos e de rodar comandos.'],
     ['acceptEdits', 'Edições de arquivo passam sem perguntar. Comandos de shell continuam pedindo.'],
     ['plan', 'Só planeja. Nada é editado nem executado até você aprovar o plano.'],
-    ['fullAccess', 'Nada pede aprovação: comandos, edições em qualquer pasta e ferramentas rodam direto, inclusive em .claude e .git.'],
+    ['fullAccess', 'Comandos, edições em qualquer pasta e ferramentas rodam direto, inclusive em .claude e .git. Com mais de um navegador, a escolha ainda pede aprovação.'],
   ])('carries the supporting sentence of %s as its title', (mode, text) => {
     setup({ mode })
     expect(button().getAttribute('title')).toBe(text)
@@ -151,14 +151,14 @@ describe('PermissionModeControl menu', () => {
     expect(screen.getAllByRole('menuitemradio').every((item) => item.getAttribute('aria-checked') === 'false')).toBe(true)
   })
 
-  it('says in the menu when the shell, .claude, .git and .mcp.json ask, that "Liberar tudo" asks nothing, and that a pending request is not decided', () => {
+  it('says in the menu when the shell, .claude, .git and .mcp.json ask, what still asks in "Liberar tudo", and that a pending request is not decided', () => {
     setup({ pendingCount: 1 })
     fireEvent.click(button())
     const menu = screen.getByRole('menu')
 
     expect(within(menu).getByText('No modo Aceita edições, todo comando de shell (Bash e PowerShell) pede aprovação. No modo padrão vale a regra do seu perfil.')).toBeTruthy()
     expect(within(menu).getByText('Alterações em .claude, .git e .mcp.json também pedem aprovação, em todo modo menos Liberar tudo.')).toBeTruthy()
-    expect(within(menu).getByText('Em Liberar tudo nada pede aprovação: nem comandos, nem edições, nem essas pastas.')).toBeTruthy()
+    expect(within(menu).getByText('Em Liberar tudo, comandos, edições e essas pastas não pedem aprovação. Com mais de um navegador, a escolha ainda pede.')).toBeTruthy()
     expect(within(menu).getByText('Há um pedido aguardando. Trocar o modo não decide o pedido.')).toBeTruthy()
   })
 

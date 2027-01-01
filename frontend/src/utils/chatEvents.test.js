@@ -131,6 +131,16 @@ describe('tool chips', () => {
     expect(state.cards[1]).toMatchObject({ id: 'p2', reason: null, agentId: null })
   })
 
+  it('keeps the browser names of a browser request, and none when the event has none or an odd list (card 349)', () => {
+    const request = (id, extra) => ev('permission.request', { id, kind: 'tool', tool_name: 'mcp__claude-in-chrome__computer', tool_use_id: id, input: {}, reason: 'browser_action', ...extra })
+    const state = fold([
+      request('p1', { browser_name: 'Work Chrome', other_browser_names: ['Home Chrome'] }),
+      request('p2', { browser_name: null, other_browser_names: [] }),
+      request('p3', { other_browser_names: 'x' }),
+    ])
+    expect(state.cards.map((card) => [card.browserName, card.otherBrowserNames])).toEqual([['Work Chrome', ['Home Chrome']], [null, []], [null, []]])
+  })
+
   it('is denied when the card is denied and keeps "denied" when the CLI reports the refusal as an error result', () => {
     const state = fold([
       assistantWithTool('t1'),

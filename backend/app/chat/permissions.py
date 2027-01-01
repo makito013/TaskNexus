@@ -16,6 +16,7 @@ import asyncio
 import os
 from typing import Iterable
 
+from . import browser
 from .engine import ALLOWED_PERMISSION_MODES, CLI_PERMISSION_MODES, FULL_ACCESS, PermissionDecision
 
 QUESTION_TOOL = "AskUserQuestion"
@@ -52,7 +53,9 @@ REASON_OUTSIDE = "outside_folders"
 REASON_PROTECTED = "protected_path"
 REASON_SHELL = "shell_in_accept_edits"
 REASON_PROTECTED_TOOL = "protected_tool"
-GATE_REASONS = frozenset({REASON_OUTSIDE, REASON_PROTECTED, REASON_SHELL, REASON_PROTECTED_TOOL})
+# An action in the user's browser, or the choice of one (card 349). The rules are in `browser`.
+REASON_BROWSER = browser.ASK_REASON
+GATE_REASONS = frozenset({REASON_OUTSIDE, REASON_PROTECTED, REASON_SHELL, REASON_PROTECTED_TOOL, REASON_BROWSER})
 
 
 ACCEPT_EDITS = "acceptEdits"
@@ -493,9 +496,10 @@ REASON_NO_USER = "no_user_present"
 REASON_CONNECTOR_NOT_ALLOWED = "connector_not_allowed"
 REASON_NOT_IN_ALLOWLIST = "not_in_allowlist"
 REASON_UNKNOWN_TOOL = "unknown_tool"
+REASON_BROWSER_UNATTENDED = "browser_not_allowed"
 UNATTENDED_REASONS = frozenset({
     REASON_NO_USER, REASON_PROTECTED_TOOL, REASON_CONNECTOR_NOT_ALLOWED, REASON_OUTSIDE, REASON_PROTECTED,
-    REASON_NOT_IN_ALLOWLIST, REASON_UNKNOWN_TOOL,
+    REASON_NOT_IN_ALLOWLIST, REASON_UNKNOWN_TOOL, REASON_BROWSER_UNATTENDED,
 })
 # Allowed in both modes without being listed: they touch no file and reach nobody.
 UNATTENDED_INFRA_TOOLS = frozenset({"ToolSearch", "TodoWrite"})
@@ -617,7 +621,8 @@ def unattended_verdict(
 ) -> tuple[str, str | None]:
     """The rule of an automation chat, read from the top down (table C3): ("allow", None) or ("deny", reason).
 
-    "Approve everything" allows every tool and path; only what waits for a person is denied. In "tool list" the fixed
+    "Approve everything" allows every tool and path; only what waits for a person, and the user's own browser (it is
+    signed in to their accounts, and nobody is there to choose or approve), are denied. In "tool list" the fixed
     denials come first and no `allowed_tools` entry beats them.
     Resolves paths (blocking): the hook and `can_use_tool` call `unattended_verdict_off_loop`."""
     allowed = tuple(policy.allowed_tools)
@@ -625,6 +630,8 @@ def unattended_verdict(
     # 1. Nobody to answer.
     if tool_name in (QUESTION_TOOL, PLAN_TOOL):
         return "deny", REASON_NO_USER
+    if browser.is_browser_tool(tool_name):  # before the shortcut below, and no `allowed_tools` entry beats it
+        return "deny", REASON_BROWSER_UNATTENDED
     if policy.mode == "approve_all":
         return ("allow", None) if tool_name.strip() else ("deny", REASON_UNKNOWN_TOOL)
     # 2. Tools that act outside every gate.

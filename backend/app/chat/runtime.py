@@ -18,7 +18,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from . import connectors, permissions
+from . import browser, connectors, permissions
 from .config import DEFAULT_COMMAND_TIMEOUT
 from .engine import (
     ALLOWED_PERMISSION_MODES,
@@ -34,6 +34,7 @@ from .engine import (
     PermissionDecision,
     ResumeFailed,
     SpawnFailed,
+    StartCancelled,
     validate_model,
 )
 from .errors import ChatCommandError
@@ -175,6 +176,10 @@ class _Pending:
     suggestions: list[dict]
     connector: str | None
     created: float
+    # `BrowserState.generation` when the card of a browser tool was opened; None for any other tool.
+    browser_generation: int | None = None
+    # The CLI itself was in plan mode when it made this browser call.
+    cli_planning: bool = False
 
 
 class ChatRuntime:
@@ -183,6 +188,10 @@ class ChatRuntime:
     # start without their tools.
     connector_settle_seconds = 15.0
     connector_poll_seconds = 0.5
+    # `/chrome` (card 349): how long the state of the browser server may take, the whole query included. Well under
+    # `command_timeout`, which also covers the message that follows.
+    chrome_status_seconds = 5.0
+    chrome_poll_seconds = 0.5
 
     def __init__(
         self,
@@ -218,6 +227,11 @@ class ChatRuntime:
         # "allow everything" only once the process and the row have it, so the window of a switch always has
         # the gates on.
         self.permission_mode = spec.permission_mode
+        # The browser this conversation acts on (card 349), for as long as this process lives.
+        self.browser = browser.BrowserState()
+        # Browser calls (tool_use_id) the hook turned into a card while the CLI was in plan mode: `can_use_tool` is not
+        # told the mode of the CLI, and must not let such a call through on the grant of the conversation.
+        self._browser_calls_in_plan: set[str | None] = set()
         self.last_activity = clock()
         self._last_process_message = clock()  # the last time the PROCESS said anything (not the user)
         self._last_turn_end: float | None = None
@@ -382,13 +396,47 @@ class ChatRuntime:
                 raise
             await self._emit_state()
             self._worked = False
-            await self.process.query(text)
+            await self._query(text)
         except BaseException as exc:
             # A turn that never started must not hold the chat "running" (and the queue shut) for ever.
             self.turn.active = False
             if isinstance(exc, Exception):
                 await self._settle_idle()
             raise
+
+    async def _query(self, text: str) -> None:
+        """Hand a message, already logged as it was typed, to the process. `/chrome` goes as the state of browser access
+        plus the text after it (card 349); in an automation chat nobody typed it, so it goes as it is."""
+        request = browser.chrome_command_request(text) if self.spec.unattended is None else None
+        if request is not None:
+            reading = await self._browser_reading() if self.spec.chrome else None
+            status = browser.chrome_status(self.spec.chrome, self.spec.chrome_off_reason, reading)
+            text = browser.chrome_command_prompt(status, request)
+            # A turn the CLI started by itself may have come and gone during that wait: this one is ours.
+            self.turn.active, self.turn.injected = True, False
+        await self.process.query(text)
+
+    async def _browser_reading(self) -> str | None:
+        """The last reading of the browser server completed within `chrome_status_seconds`; None when there was none or
+        the query failed. One deadline around it all: a single status call may take a minute. Runs in the owner task."""
+        reading: str | None = None
+
+        async def poll() -> None:
+            nonlocal reading
+            while True:
+                reading = browser.server_reading(await self.process.get_mcp_status())
+                if browser.reading_is_final(reading):
+                    return
+                await asyncio.sleep(self.chrome_poll_seconds)
+
+        try:
+            await asyncio.wait_for(poll(), self.chrome_status_seconds)
+        except asyncio.TimeoutError:
+            pass
+        except Exception as exc:  # noqa: BLE001 - only information: the message goes out all the same
+            logger.warning("chat %s: could not read the browser status (%s)", self.session_key, type(exc).__name__)
+            return None
+        return reading
 
     @staticmethod
     def _user_payload(message_id: str, client_msg_id: str | None, text: str, delivery: str) -> dict:
@@ -430,7 +478,7 @@ class ChatRuntime:
                 await self.hub.publish("message.dequeued", {"message_id": item.message_id})
                 await self._emit_state()
                 self._worked = False
-                await self.process.query(item.text)
+                await self._query(item.text)
             except Exception:  # noqa: BLE001 - the turn did not start: tell the user, free the chat
                 logger.warning("chat %s: could not hand a queued message to the process", self.session_key,
                                exc_info=True)
@@ -584,6 +632,9 @@ class ChatRuntime:
             connector_gate=lambda tool_name: connectors.gate_pre_tool_use(tool_name, self.spec.connector_policy),
             current_permission_mode=lambda: self.permission_mode,
             unattended_gate=self._unattended_verdict if self.spec.unattended is not None else None,
+            browser_gate=self._browser_hook,
+            browser_result=self._browser_result,
+            browser_failure=self.browser.on_failure,
         )
 
     async def _owner_main(self) -> None:
@@ -615,7 +666,7 @@ class ChatRuntime:
         except asyncio.CancelledError:
             await self._finish()
             if not self._ready.done():
-                self._ready.set_exception(SpawnFailed("process_error", "start cancelled"))
+                self._ready.set_exception(StartCancelled())
             raise
         except BaseException as exc:  # noqa: BLE001 - reported to the starter, after the cleanup
             await self._finish()
@@ -922,6 +973,9 @@ class ChatRuntime:
             if event.kind == "rate_limit":
                 self._tell_live_event(event.kind, event.payload)
             return
+        if event.kind == "session.id_changed":
+            # `/clear`: before anything that waits or can fail, so no grant reaches the new conversation.
+            self.browser.clear()
         if event.kind in ("session.started", "session.resumed") and "permission_mode" in event.payload:
             # The CLI reports the mode IT runs in ("acceptEdits" for "allow everything"); the screen shows the product's.
             event.payload["permission_mode"] = permissions.product_mode_for_screen(
@@ -1125,6 +1179,47 @@ class ChatRuntime:
     async def _on_stop(self, payload: dict) -> None:
         await self.hooks.on_stop(self.session_key, payload)
 
+    def _browser_mode(self, cli_planning: bool) -> str:
+        """The mode the rules of the browser read. The CLI may enter plan mode on its own, with the mode of the product
+        unchanged; "allow everything" does not rest on the grant, so it stays as it is (like the other gates)."""
+        return browser.PLAN if cli_planning and self.permission_mode != FULL_ACCESS else self.permission_mode
+
+    def _browser_hook(
+        self, tool_name: str, tool_input: object, agent_id: str | None, cli_mode: str | None = None,
+        tool_use_id: str | None = None,
+    ) -> tuple[str, str | None]:
+        """The PreToolUse hook of a browser tool; `cli_mode` is the mode the CLI reports for this call."""
+        cli_planning = cli_mode == browser.PLAN
+        verdict, reason = self._browser_gate(tool_name, tool_input, agent_id, cli_planning)
+        if cli_planning and verdict == browser.ASK:
+            self._browser_calls_in_plan.add(tool_use_id)
+        return verdict, reason
+
+    def _browser_gate(
+        self, tool_name: str, tool_input: object, agent_id: str | None, cli_planning: bool,
+    ) -> tuple[str, str | None]:
+        """The verdict of a browser tool (card 349), for the PreToolUse hook and for `can_use_tool` alike."""
+        verdict, reason = browser.browser_verdict(
+            self.browser, tool_name, tool_input, chrome=self.spec.chrome, mode=self._browser_mode(cli_planning),
+            agent_id=agent_id,
+        )
+        if verdict == browser.PASS and tool_name == browser.SELECT_TOOL:
+            self.browser.begin_selection(browser.selected_device(tool_input), by_card=False)
+        return verdict, reason
+
+    def _browser_result(self, tool_name: str, tool_input: object, response: object) -> str | None:
+        """A listing or a selection ran; the text returned goes to the model."""
+        try:
+            if tool_name == browser.SELECT_TOOL:
+                self.browser.on_selection_result(tool_input, response)
+                return None
+            self.browser.on_listing(response)
+            return self.browser.listing_context()
+        except Exception:  # noqa: BLE001 - what the tool said is unknown: nothing acts until a new listing
+            logger.exception("chat %s: could not read the answer of a browser tool", self.session_key)
+            self.browser.on_failure(tool_name)
+            return None
+
     async def _gate_reason(self, tool_name: str, tool_input: dict, context: PermissionContext) -> str | None:
         """Why a gate of the product turned this request into an ask (one of `GATE_REASONS`), or
         None. For a file edit the runtime recomputes it from the input, so the card never depends
@@ -1151,16 +1246,35 @@ class ChatRuntime:
             if behavior == "allow":
                 return PermissionDecision(behavior="allow")
             return PermissionDecision(behavior="deny", message=permissions.unattended_deny_message(reason))
-        if permissions.full_access_allows(self.permission_mode, tool_name):
+        browser_call, browser_generation, browser_fields = browser.is_browser_tool(tool_name), None, {}
+        cli_planning = browser_call and context.tool_use_id in self._browser_calls_in_plan
+        if browser_call:
+            self._browser_calls_in_plan.discard(context.tool_use_id)
+            # Before "allow everything": with two or more browsers, the selection asks in every mode.
+            verdict, denial = self._browser_gate(tool_name, tool_input, context.agent_id, cli_planning)
+            if verdict == browser.PASS:
+                return PermissionDecision(behavior="allow")
+            if verdict != browser.ASK:
+                return PermissionDecision(behavior="deny", message=denial or "")
+            # Read with the verdict, before anything awaits: a change from here on makes this card an old one.
+            browser_generation = self.browser.generation
+            name, others = self.browser.card_names(tool_name, tool_input)
+            browser_fields = {"browser_name": name, "other_browser_names": others}
+        elif permissions.full_access_allows(self.permission_mode, tool_name):
             # "Allow everything": approved here, with no request, no card and no rule remembered.
             return PermissionDecision(behavior="allow")
         kind = permissions.classify(tool_name)
-        suggestions = permissions.sanitize_suggestions(context.suggestions)
+        # A rule remembered by the CLI would walk around the gate of the browser: none is ever kept for it.
+        suggestions = [] if browser_call else permissions.sanitize_suggestions(context.suggestions)
         connector = connectors.connector_of_tool(tool_name, self.spec.connector_policy)
-        reason = await self._gate_reason(tool_name, tool_input, context)
+        reason = browser.ASK_REASON if browser_call else await self._gate_reason(tool_name, tool_input, context)
         # "Allow for this conversation" never covers a protected path, nor a shell in the mode that
         # asks for every shell call, nor a tool that writes there on its own; `decide` recomputes the first from the stored input.
         restricted = reason in (permissions.REASON_PROTECTED, permissions.REASON_SHELL, permissions.REASON_PROTECTED_TOOL)
+        allow_session = (
+            browser.session_grant_possible(tool_name, tool_input, self._browser_mode(cli_planning)) if browser_call
+            else permissions.allow_session_possible(tool_name, suggestions, connector, restricted=restricted)
+        )
         permission_id = uuid.uuid4().hex
         await self.store.create_permission({
             "id": permission_id, "session_key": self.session_key, "tool_use_id": context.tool_use_id,
@@ -1169,19 +1283,18 @@ class ChatRuntime:
         })
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         self.pending[permission_id] = _Pending(
-            future, tool_name, tool_input, suggestions, connector, self.clock()
+            future, tool_name, tool_input, suggestions, connector, self.clock(), browser_generation, cli_planning
         )
         await self.hub.publish("permission.request", {
             "id": permission_id, "kind": kind, "tool_name": tool_name,
             "tool_use_id": context.tool_use_id, "input": tool_input,
             "suggestions_available": bool(suggestions),
-            "allow_session": permissions.allow_session_possible(
-                tool_name, suggestions, connector, restricted=restricted
-            ),
+            "allow_session": allow_session,
             "connector": connector,
             "reason": reason,
             "agent_id": context.agent_id,
             "parent_tool_use_id": self._subagent_of(context),
+            **browser_fields,
         })
         await self._emit_state()
         # Card 95: only the main agent's wait notifies (a sub-agent's request does not block the main agent's
@@ -1193,7 +1306,7 @@ class ChatRuntime:
             if first_of_wait:
                 await self.hooks.on_permission_pending(self.session_key, kind)
         try:
-            return await future
+            decision = await future
         finally:
             self._attention_permission_ids.discard(permission_id)
             self.pending.pop(permission_id, None)
@@ -1204,6 +1317,24 @@ class ChatRuntime:
                 # stay `pending`. Done in a task of our own, because the awaits of a task under
                 # the SDK's cancel scope are cancelled again.
                 self._spawn_background(self._withdraw(permission_id))
+        if browser_call and decision.behavior == "allow":
+            return self._approved_browser_call(tool_name, tool_input, context.agent_id, browser_generation, decision)
+        return decision
+
+    def _approved_browser_call(
+        self, tool_name: str, tool_input: dict, agent_id: str | None, generation: int, decision: PermissionDecision,
+    ) -> PermissionDecision:
+        """A browser card was approved, maybe long after it was opened: the approval stands only if the browser is still
+        the one it named. Synchronous, so nothing changes between this check and the answer."""
+        denial = browser.recheck_approved_card(
+            self.browser, tool_name, tool_input, generation=generation, chrome=self.spec.chrome,
+            mode=self.permission_mode, agent_id=agent_id,
+        )
+        if denial is not None:
+            return PermissionDecision(behavior="deny", message=denial)
+        if tool_name == browser.SELECT_TOOL:
+            self.browser.begin_selection(browser.selected_device(tool_input), by_card=True)
+        return decision
 
     def _restart_silence_clocks(self) -> None:
         """An approval was resolved (decided, cancelled, expired or withdrawn): whoever waited on it may now run
@@ -1249,10 +1380,17 @@ class ChatRuntime:
             raise ChatCommandError("permission_expired")
         if row["status"] != "pending":
             raise ChatCommandError("already_decided")
+        # "Allow the browser in this conversation" is a grant of this runtime, never a rule handed to the CLI.
+        browser_grant = behavior == "allow" and scope == "session" and browser.is_browser_tool(row["tool_name"])
+        if browser_grant:
+            waiting = self.pending.get(permission_id)
+            mode = self._browser_mode(waiting is not None and waiting.cli_planning)
+            if not browser.session_grant_possible(row["tool_name"], row["input"], mode):
+                raise ChatCommandError("scope_not_allowed", "this browser call can only be allowed once")
         try:
             decision = await permissions.build_decision_off_loop(
                 tool_name=row["tool_name"], tool_input=row["input"], suggestions=row["suggestions"],
-                connector=row["connector"], behavior=behavior, scope=scope, message=message,
+                connector=row["connector"], behavior=behavior, scope="once" if browser_grant else scope, message=message,
                 interrupt=interrupt, answers=answers, cwd=self.spec.cwd, add_dirs=self.spec.add_dirs,
             )
         except permissions.ScopeNotAllowed as exc:
@@ -1266,6 +1404,8 @@ class ChatRuntime:
             # decision on disk always resolves the waiting future and gets announced.
             entry = self.pending.get(permission_id)
             if entry is not None and not entry.future.done():
+                if browser_grant:
+                    self.browser.grant(entry.browser_generation)
                 entry.future.set_result(decision)
             task = asyncio.ensure_future(self._announce_decision(permission_id, status, scope, by, message))
             self._background.add(task)

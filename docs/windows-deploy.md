@@ -166,13 +166,92 @@ subir a instância de teste.
 O chat fala com o `claude` instalado na máquina, nunca com o binário embutido no
 pacote do SDK. O caminho vem de, nesta ordem: `CHAT_CLI_PATH` (variável do
 ambiente do backend), `cmd[0]` do agente e `claude` no `PATH`. Wrappers `.cmd`,
-`.bat` e `.ps1` são recusados (aponte para o `claude.exe`). A versão mínima é a
-`2.1.317`, a única em que o desligamento dos conectores claude.ai foi provado;
-`CHAT_MIN_CLI_VERSION` sobe o mínimo. Falhas aparecem como `cli_not_found`,
+`.bat` e `.ps1` são recusados (aponte para o `claude.exe`). A versão mínima
+exigida é a `2.1.333`; a `2.1.317` é a versão em que o desligamento dos conectores
+claude.ai foi provado. `CHAT_MIN_CLI_VERSION` só sobe o mínimo. Falhas aparecem como `cli_not_found`,
 `cli_invalid` e `cli_version_unsupported`. Inicie o backend de um terminal comum:
 se ele herdar `CLAUDECODE` ou `CLAUDE_CODE_CHILD_SESSION` (iniciado de dentro de
 uma sessão do Claude Code), o boot avisa que os transcripts podem ficar
 desligados.
+
+### Chrome no chat (Claude in Chrome)
+
+Todo chat do Claude com uma pessoa pede à CLI o acesso ao Chrome (`--chrome`),
+seja qual for o agente. Quem decide se ele existe ali é a própria CLI; se não
+existir, o chat abre normalmente. Automações executadas pelo chat têm toda chamada
+ao navegador negada; o executor de automações por terminal não foi verificado.
+
+**Requisitos**
+
+- Agente com login claude.ai (`/login`). Com chave de API, token ou outro
+  provedor, a documentação da ferramenta diz que não há suporte.
+- Google Chrome com a extensão Claude, conectada à **mesma conta e organização**
+  do agente. Cada agente vê só os navegadores da própria conta, e eles podem
+  estar em outro computador.
+- O mesmo executável do `claude`, na mesma versão, no chat e no terminal. Confira
+  se `CHAT_CLI_PATH` ou o comando do agente não apontam para outro.
+
+**Primeira instalação**
+
+1. No terminal, entre com `/login` no perfil do agente.
+2. Instale a extensão no Chrome, entre com a mesma conta e reinicie o navegador.
+3. Abra um chat novo e peça para listar os navegadores conectados.
+4. Digite `/chrome` no chat para ver o estado da conexão.
+5. Se nenhum navegador aparecer, confira se a rede ou o proxy bloqueia
+   `bridge.claudeusercontent.com`.
+
+**Aprovação.** Com dois ou mais navegadores listados, um cartão pede a escolha
+antes de qualquer ação, mesmo em "permitir tudo". Fora desse modo, as ações na
+página também pedem cartão. "Permitir o navegador nesta conversa" libera ler,
+navegar, clicar, digitar e ler o console e as requisições de rede da página,
+**inclusive um clique que envia, compra ou exclui**. JavaScript, envio de arquivo e
+GIF continuam pedindo cartão. A liberação acaba se
+o navegador mudar, com `/clear`, ou quando o processo do chat termina (por
+exemplo, depois de 30 minutos parado), e não vale no modo de planejamento.
+
+**Endereços locais.** Mesmo com essa liberação, abrir um endereço local ou do
+próprio TaskNexus pede cartão a cada vez: `localhost`, qualquer IP, nome sem ponto,
+`.local`, `.lan`, `.internal`, `.home.arpa`, `.localdomain`, `.home`, `*.ts.net`, o nome da máquina e os hosts
+de `CHAT_ALLOWED_HOSTS`, `CHAT_ALLOWED_ORIGINS` e `HOOK_CALLBACK_BASE_URL`. Testar um
+app em `localhost` pede, portanto, um cartão por endereço aberto.
+
+**Desligar: `CHAT_CHROME_ENABLED`**
+
+| Valor | Efeito |
+|---|---|
+| ausente, vazio, `1`, `true`, `on`, `yes` | ligado |
+| `0`, `false`, `off`, `no` | desligado |
+| qualquer outro | desligado, com aviso no log |
+
+- Instalação inteira: variável do ambiente do backend ou `backend/.env`. É lida na
+  subida: reinicie o backend.
+- Um agente só: campo "Variáveis de ambiente" do cadastro dele. Vale no próximo
+  início do processo do chat; uma conversa já aberta continua como está.
+- Desligar em um dos dois lugares basta.
+- Desligar o Chrome nas configurações da própria CLI pode não bastar, porque o
+  chat pede a conexão explicitamente. Use esta variável.
+
+**Avisos**
+
+- Em "permitir tudo", as ações no navegador rodam sem cartão (só a escolha entre
+  dois ou mais continua pedindo). Conversas que já estavam nesse modo ganham o
+  Chrome no próximo início.
+- Com "Permitir o navegador nesta conversa", o agente ainda pode chegar à tela do
+  TaskNexus, ou a outro endereço local, por um link, um redirecionamento ou uma aba
+  já aberta, sem cartão. Nela ele pode clicar, ligar "permitir tudo" e aprovar os
+  próprios pedidos, por exemplo seguindo uma instrução escrita em uma página. Um nome
+  público que aponta para um endereço local também não é percebido. Para reduzir o
+  risco, use com o agente um navegador sem o TaskNexus aberto e sem contas sensíveis.
+- O TaskNexus não tem login: quem alcança a porta também pode aprovar ações no
+  navegador, com as contas que estiverem logadas nele.
+- Em um agente com endpoint próprio (`ANTHROPIC_BASE_URL`) e perfil logado, o Chrome
+  pode conectar, e o conteúdo das páginas vai para esse endpoint. Se não quiser
+  isso, desligue no agente.
+- Se o chat não conseguir iniciar com o Chrome, ele tenta de novo sem, e a abertura
+  pode demorar até 65 s a mais. O log do backend registra o motivo. Se acontecer
+  sempre em um agente, use `CHAT_CHROME_ENABLED=0` nele.
+- WSL não é suportado, segundo a documentação da ferramenta. macOS, Linux e o uso
+  com dois navegadores na mesma conta ainda não foram verificados no TaskNexus.
 
 ### Quem pode falar com o app (`Host` e `Origin`)
 

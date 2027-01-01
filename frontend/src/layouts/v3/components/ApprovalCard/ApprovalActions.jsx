@@ -10,6 +10,8 @@ import './ApprovalCard.css'
 //
 //   requestId       id of the element that says what is being asked (aria-describedby of every button)
 //   allowSession    the server allows a session-wide permission for this request
+//   sessionLabel    text of the button of that permission
+//   sessionHint     until when it holds, under the button
 //   connector       name of the account connector behind the request (it never gets "nesta conversa")
 //   sending         a decision is out: the buttons are aria-disabled (still focusable and announced)
 //   pendingAction   which button is busy while `sending`: allow | allowSession | deny | denyStop
@@ -19,6 +21,8 @@ import './ApprovalCard.css'
 export default function ApprovalActions({
   requestId,
   allowSession = false,
+  sessionLabel = 'Permitir nesta conversa',
+  sessionHint = 'Vale só até encerrar esta conversa.',
   connector = null,
   sending = false,
   pendingAction = null,
@@ -101,10 +105,10 @@ export default function ApprovalActions({
             {...busyProps('allowSession')}
             aria-describedby={`${requestId} ${sessionHintId}`}
           >
-            {labelOf('allowSession', 'Permitir nesta conversa')}
+            {labelOf('allowSession', sessionLabel)}
           </Button>
           <span id={sessionHintId} className="v3-approval__hint v3-type-caption">
-            Vale só até encerrar esta conversa.
+            {sessionHint}
           </span>
         </span>
       ) : null}

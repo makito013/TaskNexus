@@ -288,7 +288,7 @@ describe('ChatScreen: "Liberar tudo" (card 316)', () => {
     expect(modeButton().querySelector('.v3-chat-mode__label').textContent).toBe('Liberar tudo')
     expect(modeButton().className).toContain('v3-chat-mode--fullAccess')
     expect(document.querySelector('.v3-chat-composer__mode-note').textContent).toBe(
-      'Liberar tudo ligado. Nada pede aprovação, nem comandos de shell nem alterações em .claude e .git.',
+      'Liberar tudo ligado. Comandos, edições e ferramentas rodam direto, inclusive em .claude e .git. Com mais de um navegador, a escolha ainda pede aprovação.',
     )
   })
 

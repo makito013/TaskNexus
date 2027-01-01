@@ -19,7 +19,7 @@ import signal
 from collections import deque
 from typing import Any, AsyncIterator
 
-from . import connectors, permissions
+from . import browser, connectors, permissions
 from .engine import (
     ChatProcess,
     ChatSpec,
@@ -44,6 +44,8 @@ RESUME_REFUSED_MARK = "No conversation found"
 EDIT_HOOK_MATCHER = "|".join(sorted(permissions.EDIT_GATED_TOOLS))
 MODE_GATE_HOOK_MATCHER = "|".join(sorted(permissions.ACCEPT_EDITS_ASK_TOOLS | permissions.ALWAYS_ASK_TOOLS))
 ACCEPT_EDITS = "acceptEdits"
+# Set in the environment, this variable makes the CLI load Claude in Chrome with no flag; `--no-chrome` wins over it.
+CHROME_ENV = "CLAUDE_CODE_ENABLE_CFC"
 
 
 def load_sdk() -> Any:
@@ -348,7 +350,7 @@ class AgentSdkEngine:
         if spec.resume:
             # The refused `resume` only shows in stderr (G0.6); any failed connect that was
             # asked to pick a conversation up is a failed resume.
-            if RESUME_REFUSED_MARK in tail:
+            if any(RESUME_REFUSED_MARK in line for line in stderr):
                 detail = f"{RESUME_REFUSED_MARK} with session ID {spec.resume}"
             return ResumeFailed(detail)
         if isinstance(exc, asyncio.TimeoutError):
@@ -440,7 +442,7 @@ class AgentSdkEngine:
             return ask(permissions.REASON_SHELL) if ACCEPT_EDITS in modes else {}
 
         # Automation chat (ADR-AUT-01): ONE catch-all gate decides every tool call with the runtime's verdict, in
-        # place of the three gates above (matchers of an event run in parallel, and nobody is there to answer an
+        # place of the gates of a supervised chat (matchers of an event run in parallel, and nobody is there to answer an
         # "ask"). It returns "deny" or no opinion, never "allow" (the user's own deny rules still hold).
         async def unattended_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
             behavior, reason = await callbacks.unattended_gate(
@@ -454,16 +456,52 @@ class AgentSdkEngine:
                 "permissionDecisionReason": reason or permissions.REASON_UNKNOWN_TOOL,
             }}
 
+        # Every browser tool (card 349). Registered even with `spec.chrome` off, when the verdict is always "deny". Only an
+        # exact "pass" is no opinion; the runtime reads the same rule again in `can_use_tool`.
+        async def browser_gate(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+            verdict, reason = callbacks.browser_gate(
+                str(input_data.get("tool_name", "")), input_data.get("tool_input"), input_data.get("agent_id"),
+                input_data.get("permission_mode"), tool_use_id or input_data.get("tool_use_id"),
+            )
+            if verdict == browser.PASS:
+                return {}
+            if verdict == browser.ASK:
+                return ask(reason or permissions.REASON_BROWSER)
+            return {"hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason or "This browser tool is not allowed.",
+            }}
+
+        async def browser_result(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+            text = callbacks.browser_result(
+                str(input_data.get("tool_name", "")), input_data.get("tool_input"), input_data.get("tool_response"),
+            )
+            if not text:
+                return {}
+            return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}
+
+        async def browser_failure(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+            callbacks.browser_failure(str(input_data.get("tool_name", "")))
+            return {}
+
+        hooks: dict[str, list] = {"Stop": [sdk.HookMatcher(hooks=[stop_hook])]}
         if spec.unattended is not None:
             if callbacks.unattended_gate is None:
                 raise SpawnFailed("process_error", "an unattended chat needs its gate")
-            pre_tool_use = [sdk.HookMatcher(matcher=None, hooks=[unattended_gate], on_failure="block")]
+            hooks["PreToolUse"] = [sdk.HookMatcher(matcher=None, hooks=[unattended_gate], on_failure="block")]
         else:
-            pre_tool_use = [
+            hooks["PreToolUse"] = [
                 sdk.HookMatcher(matcher=connectors.CLAUDEAI_HOOK_MATCHER, hooks=[connector_gate]),
                 sdk.HookMatcher(matcher=EDIT_HOOK_MATCHER, hooks=[edit_gate], on_failure="block"),
                 sdk.HookMatcher(matcher=MODE_GATE_HOOK_MATCHER, hooks=[mode_gate], on_failure="block"),
+                sdk.HookMatcher(matcher=browser.HOOK_MATCHER, hooks=[browser_gate], on_failure="block"),
             ]
+            # One matcher per exact name: the form proved on the real CLI.
+            hooks["PostToolUse"] = [
+                sdk.HookMatcher(matcher=name, hooks=[browser_result]) for name in (browser.LIST_TOOL, browser.SELECT_TOOL)
+            ]
+            hooks["PostToolUseFailure"] = [sdk.HookMatcher(matcher=browser.HOOK_MATCHER, hooks=[browser_failure])]
 
         kwargs: dict[str, Any] = dict(
             cli_path=spec.cli_path,
@@ -477,10 +515,7 @@ class AgentSdkEngine:
             include_partial_messages=spec.include_partial_messages,
             mcp_servers=dict(spec.mcp_servers),
             can_use_tool=can_use_tool,
-            hooks={
-                "Stop": [sdk.HookMatcher(hooks=[stop_hook])],
-                "PreToolUse": pre_tool_use,
-            },
+            hooks=hooks,
             stderr=on_stderr,
             max_buffer_size=MAX_MESSAGE_BYTES,
         )
@@ -492,6 +527,13 @@ class AgentSdkEngine:
             kwargs["settings"] = mechanism.settings_json
         if mechanism.disallowed_tools:
             kwargs["disallowed_tools"] = list(mechanism.disallowed_tools)
+        extra_args: dict[str, str | None] = {}
         if spec.strict_mcp:
-            kwargs["extra_args"] = {"strict-mcp-config": None}
+            extra_args["strict-mcp-config"] = None
+        if spec.chrome:
+            extra_args["chrome"] = None
+        elif CHROME_ENV in {**os.environ, **env}:
+            extra_args["no-chrome"] = None
+        if extra_args:
+            kwargs["extra_args"] = extra_args
         return sdk.ClaudeAgentOptions(**kwargs)

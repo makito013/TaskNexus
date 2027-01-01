@@ -40,6 +40,8 @@ MAX_DESCRIPTION = 500
 MAX_ARGUMENT_HINT = 200
 # Commands that only make sense in the terminal: never `dispatch`, whatever the registry says.
 TERMINAL_ONLY = frozenset({"login", "logout", "theme", "terminal-setup", "permissions", "resume"})
+# Commands of the product that only a chat with a person expands: an automation never offers nor runs them.
+CHAT_ONLY = frozenset({"chrome"})
 
 _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 _SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$")

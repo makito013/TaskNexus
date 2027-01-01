@@ -10,7 +10,7 @@ import logging
 import os
 from typing import Any, Callable
 
-from ...chat import normalizer
+from ...chat import commands as chat_commands, normalizer
 from ...chat.agents import expanded_env
 from ...chat.engine import UnattendedPolicy
 from ...chat.errors import ChatError, public_detail
@@ -127,8 +127,14 @@ class ChatExecutor:
         return ()
 
     async def commands(self, cwd: str, add_dirs: list[str], agent_id: str) -> list[dict]:
-        """The commands a conversation of this agent would offer in these folders (no conversation needed)."""
-        return await self._service.catalog.for_folders(cwd, add_dirs, self._config_dir(agent_id))
+        """The commands a conversation of this agent would offer in these folders (no conversation needed). The ones the
+        app expands only for a person are `ui` here, so no automation offers or accepts them; a command of the same name
+        on disk belongs to the user and stays as it is."""
+        items = await self._service.catalog.for_folders(cwd, add_dirs, self._config_dir(agent_id))
+        return [
+            {**item, "handling": "ui"} if item["name"] in chat_commands.CHAT_ONLY and item["source"] == "builtin" else item
+            for item in items
+        ]
 
     def _config_dir(self, agent_id: str) -> str | None:
         """The `CLAUDE_CONFIG_DIR` of the agent, expanded like the PTY does (`%VAR%`, `~`): the commands of the run

@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from app.background_notice import KEEP_RUNNING_INSTRUCTION
 from app.chat import permissions
 from app.chat.availability import CliInfo, SdkStatus
+from app.chat.browser import SYSTEM_PROMPT as BROWSER_PROMPT
 from app.chat.engine import ResumeFailed, SpawnFailed
 from app.chat.errors import ChatCommandError, ChatError
 from tests.chat_fakes import FakeChatEngine, init_message
@@ -637,7 +638,7 @@ def test_the_agent_system_prompt_and_escritorio_mcp_servers_are_passed_to_the_en
     wait_until(lambda: env.engine.specs)
 
     spec = env.engine.specs[0]
-    assert spec.system_prompt_append == f"Answer in Portuguese. {KEEP_RUNNING_INSTRUCTION}"
+    assert spec.system_prompt_append == f"Answer in Portuguese. {KEEP_RUNNING_INSTRUCTION} {BROWSER_PROMPT}"
     assert "escritorio-cards" in spec.mcp_servers
     assert spec.setting_sources == ("user", "project", "local") and spec.cli_path == "C:/bin/claude.exe"
 

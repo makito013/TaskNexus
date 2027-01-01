@@ -28,7 +28,8 @@ import { parseUsageLimitNotice, parseUsageReport, resolveResetTime } from './usa
 //                Agent/Task tool use of the main agent only enriches it, so an old log keeps an empty list.
 //   cards        permission cards: { id, kind: 'tool'|'question'|'plan', toolName, toolUseId, input,
 //                allowSession, suggestionsAvailable, connector, status: 'pending'|'allowed'|'denied'
-//                |'expired'|'cancelled', scope, by, message, decidedElsewhere, agentId, parentToolUseId }
+//                |'expired'|'cancelled', scope, by, message, decidedElsewhere, agentId, parentToolUseId,
+//                browserName, otherBrowserNames (only of a request with the reason 'browser_action') }
 //   pendingCount cards still pending
 //   queue        messages sent during a turn that wait for the next one (ADR-06), in send order:
 //                  user { id, clientMsgId, messageId, requestId, text, status: 'queued', pending, seq, ts }
@@ -751,11 +752,14 @@ function onPermissionRequest(state, event) {
     suggestionsAvailable: Boolean(event.suggestions_available),
     connector: event.connector ?? null,
     // Why a gate of the product turned the request into an ask: 'outside_folders' | 'protected_path' |
-    // 'shell_in_accept_edits' | null (an older server sends none); the sub-agent that asks, null for the main agent.
+    // 'shell_in_accept_edits' | 'protected_tool' | 'browser_action' | null (an older server sends none); the sub-agent that asks, null for the main agent.
     reason: event.reason ?? null,
     agentId: event.agent_id ?? null,
     // The tool use that spawned the sub-agent asking (null: the main agent, or a server that does not say).
     parentToolUseId: event.parent_tool_use_id ?? null,
+    // The browser to select, or the one in use for an action (null: not known), and the other connected ones.
+    browserName: event.browser_name ?? null,
+    otherBrowserNames: Array.isArray(event.other_browser_names) ? event.other_browser_names : [],
     status: 'pending',
     scope: null,
     by: null,
