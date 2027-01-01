@@ -151,7 +151,7 @@ def test_chat_turn_end_in_automation_still_sends_no_attention_push(env):
     service.dispatch_push = AsyncMock()
     key, observer = _create(env)
     wait_until(lambda: observer.settled)
-    _call(env, service.send_unattended_followup, key, "the custom step")
+    env.client.portal.call(partial(service.manager.get(key).submit, "followup", text="the next turn"))
     wait_until(lambda: len(observer.settled) == 2)
     _call(env, service.on_stop, key, {})
 

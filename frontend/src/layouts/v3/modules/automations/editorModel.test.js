@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, lossyChars, toInput, triggerHasCard, triggerMeta, validateForm,
+  applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, toInput, triggerHasCard, triggerMeta, validateForm,
   slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice, modelUnavailable, modelsOf, cloneForm, cloneName, isCloneOpenField,
 } from './editorModel.js'
 import { CAPABILITIES, automation, eventAutomation, scheduleAutomation } from './automationsFixtures.js'
@@ -171,14 +171,8 @@ describe('editorModel', () => {
     delete phase1.on_finish
     const form = formFromAutomation(phase1)
     expect(form).toMatchObject({ retryMax: '0', triggerEvent: 'manual', triggerColumn: '' })
-    expect(form.onFinish).toMatchObject({ notify: false, moveEnabled: false, customEnabled: false })
+    expect(form.onFinish).toEqual({ notify: false, moveEnabled: false, moveColumn: '' })
     expect(formFromAutomation(eventAutomation())).toMatchObject({ retryMax: '1', triggerEvent: 'entered_column', triggerColumn: 'review', enabled: false })
-  })
-
-  it('lists the characters the codex loses, up to six distinct ones', () => {
-    expect(lossyChars('café — “ok” … • € ✓ → — —')).toEqual(['—', '“', '”', '…', '•', '€'])
-    expect(lossyChars('só ç ã é')).toEqual([])
-    expect(lossyChars('ok 😀 🚀')).toEqual(['emoji'])
   })
 
   it('sends the event, the stored values, the final steps and the retries', () => {
@@ -186,44 +180,33 @@ describe('editorModel', () => {
       ...applyTrigger(filled({ command: 'x {{param.target}}', params: [{ name: 'target', type: 'column', label: 'Destino', value: 'teste' }] }), 'entered_column', { isNew: true }),
       triggerColumn: 'review',
       retryMax: '2',
-      onFinish: { notify: true, moveEnabled: true, moveColumn: 'teste', customEnabled: true, custom: 'Responda só FEITO.' },
+      onFinish: { notify: true, moveEnabled: true, moveColumn: 'teste' },
     }
     expect(toInput(form, caps)).toMatchObject({
       trigger_type: 'card_event',
       trigger_config: { event: 'entered_column', column: 'review' },
       params: [{ name: 'target', type: 'column', label: 'Destino', value: 'teste' }],
-      on_finish: { notify: true, move_to_column: 'teste', custom: 'Responda só FEITO.' },
+      on_finish: { notify: true, move_to_column: 'teste' },
       retry_max: 2,
       enabled: false,
     })
     expect(toInput(filled(), caps)).toMatchObject({ trigger_type: 'manual', trigger_config: null, on_finish: {}, retry_max: 6 })
   })
 
-  it('sends no custom step for the terminal, and lists it among what a change to the terminal drops', () => {
-    const form = filled({ onFinish: { notify: false, moveEnabled: false, moveColumn: '', customEnabled: true, custom: 'again' } })
-    expect(lossesOnAgentChange(form, caps, 'pwsh')).toContain('o comando personalizado do ao finalizar')
-    const terminal = applyAgentChange(form, caps, 'pwsh')
-    expect(terminal.onFinish).toMatchObject({ customEnabled: false, custom: '' })
-    expect(toInput({ ...terminal, onFinish: { ...terminal.onFinish, customEnabled: true, custom: 'again' } }, caps).on_finish).toEqual({})
-  })
-
-  it('holds the custom step to the limit of the kind and to a text', () => {
-    const base = filled({ onFinish: { notify: false, moveEnabled: false, moveColumn: '', customEnabled: true, custom: '' } })
-    expect(validateForm(base, caps).map((problem) => problem.field)).toEqual(['on_finish.custom'])
-    const codex = applyAgentChange({ ...base, onFinish: { ...base.onFinish, custom: 'x'.repeat(4001) } }, caps, 'codex')
-    expect(validateForm(codex, caps).find((problem) => problem.field === 'on_finish.custom').message).toMatch(/4\.000/)
-    expect(validateForm({ ...base, onFinish: { ...base.onFinish, custom: 'x'.repeat(4001) } }, caps)).toEqual([])
+  it('never sends back the removed custom step of a stored automation', () => {
+    const form = formFromAutomation(automation({ on_finish: { notify: true, custom: 'old' } }))
+    expect(toInput(form, caps).on_finish).toEqual({ notify: true })
+    expect(toInput(cloneForm(automation({ on_finish: { custom: 'old' } }), caps), caps).on_finish).toEqual({})
   })
 
   it('asks for the column of the move step', () => {
-    const form = filled({ onFinish: { notify: false, moveEnabled: true, moveColumn: '', customEnabled: false, custom: '' } })
+    const form = filled({ onFinish: { notify: false, moveEnabled: true, moveColumn: '' } })
     expect(validateForm(form, caps).map((problem) => problem.field)).toEqual(['on_finish.move_to_column'])
   })
 
   it('finds the control of a dotted field of the server', () => {
     expect(fieldIdFor('params.target')).toBe('v3-auto-param-value-target')
     expect(fieldIdFor('trigger_config.column')).toBe('v3-auto-gap-column')
-    expect(fieldIdFor('on_finish.custom')).toBe('v3-auto-f-onfinish-custom')
     expect(fieldIdFor('on_finish.whatever')).toBe('v3-auto-f-onfinish')
     expect(fieldIdFor(null)).toBe('v3-auto-f-name')
   })
@@ -302,7 +285,7 @@ describe('a time trigger without a card (RF15)', () => {
   })
 
   it('does not ask for the move column when the trigger has no card', () => {
-    const form = scheduled('daily', { onFinish: { notify: false, moveEnabled: true, moveColumn: '', customEnabled: false, custom: '' } })
+    const form = scheduled('daily', { onFinish: { notify: false, moveEnabled: true, moveColumn: '' } })
     expect(validateForm(form, caps).map((problem) => problem.field)).not.toContain('on_finish.move_to_column')
   })
 })
@@ -383,10 +366,9 @@ describe('editorModel, the slash command (lot 3.5, F2)', () => {
     expect(slashCommandError('/nao-existe', claude, LIST)).toBeNull()
     expect(slashCommandError('plain text', claude, LIST)).toBeNull()
     expect(slashCommandError('/model', terminal, LIST)).toBeNull() // a terminal command is a shell line, never checked
-    const form = filled({ command: '/model opus', onFinish: { ...filled().onFinish, customEnabled: true, custom: '/{{card.id}}' } })
+    const form = filled({ command: '/model opus' })
     expect(problemsOf(form).map((p) => [p.field, p.message])).toEqual([
       ['command', 'Esse comando não é um que o TaskNexus executa.'],
-      ['on_finish.custom', 'O nome do comando não pode ser uma variável.'],
     ])
   })
 

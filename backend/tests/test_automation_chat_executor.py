@@ -187,27 +187,6 @@ async def test_reconcile_and_shutdown(rig):
     assert rig.executor.has_capacity() is True
 
 
-@pytest.mark.parametrize("summary, kind", [
-    ({"is_error": True, "subtype": "error_during_execution"}, Failed),
-    ({"is_error": True, "subtype": "error", "api_error_status": 529}, Failed),
-    ({"is_error": True, "api_error_status": 429}, RateLimited),
-    ({"is_error": False, "permission_denials": ["Write"]}, TurnEnded),
-])
-def test_every_event_of_the_custom_turn_carries_generation_1(summary, kind):
-    """Review of phase D: after `send` the observer stamps generation 1 on every event, a failure included; stamped
-    0, a failed custom turn would be dropped as a leftover of the main turn and end as a timeout instead."""
-    events = []
-    observer = _Observer(events.append)
-    observer.generation = 1
-
-    observer.on_settled(summary)
-    observer.on_live_event("rate_limit", {"rate_limit_info": {"status": "rejected", "resetsAt": 1800000000}})
-    observer.on_closed("process_exited")
-
-    assert isinstance(events[0], kind)
-    assert [event.generation for event in events] == [1] * len(events) and len(events) >= 2
-
-
 @pytest.mark.asyncio
 async def test_the_title_of_the_attempt_names_the_chat(rig):
     await rig.executor.start(spec(title="Fix the login"), lambda e: None)
@@ -260,20 +239,18 @@ async def test_the_other_refusals_of_a_resume_map_like_the_ones_of_a_new_chat(ri
     assert process.value.code == "spawn_failed" and not process.value.retry_later
 
 
-@pytest.mark.parametrize("resumed,generation,status,worked,kind", [
-    (True, 0, 400, False, "resume_rejected"),
-    (True, 0, 413, False, "resume_rejected"),
-    (True, 0, 400, True, "turn_failed"),  # it did work: a new chat would do it again
-    (True, 0, 401, False, "turn_failed"),  # the credential, not the conversation (C11)
-    (True, 0, 403, False, "turn_failed"),
-    (True, 0, 500, False, "turn_failed"),
-    (True, 1, 400, False, "turn_failed"),  # the custom text of "Ao finalizar"
-    (False, 0, 400, False, "turn_failed"),
+@pytest.mark.parametrize("resumed,status,worked,kind", [
+    (True, 400, False, "resume_rejected"),
+    (True, 413, False, "resume_rejected"),
+    (True, 400, True, "turn_failed"),  # it did work: a new chat would do it again
+    (True, 401, False, "turn_failed"),  # the credential, not the conversation (C11)
+    (True, 403, False, "turn_failed"),
+    (True, 500, False, "turn_failed"),
+    (False, 400, False, "turn_failed"),
 ])
-def test_only_a_refusal_of_the_resumed_conversation_itself_gives_it_up(resumed, generation, status, worked, kind):
+def test_only_a_refusal_of_the_resumed_conversation_itself_gives_it_up(resumed, status, worked, kind):
     events = []
     observer = _Observer(events.append, resumed=resumed)
-    observer.generation = generation
     observer.on_settled({"is_error": True, "api_error_status": status, "worked": worked})
 
     assert [event.kind for event in events] == [kind] and events[0].api_error_status == status

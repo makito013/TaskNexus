@@ -237,7 +237,7 @@ export default function RunRow({
       : ['Automático', describeTrigger(run.trigger_detail, columnLabel)].filter(Boolean).join(' · ')
   const detailTime = bySchedule ? scheduleFacts(run) : []
   const finalRunning = finalStepRunning(run)
-  const finishRows = onFinishRows(run, automation?.on_finish, columnLabel)
+  const finishRows = onFinishRows(run, run.on_finish, columnLabel)
 
   const doCancel = async () => {
     setCancelling(true)
@@ -320,7 +320,7 @@ export default function RunRow({
       ) : null}
 
       {finalRunning ? (
-        <p className="v3-type-body-sm">Trabalho principal: concluído. Ao finalizar: rodando o comando personalizado…</p>
+        <p className="v3-type-body-sm">Trabalho principal: concluído. Ao finalizar: em andamento…</p>
       ) : null}
 
       {reason ? (

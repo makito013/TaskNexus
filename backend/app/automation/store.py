@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -17,11 +18,14 @@ from typing import Callable
 
 import aiosqlite
 
-from .errors import GROUPED_SCHEDULE_FAILURES
+from . import capabilities, instruction_checks
+from .errors import GROUPED_SCHEDULE_FAILURES, AutomationError
 from .models import (
-    ACTIVE_RUN_STATUSES, DEFAULT_LAYOUT_NAME, ERROR_STATUSES, LIMIT_SKIP_KINDS, MAX_LAYOUT_PANELS,
+    ACTIVE_RUN_STATUSES, DEFAULT_LAYOUT_NAME, ERROR_STATUSES, LIMIT_SKIP_KINDS, MAX_COMMAND_CHARS, MAX_LAYOUT_PANELS,
     MAX_LAYOUT_NAME_CHARS, MAX_LAYOUTS_PER_SCOPE, MAX_TERMINAL_PANELS, TRIAGE_STATUSES,
 )
+
+logger = logging.getLogger(__name__)
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS automations (
@@ -161,6 +165,10 @@ _AUTOMATION_COLUMNS_PHASE3 = {
 }
 _AUTOMATION_COLUMNS_CARD_FILTER = {"card_filter": "TEXT"}  # JSON {kind, keys}; NULL = no filter
 _AUTOMATION_COLUMNS_CONCURRENCY = {"max_concurrent_runs": "INTEGER"}  # NULL = only the global limit
+# Card 411: the custom final step was removed and its text goes to the end of the instruction. When the result would
+# not be a valid instruction, the text stays here: no save writes this column, so the owner never loses it.
+_AUTOMATION_COLUMNS_REMOVED_STEP = {"on_finish_unmigrated": "TEXT"}
+_REMOVED_STEP_SEPARATOR = "\n\nAo terminar:\n"  # product text: it becomes part of the user's instruction
 # The schedule columns a save writes together with the automation (decision T3).
 _SCHEDULE_COLUMNS = ("next_fire_at", "schedule_checked_at", "schedule_zone")
 
@@ -301,6 +309,24 @@ class LayoutPanelRefused(Exception):
     """The grid does not take these panels: a `process` outside the Dashboard, or any panel on a `waiting` widget."""
 
 
+def _takes_appended_text(row: aiosqlite.Row, command: str) -> bool:
+    """Whether `command` (the instruction plus the text of the removed step) passes the checks a save of this
+    automation runs on its instruction. A terminal script never takes it: the text would run as PowerShell."""
+    caps = capabilities.CAPABILITIES.get(row["agent_kind"])
+    if caps is None or caps.template_mode == "env" or len(command) > MAX_COMMAND_CHARS:
+        return False
+    try:
+        params = json.loads(row["params"])
+        instruction_checks.check_variable_syntax(command, {spec["name"] for spec in params})
+        instruction_checks.check_trigger_variables(
+            command, row["trigger_type"], json.loads(row["trigger_config"]), params, caps.template_mode,
+        )
+    except (AutomationError, ValueError, KeyError, TypeError, AttributeError):
+        # A column that cannot be read (a row edited by hand) is a text that cannot be checked.
+        return False
+    return True
+
+
 def check_panel_caps(panels: list[dict]) -> None:
     if len(panels) > MAX_LAYOUT_PANELS:
         raise LayoutPanelLimit("too_many_panels")
@@ -435,6 +461,8 @@ class AutomationStore:
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_PHASE3)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_CARD_FILTER)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_CONCURRENCY)
+        await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_REMOVED_STEP)
+        await self._move_custom_step_into_instruction()
         await self._migrate_layouts_phase4()
         await self._add_missing_columns("monitor_layouts", _LAYOUT_COLUMNS_DASHBOARD)
         await self._create_dashboard_terminals()
@@ -485,6 +513,50 @@ class AutomationStore:
             f"UPDATE automation_runs SET triage = CASE WHEN status IN ({_marks(ERROR_STATUSES)}) THEN 'error' "
             f"ELSE 'done' END WHERE {clause}",
             (*ERROR_STATUSES, *params),
+        )
+
+    async def _move_custom_step_into_instruction(self) -> None:
+        """Card 411, in one transaction: the `on_finish.custom` of each automation goes to the end of its instruction
+        and the key leaves, so the next boot finds nothing to do. When the instruction would not be valid with it, the
+        automation is turned off and the text is kept in `on_finish_unmigrated`. Only ids are logged. The snapshots of
+        the runs are history and are never rewritten."""
+        candidates = "SELECT * FROM automations WHERE on_finish LIKE '%\"custom\"%'"
+        if not await self._query(candidates):
+            return
+        async with self._write():
+            async with self._conn.execute(candidates) as cursor:
+                rows = await cursor.fetchall()
+            for row in rows:
+                await self._move_custom_step(row)
+
+    async def _move_custom_step(self, row: aiosqlite.Row) -> None:
+        automation_id = row["id"]
+        try:
+            on_finish = json.loads(row["on_finish"])
+        except ValueError:
+            logger.warning("automation %s: its final steps cannot be read, left as they are", automation_id)
+            return
+        if not isinstance(on_finish, dict) or "custom" not in on_finish:
+            return
+        custom = on_finish.pop("custom")
+        changes: dict = {"on_finish": _dump(on_finish)}
+        if isinstance(custom, str) and custom.strip():
+            command = f"{row['command']}{_REMOVED_STEP_SEPARATOR}{custom}"
+            if _takes_appended_text(row, command):
+                changes["command"] = command
+                logger.info("automation %s (%s): the custom final step went into the instruction",
+                            automation_id, row["agent_kind"])
+                if custom.lstrip().startswith("/"):
+                    logger.warning("automation %s: the moved step starts with '/' and is now plain text", automation_id)
+            else:
+                changes.update(on_finish_unmigrated=custom, enabled=0, next_fire_at=None)
+                await self._drop_pending(automation_id)
+                logger.warning("automation %s turned off: its instruction does not take the custom final step, "
+                               "kept in on_finish_unmigrated", automation_id)
+        assignments = ", ".join(f"{name} = ?" for name in changes)
+        await self._conn.execute(
+            f"UPDATE automations SET {assignments}, updated_at = MAX(?, updated_at + 0.000001) WHERE id = ?",
+            (*changes.values(), self._clock(), automation_id),
         )
 
     async def _migrate_layouts_phase4(self) -> None:

@@ -1,10 +1,11 @@
-"""The second turn of an automation chat, the custom text of "Ao finalizar" (ADR-AUT-16, contract C11; CA23): it goes
-to the same conversation in the runtime's owner task, under the same policy, and the chat tells its observer that it
-is settled once more. Real runtime and store, scripted engine."""
+"""The `followup` command of an automation chat (ADR-AUT-16; CA23), the turn a resumed run goes on with (card 443): it
+goes to the same conversation in the runtime's owner task, under the same policy, and the chat tells its observer that
+it is settled once more. Real runtime and store, scripted engine."""
 from __future__ import annotations
 
 import asyncio
 import os
+from functools import partial
 
 import pytest
 
@@ -40,14 +41,14 @@ async def _settled_run(rig):
 async def test_followup_goes_to_same_session_key(db):
     async with Rig(db) as rig:
         runtime = await _settled_run(rig)
-        await runtime.submit("followup", text="now the custom step")
+        await runtime.submit("followup", text="now the next step")
         await rig.wait_for(lambda: len(rig.settled) == 2)
         process = rig.engine.last
         users = await rig.events("message.user")
 
-    assert rig.engine.spawns == 1 and process.queries == ["go", "now the custom step"]
+    assert rig.engine.spawns == 1 and process.queries == ["go", "now the next step"]
     assert [key for key, _summary in rig.settled] == [rig.session_key, rig.session_key]
-    assert [event["payload"]["text"] for event in users] == ["go", "now the custom step"]
+    assert [event["payload"]["text"] for event in users] == ["go", "now the next step"]
 
 
 @pytest.mark.asyncio
@@ -181,7 +182,7 @@ async def test_an_empty_end_with_no_turn_after_it_ends_the_run_after_the_grace(d
     ([result_message(is_error=True, api_error_status=400)], True),
     ([result_message(is_error=False, api_error_status=529)], True),
     ([result_message(is_error=True, subtype="error_during_execution")], True),
-    ([_empty_end()], False),  # the custom text of "Ao finalizar"
+    ([_empty_end()], False),  # a followup that resumes nothing
 ])
 @pytest.mark.asyncio
 async def test_an_answer_or_a_failure_of_the_resumed_turn_ends_the_run_at_once(db, monkeypatch, messages, resuming):
@@ -212,9 +213,14 @@ async def test_tool_outside_list_still_denied_in_second_turn(db):
 
     assert gate == ("deny", REASON_NOT_IN_ALLOWLIST)
     # The denials of the second turn are its own: what was denied before it (here between the turns) never shows
-    # again in the custom step's warning.
+    # again in the next turn's result.
     assert rig.settled[1][1]["permission_denials"] == ["Write"]
     assert [event["payload"]["tool_name"] for event in denied] == ["Bash", "Write"]
+
+
+def _followup(env, key, text):
+    """The `followup` command on the live runtime of the chat, as a resume submits it."""
+    env.client.portal.call(partial(env.main.chat_service.manager.get(key).submit, "followup", text=text))
 
 
 def test_ws_send_refused_during_followup(env):
@@ -222,7 +228,7 @@ def test_ws_send_refused_during_followup(env):
 
     async def second_turn_waits(process, text):
         process._turns += 1
-        if text == "the custom step":
+        if text == "the next step":
             gate["process"] = process  # the turn stays open until the test ends it
             return
         process.push(assistant_text("ok", message_id=f"msg-{process._turns}"), result_message())
@@ -231,21 +237,21 @@ def test_ws_send_refused_during_followup(env):
     key, observer = _create(env)
     wait_until(lambda: observer.settled)
     service = env.main.chat_service
-    _call(env, service.send_unattended_followup, key, "the custom step")
+    _followup(env, key, "the next step")
     wait_until(lambda: "process" in gate)
 
     assert _code(lambda: _call(env, service.send, key, "hello")) == "automation_running"
     assert _code(lambda: _call(env, service.set_permission_mode, key, "fullAccess")) == "automation_running"
     env.client.portal.call(gate["process"].push, result_message())
     wait_until(lambda: len(observer.settled) == 2)
-    assert env.engine.last.queries == ["run the automation", "the custom step"]
+    assert env.engine.last.queries == ["run the automation", "the next step"]
 
 
 def test_chat_back_to_default_after_close(env):
     key, observer = _create(env, mode="approve_all")
     wait_until(lambda: observer.settled)
     service = env.main.chat_service
-    _call(env, service.send_unattended_followup, key, "the custom step")
+    _followup(env, key, "the next step")
     wait_until(lambda: len(observer.settled) == 2)
     _call(env, service.end_unattended, key, "run_finished")
 

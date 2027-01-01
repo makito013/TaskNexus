@@ -25,7 +25,6 @@ class ExecutorCapabilities:
     approve_all: bool
     slash_commands: bool
     template_mode: Literal["inline_data", "env"]
-    send_followup: bool
     structured_rate_limit: bool
     never_waits_for_approval: Literal["guaranteed", "sandbox", "not_guaranteed"]
     max_duration_required: bool
@@ -63,16 +62,11 @@ RunWarning = dict
 
 
 # -- events of an attempt (a closed union) ------------------------------------------------------------------------
-# `generation` is the turn of the attempt an event belongs to: 0 for the main turn, n after the n-th `send` (the custom
-# text of "Ao finalizar"). The runner drops an event of an older turn (contract C11).
-
-
 @dataclass(frozen=True)
 class TurnEnded:
     outcome: Literal["ok", "warnings"]
     denials: tuple[str, ...] = ()
     detail: dict = field(default_factory=dict)
-    generation: int = 0
 
 
 @dataclass(frozen=True)
@@ -83,20 +77,17 @@ class Failed:
     resets_at: float | None = None
     exit_code: int | None = None
     api_error_status: int | None = None
-    generation: int = 0
 
 
 @dataclass(frozen=True)
 class RateLimited:
     resets_at: float | None
     detail: str = ""
-    generation: int = 0
 
 
 @dataclass(frozen=True)
 class Closed:
     exit_code: int | None
-    generation: int = 0
 
 
 ExecutorEvent = TurnEnded | Failed | RateLimited | Closed
@@ -140,19 +131,8 @@ class StartError(Exception):
         self.session_key = session_key
 
 
-class CapabilityUnavailable(Exception):
-    """The executor does not have what was asked (a follow-up step on an executor that takes none)."""
-
-
 class AttemptHandle(Protocol):
     refs: dict
-
-    async def send(self, text: str) -> int:
-        """A second turn in the same attempt; returns its generation. `CapabilityUnavailable` when the executor
-        takes none (the terminal)."""
-
-    def quiesce(self) -> None:
-        """Stop the watchers of the turn before (the PTY's inactivity end). Idempotent."""
 
     async def cancel(self, reason: str) -> None: ...
 

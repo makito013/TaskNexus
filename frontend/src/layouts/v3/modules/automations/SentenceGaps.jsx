@@ -139,7 +139,6 @@ export default function SentenceGaps({ form, capabilities, projects, workspaces 
   const finishText = onFinishPhrase({
     notify: form.onFinish.notify,
     move_to_column: form.onFinish.moveEnabled ? form.onFinish.moveColumn : null,
-    custom: form.onFinish.customEnabled && form.onFinish.custom.trim() ? form.onFinish.custom : null,
   }, columnLabel) ?? 'não fazer nada'
 
   useEffect(() => {
@@ -250,7 +249,7 @@ export default function SentenceGaps({ form, capabilities, projects, workspaces 
         <span>, por até</span>
         {gap('time', 'Tempo máximo', timeValue, { danger: flagged.has('max_duration_seconds') })}
         <span>, e, ao terminar,</span>
-        {gap('finish', 'Ao terminar', finishText, { danger: flagged.has('on_finish.move_to_column') || flagged.has('on_finish.custom') })}
+        {gap('finish', 'Ao terminar', finishText, { danger: flagged.has('on_finish.move_to_column') })}
         <span>.</span>
       </div>
       {cardFolder && event === 'manual' && !form.folderRef && !form.savedFolderRef ? (

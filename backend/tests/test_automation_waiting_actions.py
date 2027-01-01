@@ -187,18 +187,6 @@ async def test_switch_to_or_from_terminal_refused(retry_rig):
 
 
 @pytest.mark.asyncio
-async def test_switch_with_custom_step_to_terminal_refused(retry_rig):
-    rig = retry_rig
-    _, _, run = await waiting_run(rig, on_finish={"custom": "Reply DONE."})
-
-    error = await refused(rig.runner.switch_agent(run["id"], "bash"))
-
-    assert error.code == "capability_unsupported"
-    snapshot = (await rig.store.get_run(run["id"]))["automation_snapshot"]
-    assert snapshot["agent_id"] == "claude" and snapshot["on_finish"] == {"custom": "Reply DONE."}
-
-
-@pytest.mark.asyncio
 async def test_switch_runs_new_agent_preflight(retry_rig):
     rig = retry_rig
     with_agents(rig)

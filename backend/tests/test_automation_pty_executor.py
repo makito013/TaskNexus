@@ -16,7 +16,7 @@ import pytest_asyncio
 
 from app.automation.events import EventBus
 from app.automation.executors.base import (
-    AttemptSpec, CapabilityUnavailable, Closed, ExecutorRegistry, Failed, PreflightError, StartError, TurnEnded,
+    AttemptSpec, Closed, ExecutorRegistry, Failed, PreflightError, StartError, TurnEnded,
 )
 from app.automation.executors.pty import (
     MAX_SCRIPT_CHARS, TERMINAL_EPILOGUE, CodexProfile, PtyExecutor, TerminalProfile, encoded_command, resolve_shell,
@@ -290,8 +290,6 @@ async def test_cancel_kills_the_tree_and_nothing_more_reaches_the_runner(world, 
 
     assert host.kills == [4321] and FakeProcess.instances[-1].terminated == 1
     assert events == []  # the end of a killed process is not reported as its own outcome
-    with pytest.raises(CapabilityUnavailable):
-        await handle.send("next")
 
 
 @pytest.mark.asyncio

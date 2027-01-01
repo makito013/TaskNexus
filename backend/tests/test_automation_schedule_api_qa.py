@@ -704,7 +704,7 @@ def test_capabilities_carry_the_c17_additions_and_keep_the_phase_2_keys(sched):
                  "timezone_unavailable"):
         assert code in caps["reason_codes"], code
     assert "schedule_overdue" not in caps["reason_codes"]
-    for key in ("trigger_fields", "codex_lossy_chars_hint", "warning_codes", "reason_codes"):
+    for key in ("trigger_fields", "warning_codes", "reason_codes"):
         assert key in caps  # nothing of phase 2 vanished
 
 

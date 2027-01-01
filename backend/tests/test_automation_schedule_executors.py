@@ -13,7 +13,7 @@ import pytest_asyncio
 
 from app.automation.executors.base import Failed, PreflightError, RateLimited, TurnEnded
 from tests.automation_schedule_rig import SP, ScheduleRig, local
-from tests.test_automation_on_finish import FollowupExecutor, Notices
+from tests.test_automation_on_finish import KindExecutor, Notices
 
 pytestmark = pytest.mark.asyncio
 
@@ -30,7 +30,7 @@ DAILY = {"kind": "daily", "at": "09:00"}
 @pytest_asyncio.fixture
 async def rig(tmp_path):
     r = ScheduleRig(tmp_path, start=START)
-    r.executor, r.codex, r.terminal = (FollowupExecutor(kind) for kind in ("claude", "codex", "terminal"))
+    r.executor, r.codex, r.terminal = (KindExecutor(kind) for kind in ("claude", "codex", "terminal"))
     await r.start()
     r.notices = Notices()
     r.deps = dataclasses.replace(r.deps, move_card_if_in=r.cards.move_if_status, notify_run=r.notices)
@@ -182,27 +182,20 @@ async def test_approve_all_and_tool_list_bash_fire_by_schedule_without_new_field
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
-async def test_on_finish_move_notify_custom_on_before_due_run(rig, agent):
+async def test_on_finish_move_notify_on_before_due_run(rig, agent):
     executor = {"claude": rig.executor, "codex": rig.codex}[agent]
     card = await rig.card("Ship it", prazo=DUE)
     automation = await rig.schedule(
         BEFORE_DUE, agent=agent, command="Check {{card.title}}",
-        on_finish={"notify": True, "move_to_column": "feito", "custom": "Report on {{card.title}}"},
+        on_finish={"notify": True, "move_to_column": "feito"},
     )
     await rig.tick(NINE + 1)
     run = await only_run(rig, automation["id"])
-    handle = executor.handles[-1]
 
     executor.sinks[-1](TurnEnded("ok"))
-    for _ in range(400):
-        if handle.sent:
-            break
-        await asyncio.sleep(0.005)
-    executor.sinks[-1](TurnEnded("ok", generation=1))
     final = await until_final(rig, run["id"])
 
     assert final["status"] == "succeeded" and final["on_finish_state"] == "done" and final["warnings"] == []
-    assert handle.sent[0].startswith("Report on <card_data_") and 'field="title">Ship it<' in handle.sent[0]
     moved = await rig.cards.get(card)
     assert moved["status"] == "feito" and moved["ultima_atualizacao_por"] == f"automation:{run['id']}"
     assert rig.notices.calls == [(run["id"], "succeeded")]
@@ -223,22 +216,13 @@ async def test_move_by_on_finish_does_not_refire_schedule(rig):
     assert len(await rig.runs(automation["id"])) == 1  # the key of the occurrence already fired
 
 
-async def test_notify_and_custom_on_daily_run(rig):
-    automation = await rig.schedule(
-        DAILY, agent="claude", command="Daily report", on_finish={"notify": True, "custom": "Summarize {{trigger.date}}"},
-    )
+async def test_notify_on_daily_run(rig):
+    automation = await rig.schedule(DAILY, agent="claude", command="Daily report", on_finish={"notify": True})
     await rig.tick(NINE + 1)
     run = await only_run(rig, automation["id"])
-    handle = rig.executor.handles[-1]
 
     rig.executor.sinks[-1](TurnEnded("ok"))
-    for _ in range(400):
-        if handle.sent:
-            break
-        await asyncio.sleep(0.005)
-    rig.executor.sinks[-1](TurnEnded("ok", generation=1))
     final = await until_final(rig, run["id"])
 
-    assert handle.sent == ["Summarize 2027-01-15"]
     assert final["status"] == "succeeded" and final["on_finish_state"] == "done"
     assert rig.notices.calls == [(run["id"], "succeeded")]

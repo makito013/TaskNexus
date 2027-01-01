@@ -15,3 +15,15 @@ describe('onFinishRows of a skipped run', () => {
     expect(onFinishRows({ status: 'succeeded', warnings: [] }, { notify: true }).at(0).value).toBe('feito')
   })
 })
+
+describe('onFinishRows of the removed custom step', () => {
+  const value = (run) => onFinishRows(run, { custom: 'x' }).at(0).value
+
+  it('keeps what an old run did', () => {
+    expect(value({ status: 'succeeded', on_finish_state: 'done', warnings: [] })).toBe('terminou')
+  })
+
+  it('does not claim a run queued before the removal ran it', () => {
+    expect(value({ status: 'succeeded', on_finish_state: null, warnings: [] })).toBe('não rodou (o passo foi removido)')
+  })
+})

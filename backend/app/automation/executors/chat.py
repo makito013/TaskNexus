@@ -18,7 +18,7 @@ from ...chat.runtime import MAX_SEND_CHARS
 from .. import capabilities, catalog
 from ..retry_policy import CONVERSATION_BUSY, RESUME_FAILED
 from .base import (
-    AttemptSpec, CapabilityUnavailable, Closed, ExecutorCapabilities, Failed, PreflightError, RateLimited, RunWarning,
+    AttemptSpec, Closed, ExecutorCapabilities, Failed, PreflightError, RateLimited, RunWarning,
     Sink, StartError, TurnEnded,
 )
 
@@ -44,29 +44,28 @@ class _Observer:
         self._sink = sink
         self._resumed = resumed  # the attempt goes on in the conversation of an earlier one
         self._resets_at: float | None = None
-        self.generation = 0  # the turn the next events belong to: 1 once the custom text was sent
 
     def on_settled(self, summary: dict) -> None:
         status = summary.get("api_error_status")
         http_error = isinstance(status, int) and not isinstance(status, bool) and status >= 400
         if summary.get("is_error") or http_error:
             if status == 429:
-                self._sink(RateLimited(resets_at=self._resets_at, detail="api_error_status=429", generation=self.generation))
+                self._sink(RateLimited(resets_at=self._resets_at, detail="api_error_status=429"))
             else:
                 subtype = summary.get("subtype") or "error"
                 self._sink(Failed(
                     kind="resume_rejected" if self._conversation_refused(status, summary) else "turn_failed", detail=f"subtype={public_detail(subtype)[:60]}",
-                    api_error_status=status if http_error else None, generation=self.generation,
+                    api_error_status=status if http_error else None,
                 ))
             return
         denials = tuple(str(name) for name in summary.get("permission_denials") or [])
-        self._sink(TurnEnded(outcome="warnings" if denials else "ok", denials=denials, generation=self.generation))
+        self._sink(TurnEnded(outcome="warnings" if denials else "ok", denials=denials))
 
     def _conversation_refused(self, status: Any, summary: dict) -> bool:
         """The API refused the request before any work of the resumed turn: what it refuses is the history the
         conversation carries, and it would refuse it again."""
         return (
-            self._resumed and self.generation == 0 and isinstance(status, int) and 400 <= status < 500
+            self._resumed and isinstance(status, int) and 400 <= status < 500
             and status not in _NOT_A_REJECTION and not summary.get("worked")
         )
 
@@ -76,30 +75,16 @@ class _Observer:
         rejected, resets_at = normalizer.rate_limit_rejection(payload)
         if rejected:
             self._resets_at = resets_at
-            self._sink(RateLimited(resets_at=resets_at, detail="rate_limit rejected", generation=self.generation))
+            self._sink(RateLimited(resets_at=resets_at, detail="rate_limit rejected"))
 
     def on_closed(self, reason: str) -> None:
-        self._sink(Closed(exit_code=None, generation=self.generation))
+        self._sink(Closed(exit_code=None))
 
 
 class ChatHandle:
-    def __init__(self, service, key: str, observer: _Observer | None = None):
+    def __init__(self, service, key: str):
         self._service = service
-        self._observer = observer
         self.refs = {"chat_session_key": key}
-
-    async def send(self, text: str) -> int:
-        """The custom text of "Ao finalizar" as a second turn of the same chat, under the same policy (contract C11).
-        The observer marks what comes next as generation 1 BEFORE the text is posted, so the settle of this turn is
-        never taken for the main one. Raises what the chat refuses (`ChatError`)."""
-        if self._observer is None:
-            raise CapabilityUnavailable("this chat has no observer for a second turn")
-        self._observer.generation = 1
-        await self._service.send_unattended_followup(self.refs["chat_session_key"], text)
-        return 1
-
-    def quiesce(self) -> None:
-        """Nothing to stop: a chat has no watcher of its own between two turns."""
 
     async def cancel(self, reason: str) -> None:
         # Not `interrupt` nor `close`: both are refused while the run is active. `end_unattended` takes the policy
@@ -179,7 +164,7 @@ class ChatExecutor:
         except Exception as exc:  # noqa: BLE001 - the chat could not be opened
             logger.warning("automation run %s: opening the chat failed (%s)", spec.run_id, type(exc).__name__)
             raise StartError("spawn_failed", type(exc).__name__, session_key=getattr(exc, "session_key", None)) from None
-        return ChatHandle(self._service, key, observer)
+        return ChatHandle(self._service, key)
 
     async def conversation_busy(self, session_key: str) -> bool:
         return await self._service.conversation_busy(session_key)

@@ -85,8 +85,8 @@ def test_once_pinned_only_the_same_thread_counts(events):
 
 
 def test_second_turn_same_thread_is_delivered(events):
-    """Phase D (CA24): the custom step of "Ao finalizar" is a second turn of the pinned thread, and its `notify` (two
-    input messages, so never a first turn) ends it like the first one did."""
+    """Phase D (CA24): a second turn of the pinned thread has a `notify` with two input messages (never a first turn),
+    and it ends that turn like the first one did."""
     real, _, second = events
     registry = NotifyRegistry()
     entry, ends = _register(registry, real["input-messages"][0])

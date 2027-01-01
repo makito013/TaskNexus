@@ -44,7 +44,6 @@ export const FIELD_IDS = {
   on_finish: 'v3-auto-f-onfinish',
   'on_finish.notify': 'v3-auto-f-onfinish',
   'on_finish.move_to_column': 'v3-auto-f-onfinish-move',
-  'on_finish.custom': 'v3-auto-f-onfinish-custom',
   retry_max: 'v3-auto-f-retry',
   max_concurrent_runs: 'v3-auto-f-concurrency',
 }
@@ -77,12 +76,11 @@ export const FIELD_LABELS = {
   on_finish: 'Ao finalizar',
   'on_finish.notify': 'Ao finalizar',
   'on_finish.move_to_column': 'Mover o card para',
-  'on_finish.custom': 'Comando personalizado',
   retry_max: 'Tentativas extras',
   max_concurrent_runs: 'Execuções simultâneas',
 }
 
-// A field of the server can be dotted (`params.target`, `on_finish.custom`): the control and the name are found by the
+// A field of the server can be dotted (`params.target`, `on_finish.move_to_column`): the control and the name are found by the
 // whole field, then by its first part.
 export const paramValueId = (name) => `v3-auto-param-value-${name}`
 export function fieldIdFor(field) {
@@ -195,33 +193,6 @@ export const retryLimits = (capabilities) => capabilities?.limits?.retry_max ?? 
 // {min, max} of the runs of one automation at once; max is the server's global ceiling.
 export const concurrencyLimits = (capabilities) => capabilities?.limits?.max_concurrent_runs ?? { min: 1, max: 3 }
 
-// The most characters of the custom final step for a kind (the limit is per kind since the phase B), or null when the
-// server did not say.
-export function customMaxChars(capabilities, kind) {
-  const limit = capabilities?.limits?.on_finish_custom_max_chars
-  if (typeof limit === 'number') return limit
-  return limit && typeof limit[kind] === 'number' ? limit[kind] : null
-}
-
-// A step that runs a second time in the same chat needs an agent that takes a follow-up (the terminal has none).
-export const hasCustomStep = (caps) => Boolean(caps?.send_followup)
-
-// The characters the codex loses when a step is typed into it (outside Latin-1): up to `limit` distinct ones, as the
-// person sees them ("emoji" for a picture).
-// Variation selectors, the joiners and the zero-width marks: the person sees nothing there, so the notice never lists them.
-const INVISIBLE = /[\u200b-\u200f\u2060-\u2064\ufe00-\ufe0f\ufeff]/u
-export function lossyChars(text, limit = 6) {
-  const found = []
-  for (const char of String(text ?? '')) {
-    const code = char.codePointAt(0)
-    if (code <= 0xff || INVISIBLE.test(char)) continue
-    const shown = code >= 0x1f000 ? 'emoji' : char
-    if (!found.includes(shown)) found.push(shown)
-    if (found.length >= limit) break
-  }
-  return found
-}
-
 // The parameters the command really uses (`{{param.x}}`, or `$env:TN_PARAM_X` for the terminal).
 export function usedParamNames(form, kind) {
   if (kind === 'terminal') return form.params.map((param) => param.name).filter((name) => new RegExp(`TN_PARAM_${name.toUpperCase().replace(/[^A-Z0-9_]/g, '\\$&')}(?![A-Za-z0-9_])`).test(form.command))
@@ -262,7 +233,7 @@ export function emptyForm(capabilities) {
     triggerColumn: '',
     triggerField: '',
     schedule: emptySchedule(capabilities),
-    onFinish: { notify: false, moveEnabled: false, moveColumn: '', customEnabled: false, custom: '' },
+    onFinish: { notify: false, moveEnabled: false, moveColumn: '' },
     retryMax: String(retryLimits(capabilities).default),
     maxConcurrentRuns: '',
   }
@@ -327,8 +298,6 @@ export function formFromAutomation(automation, capabilities = null) {
       notify: Boolean(automation.on_finish?.notify),
       moveEnabled: Boolean(automation.on_finish?.move_to_column),
       moveColumn: automation.on_finish?.move_to_column ?? '',
-      customEnabled: Boolean(automation.on_finish?.custom),
-      custom: automation.on_finish?.custom ?? '',
     },
     // An automation of the phase 1 has no `retry_max` of its own: it never tries again (the server migrated it to 0).
     retryMax: String(automation.retry_max ?? 0),
@@ -397,7 +366,7 @@ export function toInput(form, capabilities) {
     max_duration_seconds: form.maxMinutes === '' ? null : minutesToSeconds(form.maxMinutes),
     idle_end_seconds: caps?.idle_end && form.idleSeconds !== '' ? Math.round(Number(form.idleSeconds)) : null,
     enabled: form.enabled,
-    on_finish: onFinishOf(form, caps, triggerHasCard(form.triggerEvent)),
+    on_finish: onFinishOf(form, triggerHasCard(form.triggerEvent)),
     retry_max: form.retryMax === '' ? retryLimits(capabilities).default : Number(form.retryMax),
     max_concurrent_runs: form.maxConcurrentRuns === '' ? null : Number(form.maxConcurrentRuns),
   }
@@ -411,13 +380,12 @@ function triggerConfigOf(form) {
   return config
 }
 
-// The steps of "Ao finalizar" that are marked and that the agent can run; {} is no step.
+// The steps of "Ao finalizar" that are marked; {} is no step.
 // Without a card there is nothing to move: the step is not sent (the form keeps it, so going back to a trigger with a card restores it).
-function onFinishOf(form, caps, hasCard = true) {
+function onFinishOf(form, hasCard = true) {
   const finish = {}
   if (form.onFinish.notify) finish.notify = true
   if (hasCard && form.onFinish.moveEnabled && form.onFinish.moveColumn) finish.move_to_column = form.onFinish.moveColumn
-  if (form.onFinish.customEnabled && hasCustomStep(caps) && form.onFinish.custom.trim()) finish.custom = form.onFinish.custom
   return finish
 }
 
@@ -453,7 +421,6 @@ export function lossesOnAgentChange(form, capabilities, nextAgentId) {
   if (form.permissionMode === 'approve_all' && !next.approve_all) lost.push('o Aprovar tudo')
   const first = form.command.trimStart().split(/\s+/, 1)[0]
   if (first.startsWith('/') && !next.slash_commands) lost.push(`o comando pronto ${first}`)
-  if (form.onFinish.customEnabled && form.onFinish.custom.trim() && !hasCustomStep(next)) lost.push('o comando personalizado do ao finalizar')
   // Only a Claude agent takes a model: the choice goes with a switch to codex, the terminal or another tool.
   if (form.model && kindOfAgent(capabilities, nextAgentId) !== 'claude') lost.push(`o modelo ${modelLabel(capabilities, form.model)}`)
   return lost
@@ -473,7 +440,6 @@ export function applyAgentChange(form, capabilities, nextAgentId) {
     changed = { ...changed, command: changed.command.trimStart().replace(/^\S+\s*/, '') }
   }
   if (next && !next.idle_end) changed = { ...changed, idleSeconds: '' }
-  if (next && !hasCustomStep(next)) changed = { ...changed, onFinish: { ...changed.onFinish, customEnabled: false, custom: '' } }
   return withKindDefaults(changed, capabilities)
 }
 
@@ -633,17 +599,6 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
     if (!finish.moveColumn) add('on_finish.move_to_column', 'Escolha a coluna para onde o card vai.')
     else if (slugs && !slugs.has(finish.moveColumn)) add('on_finish.move_to_column', 'A coluna de destino não existe mais. Escolha outra.')
   }
-  if (finish.customEnabled && hasCustomStep(caps)) {
-    const text = finish.custom
-    const max = customMaxChars(capabilities, kind)
-    if (!text.trim()) add('on_finish.custom', 'Escreva o comando personalizado ou desmarque o passo.')
-    else if (max && text.length > max) add('on_finish.custom', `O comando personalizado vai até ${max.toLocaleString('pt-BR')} caracteres.`)
-    else {
-      const customError = slashCommandError(text, caps, commands)
-      if (customError) add('on_finish.custom', customError)
-    }
-  }
-
   if (kind === 'claude' && modelUnavailable(form, capabilities)) add('model', MODEL_UNAVAILABLE_MESSAGE)
 
   const retry = retryLimits(capabilities)
@@ -691,7 +646,7 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
 export const fullPermissionText = (agentName) => `Permissão total. O ${agentName ?? 'agente'} roda sem pedir confirmação e pode agir fora da pasta da execução. Você não escolhe ferramentas.`
 
 // The text of an agent of "Agente executor" that runs one task and ends when its process exits (Designer F5.2).
-export const ONE_SHOT_NOTICE = 'Roda uma tarefa só e termina quando o processo sai. Sem comandos prontos, sem escolha de modelo e sem segundo passo.'
+export const ONE_SHOT_NOTICE = 'Roda uma tarefa só e termina quando o processo sai. Sem comandos prontos, sem escolha de modelo.'
 
 export function agentChoiceReason(agent) {
   if (agent.available) return null

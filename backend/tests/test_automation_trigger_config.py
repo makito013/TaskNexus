@@ -63,13 +63,13 @@ def test_the_frozen_c12_example_is_accepted(env):
         "agent_id": "claude", "folder_ref": PROJECT, "use_card_folder": True,
         "permission_mode": "tool_list", "allowed_tools": ["Read", "Grep"], "model": None,
         "max_duration_seconds": 1800, "idle_end_seconds": None, "retry_max": 1,
-        "on_finish": {"notify": True, "move_to_column": "feito", "custom": "Responda só FEITO."}, "enabled": False,
+        "on_finish": {"notify": True, "move_to_column": "feito"}, "enabled": False,
     }
     response = env.client.post("/api/automations", json=body)
 
     assert response.status_code == 201, response.text
     saved = response.json()
-    assert saved["on_finish"] == {"notify": True, "move_to_column": "feito", "custom": "Responda só FEITO."}
+    assert saved["on_finish"] == {"notify": True, "move_to_column": "feito"}
     assert saved["retry_max"] == 1 and saved["enabled"] is False and saved["params"][0]["value"] == "feito"
 
 
@@ -117,36 +117,8 @@ def test_retry_max_21_rejected(env):
     assert post(env, retry_max=20).status_code == 201
 
 
-def test_on_finish_custom_on_terminal_rejected(env):
-    env.add_agent(id="pwsh", ia="terminal", cmd=["powershell"])
-    terminal = {**EVENT, "agent_id": "pwsh", "allowed_tools": [], "command": "Write-Output $env:TN_CARD_TITLE"}
-
-    ok = env.client.post("/api/automations", json=terminal)
-    refused = env.client.post("/api/automations", json={**terminal, "name": "two", "on_finish": {"custom": "next"}})
-
-    assert ok.status_code == 201, ok.text
-    assert refusal(refused) == ("capability_unsupported", "on_finish.custom")
-    # Lot 3.5 (contract C23.2): the text names any agent without a second step (the terminal and the agy).
-    assert refused.json()["detail"] == "This agent has no second step."
-
-
-def test_on_finish_custom_has_a_limit_per_kind(env):
-    assert post(env, on_finish={"custom": "x" * 20_000}).status_code == 201
-    assert refusal(post(env, name="two", on_finish={"custom": "x" * 20_001})) == ("validation_error", "on_finish.custom")
-
-
 def test_on_finish_move_to_missing_column_rejected(env):
     assert refusal(post(env, on_finish={"move_to_column": "nope"})) == ("column_not_found", "on_finish.move_to_column")
-
-
-def test_on_finish_custom_unknown_slash_is_saved_but_a_ui_one_is_rejected(env):
-    # Lot 3.5 (contract C19.7): an unknown name is saved (a warning at run time); a command the app does not run
-    # is refused in the custom step too.
-    unknown = post(env, use_card_folder=False, on_finish={"custom": "/nao-existe now"})
-    ui = post(env, use_card_folder=False, on_finish={"custom": "/model opus"})
-
-    assert unknown.status_code == 201, unknown.text
-    assert refusal(ui) == ("command_not_dispatchable", "on_finish.custom")
 
 
 def test_param_value_over_2000_rejected(env):
