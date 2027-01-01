@@ -249,13 +249,21 @@ export function continuesAt(run) {
   return when ? `Continua ${when}` : null
 }
 
-export const limitWaitNote = (run) => `${run?.resumes_chat ? 'No mesmo chat.' : 'Em um chat novo.'} Esta espera não gasta tentativa.`
+// A run that left its first conversation goes on in the new one: calling it "the same chat" would contradict the warning.
+const restartedChat = (run) => (run?.warnings ?? []).some((warning) => warning?.code === 'conversation_restarted')
+
+export function limitWaitNote(run) {
+  let where = 'Em um chat novo.'
+  if (run?.resumes_chat) where = restartedChat(run) ? 'No chat novo.' : 'No mesmo chat.'
+  return `${where} Esta espera não gasta tentativa.`
+}
 
 // "Última falha: …" of a run that waits to try again, or null.
 export function lastFailureNote(run, automation = null, options = {}) {
   const last = lastFailureReason(run, automation, options)
   if (!last) return null
-  return `Última falha: ${last.text}${run.resumes_chat ? ' Continua no mesmo chat.' : ''}`
+  const where = restartedChat(run) ? ' Continua no chat novo.' : ' Continua no mesmo chat.'
+  return `Última falha: ${last.text}${run.resumes_chat ? where : ''}`
 }
 
 // The name of a project shown in a reason: the registry's name by `projectName(key)`, else the key itself.
@@ -293,7 +301,7 @@ const MOVE_SKIP_REASONS = {
 
 // Why the run left its conversation for a new one (`reason` of `conversation_restarted`).
 const RESTART_MOTIVES = {
-  resume_unavailable: 'o chat anterior não está mais disponível',
+  resume_unavailable: 'o chat anterior não estava mais disponível',
   resume_failed: 'não deu para retomar o chat anterior',
   resume_rejected: 'o chat anterior não aceitou continuar',
 }
@@ -311,7 +319,7 @@ const WARNINGS = {
     }
   },
   conversation_restarted: (warning) => ({
-    text: `A execução segue em um chat novo, com o comando original: ${RESTART_MOTIVES[warning.reason] ?? 'não deu para continuar o chat anterior'}.`,
+    text: `A execução passou para um chat novo, com o comando original: ${RESTART_MOTIVES[warning.reason] ?? 'não deu para continuar o chat anterior'}.`,
   }),
   agent_switched: (warning, { agentName }) => ({
     text: `Agente trocado de ${agentName(warning.from)} para ${agentName(warning.to)} nesta execução.`,

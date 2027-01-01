@@ -213,13 +213,13 @@ describe('the reasons and warnings of a run that resumes its chat (card 443)', (
   })
 
   it.each([
-    ['resume_unavailable', 'o chat anterior não está mais disponível'],
+    ['resume_unavailable', 'o chat anterior não estava mais disponível'],
     ['resume_failed', 'não deu para retomar o chat anterior'],
     ['resume_rejected', 'o chat anterior não aceitou continuar'],
     ['something_new', 'não deu para continuar o chat anterior'],
   ])('tells why the run left its chat (%s)', (code, motive) => {
     const [line] = warningLines({ warnings: [{ code: 'conversation_restarted', reason: code }] })
-    expect(line.text).toBe(`A execução segue em um chat novo, com o comando original: ${motive}.`)
+    expect(line.text).toBe(`A execução passou para um chat novo, com o comando original: ${motive}.`)
     expect(line.tone).toBeNull()
   })
 

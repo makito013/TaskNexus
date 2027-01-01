@@ -7,11 +7,13 @@ import asyncio
 import dataclasses
 import sqlite3
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from app.automation.executors.base import Closed, Failed, RateLimited, StartError, TurnEnded
 from app.automation.models import TriggerContext
+from app.automation.service import AutomationService
 from app.chat.engine import EngineMessage
 from app.chat.service import RESUME_MESSAGE
 from tests.automation_event_rig import automation_values
@@ -106,6 +108,24 @@ async def test_a_limit_keeps_the_tries_for_the_real_failures(retry_rig):
 
     final = await fail_last(rig, run["id"], Closed(1))
     assert final["status"] == "failed" and final["warnings"] == [{"code": "retries_exhausted", "attempts": 2}]
+
+
+@pytest.mark.asyncio
+async def test_the_runs_of_a_card_tell_the_tries_without_the_waits_for_the_limit(retry_rig):
+    rig = retry_rig
+    automation = await rig.automation(trigger_type="manual", retry_max=1)
+    card = await rig.card()
+    run = await run_now(rig, automation, card)
+    await attempt_opened(rig, rig.executor, 1)
+    waiting = await fail_last(rig, run["id"], RateLimited(resets_at=rig.clock() + HOUR))
+    await reach_due(rig, waiting)
+    await attempt_opened(rig, rig.executor, 2)
+    await fail_last(rig, run["id"], Closed(1))
+
+    [listed] = (await AutomationService.card_runs(SimpleNamespace(
+        store=rig.store, _card_run_out=AutomationService._card_run_out), card, 10))["runs"]
+
+    assert (listed["attempt_count"], listed["tries_used"]) == (2, 1)
 
 
 @pytest.mark.asyncio

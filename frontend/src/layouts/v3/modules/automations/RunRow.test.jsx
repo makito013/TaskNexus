@@ -395,6 +395,20 @@ describe('RunRow while it waits (card 443)', () => {
     expect(text()).not.toContain(' · em ')
   })
 
+  const restarted = [{ code: 'conversation_restarted', reason: 'resume_unavailable' }]
+
+  it('does not call the new chat of a restarted run the same chat after a failure', () => {
+    setup(waitingRun({ resumes_chat: true, warnings: restarted }))
+    expect(text()).toContain('Continua no chat novo.')
+    expect(text()).not.toContain('mesmo chat')
+  })
+
+  it('does not call the new chat of a restarted run the same chat while it waits for the limit', () => {
+    setup(limitWaitRun({ resumes_chat: true, warnings: restarted }))
+    expect(text()).toContain('No chat novo. Esta espera não gasta tentativa.')
+    expect(text()).not.toContain('mesmo chat')
+  })
+
   it('says only that the conversation is busy, even after a limit', () => {
     setup(limitWaitRun({ waiting_for_chat: true }))
     expect(text()).toBe('Esperando a conversa ficar livre.')

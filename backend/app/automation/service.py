@@ -971,7 +971,9 @@ class AutomationService:
         """The automation runs of one card, newest first (card 415): the "Runs" section of the card and `ver_card`. The
         history outlives the chats of the runs, which the retention erases."""
         rows = await self.store.list_card_runs(card_id, limit)
-        return {"runs": [self._card_run_out(row) for row in rows], "total": await self.store.count_card_runs(card_id)}
+        attempts = await self.store.attempts_of_runs([row["id"] for row in rows])
+        runs = [self._card_run_out(row, attempts[row["id"]]) for row in rows]
+        return {"runs": runs, "total": await self.store.count_card_runs(card_id)}
 
     async def last_runs_of_cards(self, card_ids: list[int]) -> dict[int, dict]:
         """The `last_run` of each card of the board that has one (card 424): the choice is the store's, the text of the
@@ -980,7 +982,7 @@ class AutomationService:
         return {card_id: {k: v for k, v in run.items() if k != "card_id"} for card_id, run in runs.items()}
 
     @staticmethod
-    def _card_run_out(run: dict) -> dict:
+    def _card_run_out(run: dict, attempts: list[dict]) -> dict:
         """Compact and without the text of a conversation: the warnings go as their codes only."""
         return {
             "id": run["id"], "automation_id": run["automation_id"], "automation_name": run["automation_name"],
@@ -988,7 +990,9 @@ class AutomationService:
             "on_finish_state": run["on_finish_state"], "failure_kind": run["failure_kind"],
             "failure_detail": run["failure_detail"],
             "warnings": [w["code"] for w in run["warnings"] or [] if isinstance(w, dict) and w.get("code")],
-            "attempt_count": run["attempt_count"], "queued_at": run["queued_at"], "started_at": run["started_at"],
+            "attempt_count": run["attempt_count"],
+            "tries_used": retry_policy.tries_used(run["attempt_count"], attempts),
+            "queued_at": run["queued_at"], "started_at": run["started_at"],
             "ended_at": run["ended_at"], "repeat_count": run["repeat_count"],
         }
 
