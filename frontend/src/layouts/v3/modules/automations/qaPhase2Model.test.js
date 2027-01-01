@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  applyTrigger, customMaxChars, emptyForm, formFromAutomation, lossyChars, requiredParamNames, toInput, usedParamNames, validateForm,
+  applyTrigger, emptyForm, formFromAutomation, requiredParamNames, toInput, usedParamNames, validateForm,
 } from './editorModel.js'
 import { onFinishRows } from './onFinishModel.js'
 import { CAPABILITIES, BOARD_COLUMNS, automation, eventAutomation } from './automationsFixtures.js'
@@ -18,26 +18,6 @@ describe('QA phase 2 editor model', () => {
 
   it('rejects numeric looking junk in the retry field (hex, binary, exponent)', () => {
     for (const bad of ['0x5', '0b11', '1e1']) expect(fieldsOf(base({ retryMax: bad }))).toContain('retry_max')
-  })
-
-  it('applies the ceiling of the custom step per kind at the exact boundary', () => {
-    const codex = base({ agentId: 'codex', onFinish: { notify: false, moveEnabled: false, moveColumn: '', customEnabled: true, custom: 'a'.repeat(4000) } })
-    expect(fieldsOf(codex)).not.toContain('on_finish.custom')
-    expect(fieldsOf({ ...codex, onFinish: { ...codex.onFinish, custom: 'a'.repeat(4001) } })).toContain('on_finish.custom')
-    const claude = base({ onFinish: { notify: false, moveEnabled: false, moveColumn: '', customEnabled: true, custom: 'a'.repeat(20000) } })
-    expect(fieldsOf(claude)).not.toContain('on_finish.custom')
-    expect(fieldsOf({ ...claude, onFinish: { ...claude.onFinish, custom: 'a'.repeat(20001) } })).toContain('on_finish.custom')
-  })
-
-  it('accepts the legacy scalar ceiling and the per-kind object, and no ceiling when absent', () => {
-    expect(customMaxChars({ limits: { on_finish_custom_max_chars: 20000 } }, 'codex')).toBe(20000)
-    expect(customMaxChars({ limits: { on_finish_custom_max_chars: { claude: 20000, codex: 4000 } } }, 'codex')).toBe(4000)
-    expect(customMaxChars({ limits: {} }, 'claude')).toBeNull()
-  })
-
-  it('does not send the custom step for the terminal even if the form still has it', () => {
-    const form = base({ agentId: 'pwsh', command: 'echo $env:TN_CARD_ID', onFinish: { notify: true, moveEnabled: false, moveColumn: '', customEnabled: true, custom: 'x' } })
-    expect(toInput(form, OPEN).on_finish).toEqual({ notify: true })
   })
 
   it('blocks previous_column on every non move trigger and allows it on move triggers', () => {
@@ -102,18 +82,6 @@ describe('required parameter values of an event automation', () => {
     const form = base({ agentId: 'pwsh', command: 'echo $env:TN_PARAM_A', params: [{ name: 'a', type: 'text', label: 'A', value: '' }, { name: 'b', type: 'text', label: 'B', value: '' }] })
     expect(requiredParamNames(form, 'terminal')).toEqual(['a', 'b'])
     expect(fieldsOf(form)).toEqual(expect.arrayContaining(['params.a', 'params.b']))
-  })
-})
-
-describe('QA lossy characters of the codex notice', () => {
-  it('lists at most six distinct characters and none from Latin-1', () => {
-    expect(lossyChars('ção — “x” — … • € ✓ → ★')).toEqual(['—', '“', '”', '…', '•', '€'])
-    expect(lossyChars('\u00ff')).toEqual([])
-    expect(lossyChars('\u0100')).toEqual(['\u0100'])
-  })
-  it('names a picture as emoji and never lists an invisible character', () => {
-    expect(lossyChars('❤️')).toEqual(['❤'])
-    expect(lossyChars('👨‍👩').every((item) => item.trim() !== '' && item !== '\u200d')).toBe(true)
   })
 })
 

@@ -91,6 +91,17 @@ describe('AttentionProvider', () => {
     expect(result.current.sources).toMatchObject({ chats, terminals })
   })
 
+  it.each([
+    ['running', true],
+    ['queued', false],
+    ['waiting_retry', false],
+    ['succeeded', false],
+  ])('tells whether an automation is running: %s', async (status, runsActive) => {
+    automationsApi.fetchRuns.mockResolvedValue({ runs: [run({ id: 'r2', status })], next_before: null })
+    const { result } = await mount()
+    expect(result.current.runsActive).toBe(runsActive)
+  })
+
   it('keeps the chats when the runs fail', async () => {
     automationsApi.fetchRuns.mockRejectedValue(new Error('down'))
     const { result } = await mount()

@@ -13,8 +13,9 @@ const FAILED = Object.freeze({ status: 'failed', index: null })
 // choosing the new key). With an index already on screen it stays there, status 'ready', while the read is out;
 // a failed read keeps it and rejects. Without one (status 'failed', the "Tentar de novo") it goes back to
 // 'loading'. Only the answer of the latest read counts.
-export function useWorkspaceRegistry() {
-  const [registry, setRegistry] = useState(LOADING)
+// `initialIndex` (optional): an index already read elsewhere; the hook starts 'ready' with it and still reads once.
+export function useWorkspaceRegistry({ initialIndex = null } = {}) {
+  const [registry, setRegistry] = useState(() => (initialIndex ? { status: 'ready', index: initialIndex } : LOADING))
   const registryRef = useRef(registry)
   registryRef.current = registry
   const latestRef = useRef(0)

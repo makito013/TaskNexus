@@ -38,6 +38,7 @@ class EngineSwitcher:
         history_reader: Callable[[str, str], list],
         hub: Callable[[str], SessionHub],
         require_sdk: Callable[[], None],
+        refuse_during_run: Callable[[str], Awaitable[None]],
     ):
         self.store = store
         self.chat_store = chat_store
@@ -49,6 +50,7 @@ class EngineSwitcher:
         self._history_reader = history_reader
         self._hub = hub
         self._require_sdk = require_sdk
+        self._refuse_during_run = refuse_during_run
 
     async def switch(self, key: str, target: str, confirm: bool = False) -> dict:
         if target not in ("chat", "pty"):
@@ -116,6 +118,8 @@ class EngineSwitcher:
                 raise ChatError("session_not_found")
             if await self.store.get_engine(key) != "chat":
                 raise ChatError("engine_conflict", "not a chat")
+            # Again (the service asked before the lock): a run may have resumed the chat while this waited (C3).
+            await self._refuse_during_run(key)
             await self.manager.close(key, "switched_to_pty")
             await self.store.set_engine(key, "pty")
             # The chat data stays for a later switch back; the V2 terminate reads this mark to

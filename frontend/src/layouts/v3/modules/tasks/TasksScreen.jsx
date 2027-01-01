@@ -84,7 +84,7 @@ export default function TasksScreen() {
     // The failure panel of the screen is an alert already: announcing it here would read it twice.
     if (totalFailure) {
       const failure = { ...report, actions: [{ label: 'Tentar de novo', onClick: retry }] }
-      return retrying ? { ...failure, loading: true } : { ...failure, bubble: 'sticky' }
+      return retrying ? { ...failure, loading: true } : { ...failure, bubble: 'sticky', failed: true }
     }
     if (loading || counts.overdue === 0) return report
     const overdue = { ...report, actions: [{ label: 'Ver atrasadas', onClick: showOverdue }] }

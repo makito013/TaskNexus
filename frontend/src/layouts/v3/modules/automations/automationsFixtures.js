@@ -7,24 +7,24 @@ export const CAPABILITIES = {
   ],
   capabilities: {
     claude: {
-      agent_kind: 'claude', panel: 'chat', tool_allowlist: true, approve_all: true, slash_commands: true, template_mode: 'inline_data', send_followup: true,
+      agent_kind: 'claude', panel: 'chat', tool_allowlist: true, approve_all: true, slash_commands: true, template_mode: 'inline_data',
       max_duration_required: false, idle_end: false, never_waits_for_approval: 'guaranteed',
       limits: { max_duration_seconds: { min: 60, max: 21600, default: 7200 } },
     },
     codex: {
-      agent_kind: 'codex', panel: 'terminal', tool_allowlist: false, approve_all: false, slash_commands: false, template_mode: 'inline_data', send_followup: true,
+      agent_kind: 'codex', panel: 'terminal', tool_allowlist: false, approve_all: false, slash_commands: false, template_mode: 'inline_data',
       max_duration_required: true, idle_end: true, never_waits_for_approval: 'sandbox',
       limits: { max_duration_seconds: { min: 60, max: 21600, default: 1800 }, idle_end_seconds: { min: 30, max: 1800, default: 180 } },
     },
     terminal: {
-      agent_kind: 'terminal', panel: 'terminal', tool_allowlist: false, approve_all: false, slash_commands: false, template_mode: 'env', send_followup: false,
+      agent_kind: 'terminal', panel: 'terminal', tool_allowlist: false, approve_all: false, slash_commands: false, template_mode: 'env',
       max_duration_required: true, idle_end: false, never_waits_for_approval: 'not_guaranteed',
       limits: { max_duration_seconds: { min: 60, max: 21600, default: 1800 } },
     },
     // Lot 3.5 F5: the Antigravity (`agy`), one task per process, only with a confirmed "Aprovar tudo" (C23.3).
     gemini: {
       agent_kind: 'gemini', panel: 'terminal', tool_allowlist: false, approve_all: true, approve_all_required: true, slash_commands: false,
-      template_mode: 'inline_data', send_followup: false, structured_rate_limit: false, max_duration_required: true, idle_end: false,
+      template_mode: 'inline_data', structured_rate_limit: false, max_duration_required: true, idle_end: false,
       never_waits_for_approval: 'guaranteed',
       limits: { max_duration_seconds: { min: 60, max: 21600, default: 1800 } },
     },
@@ -40,7 +40,7 @@ export const CAPABILITIES = {
     { name: 'Read', group: 'read', label: 'Ler arquivos dentro das pastas do projeto' },
     { name: 'Bash', group: 'shell', label: 'Rodar comandos no Bash' },
   ],
-  // Phase 2 (contract C12, with the divergence of the B: the custom step limit is per kind).
+  // Phase 2 (contract C12).
   triggers: [
     { event: 'manual', needs: null, required: false, variables: ['card.title', 'card.id', 'trigger.date'] },
     { event: 'created', needs: 'column', required: false, variables: ['card.title', 'card.id', 'trigger.date'] },
@@ -54,11 +54,10 @@ export const CAPABILITIES = {
   ],
   schedule_kinds: ['once', 'interval', 'daily', 'weekly', 'before_due'],
   trigger_fields: ['titulo', 'descricao', 'tipo', 'prioridade', 'prazo', 'projeto_id'],
-  codex_lossy_chars_hint: { range: 'outside U+0000-U+00FF', examples: ['—', '–', '“', '”', '‘', '’', '…', '•', '€', '✓', '→'] },
   limits: {
     retry_max: { min: 0, max: 20, default: 6 },
+    max_concurrent_runs: { min: 1, max: 3 },
     chain: { max_depth: 3, max_fires_per_hour: 3, queue_max: 20, event_delay_seconds: 5 },
-    on_finish_custom_max_chars: { claude: 20000, codex: 4000 },
     param_value_max_chars: 2000,
     schedule: {
       interval_minutes: { min: 10, max: 10080 }, days_before: { min: 0, max: 365 }, preview_count: 5, pending_max: 200,
@@ -72,7 +71,7 @@ export const CAPABILITIES = {
     { value: 'sonnet', display_name: 'Sonnet' },
     { value: 'haiku', display_name: 'Haiku' },
   ],
-  warning_codes: ['tools_denied', 'retries_exhausted', 'move_skipped', 'on_finish_failed', 'on_finish_interrupted', 'on_finish_tools_denied', 'notify_unavailable', 'agent_switched', 'slash_command_unknown'],
+  warning_codes: ['tools_denied', 'retries_exhausted', 'move_skipped', 'on_finish_failed', 'on_finish_interrupted', 'on_finish_tools_denied', 'notify_unavailable', 'agent_switched', 'slash_command_unknown', 'conversation_restarted'],
 }
 
 // The columns of the Board the editor and the dialogs read (GET /api/board/columns).
@@ -88,7 +87,7 @@ export const automation = (extra = {}) => ({
   allowed_tools: ['Read'], approve_all_confirmed: false, model: null, max_duration_seconds: 7200, idle_end_seconds: null,
   enabled: true, active_runs: 0, last_run: null,
   // Phase 2: an automation of phase 1 has no trigger config, no final step and (after the migration) no retries.
-  trigger_config: {}, on_finish: {}, retry_max: 0, fire_count: 0, last_fired_at: null, dedup_discarded_count: 0, waiting_runs: 0, problems: [],
+  trigger_config: {}, on_finish: {}, retry_max: 0, max_concurrent_runs: null, fire_count: 0, last_fired_at: null, dedup_discarded_count: 0, waiting_runs: 0, problems: [],
   ...extra,
 })
 
@@ -98,19 +97,30 @@ export const eventAutomation = (extra = {}) => automation({
   command: 'Revise {{card.title}} (veio de {{card.previous_column}})', enabled: false, retry_max: 1, ...extra,
 })
 
+// The chat the server says "Abrir chat" goes to: the one of the last attempt that opened one.
+const lastChatKey = (attempts = []) => [...attempts].reverse().find((attempt) => attempt.chat_session_key)?.chat_session_key ?? null
+
 export const run = (extra = {}) => ({
   id: 'run-1', automation_id: 7, automation_name: 'Revisar card', status: 'queued', trigger_source: 'manual', agent_kind: 'claude',
   permission_mode: 'tool_list', card_id: 132, card: { id: 132, title: 'Corrigir login' }, project_ref: 'tasknexus', attempt_count: 0,
   warnings: [], failure_kind: null, attempts: [], queued_at: 1765300100, started_at: null, ended_at: null,
   retry_max: 0, next_attempt_at: null, chain_depth: 0, parent_run_id: null, repeat_count: 0, trigger_detail: {},
-  main_outcome: null, on_finish_state: null, attention_at: null, ...extra,
+  main_outcome: null, on_finish_state: null, attention_at: null, limit_waits: 0, limit_wait: false, waiting_for_chat: false,
+  resumes_chat: false, chat_session_key: lastChatKey(extra.attempts), ...extra,
 })
 
 // A run that failed with a passing error and waits for its next attempt (3 attempts allowed, 1 done).
 export const waitingRun = (extra = {}) => run({
   id: 'run-wait', status: 'waiting_retry', trigger_source: 'card_event', attempt_count: 1, retry_max: 2, next_attempt_at: 1765303000,
-  failure_kind: null, attempts: [{ attempt_no: 1, agent_id: 'claude-main', status: 'failed', error_kind: 'rate_limited', resets_at: 1765302940 }],
+  failure_kind: null, attempts: [{ attempt_no: 1, agent_id: 'claude-main', status: 'failed', error_kind: 'process_exited' }],
   trigger_detail: { event: 'entered_column', from_column: 'doing', to_column: 'review', field: null, cause_run_id: null }, ...extra,
+})
+
+// A run refused by the usage limit, waiting for it to end in the chat it was in: no try was spent.
+export const limitWaitRun = (extra = {}) => waitingRun({
+  id: 'run-limit', retry_max: 0, tries_used: 0, limit_waits: 1, limit_wait: true, resumes_chat: true,
+  attempts: [{ attempt_no: 1, agent_id: 'claude-main', status: 'failed', error_kind: 'rate_limited', resets_at: 1765302940, chat_session_key: 'chat-1' }],
+  ...extra,
 })
 
 // -- phase 3: time triggers (shapes answered by the instance of the B9, `live-p3/b9-*.json`) -------------------------------

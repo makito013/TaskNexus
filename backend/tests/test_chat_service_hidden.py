@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sqlite3
 from functools import partial
+from functools import partial
 
 import pytest
 
@@ -86,14 +87,14 @@ def test_a_person_writing_in_a_hidden_chat_brings_it_back(env):
 
 
 def test_the_follow_up_of_the_run_does_not_unhide(env):
-    """`send_unattended_followup` is the run talking, never a person (it is only possible while the policy is on)."""
+    """The `followup` command is the run talking, never a person (it is only possible while the policy is on)."""
     key = _create_automation_chat(env)
     conn = sqlite3.connect(env.db)
     with conn:
         conn.execute("UPDATE chat_sessions SET hidden_at = 1.0 WHERE session_key = ?", (key,))
     conn.close()
 
-    _call(env, env.main.chat_service.send_unattended_followup, key, "the final step")
+    env.client.portal.call(partial(env.main.chat_service.manager.get(key).submit, "followup", text="go on"))
 
     assert _hidden_at(env, key) == 1.0
 

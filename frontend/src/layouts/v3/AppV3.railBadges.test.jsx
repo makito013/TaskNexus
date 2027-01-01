@@ -386,7 +386,7 @@ describe('the news badge', () => {
 describe('the plain menu', () => {
   it('is chosen in Configurações, at once, with the same badges and the assistant untouched', async () => {
     chats = [asking()]
-    const view = await open('/settings')
+    const view = await open('/settings?section=assistant')
     const robot = () => screen.getByRole('button', { name: /^Assistente/ })
     expect(document.querySelectorAll('.v3-rail .v3-pet').length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('radio', { name: 'Menu normal (ícones e nomes)' }))

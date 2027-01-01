@@ -25,6 +25,8 @@ const V3_CHAIN_SOURCES = [
   './bootV3.jsx',
   './AppV3.jsx',
   './AppV3.css',
+  './chatOpenTransition.js',
+  './chatOpenTransition.css',
   './theme/base.css',
   './theme/tokens.css',
   './theme/fonts.css',
@@ -119,6 +121,8 @@ const V3_CHAIN_SOURCES = [
   './modules/settings/SettingsScreen.jsx',
   './modules/settings/GeneralSettings.jsx',
   './modules/settings/AssistantSettings.jsx',
+  './modules/settings/NotificationSettings.jsx',
+  './modules/settings/BoardSettings.jsx',
   './modules/settings/SettingsParts.jsx',
 ]
 

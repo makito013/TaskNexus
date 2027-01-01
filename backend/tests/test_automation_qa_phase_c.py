@@ -16,7 +16,8 @@ from tests.test_automation_runner_retry import (  # noqa: F401 - `retry_rig` is 
 from tests.test_automation_waiting_actions import refused, waiting_run
 
 NOW = 1_000_000.0
-WEEK = 7 * 24 * 3600
+DAY = 24 * 3600
+WEEK = 7 * DAY
 
 
 # -- resets_at boundaries (CA15) ----------------------------------------------------------------------------------
@@ -25,8 +26,8 @@ WEEK = 7 * 24 * 3600
 @pytest.mark.parametrize("resets_at,expected", [
     (NOW, NOW + 60),                      # equal to now: not in the future, table wait of retry 1
     (NOW + 0.001, NOW + 0.001 + 60),
-    (NOW + WEEK, NOW + WEEK + 60),        # exactly 7 days: still trusted
-    (NOW + WEEK + 0.001, NOW + 60),       # a hair over: table
+    (NOW + WEEK, NOW + WEEK + 60),
+    (NOW + 30 * DAY + 1, NOW + 60),       # more than 30 days away is not trusted: table (card 443, C10)
     (NOW - 5, NOW + 60),
     (math.inf, NOW + 60),
     (-math.inf, NOW + 60),
@@ -34,7 +35,10 @@ WEEK = 7 * 24 * 3600
     (None, NOW + 60),
 ])
 def test_resets_at_boundaries(resets_at, expected):
-    assert retry_policy.next_attempt_at(NOW, 1, resets_at) == expected
+    attempt = {"status": "failed", "agent_kind": "claude", "error_kind": "rate_limited", "resets_at": resets_at,
+               "started_at": NOW, "ended_at": NOW}
+    decision = retry_policy.decide_failure("claude", [attempt], 1, 1, "rate_limited", 429, NOW)
+    assert decision.next_attempt_at == expected
 
 
 @pytest.mark.parametrize("n,wait", [(0, 60), (-3, 60), (1, 60), (2, 300), (3, 900), (4, 3600), (5, 3600), (500, 3600)])
@@ -77,14 +81,14 @@ async def test_claude_turn_failed_with_5xx_waits_and_without_status_does_not(ret
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_with_resets_beyond_a_week_uses_the_table(retry_rig):
+async def test_rate_limit_with_resets_beyond_thirty_days_uses_the_table(retry_rig):
     rig = retry_rig
     automation = await rig.automation(trigger_type="manual", retry_max=2)
     run = await run_now(rig, automation, await rig.card())
     await attempt_opened(rig, rig.executor, 1)
     start = rig.clock()
 
-    row = await fail_last(rig, run["id"], RateLimited(resets_at=start + WEEK + 10))
+    row = await fail_last(rig, run["id"], RateLimited(resets_at=start + 30 * DAY + 10))
 
     assert row["status"] == "waiting_retry" and row["next_attempt_at"] == start + 60
 

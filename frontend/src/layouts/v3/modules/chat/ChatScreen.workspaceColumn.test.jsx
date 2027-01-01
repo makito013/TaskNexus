@@ -164,7 +164,8 @@ describe('scope: the screen the chat was opened from (backTo)', () => {
     await renderScreen({ backTo: '/projects' })
     expect(list().getAttribute('aria-label')).toBe('Chats de todos os projetos')
     expect(toggle('xis').textContent).toContain('Estudos')
-    expandFolder('xis')
+    // it arrives with the folds of Projetos, where nothing is folded
+    expect(toggle('xis').getAttribute('aria-expanded')).toBe('true')
     expect(has('Chat de estudo')).toBe(true)
   })
 

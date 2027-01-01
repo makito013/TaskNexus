@@ -140,7 +140,7 @@ def test_every_failure_code_the_backend_can_emit_is_a_reason_code_of_the_client_
     import re
     from pathlib import Path
 
-    from app.automation import errors
+    from app.automation import errors, retry_policy
 
     package = Path(errors.__file__).parent
     emitted = set()
@@ -150,6 +150,9 @@ def test_every_failure_code_the_backend_can_emit_is_a_reason_code_of_the_client_
         emitted |= set(re.findall(r'\b(?:StartError|PreflightError)\("(\w+)"', text))
         emitted |= set(re.findall(r'\bfailure_kind="(\w+)"', text))
     assert emitted, "the scan found nothing: the patterns are stale"
+    # Card 443: these live only on an `abandoned` attempt (and as the `reason` of `conversation_restarted`); a run never
+    # ends with one.
+    emitted -= retry_policy.NO_TRY_KINDS
     assert emitted <= set(errors.REASON_CODES), emitted - set(errors.REASON_CODES)
 
 

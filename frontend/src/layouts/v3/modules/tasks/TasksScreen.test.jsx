@@ -130,7 +130,7 @@ describe('TasksScreen', () => {
     })
     expect(lastReport(report).actions.map((action) => action.label)).toEqual(['Tentar de novo'])
     // the alert above is already read: the report opens a bubble and is not announced
-    expect(lastReport(report)).toMatchObject({ bubble: 'sticky' })
+    expect(lastReport(report)).toMatchObject({ bubble: 'sticky', failed: true })
     expect(lastReport(report)).not.toHaveProperty('announce')
 
     const callsBefore = api.fetchCards.mock.calls.length
@@ -144,7 +144,7 @@ describe('TasksScreen', () => {
     await screen.findByRole('alert')
     const before = report.mock.calls.length
     await act(async () => { lastReport(report).actions[0].onClick() })
-    await waitFor(() => expect(lastReport(report)).toMatchObject({ bubble: 'sticky' }))
+    await waitFor(() => expect(lastReport(report)).toMatchObject({ bubble: 'sticky', failed: true }))
     const during = report.mock.calls.slice(before).map(([content]) => content).filter((content) => content?.loading)
     expect(during).toHaveLength(1)
     expect(during[0]).not.toHaveProperty('bubble')
@@ -394,6 +394,8 @@ describe('TasksScreen', () => {
     })
     expect(content.actions.map((action) => action.label)).toEqual(['Ver atrasadas'])
     expect(content).toMatchObject({ bubble: 'sticky', announce: true })
+    // Late tasks are not a failure: the pet must not look broken.
+    expect(content.failed).toBeUndefined()
 
     await act(async () => { content.actions[0].onClick() })
     expect(filter('Atrasadas').getAttribute('aria-pressed')).toBe('true')

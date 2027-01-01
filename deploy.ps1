@@ -109,6 +109,39 @@ Exemplo (cópia consistente mesmo com a produção no ar):
     Write-Warning "SESSIONS_DB=$($env:SESSIONS_DB) está setado: este deploy vai usar esse banco, não o backend\sessions.db. Se sobrou de um -V3, rode `$env:SESSIONS_DB = `$null e repita."
 }
 
+# Card file folders. The copy of the database keeps the card ids, so with the
+# production folders the -V3 instance would write into them (and the backend
+# refuses to erase anything there). -V3 gets its own folders, next to the copy.
+#
+# $env: outlives the script in the terminal: a normal deploy after a -V3 must
+# drop the "-v3" folders, or production would store attachments in them, and a
+# new -V3 must recompute them, because the copy may be somewhere else now.
+foreach ($Root in @(
+    @{ Name = 'BOARD_ATTACHMENTS_ROOT'; Folder = 'board_attachments' },
+    @{ Name = 'BOARD_UPLOADS_ROOT'; Folder = 'board_uploads' }
+)) {
+    $Current = [Environment]::GetEnvironmentVariable($Root.Name)
+    if ($Current -and $Current.TrimEnd('\', '/') -like '*-v3') {
+        # Not SetEnvironmentVariable($null): on pwsh 7.5+ that leaves an empty
+        # string behind, and the backend would fail to start on it.
+        Remove-Item "Env:$($Root.Name)"
+        $Current = $null
+    }
+    if ($V3) {
+        if (-not $Current) {
+            $Current = Join-Path (Split-Path -Parent $V3Db) "$($Root.Folder)-v3"
+            [Environment]::SetEnvironmentVariable($Root.Name, $Current)
+        }
+        $Current = [IO.Path]::GetFullPath($Current, $BackendDir)
+        Write-Host "==> V3 usando $($Root.Name)=$Current"
+        if ($Current.TrimEnd('\', '/') -ieq (Join-Path $BackendDir $Root.Folder)) {
+            throw "$($Root.Name) aponta para a pasta da produção: esta instância escreveria e apagaria arquivos lá. Rode Remove-Item Env:$($Root.Name) e repita."
+        }
+    } elseif ($Current) {
+        Write-Warning "$($Root.Name)=$Current está setado: este deploy vai usar essa pasta, não a backend\$($Root.Folder)."
+    }
+}
+
 $BuildScript = if ($V3) { 'build:v3' } else { 'build' }
 Write-Host "==> Buildando frontend (npm run $BuildScript)..."
 Push-Location $FrontendDir

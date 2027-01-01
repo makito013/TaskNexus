@@ -71,6 +71,18 @@ describe('CardRuns: a run', () => {
     expect(warned.textContent.match(/ações negadas/g)).toHaveLength(1)
   })
 
+  it('counts the tries the server says were spent, not the waits for the usage limit', async () => {
+    render(<CardRuns onLoad={() => Promise.resolve({
+      runs: [run('one', { attempt_count: 3, tries_used: 1 }), run('two', { attempt_count: 3, tries_used: 2 })],
+      total: 2,
+    })} />)
+    await waitFor(() => expect(within(section()).getAllByRole('listitem')).toHaveLength(2))
+    const [one, two] = within(section()).getAllByRole('listitem')
+
+    expect(one.textContent).not.toContain('tentativas')
+    expect(two.textContent).toContain('2 tentativas')
+  })
+
   it('tells the outcome of the final step and of the main work when they differ from the state', async () => {
     render(<CardRuns onLoad={() => Promise.resolve({
       runs: [run('a', { status: 'failed', main_outcome: 'succeeded', on_finish_state: 'failed' })], total: 1,

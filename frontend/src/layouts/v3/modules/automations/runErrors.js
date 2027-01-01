@@ -39,8 +39,6 @@ const SAVE_REFUSALS = {
   tool_unknown: () => 'O servidor não reconhece uma das ferramentas da lista.',
   tool_not_allowed: () => 'Uma das ferramentas da lista não pode ser liberada numa automação.',
   capability_unsupported: (error) => {
-    // The terminal and the Antigravity take no second turn (Designer F5.2).
-    if (error.field === 'on_finish.custom') return 'Este agente não tem segundo passo.'
     if (error.field === 'permission_mode') return 'Este agente só roda com permissão total confirmada.'
     if (error.field === 'allowed_tools') return 'Este agente não aceita a lista de ferramentas.'
     return 'Este agente não suporta o que foi escolhido aqui.'
@@ -79,6 +77,7 @@ const SAVE_REFUSALS = {
   timezone_invalid: () => 'Esse fuso não existe. Use o formato Região/Cidade, como America/Sao_Paulo.',
   tzdata_missing: () => 'O servidor está sem o pacote de fusos horários (tzdata). Instale o pacote no servidor e reinicie.',
   retry_max_out_of_range: () => 'De 0 a 20.',
+  max_concurrent_runs_out_of_range: () => 'Use de 1 até o teto do servidor, ou deixe vazio.',
   automation_not_found: () => 'Esta automação não existe mais.',
 }
 

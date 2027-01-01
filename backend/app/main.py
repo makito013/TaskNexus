@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import json
+import logging
 import mimetypes
 import socket
 import sys
@@ -24,6 +25,7 @@ from pydantic import ValidationError
 from dotenv import load_dotenv
 from app.background_notice import is_keep_running, with_keep_running_instruction
 from app.conversation_store import ConversationStore
+from app.card_file_retention import BoardFilesError, CardFileRetention
 from app.chat.availability import CliResolver, sdk_status, warn_if_session_env_inherited
 from app.automation_pty_host import (
     AutomationPtyHost, ReservedSessionKeyError, default_retention_seconds,
@@ -49,7 +51,7 @@ from app.chat.engine import SpawnFailed
 from app.chat.errors import ChatCommandError
 from app.chat.manager import ChatManager
 from app.chat.sdk_engine import AgentSdkEngine
-from app.chat.service import ChatConfig, ChatService
+from app.chat.service import AUTOMATION_RUN_ENV, ChatConfig, ChatService
 from app.chat.store import ChatStore
 from app.task_store import TaskStore
 from app.agent_store import GlobalAgentStore
@@ -122,6 +124,11 @@ from app.models import (
     AppearanceUpdateRequest,
     NotificationSettings,
     NotificationSettingsUpdateRequest,
+    BoardSettings,
+    BoardSettingsUpdateRequest,
+    BoardFilesUsage,
+    BoardFilesPurgeRequest,
+    BoardFilesPurgeResult,
     PushSubscriptionRequest,
     PushSubscriptionDeleteRequest,
     VapidPublicKeyResponse,
@@ -152,18 +159,14 @@ FRONTEND_DIST = os.getenv(
 # aceita override via env var para permitir isolamento total em testes de
 # integração (mesmo padrão de SESSIONS_DB acima), sem escrever no
 # board_uploads/ real do repo.
-BOARD_UPLOADS_ROOT = os.getenv(
-    "BOARD_UPLOADS_ROOT",
-    os.path.join(os.path.dirname(__file__), "..", "board_uploads"),
-)
+DEFAULT_BOARD_UPLOADS_ROOT = os.path.join(os.path.dirname(__file__), "..", "board_uploads")
+BOARD_UPLOADS_ROOT = os.getenv("BOARD_UPLOADS_ROOT") or DEFAULT_BOARD_UPLOADS_ROOT
 # Card file attachments (any type: .md, .pdf, .html…). Deliberately NOT under
 # BOARD_UPLOADS_ROOT, which is a plain StaticFiles mount: an uploaded .html
 # there would run same-origin. These are served only through
 # /api/card-attachments/{id}/..., which adds the sandbox CSP (file_serving).
-BOARD_ATTACHMENTS_ROOT = os.getenv(
-    "BOARD_ATTACHMENTS_ROOT",
-    os.path.join(os.path.dirname(__file__), "..", "board_attachments"),
-)
+DEFAULT_BOARD_ATTACHMENTS_ROOT = os.path.join(os.path.dirname(__file__), "..", "board_attachments")
+BOARD_ATTACHMENTS_ROOT = os.getenv("BOARD_ATTACHMENTS_ROOT") or DEFAULT_BOARD_ATTACHMENTS_ROOT
 CARD_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024
 
 # --- Canal de callback dos hooks (Fase 0) -----------------------------------
@@ -194,6 +197,14 @@ task_store = TaskStore(db_path=SESSIONS_DB)
 agent_store = GlobalAgentStore(db_path=SESSIONS_DB)
 card_store = CardStore(db_path=SESSIONS_DB)
 settings_store = SettingsStore(db_path=SESSIONS_DB)
+# Files of done cards: space in use, "Excluir agora" and the periodic pass. The defaults are what lets it recognize a
+# test instance (a copy of the database) that points at the real folders, and refuse to erase.
+card_file_retention = CardFileRetention(
+    card_store=card_store, settings_store=settings_store,
+    attachments_root=lambda: BOARD_ATTACHMENTS_ROOT, uploads_root=lambda: BOARD_UPLOADS_ROOT,
+    default_db_path=os.path.join(os.path.dirname(__file__), "..", "sessions.db"),
+    default_attachments_root=DEFAULT_BOARD_ATTACHMENTS_ROOT, default_uploads_root=DEFAULT_BOARD_UPLOADS_ROOT,
+)
 push_store = PushSubscriptionStore(db_path=SESSIONS_DB)
 # Abas do visualizador de arquivos (Fase V, Parte 6) — ver viewer_store.py.
 viewer_store = ViewerStore(db_path=SESSIONS_DB)
@@ -625,6 +636,9 @@ async def _configure_automation_zone() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # A backend restarted by the agent of an automation inherits its mark (card 443): every ordinary chat and terminal
+    # opened from here would carry it.
+    os.environ.pop(AUTOMATION_RUN_ENV, None)
     warn_if_session_env_inherited()
     await store.initialize()
     await task_store.initialize()
@@ -664,6 +678,7 @@ async def lifespan(app: FastAPI):
     # `end_unattended`): hide what ended, then erase what ended long ago. It prints its own line and never raises.
     await chat_retention.run_boot_pass()
     chat_retention.start()
+    card_file_retention.start()
     trigger_dispatcher.start()
     # print(), não logging: --log-level warning (uso em produção, deploy.sh)
     # suprime até o banner "Uvicorn running on..." do próprio uvicorn, deixando
@@ -679,6 +694,10 @@ async def lifespan(app: FastAPI):
         await chat_retention.shutdown()
     except Exception as exc:  # noqa: BLE001
         print(f"==> AVISO: o encerramento da retenção de chats falhou: {exc!r}", flush=True)
+    try:
+        await card_file_retention.shutdown()
+    except Exception as exc:  # noqa: BLE001
+        print(f"==> AVISO: o encerramento da limpeza de arquivos de cards falhou: {exc!r}", flush=True)
     # The dispatcher before the runner: no event may queue a run into a runner that is stopping.
     try:
         await trigger_dispatcher.shutdown()
@@ -1785,6 +1804,45 @@ async def update_notification_settings(body: NotificationSettingsUpdateRequest):
     return await _notification_settings_response()
 
 
+def _board_files_http_error(exc: BoardFilesError) -> HTTPException:
+    status_code = 500 if exc.code == "files_unavailable" else 409
+    return HTTPException(status_code=status_code, detail={"code": exc.code, "message": exc.message, **exc.extra})
+
+
+@app.get("/api/settings/board", response_model=BoardSettings)
+async def get_board_settings():
+    return await settings_store.get_board()
+
+
+@app.put("/api/settings/board", response_model=BoardSettings)
+async def update_board_settings(body: BoardSettingsUpdateRequest):
+    """409 `confirmation_required` (with `files` and `bytes`) when the period would erase files right away; repeat with
+    `confirm_expired: true`. Nothing is saved on any error."""
+    try:
+        return await card_file_retention.save_retention_days(
+            body.done_files_retention_days, confirm_expired=body.confirm_expired
+        )
+    except BoardFilesError as exc:
+        raise _board_files_http_error(exc) from exc
+
+
+@app.get("/api/board/files/usage", response_model=BoardFilesUsage)
+async def get_board_files_usage():
+    try:
+        return await card_file_retention.usage()
+    except BoardFilesError as exc:
+        raise _board_files_http_error(exc) from exc
+
+
+@app.post("/api/board/files/purge", response_model=BoardFilesPurgeResult)
+async def purge_board_files(body: BoardFilesPurgeRequest):
+    """Erases for good the files of done cards that were eligible at `as_of`, whatever the configured period."""
+    try:
+        return await card_file_retention.purge(body.as_of)
+    except BoardFilesError as exc:
+        raise _board_files_http_error(exc) from exc
+
+
 # ─── Web Push (Phase 3) ────────────────────────────────────────────────────
 # Registered here, alongside the other /api routes, so they sit far ahead of
 # the SPA catch-all at the bottom of this file — a push route shadowed by the
@@ -2679,9 +2737,31 @@ async def _require_valid_card_status(status: str | None) -> None:
         raise HTTPException(status_code=400, detail=erro)
 
 
+# Whether the last read of the runs of the board failed: the board is read every 5 s, so only the change is logged.
+_card_last_runs_failing = False
+
+
+async def _attach_last_runs(cards: list[dict]) -> None:
+    """Give every card and nested subcard its own `last_run`, with one read. A failure leaves them all without it: the
+    board (and its questions) matters more than the run signal."""
+    global _card_last_runs_failing
+    every_card = [card for top in cards for card in (top, *top.get("subcards", []))]
+    try:
+        runs = await automation_service.last_runs_of_cards([card["id"] for card in every_card])
+    except Exception as exc:
+        if not _card_last_runs_failing:
+            logging.getLogger(__name__).warning("could not read the last runs of the cards: %s", type(exc).__name__)
+        _card_last_runs_failing = True
+        return
+    _card_last_runs_failing = False
+    for card in every_card:
+        card["last_run"] = runs.get(card["id"])
+
+
 @app.get("/api/cards", response_model=list[Card])
 async def list_cards(projeto_id: list[str] | None = Query(default=None)):
     cards = await card_store.list_top_level(projeto_id)
+    await _attach_last_runs(cards)
     return [Card(**_hydrate_card_images(c)) for c in cards]
 
 

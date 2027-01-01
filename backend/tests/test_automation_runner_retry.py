@@ -128,11 +128,11 @@ async def test_a_failure_outside_the_table_never_waits_even_with_tries_left(retr
     assert final["warnings"] == []  # not retryable: no `retries_exhausted`
 
 
-# -- a new chat per attempt, from the snapshot (CA16) ------------------------------------------------------------
+# -- the same chat on every attempt, from the snapshot (CA16, card 443) ------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_each_retry_opens_new_chat_key_and_closes_previous(retry_rig):
+async def test_each_retry_goes_on_in_the_same_chat_closed_before_the_wait(retry_rig):
     rig = retry_rig
     automation = await rig.automation(trigger_type="manual", retry_max=2)
     run = await run_now(rig, automation, await rig.card())
@@ -154,7 +154,9 @@ async def test_each_retry_opens_new_chat_key_and_closes_previous(retry_rig):
     await reach_due(rig, waiting)
     await attempt_opened(rig, rig.executor, 2)
     attempts = await until(lambda: _two_attempts(rig, run["id"]))
-    assert [a["chat_session_key"] for a in attempts] == ["chat-1", "chat-2"]
+    assert [a["chat_session_key"] for a in attempts] == ["chat-1", "chat-1"]
+    assert [spec.resume_session_key for spec in rig.executor.specs] == [None, "chat-1"]
+    assert rig.executor.specs[1].resume_ended_at == attempts[0]["ended_at"]
     assert rig.executor.specs[1].attempt_id != rig.executor.specs[0].attempt_id
     assert rig.executor.specs[1].attempt_no == 2
 
@@ -548,7 +550,7 @@ async def test_when_no_end_can_be_written_the_run_stays_running_for_the_boot_and
 
 
 @pytest.mark.asyncio
-async def test_a_retry_names_its_new_chat_with_the_number_of_the_run(retry_rig):
+async def test_every_attempt_carries_the_same_name_for_a_new_chat(retry_rig):
     rig = retry_rig
     automation = await rig.automation(trigger_type="manual", retry_max=1, command="check the build")
     run = await run_now(rig, automation, None)

@@ -202,8 +202,8 @@ describe('islandNoticeOf', () => {
   const live = { pendingCount: 0, running: false, turnKey: 42, replayComplete: true }
 
   it.each([
-    ['not found', { notFound: true, running: true, replayComplete: false }, { announce: true }],
-    ['failed', { failed: true, pendingCount: 1, replayComplete: false }, { announce: true }],
+    ['not found', { notFound: true, running: true, replayComplete: false }, { announce: true, failed: true }],
+    ['failed', { failed: true, pendingCount: 1, replayComplete: false }, { announce: true, failed: true }],
     ['waiting, even with the turn running', { pendingCount: 1, running: true }, { announce: true, waiting: true }],
     ['working', { running: true, subagentsWorking: 1 }, { bubble: 'brief', announce: true, turnKey: 42, waiting: false }],
     ['sub-agents left running', { subagentsWorking: 1 }, { announce: true, waiting: false }],

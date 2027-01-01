@@ -63,10 +63,10 @@ def test_capabilities_row_and_limits(env):
     gemini = body["capabilities"]["gemini"]
     assert {key: gemini[key] for key in (
         "agent_kind", "panel", "tool_allowlist", "approve_all", "approve_all_required", "slash_commands", "template_mode",
-        "send_followup", "structured_rate_limit", "never_waits_for_approval", "max_duration_required", "idle_end",
+        "structured_rate_limit", "never_waits_for_approval", "max_duration_required", "idle_end",
     )} == {
         "agent_kind": "gemini", "panel": "terminal", "tool_allowlist": False, "approve_all": True,
-        "approve_all_required": True, "slash_commands": False, "template_mode": "inline_data", "send_followup": False,
+        "approve_all_required": True, "slash_commands": False, "template_mode": "inline_data",
         "structured_rate_limit": False, "never_waits_for_approval": "guaranteed", "max_duration_required": True,
         "idle_end": False,
     }
@@ -135,19 +135,16 @@ def test_save_takes_the_default_and_the_range_of_the_maximum_duration(env, agy_e
 
 @pytest.mark.parametrize("override,field", [
     ({"allowed_tools": ["Read"]}, "allowed_tools"),
-    ({"on_finish": {"custom": "Responda só FEITO."}}, "on_finish.custom"),
     ({"model": "haiku"}, "model"),
     ({"idle_end_seconds": 60}, "idle_end_seconds"),
 ])
-def test_save_refuses_tool_list_and_custom_step(env, agy_exe, override, field):
+def test_save_refuses_what_the_agy_does_not_take(env, agy_exe, override, field):
     env.add_agent(id="agy", ia="gemini", cmd=[str(agy_exe)])
 
     response = env.client.post("/api/automations", json=agy_body(**override))
 
     assert response.status_code == 422, response.text
     assert (response.json()["code"], response.json()["field"]) == ("capability_unsupported", field)
-    if field == "on_finish.custom":
-        assert response.json()["detail"] == "This agent has no second step."
 
 
 def test_on_finish_notify_and_move_card_allowed_for_agy(env, agy_exe):
@@ -195,7 +192,6 @@ def _snapshot(kind, **fields):
 @pytest.mark.parametrize("snapshot,field", [
     (_snapshot("codex"), "permission_mode"),  # the sandbox never becomes full permission in silence
     (_snapshot("claude", allowed_tools=["Read"]), "allowed_tools"),
-    (_snapshot("claude", permission_mode="approve_all", on_finish={"custom": "x"}), "on_finish.custom"),
 ])
 def test_switch_codex_to_agy_is_refused(snapshot, field):
     with pytest.raises(AutomationError) as caught:

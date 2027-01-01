@@ -11,12 +11,12 @@ function Message({ label, text, children }) {
 }
 
 function ItemMessage({ notice, onGo, onIgnore }) {
-  const { kind, label, name, text } = notice
+  const { label, name, text } = notice
   return (
     <Message label={`${label} · ${notice.title}`} text={text}>
       <div className="v3-assistant-talk__actions">
         <Button aria-label={`Ir para lá: ${name}`} onClick={() => onGo(notice)}>Ir para lá</Button>
-        {!notice.ignored && kind !== 'done' && (
+        {!notice.ignored && (
           <Button variant="text" aria-label={`Ignorar: ${name}`} onClick={() => onIgnore([notice])}>Ignorar</Button>
         )}
       </div>

@@ -199,3 +199,47 @@ async def test_notifications_enabled_is_its_own_switch(store):
     }
     on = await store.update_notifications(notifications_enabled=True)
     assert on["notifications_enabled"] is True and on["quiet_hours_start"] == "23:30"
+
+
+@pytest.mark.asyncio
+async def test_board_retention_defaults_to_never(store):
+    assert await store.get_board() == {"done_files_retention_days": 0}
+
+
+@pytest.mark.asyncio
+async def test_board_retention_survives_reopening_and_touches_nothing_else(tmp_path):
+    db = str(tmp_path / "board.db")
+    first = SettingsStore(db_path=db)
+    await first.initialize()
+    appearance, notifications = await first.get(), await first.get_notifications()
+    assert await first.update_board(30) == {"done_files_retention_days": 30}
+    await first.close()
+
+    second = SettingsStore(db_path=db)
+    await second.initialize()
+    try:
+        assert await second.get_board() == {"done_files_retention_days": 30}
+        assert await second.get() == appearance
+        assert await second.get_notifications() == notifications
+    finally:
+        await second.close()
+
+
+@pytest.mark.asyncio
+async def test_board_retention_is_zero_in_a_database_from_before_the_column(tmp_path):
+    import aiosqlite
+
+    db = str(tmp_path / "old.db")
+    first = SettingsStore(db_path=db)
+    await first.initialize()
+    await first.close()
+    async with aiosqlite.connect(db) as conn:
+        await conn.execute("ALTER TABLE app_settings DROP COLUMN done_files_retention_days")
+        await conn.commit()
+
+    second = SettingsStore(db_path=db)
+    await second.initialize()
+    try:
+        assert await second.get_board() == {"done_files_retention_days": 0}
+    finally:
+        await second.close()

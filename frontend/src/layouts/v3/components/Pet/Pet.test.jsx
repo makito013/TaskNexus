@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import Pet from './Pet.jsx'
 import { PET_IDS, PET_NAMES } from './petShapes.js'
-import { PET_STATES, STATE_LABELS } from './petStates.js'
+import { PET_STATES, STATE_LABELS, STATE_MOTION } from './petStates.js'
 
 const originalMatchMedia = window.matchMedia
 
@@ -40,6 +40,18 @@ describe('Pet', () => {
     const tilt = (state) => render(<Pet pet="kan" state={state} size="nav" decorative />).container.querySelector('.v3-pet__tilt')
     expect(tilt('doubt').getAttribute('transform')).toBe('rotate(-7 24 30)')
     expect(tilt('happy').hasAttribute('transform')).toBe(false)
+  })
+
+  it('moves in its own way in doubt, error and happy, with matching key times', () => {
+    const moves = ['idle', 'doubt', 'error', 'happy'].map((state) => STATE_MOTION[state].bob.values)
+    expect(new Set(moves).size).toBe(4)
+    for (const { bob, shadow } of Object.values(STATE_MOTION)) {
+      for (const motion of [bob, shadow]) {
+        if (motion.keyTimes) expect(motion.values.split(';')).toHaveLength(motion.keyTimes.split(';').length)
+      }
+    }
+    const { container } = render(<Pet pet="kan" state="doubt" decorative />)
+    expect(container.querySelector('.v3-pet__tilt animateTransform[type="rotate"]')).not.toBeNull()
   })
 
   it('names the example states in pt-BR', () => {

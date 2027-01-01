@@ -1,6 +1,7 @@
 // What the final step of a run did, as the rows of the block "Ao finalizar" of the detail: [{ label, value }]. Only the
-// steps the automation has are listed. The server tells the state of the custom step (`on_finish_state`) and the
-// warnings of what did not happen; the rest is read from the end of the run. No I/O.
+// steps the run had are listed. The server tells the state of the final step (`on_finish_state`) and the warnings of
+// what did not happen; the rest is read from the end of the run. The custom step was removed (card 411): it shows only
+// in the history of older runs. No I/O.
 
 const ENDED_OK = ['succeeded', 'succeeded_with_warnings']
 const ENDED = [...ENDED_OK, 'failed', 'cancelled', 'interrupted', 'skipped']
@@ -14,7 +15,7 @@ const MOVE_REASONS = {
   step_failed: 'um passo anterior falhou',
 }
 
-// `config` is the `on_finish` of the automation ({ notify?, move_to_column?, custom? }); `columnLabel(slug)` names a column.
+// `config` is the `on_finish` of the run's snapshot ({ notify?, move_to_column?, custom? }); `columnLabel(slug)` names a column.
 export function onFinishRows(run, config, columnLabel = (slug) => slug) {
   if (!config || (!config.notify && !config.move_to_column && !config.custom)) return []
   const ended = ENDED.includes(run.status)
@@ -47,6 +48,8 @@ export function onFinishRows(run, config, columnLabel = (slug) => slug) {
     if (run.on_finish_state === 'running') value = 'rodando'
     else if (hasWarning(run, 'on_finish_interrupted')) value = 'interrompido pelo reinício do servidor'
     else if (failedStep) value = 'falhou'
+    // A run queued before the step was removed ends without any final step.
+    else if (ended && ENDED_OK.includes(run.status) && !run.on_finish_state) value = 'não rodou (o passo foi removido)'
     else if (ended && ENDED_OK.includes(run.status) && mainOk) value = 'terminou'
     else if (wasSkipped) value = 'não rodou (a execução foi pulada)'
     else if (ended) value = 'não rodou (a execução não terminou bem)'

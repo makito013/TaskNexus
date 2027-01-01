@@ -71,7 +71,7 @@ def test_capabilities_serializes_the_kinds_the_variables_the_tools_the_reason_co
     assert set(body) == {
         "agents", "capabilities", "variables", "tools", "reason_codes",
         # phase 2, additive (contract C12)
-        "triggers", "trigger_fields", "codex_lossy_chars_hint", "limits", "warning_codes",
+        "triggers", "trigger_fields", "limits", "warning_codes",
         # phase 3, additive (contract C17)
         "schedule_kinds",
         # lot 3.5, F3 (ADR-AUT-33): the enabled models of the chat catalog
@@ -110,16 +110,16 @@ def test_capabilities_lists_triggers_and_limits(env):
         assert "card.previous_column" not in triggers[event]["variables"]
         assert {"card.title", "card.id", "card.column", "trigger.date", "run.id"} <= set(triggers[event]["variables"])
     assert body["trigger_fields"] == ["titulo", "descricao", "tipo", "prioridade", "prazo", "projeto_id"]
-    assert body["codex_lossy_chars_hint"]["range"] == "outside U+0000-U+00FF" and "—" in body["codex_lossy_chars_hint"]["examples"]
     assert body["limits"]["retry_max"] == {"min": 0, "max": 20, "default": 6}
+    assert body["limits"]["max_concurrent_runs"] == {"min": 1, "max": env.main.automation_runner.max_concurrent}
     assert body["limits"]["chain"] == {"max_depth": 3, "max_fires_per_hour": 3, "queue_max": 20, "event_delay_seconds": 5}
-    assert body["limits"]["on_finish_custom_max_chars"] == {"claude": 20000, "codex": 4000}  # contingency C37
     assert body["limits"]["param_value_max_chars"] == 2000
     assert {"card_gone", "card_left_column", "chain_depth_exceeded", "chain_rate_limited", "automation_rate_limited", "queue_full"} <= set(body["reason_codes"])
     assert body["warning_codes"] == [
         "tools_denied", "retries_exhausted", "move_skipped", "on_finish_failed", "on_finish_interrupted",
         "on_finish_tools_denied", "notify_unavailable", "agent_switched",
         "slash_command_unknown",  # lot 3.5 (contract C20)
+        "conversation_restarted",  # card 443
     ]
     assert {"name": "card.previous_column", "label": "Coluna anterior do card", "source": "card", "kind": "controlled",
             "env": "TN_CARD_PREVIOUS_COLUMN"} in body["variables"]
@@ -692,7 +692,7 @@ def test_retry_now_route_202_and_409(env):
     final = wait_status(env, waiting["id"], "succeeded")
     assert final["attempt_count"] == 2 and final["warnings"] == []
     keys = [attempt["chat_session_key"] for attempt in final["attempts"]]
-    assert len(set(keys)) == 2  # every attempt has its own chat
+    assert keys[0] and len(set(keys)) == 1  # the run goes on in its chat (card 443)
     again = env.client.post(f"/api/automations/runs/{waiting['id']}/retry-now")
     assert (again.status_code, again.json()["code"]) == (409, "run_not_waiting")
     ghost = env.client.post(f"/api/automations/runs/{'f' * 32}/retry-now")
@@ -812,25 +812,46 @@ def test_new_routes_malformed_never_500(env):
 # -- phase D: "Ao finalizar" (ADR-AUT-16) and the mark of attention ---------------------------------------------------
 
 
-def test_a_claude_run_sends_its_custom_step_to_the_same_chat_then_moves_the_card(env):
-    """CA21/CA23 through the real chat service: the second turn goes to the same conversation and the run ends after
-    its second settle, with the card moved by the run."""
+def test_a_claude_run_sends_one_message_then_moves_the_card(env):
+    """Card 411, CA03: nothing is sent to the chat after the turn of the instruction."""
     card = make_card(env, "Fix login")
-    automation = create(env, command="go {{card.id}}", on_finish={
-        "custom": "Responda só FEITO.", "move_to_column": "feito", "notify": False,
-    })
+    automation = create(env, command="go {{card.id}}", on_finish={"move_to_column": "feito", "notify": False})
 
     started = run(env, automation["id"], card_id=card).json()
     final = wait_status(env, started["id"], "succeeded")
 
     assert final["main_outcome"] == "succeeded" and final["on_finish_state"] == "done" and final["warnings"] == []
-    assert len(final["attempts"]) == 1 and env.engine.spawns == 1
-    assert env.engine.last.queries == [env.engine.last.queries[0], "Responda só FEITO."]
+    assert final["on_finish"] == {"move_to_column": "feito"}
+    assert len(final["attempts"]) == 1 and env.engine.spawns == 1 and len(env.engine.last.queries) == 1
     key = final["attempts"][0]["chat_session_key"]
     row = env.sql("SELECT unattended_policy, permission_mode FROM chat_sessions WHERE session_key = ?", (key,))
-    assert row == [(None, "default")]  # closed after the second turn, back to a plain chat
+    assert row == [(None, "default")]  # closed after the run, back to a plain chat
     cards = env.sql("SELECT status, ultima_atualizacao_por FROM cards WHERE id = ?", (card,))
     assert cards == [("feito", f"automation:{started['id']}")]
+
+
+def test_a_run_keeps_the_final_steps_it_fired_with(env):
+    automation = create(env, command="go", on_finish={"notify": True})
+    started = run(env, automation["id"]).json()
+    wait_status(env, started["id"], "succeeded")
+
+    env.client.put(f"/api/automations/{automation['id']}", json={**BASE, "command": "go", "on_finish": {}})
+
+    assert env.client.get(f"/api/automations/runs/{started['id']}").json()["on_finish"] == {"notify": True}
+
+
+@pytest.mark.parametrize("custom", ["Responda só FEITO.", "", None])
+def test_an_old_client_sending_the_removed_custom_step_is_refused(env, custom):
+    saved = create(env, command="go")
+    body = {**BASE, "command": "go", "on_finish": {"custom": custom}}
+
+    posted = env.client.post("/api/automations", json={**body, "name": "another"})
+    put = env.client.put(f"/api/automations/{saved['id']}", json=body)
+
+    for response in (posted, put):
+        assert (response.status_code, response.json()["code"], response.json()["field"]) == (
+            422, "validation_error", "on_finish.custom",
+        )
 
 
 def test_ack_route(env):
@@ -1017,3 +1038,55 @@ def test_the_monitor_carries_the_triage_of_a_run(env):
     rows = env.client.get("/api/monitor/activity?source=automations").json()["rows"]
 
     assert [(row["triage"], row["triaged_at"] is not None) for row in rows if row["id"] == "w"] == [("done", True)]
+
+
+# -- the limit of simultaneous runs of an automation (card 441) -------------------------------------------------
+
+
+def put(env, automation_id, **overrides):
+    return env.client.put(f"/api/automations/{automation_id}", json={**BASE, **overrides})
+
+
+def test_max_concurrent_runs_is_stored_kept_when_omitted_and_cleared_by_null(env):
+    created = create(env)
+    assert created["max_concurrent_runs"] is None
+    automation_id = create(env, max_concurrent_runs=2)["id"]
+    url = f"/api/automations/{automation_id}"
+    assert env.client.get(url).json()["max_concurrent_runs"] == 2
+
+    assert put(env, automation_id, max_concurrent_runs=1).json()["max_concurrent_runs"] == 1
+    assert put(env, automation_id).json()["max_concurrent_runs"] == 1
+    assert put(env, automation_id, max_concurrent_runs=None).json()["max_concurrent_runs"] is None
+
+
+@pytest.mark.parametrize("value", [0, -1, 99])
+def test_max_concurrent_runs_out_of_range_is_refused(env, value):
+    automation_id = create(env)["id"]
+
+    for response in (env.client.post("/api/automations", json={**BASE, "max_concurrent_runs": value}),
+                     put(env, automation_id, max_concurrent_runs=value)):
+        assert response.status_code == 422, response.text
+        assert (response.json()["code"], response.json()["field"]) == (
+            "max_concurrent_runs_out_of_range", "max_concurrent_runs")
+
+
+def test_a_stored_limit_above_a_lowered_ceiling_survives_a_put_that_omits_it(env):
+    automation_id = create(env, max_concurrent_runs=3)["id"]
+    env.main.automation_runner.max_concurrent = 2
+
+    assert put(env, automation_id).json()["max_concurrent_runs"] == 3
+    refused = put(env, automation_id, max_concurrent_runs=3)
+    assert refused.status_code == 422 and "2" in refused.json()["detail"]
+
+
+def test_raising_the_limit_opens_a_queued_run_without_waiting_for_the_tick(env):
+    automation_id = create(env, max_concurrent_runs=1)["id"]
+    env.engine.on_query = reply()  # the turn never ends
+    first = run(env, automation_id, card_id=make_card(env, "one")).json()
+    second = run(env, automation_id, card_id=make_card(env, "two")).json()
+    wait_status(env, first["id"], "running")
+    assert get_run(env, second["id"])["status"] == "queued"
+
+    assert put(env, automation_id, max_concurrent_runs=2).status_code == 200
+
+    wait_status(env, second["id"], "running", timeout=5.0)

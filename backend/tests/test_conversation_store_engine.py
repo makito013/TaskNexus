@@ -319,7 +319,7 @@ async def test_set_engine_rejects_an_unknown_engine_and_leaves_the_row_alone(sto
     assert await store.get_engine("k") == "chat"
 
 
-# -- O7: the alias swap is serialised and never rolls back the shared connection ----------------------
+# -- O7: the alias swap is one transaction, serialised with every other write --------------------------
 
 
 @pytest.mark.asyncio
@@ -338,28 +338,41 @@ async def test_concurrent_swaps_of_one_key_keep_every_id_resolvable(store):
 
 
 @pytest.mark.asyncio
-async def test_a_failing_swap_does_not_discard_an_uncommitted_write_of_another_coroutine(store, monkeypatch):
+async def test_a_failing_swap_is_rolled_back_without_discarding_the_write_of_another_coroutine(store, monkeypatch):
+    import asyncio
+
     await store.create_if_absent("k", "id-0", "chat")
     await store.create_if_absent("other", "uuid-o", "pty")
-    # Another coroutine has executed (not yet committed) a V2 write on the shared connection.
-    await store._conn.execute("UPDATE sessions SET display_name = 'unsaved' WHERE session_key = 'other'")
-
+    swapping, fail_now = asyncio.Event(), asyncio.Event()
     real_execute = store._conn.execute
+
+    async def fail_when_told():
+        swapping.set()
+        await fail_now.wait()
+        raise sqlite3.OperationalError("boom")
 
     def failing_execute(sql, *args, **kwargs):
         if sql.lstrip().upper().startswith("UPDATE SESSIONS SET CLAUDE_SESSION_ID"):
-            raise sqlite3.OperationalError("boom")
+            return fail_when_told()
         return real_execute(sql, *args, **kwargs)
 
     monkeypatch.setattr(store._conn, "execute", failing_execute)
-    with pytest.raises(sqlite3.OperationalError):
-        await store.set_claude_session_id_with_alias("k", "id-1")
+    swap = asyncio.create_task(store.set_claude_session_id_with_alias("k", "id-1"))
+    await asyncio.wait_for(swapping.wait(), 10)
+    # Another coroutine writes while the swap has its transaction open on the shared connection.
+    rename = asyncio.create_task(store.rename("other", "kept"))
+    await asyncio.sleep(0.05)
+    assert not rename.done()
+    fail_now.set()
+    with pytest.raises(sqlite3.OperationalError, match="boom"):
+        await swap
+    await asyncio.wait_for(rename, 10)
     monkeypatch.undo()
 
-    await store._conn.commit()
-    meta = await store.get_all_meta()
-    assert meta["other"]["display_name"] == "unsaved"
+    assert (await store.get_all_meta())["other"]["display_name"] == "kept"
     assert await store.get("k") == "id-0"
+    # The alias inserted before the failure went away with the swap.
+    assert await store._query("SELECT * FROM session_claude_ids") == []
 
 
 @pytest.mark.asyncio

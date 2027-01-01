@@ -17,12 +17,12 @@ from pydantic import ValidationError
 from ..card_events import TRIGGER_FIELDS
 from ..chat import commands as chat_commands
 from . import capabilities as caps_module
-from . import catalog, context as run_context, dashboard_grid, schedule_rules, templating
+from . import catalog, context as run_context, dashboard_grid, instruction_checks, retry_policy, schedule_rules, templating
 from .clock import AutomationClock, ZoneState
 from .errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
     ACTIVE_RUN_STATUSES, CHAIN_MAX_DEPTH, CHAIN_MAX_FIRES_PER_HOUR, EVENT_DELAY_SECONDS, EVENT_QUEUE_MAX,
-    MAX_LAYOUT_NAME_CHARS, MAX_LAYOUT_PANELS, MAX_LAYOUTS_PER_SCOPE, MAX_OVERFLOW_PANELS, MAX_ON_FINISH_CUSTOM_CHARS, MAX_PARAM_VALUE_CHARS,
+    MAX_LAYOUT_NAME_CHARS, MAX_LAYOUT_PANELS, MAX_LAYOUTS_PER_SCOPE, MAX_OVERFLOW_PANELS, MAX_PARAM_VALUE_CHARS,
     MAX_TERMINAL_PANELS, RETRY_MAX_LIMITS, RUN_VIEWS, SCHEDULE_DAYS_BEFORE, SCHEDULE_DEFAULT_AT,
     SCHEDULE_INTERVAL_MINUTES, SCHEDULE_KINDS, SCHEDULE_MISSED_WINDOW_SECONDS, SCHEDULE_PASS_GAP_SECONDS,
     SCHEDULE_PENDING_MAX, SCHEDULE_PREVIEW_COUNT, SQLITE_INT_MAX, SQLITE_INT_MIN, TRIGGER_EVENTS, WALL_KINDS, AutoInput, AutomationInput,
@@ -68,21 +68,6 @@ _TRIGGER_NEEDS = {
     "entered_column": ("column", True),
     "left_column": ("column", True),
     "field_changed": ("field", True),
-}
-# The final custom step has room for what each kind can take: the codex step is typed into its terminal, cut at
-# 4 000 characters (contingency C37); a terminal has no second step at all.
-ON_FINISH_CUSTOM_MAX_CHARS = {"claude": MAX_ON_FINISH_CUSTOM_CHARS, "codex": 4_000}
-# The characters the codex terminal loses when a step is typed into it (measured by the phase 0 spike): a warning in
-# the editor, never a refusal.
-CODEX_LOSSY_CHARS_HINT = {
-    "range": "outside U+0000-U+00FF",
-    "examples": ["—", "–", "“", "”", "‘", "’", "…", "•", "€", "✓", "→"],
-}
-# The triggers that fire with nobody there to type a parameter: each stored value they use must exist (RF04, RF15),
-# with the text of the refusal.
-_UNATTENDED_TRIGGERS = {
-    "card_event": "An event automation needs a stored value for every parameter it uses.",
-    "schedule": "A time automation needs a stored value for every parameter it uses.",
 }
 # Phase 3. A time automation that is on but whose `next_fire_at` is this far behind the clock is shown as a problem
 # (`schedule_overdue`, decision A4 of the pre-mortem): the 15 s tick never leaves a healthy one so late, so a pass
@@ -201,14 +186,13 @@ class AutomationService:
             ],
             "schedule_kinds": list(SCHEDULE_KINDS),
             "trigger_fields": list(TRIGGER_FIELDS),
-            "codex_lossy_chars_hint": CODEX_LOSSY_CHARS_HINT,
             "limits": {
                 "retry_max": {"min": low, "max": high, "default": default},
+                "max_concurrent_runs": {"min": 1, "max": self.runner.max_concurrent},
                 "chain": {
                     "max_depth": CHAIN_MAX_DEPTH, "max_fires_per_hour": CHAIN_MAX_FIRES_PER_HOUR,
                     "queue_max": EVENT_QUEUE_MAX, "event_delay_seconds": int(EVENT_DELAY_SECONDS),
                 },
-                "on_finish_custom_max_chars": dict(ON_FINISH_CUSTOM_MAX_CHARS),
                 "param_value_max_chars": MAX_PARAM_VALUE_CHARS,
                 "schedule": _schedule_limits(),
             },
@@ -235,6 +219,7 @@ class AutomationService:
         previous = await self._require(automation_id)
         values = await self._validated(parse(AutomationInput, raw), previous)
         row = await self.store.update_automation(previous["id"], values, await self._schedule_write(values, previous))
+        self.runner.wake()  # a raised limit opens the queued runs now, not on the next tick
         return (await self._automations_out([row]))[0]
 
     async def set_enabled(self, automation_id: str, raw: object) -> dict:
@@ -440,7 +425,7 @@ class AutomationService:
             )
         caps_module.check_snapshot_for_agent({
             "agent_kind": kind, "allowed_tools": tools, "permission_mode": data.permission_mode,
-            "command": data.command, "on_finish": on_finish,
+            "command": data.command,
         }, kind)
         confirmed_at = None
         if data.permission_mode == "approve_all":
@@ -482,8 +467,10 @@ class AutomationService:
         # folder, a legacy filter included) only against the global commands; the run checks it again in its folder.
         command_folder = folder_ref if needs_folder else ""
         await self._check_command(data, kind, caps, {spec["name"] for spec in params}, command_folder)
-        self._check_trigger_variables(data, caps, params, stored_trigger)
-        await self._check_on_finish(data, kind, caps, on_finish, slugs, stored_trigger, command_folder)
+        instruction_checks.check_trigger_variables(
+            data.command, data.trigger_type, stored_trigger, params, caps.template_mode,
+        )
+        self._check_on_finish(data, on_finish, slugs, stored_trigger)
         low, high, _default = RETRY_MAX_LIMITS
         if not low <= retry_max <= high:
             raise AutomationError("retry_max_out_of_range", f"retry_max must be between {low} and {high}", field="retry_max")
@@ -494,7 +481,21 @@ class AutomationService:
             "permission_mode": data.permission_mode, "allowed_tools": tools, "approve_all_confirmed_at": confirmed_at,
             "max_duration_seconds": max_duration, "idle_end_seconds": idle_end, "enabled": data.enabled,
             "trigger_config": stored_trigger, "on_finish": on_finish, "retry_max": retry_max,
+            "max_concurrent_runs": self._max_concurrent_runs(data, previous),
         }
+
+    def _max_concurrent_runs(self, data: AutomationInput, previous: dict | None) -> int | None:
+        """The limit to store. A PUT that does not send the field keeps the stored one, even above a global limit
+        lowered since it was saved (the global one wins when the runs open)."""
+        if previous is not None and "max_concurrent_runs" not in data.model_fields_set:
+            return previous["max_concurrent_runs"]
+        value, ceiling = data.max_concurrent_runs, self.runner.max_concurrent
+        if value is not None and not 1 <= value <= ceiling:
+            raise AutomationError(
+                "max_concurrent_runs_out_of_range", f"max_concurrent_runs must be between 1 and {ceiling}",
+                field="max_concurrent_runs",
+            )
+        return value
 
     def _card_filter(self, data: AutomationInput, previous: dict | None, *, filterable: bool) -> dict | None:
         """The filter to store: None where it does not apply. A PUT that does not send the field keeps the stored one."""
@@ -618,53 +619,15 @@ class AutomationService:
             if spec["type"] == "project" and spec["value"] and not self.deps.project_exists(spec["value"]):
                 raise AutomationError("project_not_found", f"project not found: {spec['value'][:80]}", field=f"params.{spec['name']}")
 
-    def _check_trigger_variables(self, data: AutomationInput, caps, params: list[dict], trigger: dict) -> None:
-        """RF04: a command never uses a variable its trigger leaves empty, and an event automation has a stored value
-        for every parameter it uses (nobody is there to type it). A terminal reads its values from `$env:TN_*`, which
-        the server cannot see in the script: there every declared parameter counts as used. A time automation fires
-        with nobody there too (decision T9): it has no card, except "N days before the due date"."""
-        offered = set(catalog.VARIABLES_BY_TRIGGER[_variables_key(data.trigger_type, trigger)])
-        used = templating.variables_used(data.command)
-        for name in used:
-            if name in catalog.FIXED_VARIABLES and name not in offered:
-                # The texts of contract C12, word for word.
-                detail = (
-                    "card.previous_column is only set by move triggers." if name == catalog.PREVIOUS_COLUMN
-                    else f"{name} has no value for this trigger."
-                )
-                raise AutomationError("variable_not_available_for_trigger", detail, field="command")
-        if data.trigger_type not in _UNATTENDED_TRIGGERS:
-            return
-        used_params = {name[len(catalog.PARAM_PREFIX):] for name in used if name.startswith(catalog.PARAM_PREFIX)}
-        for spec in params:
-            if (caps.template_mode == "env" or spec["name"] in used_params) and not spec["value"]:
-                raise AutomationError(
-                    "param_value_required", _UNATTENDED_TRIGGERS[data.trigger_type], field=f"params.{spec['name']}",
-                )
-
-    async def _check_on_finish(
-        self, data: AutomationInput, kind: str, caps, on_finish: dict, slugs: set[str], trigger: dict, command_folder: str,
-    ) -> None:
-        """`on_finish` (stored now, run in phase D): the destination column exists, the custom step fits the agent
-        (contingency C37) and a slash command in it is checked like the main command's (lot 3.5: its name can never be a
-        variable either, CA2.7). "Move the card" needs a card: a time trigger has one only in `before_due` (decision T10)."""
+    @staticmethod
+    def _check_on_finish(data: AutomationInput, on_finish: dict, slugs: set[str], trigger: dict) -> None:
+        """`on_finish` (stored now, run in phase D): the destination column exists. "Move the card" needs a card: a
+        time trigger has one only in `before_due` (decision T10)."""
         column = on_finish.get("move_to_column")
         if column is not None and data.trigger_type == "schedule" and trigger.get("kind") != "before_due":
             raise AutomationError("on_finish_requires_card", "This trigger has no card to move.", field="on_finish.move_to_column")
         if column is not None and column not in slugs:
             raise AutomationError("column_not_found", f"column not found: {column[:80]}", field="on_finish.move_to_column")
-        custom = on_finish.get("custom")
-        if not custom:
-            return
-        limit = ON_FINISH_CUSTOM_MAX_CHARS[kind]  # a terminal never gets here (check_snapshot_for_agent)
-        if len(custom) > limit:
-            raise AutomationError("validation_error", f"the final step is at most {limit} characters for this agent", field="on_finish.custom")
-        if caps.template_mode != "env" and catalog.has_variable_in_command_name(custom):
-            raise AutomationError(
-                "variable_not_allowed_in_command_name", "the command name cannot be a variable", field="on_finish.custom",
-            )
-        if caps.slash_commands and custom.lstrip().startswith("/"):
-            await self._check_slash_command(custom, data.agent_id, command_folder, "on_finish.custom")
 
     @staticmethod
     def _in_range(value: int | None, limits: tuple[int, int, int], field: str, code: str) -> int:
@@ -692,13 +655,7 @@ class AutomationService:
             if "{{" in command:
                 raise AutomationError("variable_not_allowed_for_terminal", "variables {{...}} do not work in a terminal: use $env:TN_...", field="command")
             return
-        if templating.has_unknown_syntax(command):
-            raise AutomationError("variable_unknown", "a {{ in the command is not a valid variable", field="command")
-        for name in templating.variables_used(command):
-            if not templating.is_known(name, declared):
-                raise AutomationError("variable_unknown", f"unknown variable: {name[:60]}", field="command")
-        if catalog.has_variable_in_command_name(command):
-            raise AutomationError("variable_not_allowed_in_command_name", "the command name cannot be a variable", field="command")
+        instruction_checks.check_variable_syntax(command, declared)
         if caps.slash_commands and command.startswith("/"):
             await self._check_slash_command(command, data.agent_id, command_folder, "command")
 
@@ -746,7 +703,8 @@ class AutomationService:
             "max_duration_seconds": row["max_duration_seconds"], "idle_end_seconds": row["idle_end_seconds"],
             "enabled": row["enabled"], "active_runs": active_runs, "waiting_runs": waiting_runs,
             "trigger_config": row["trigger_config"] or {}, "on_finish": row["on_finish"] or {},
-            "retry_max": row["retry_max"], "fire_count": row["fire_count"], "last_fired_at": row["last_fired_at"],
+            "retry_max": row["retry_max"], "max_concurrent_runs": row["max_concurrent_runs"],
+            "fire_count": row["fire_count"], "last_fired_at": row["last_fired_at"],
             "dedup_discarded_count": row["dedup_discarded_count"],
             "problems": self._problems(row, slugs, models) + schedule_problems,
             "last_run": {
@@ -900,8 +858,7 @@ class AutomationService:
             })
         return {"agents": options}
 
-    @staticmethod
-    def _run_progress(run: dict) -> dict:
+    def _run_progress(self, run: dict, attempts: list[dict]) -> dict:
         """The phase 2 fields a run shows in the list of runs and in the monitor alike (contract C12). A snapshot
         of phase 1 has no `retry_max`: it never retries (ADR-AUT-17)."""
         return {
@@ -911,6 +868,23 @@ class AutomationService:
             "main_outcome": run["main_outcome"], "on_finish_state": run["on_finish_state"],
             # Card 414: the user's decision; `triaged_at` is None when the migration filed the run.
             "triage": run["triage"], "triaged_at": run["triaged_at"],
+            # Card 443: decided here so that no screen repeats the rules of `retry_policy`.
+            **self._resume_progress(run, attempts),
+        }
+
+    def _resume_progress(self, run: dict, attempts: list[dict]) -> dict:
+        waiting = run["status"] == "waiting_retry"
+        agent_id = run["automation_snapshot"].get("agent_id")
+        return {
+            "tries_used": retry_policy.tries_used(run["attempt_count"], attempts),
+            "limit_waits": retry_policy.limit_waits(attempts),
+            # A run switched to another engine while it waited no longer speaks of the claude limit.
+            "limit_wait": (waiting and run["automation_snapshot"].get("agent_kind") == "claude"
+                           and retry_policy.waits_for_limit(attempts)),
+            # The mark of the runner only means something while the run waits.
+            "waiting_for_chat": waiting and self.runner.waits_for_chat(run["id"]),
+            "chat_session_key": _last_chat_key(attempts),
+            "resumes_chat": retry_policy.resumable_chat_key(attempts, agent_id) is not None,
         }
 
     def _run_out(self, run: dict, attempts: list[dict]) -> dict:
@@ -926,11 +900,13 @@ class AutomationService:
             "queued_at": run["queued_at"], "started_at": run["started_at"], "ended_at": run["ended_at"],
             "cancel_requested_at": run["cancel_requested_at"],
             # Phase 2 (contract C12).
-            **self._run_progress(run),
+            **self._run_progress(run, attempts),
             "repeat_count": run["repeat_count"], "trigger_detail": run["trigger_detail"] or {},
             # Phase 3: the rule of a time run as it was when it fired (the snapshot), so the row can say "Todo dia às
             # 09:00" even after the automation changed. Only kinds, times, days and column slugs: no text of a card.
             "trigger_config": snapshot.get("trigger_config") if run["trigger_source"] == "schedule" else None,
+            # The final steps this run had when it fired: an old run keeps its rows after the automation changed.
+            "on_finish": snapshot.get("on_finish") or {},
             "attempts": [self._attempt_out(attempt) for attempt in attempts],
         }
 
@@ -938,10 +914,18 @@ class AutomationService:
         """The automation runs of one card, newest first (card 415): the "Runs" section of the card and `ver_card`. The
         history outlives the chats of the runs, which the retention erases."""
         rows = await self.store.list_card_runs(card_id, limit)
-        return {"runs": [self._card_run_out(row) for row in rows], "total": await self.store.count_card_runs(card_id)}
+        attempts = await self.store.attempts_of_runs([row["id"] for row in rows])
+        runs = [self._card_run_out(row, attempts[row["id"]]) for row in rows]
+        return {"runs": runs, "total": await self.store.count_card_runs(card_id)}
+
+    async def last_runs_of_cards(self, card_ids: list[int]) -> dict[int, dict]:
+        """The `last_run` of each card of the board that has one (card 424): the choice is the store's, the text of the
+        run (failures, warnings, conversation) stays out."""
+        runs = await self.store.last_runs_by_card(card_ids)
+        return {card_id: {k: v for k, v in run.items() if k != "card_id"} for card_id, run in runs.items()}
 
     @staticmethod
-    def _card_run_out(run: dict) -> dict:
+    def _card_run_out(run: dict, attempts: list[dict]) -> dict:
         """Compact and without the text of a conversation: the warnings go as their codes only."""
         return {
             "id": run["id"], "automation_id": run["automation_id"], "automation_name": run["automation_name"],
@@ -949,7 +933,9 @@ class AutomationService:
             "on_finish_state": run["on_finish_state"], "failure_kind": run["failure_kind"],
             "failure_detail": run["failure_detail"],
             "warnings": [w["code"] for w in run["warnings"] or [] if isinstance(w, dict) and w.get("code")],
-            "attempt_count": run["attempt_count"], "queued_at": run["queued_at"], "started_at": run["started_at"],
+            "attempt_count": run["attempt_count"],
+            "tries_used": retry_policy.tries_used(run["attempt_count"], attempts),
+            "queued_at": run["queued_at"], "started_at": run["started_at"],
             "ended_at": run["ended_at"], "repeat_count": run["repeat_count"],
         }
 
@@ -1305,8 +1291,9 @@ class AutomationService:
             refs = {"run_id": run["id"]}
             if latest:
                 refs["attempt_id"] = latest["id"]
-                if latest["chat_session_key"]:
-                    refs["chat_session_key"] = latest["chat_session_key"]
+            chat_key = _last_chat_key(attempts[run["id"]])
+            if chat_key:
+                refs["chat_session_key"] = chat_key
             row = {
                 "kind": "run", "id": run["id"], "title": title, "status": run["status"], "origin": "automation",
                 "agent_kind": kind, "panel": "chat" if kind == "claude" else "terminal", "refs": refs,
@@ -1318,7 +1305,7 @@ class AutomationService:
             )
             # Phase 2, additive (carry-over of phase E): the waiting, the chain, the warnings and the attention of
             # the run, the same values as `GET /api/automations/runs`.
-            row.update(self._run_progress(run))
+            row.update(self._run_progress(run, attempts[run["id"]]))
             # Phase 3 (contract C17): what fired the run, and the occurrence of a time trigger.
             row.update(
                 trigger_source=run["trigger_source"], occurrence_at=(run["trigger_detail"] or {}).get("occurrence_at"),
@@ -1732,6 +1719,11 @@ def _grid_out(row: dict) -> dict:
     }
 
 
+def _last_chat_key(attempts: list[dict]) -> str | None:
+    """The conversation "Abrir chat" goes to: a newer attempt may not have opened one."""
+    return next((a["chat_session_key"] for a in reversed(attempts) if a["chat_session_key"]), None)
+
+
 def _run_item(run: dict) -> dashboard_grid.Item:
     active = run["status"] in ACTIVE_RUN_STATUSES
     return dashboard_grid.Item(
@@ -1744,15 +1736,6 @@ def _written(result: tuple[dict, list[dict]]) -> dict:
     """The answer of every write: the grid it touched and every grid of its scope."""
     layout, layouts = result
     return {"layout": _grid_out(layout), "layouts": [_grid_out(row) for row in layouts]}
-
-
-def _variables_key(trigger_type: str, trigger: dict) -> str:
-    """The key of `catalog.VARIABLES_BY_TRIGGER` for a stored trigger (decision T9)."""
-    if trigger_type == "card_event":
-        return trigger["event"]
-    if trigger_type == "schedule":
-        return "before_due" if trigger.get("kind") == "before_due" else "schedule"
-    return "manual"
 
 
 def _event_trigger(raw: Any) -> TriggerConfig:

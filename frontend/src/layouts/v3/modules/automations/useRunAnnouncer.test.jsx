@@ -112,3 +112,19 @@ describe('useRunAnnouncer: a run skipped after it already tried', () => {
     expect(result.current).not.toContain('antes de a execução abrir')
   })
 })
+
+describe('useRunAnnouncer and the waits (card 443)', () => {
+  const waiting = (extra = {}) => ({ ...running('a'), status: 'waiting_retry', next_attempt_at: T0 + 3600, ...extra })
+
+  it('names the usage limit and when the run goes on', () => {
+    const { result, rerender } = mount([running('a')])
+    rerender({ runs: [waiting({ limit_wait: true })], ready: true })
+    expect(result.current).toMatch(/^A execução de Relatório entrou em espera pelo limite de uso do Claude\. Continua .+ às \d{2}:\d{2}.*\.$/)
+  })
+
+  it('says nothing when a busy conversation puts the run back to wait', () => {
+    const { result, rerender } = mount([running('a')])
+    rerender({ runs: [waiting({ limit_wait: true, waiting_for_chat: true })], ready: true })
+    expect(result.current).toBe('')
+  })
+})

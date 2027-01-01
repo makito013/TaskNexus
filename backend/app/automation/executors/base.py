@@ -25,7 +25,6 @@ class ExecutorCapabilities:
     approve_all: bool
     slash_commands: bool
     template_mode: Literal["inline_data", "env"]
-    send_followup: bool
     structured_rate_limit: bool
     never_waits_for_approval: Literal["guaranteed", "sandbox", "not_guaranteed"]
     max_duration_required: bool
@@ -51,6 +50,10 @@ class AttemptSpec:
     max_duration_seconds: int
     idle_end_seconds: int | None
     title: str | None = None  # the name of the conversation the attempt opens (claude chat only)
+    # Card 443 (claude chat only): the conversation the attempt goes on in, and the end of the last attempt that really
+    # ran in it. None opens a new one. `prompt` is the original command either way.
+    resume_session_key: str | None = None
+    resume_ended_at: float | None = None
 
 
 # A warning of an attempt that does not stop it (contract C20): `{"code": <one of WARNING_CODES>, ...}`, never text of a
@@ -59,16 +62,11 @@ RunWarning = dict
 
 
 # -- events of an attempt (a closed union) ------------------------------------------------------------------------
-# `generation` is the turn of the attempt an event belongs to: 0 for the main turn, n after the n-th `send` (the custom
-# text of "Ao finalizar"). The runner drops an event of an older turn (contract C11).
-
-
 @dataclass(frozen=True)
 class TurnEnded:
     outcome: Literal["ok", "warnings"]
     denials: tuple[str, ...] = ()
     detail: dict = field(default_factory=dict)
-    generation: int = 0
 
 
 @dataclass(frozen=True)
@@ -79,20 +77,17 @@ class Failed:
     resets_at: float | None = None
     exit_code: int | None = None
     api_error_status: int | None = None
-    generation: int = 0
 
 
 @dataclass(frozen=True)
 class RateLimited:
     resets_at: float | None
     detail: str = ""
-    generation: int = 0
 
 
 @dataclass(frozen=True)
 class Closed:
     exit_code: int | None
-    generation: int = 0
 
 
 ExecutorEvent = TurnEnded | Failed | RateLimited | Closed
@@ -124,7 +119,9 @@ class PreflightError(Exception):
 
 
 class StartError(Exception):
-    """Opening the attempt failed. `retry_later` (capacity) puts the run back in the queue without using up a try."""
+    """Opening the attempt failed. `retry_later` (capacity) puts the run back in the queue without using up a try. An
+    attempt that could not go on in its conversation has one of the codes of `retry_policy.NO_TRY_KINDS`; the
+    conversation was left as it must stay, so nobody closes it."""
 
     def __init__(self, code: str, detail: str = "", retry_later: bool = False, session_key: str | None = None):
         super().__init__(detail or code)
@@ -134,19 +131,8 @@ class StartError(Exception):
         self.session_key = session_key
 
 
-class CapabilityUnavailable(Exception):
-    """The executor does not have what was asked (a follow-up step on an executor that takes none)."""
-
-
 class AttemptHandle(Protocol):
     refs: dict
-
-    async def send(self, text: str) -> int:
-        """A second turn in the same attempt; returns its generation. `CapabilityUnavailable` when the executor
-        takes none (the terminal)."""
-
-    def quiesce(self) -> None:
-        """Stop the watchers of the turn before (the PTY's inactivity end). Idempotent."""
 
     async def cancel(self, reason: str) -> None: ...
 
@@ -166,6 +152,10 @@ class RunExecutor(Protocol):
         executor written before lot 3.5."""
 
     async def start(self, spec: AttemptSpec, sink: Sink) -> AttemptHandle: ...
+
+    async def conversation_busy(self, session_key: str) -> bool:
+        """Whether somebody is working in the conversation an attempt would go on in. Only asked of the kind that
+        resumes one (claude)."""
 
     async def reconcile(self, attempt: dict) -> None: ...
 

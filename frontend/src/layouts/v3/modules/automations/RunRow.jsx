@@ -9,7 +9,10 @@ import RunStateChip from './RunStateChip.jsx'
 import WaitingActions from './WaitingActions.jsx'
 import { agentLabel, cardLabel, describeTrigger, formatAgo, formatDuration, formatIn } from './automationModel.js'
 import { finalStepRunning, onFinishRows } from './onFinishModel.js'
-import { denialsOf, formatClock, lastFailureReason, reasonFor, warningLines } from './runReasons.js'
+import {
+  CHAT_WAIT_TEXT, LIMIT_WAIT_TEXT, continuesAt, denialsOf, formatClock, lastCountedAttempt, lastFailureNote, limitWaitNote,
+  reasonFor, triesUsed, waitKind, warningLines,
+} from './runReasons.js'
 import { scheduleOriginText } from './scheduleModel.js'
 import { canCancel, hasPendingAttention, naturalViewOf, viewLabel } from './runStates.js'
 import { failureEndOf } from './runsSeen.js'
@@ -21,6 +24,34 @@ const REASON_ACTIONS = {
   edit_automation: 'Editar a automação', codex_setup: 'Configurar o codex',
 }
 const CHAIN_MAX_FALLBACK = 3
+const RELATIVE_WAIT_MAX_SECONDS = 24 * 3600
+
+// What a run in `waiting_retry` says: a busy conversation and the usage limit have no try counter and no last failure.
+function WaitingLines({ run, automation, now, projectName }) {
+  const kind = waitKind(run)
+  if (kind === 'chat') return <p className="v3-type-body-sm">{CHAT_WAIT_TEXT}</p>
+  if (kind === 'limit') {
+    const when = continuesAt(run)
+    const soon = when && run.next_attempt_at - now < RELATIVE_WAIT_MAX_SECONDS
+    return (
+      <>
+        <p className="v3-type-body-sm">{`${LIMIT_WAIT_TEXT}${when ? ` ${when}` : ''}${soon ? ` · ${formatIn(run.next_attempt_at, now)}` : ''}`}</p>
+        <p className="v3-type-caption v3-auto-muted">{limitWaitNote(run)}</p>
+      </>
+    )
+  }
+  const clock = formatClock(run.next_attempt_at)
+  const failure = lastFailureNote(run, automation, { projectName })
+  return (
+    <>
+      <p className="v3-type-body-sm">
+        {`Tentativa ${(triesUsed(run) ?? 0) + 1} de ${(run.retry_max ?? 0) + 1}`}
+        {clock ? ` às ${clock} · ${formatIn(run.next_attempt_at, now)}` : ''}
+      </p>
+      {failure ? <p className="v3-type-caption v3-auto-muted">{failure}</p> : null}
+    </>
+  )
+}
 
 function CancelDialog({ run, busy, finalStep, onClose, onConfirm }) {
   return (
@@ -146,7 +177,7 @@ export default function RunRow({
   const asking = triageMode === 'attention'
   const runs = withChangeNotice(allRuns, onChanged)
   const automation = automations.automations.find((item) => item.id === run.automation_id) ?? null
-  const attempt = run.attempts?.at(-1) ?? null
+  const attempt = lastCountedAttempt(run)
   const warned = run.status === 'succeeded_with_warnings'
   const waiting = run.status === 'waiting_retry'
   const skipped = run.status === 'skipped'
@@ -193,12 +224,11 @@ export default function RunRow({
   const exhausted = warnings.some((line) => line.code === 'retries_exhausted')
   // The line of retries_exhausted already says the last failure: the reason of the run would repeat it.
   const reason = exhausted ? null : reasonFor(run, { attempt, automation, projectName })
-  const lastFailure = waiting ? lastFailureReason(run, automation, { projectName }) : null
   const duration = run.started_at && run.ended_at ? formatDuration(run.ended_at - run.started_at) : null
   const started = run.started_at ?? run.queued_at
   // A grouped failure (refused again and again) stands for many occurrences: its time is the last one, not the queue entry.
   const groupedFailure = run.status === 'failed' && repeatText(run) !== ''
-  const chatKey = attempt?.chat_session_key ?? null
+  const chatKey = run.chat_session_key ?? null
   const canRerun = Boolean(automation) && run.card_id != null
     && (['failed', 'cancelled', 'interrupted'].includes(run.status) || (skipped && run.failure_kind !== 'card_gone'))
   const bySchedule = run.trigger_source === 'schedule'
@@ -207,8 +237,7 @@ export default function RunRow({
       : ['Automático', describeTrigger(run.trigger_detail, columnLabel)].filter(Boolean).join(' · ')
   const detailTime = bySchedule ? scheduleFacts(run) : []
   const finalRunning = finalStepRunning(run)
-  const finishRows = onFinishRows(run, automation?.on_finish, columnLabel)
-  const nextClock = formatClock(run.next_attempt_at)
+  const finishRows = onFinishRows(run, run.on_finish, columnLabel)
 
   const doCancel = async () => {
     setCancelling(true)
@@ -286,21 +315,12 @@ export default function RunRow({
 
       {waiting ? (
         <div className="v3-auto-run__wait">
-          <p className="v3-type-body-sm">
-            {`Tentativa ${(run.attempt_count ?? 0) + 1} de ${(run.retry_max ?? 0) + 1}`}
-            {nextClock ? ` às ${nextClock} · ${formatIn(run.next_attempt_at, now)}` : ''}
-          </p>
-          {lastFailure ? (
-            <p className="v3-type-caption v3-auto-muted">
-              {`Última falha: ${lastFailure.text}`}
-              {attempt?.resets_at ? ' Espera o limite do Claude voltar.' : ''}
-            </p>
-          ) : null}
+          <WaitingLines run={run} automation={automation} now={now} projectName={projectName} />
         </div>
       ) : null}
 
       {finalRunning ? (
-        <p className="v3-type-body-sm">Trabalho principal: concluído. Ao finalizar: rodando o comando personalizado…</p>
+        <p className="v3-type-body-sm">Trabalho principal: concluído. Ao finalizar: em andamento…</p>
       ) : null}
 
       {reason ? (
@@ -387,7 +407,8 @@ export default function RunRow({
           <dl className="v3-auto-run__facts v3-type-caption">
             <dt>Id</dt><dd className="v3-type-mono-sm">{run.id}</dd>
             {run.project_ref ? <><dt>Pasta</dt><dd>{projectName?.(run.project_ref) || run.project_ref}</dd></> : null}
-            <dt>Tentativas</dt><dd>{run.attempt_count}</dd>
+            <dt>Tentativas</dt><dd>{triesUsed(run)}</dd>
+            {run.limit_waits > 0 ? <><dt>Esperas pelo limite</dt><dd>{run.limit_waits}</dd></> : null}
           </dl>
         </div>
       ) : null}

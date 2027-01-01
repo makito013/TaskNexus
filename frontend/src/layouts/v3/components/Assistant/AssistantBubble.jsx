@@ -6,6 +6,8 @@ export default function AssistantBubble({ bubble, onClose, onSee, onIgnore, onAc
   const { kind, label, text, name, total } = bubble
   const isItem = kind === 'request' || kind === 'problem' || kind === 'done'
   const several = kind === 'group' || total > 1
+  // "Working" is only told: there is nothing to dismiss.
+  const ignorable = kind !== 'brief'
 
   return (
     <section className="v3-assistant-bubble" aria-label="Aviso do assistente" onClick={onClose}>
@@ -19,15 +21,13 @@ export default function AssistantBubble({ bubble, onClose, onSee, onIgnore, onAc
         </button>
       </div>
       <p className="v3-assistant-bubble__text">{text}</p>
-      {(isItem || several || bubble.actions?.length > 0) && (
+      {(ignorable || several || bubble.actions?.length > 0) && (
         <div className="v3-assistant-bubble__actions" onClick={(event) => event.stopPropagation()}>
           {isItem && <Button variant="primary" aria-label={`Ver: ${name}`} onClick={onSee}>Ver</Button>}
-          {(kind === 'request' || kind === 'problem') && (
-            <Button aria-label={`Ignorar: ${name}`} onClick={onIgnore}>Ignorar</Button>
-          )}
           {bubble.actions?.map((action) => (
             <Button key={action.label} variant="primary" onClick={() => onAction(action)}>{action.label}</Button>
           ))}
+          {ignorable && <Button aria-label={name ? `Ignorar: ${name}` : undefined} onClick={onIgnore}>Ignorar</Button>}
           {several && <Button variant={kind === 'group' ? 'primary' : 'text'} onClick={onSeeAll}>Ver todos</Button>}
         </div>
       )}

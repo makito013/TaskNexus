@@ -90,6 +90,7 @@ export default function DashboardScreen({ search = '', replace = null }) {
         state: 'alert',
         actions: [{ label: dashboardText.retry, onClick: retry }],
         bubble: 'sticky',
+        failed: true,
         announce: true,
       }
     }

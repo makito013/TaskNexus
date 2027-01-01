@@ -7,8 +7,8 @@ export const ALERT_MOVES_MS = 3600
 
 const ACTIVITY = ['pointerdown', 'keydown', 'wheel', 'touchstart']
 
-// Whether nobody used the page, and no agent worked, for a while.
-function useAsleep(working) {
+// Whether nobody used the page, and nothing kept the robot up, for a while.
+function useAsleep(busy) {
   const [asleep, setAsleep] = useState(false)
 
   useEffect(() => {
@@ -17,7 +17,7 @@ function useAsleep(working) {
     const wake = () => {
       setAsleep(false)
       clearTimeout(timer)
-      if (!working) timer = setTimeout(() => setAsleep(true), ASLEEP_AFTER_MS)
+      if (!busy) timer = setTimeout(() => setAsleep(true), ASLEEP_AFTER_MS)
     }
     wake()
     for (const type of ACTIVITY) document.addEventListener(type, wake, { capture: true, passive: true })
@@ -25,7 +25,7 @@ function useAsleep(working) {
       clearTimeout(timer)
       for (const type of ACTIVITY) document.removeEventListener(type, wake, { capture: true })
     }
-  }, [working])
+  }, [busy])
 
   return asleep
 }
@@ -46,11 +46,12 @@ function useMoment(key, ms) {
 
 // What the robot goes through by itself, as time passes.
 //   bubbleKey: the bubble of the moment (each one makes it talk)
-//   alertKey:  who waits for the person (each change makes the alert move again)
-export function useRobotMood({ bubbleKey, alertKey, working }) {
+//   noticeKey: what the pets tell (each change makes them move again)
+//   busy:      an agent works, or the open chat waits for the person: no sleeping
+export function useRobotMood({ bubbleKey, noticeKey, busy }) {
   return {
     talking: useMoment(bubbleKey, TALKING_MS),
-    alertMoving: useMoment(alertKey, ALERT_MOVES_MS),
-    asleep: useAsleep(working),
+    noticeMoving: useMoment(noticeKey, ALERT_MOVES_MS),
+    asleep: useAsleep(busy),
   }
 }

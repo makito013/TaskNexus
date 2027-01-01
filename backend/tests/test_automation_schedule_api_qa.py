@@ -704,7 +704,7 @@ def test_capabilities_carry_the_c17_additions_and_keep_the_phase_2_keys(sched):
                  "timezone_unavailable"):
         assert code in caps["reason_codes"], code
     assert "schedule_overdue" not in caps["reason_codes"]
-    for key in ("trigger_fields", "codex_lossy_chars_hint", "warning_codes", "reason_codes"):
+    for key in ("trigger_fields", "warning_codes", "reason_codes"):
         assert key in caps  # nothing of phase 2 vanished
 
 
@@ -715,7 +715,7 @@ def test_automation_out_keeps_all_the_phase_2_keys_and_adds_schedule_only(sched)
     assert set(timed) - set(manual) == set()  # same keys on both: `schedule` is null for a manual one
     assert "schedule" in manual and manual["schedule"] is None
     for key in ("id", "name", "product", "trigger_type", "command", "params", "agent_id", "folder_ref", "enabled", "active_runs",
-                "waiting_runs", "trigger_config", "on_finish", "retry_max", "fire_count", "last_fired_at", "dedup_discarded_count",
+                "waiting_runs", "trigger_config", "on_finish", "retry_max", "max_concurrent_runs", "fire_count", "last_fired_at", "dedup_discarded_count",
                 "problems", "last_run", "created_at", "updated_at"):
         assert key in timed, key
     # `next_fire_at` and the watermark are never leaked at the top level of the automation

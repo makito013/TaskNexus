@@ -1,12 +1,10 @@
-// QA of lot 3.5, F2: what the Dev's tests left open. The keys of the menu in the "Ao finalizar" custom field (Enter, Tab,
-// Esc), the real `useReadyCommands` filtering by `handling` BEFORE the chat's normalize (contingency C101: a
+// QA of lot 3.5, F2: what the Dev's tests left open. The keys of the menu (Enter, Tab, Esc), the real `useReadyCommands` filtering by `handling` BEFORE the chat's normalize (contingency C101: a
 // `terminal_only` or `hidden` item must never be offered), and no folder in the query when the folder is the card's.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { useState } from 'react'
 import { render, screen, fireEvent, cleanup, renderHook, waitFor } from '@testing-library/react'
-import OnFinishCard from './OnFinishCard.jsx'
-import { BOARD_COLUMNS, CAPABILITIES } from './automationsFixtures.js'
-import { emptyForm } from './editorModel.js'
+import SlashCommandInput from './SlashCommandInput.jsx'
+import { CAPABILITIES } from './automationsFixtures.js'
 import { useReadyCommands } from './useReadyCommands.js'
 import { automationsApi } from '../../../../services/automationsApi.js'
 
@@ -56,28 +54,25 @@ describe('useReadyCommands (real hook, mocked client)', () => {
   })
 })
 
-describe('the "/" menu of the "Ao finalizar" custom field: the keyboard', () => {
+describe('the "/" menu: the keyboard', () => {
   const slash = {
     enabled: true, mode: 'fixed', caps: CAPABILITIES.capabilities.claude,
     commands: { status: 'ready', dispatch: ITEMS.filter((item) => item.handling === 'dispatch'), all: ITEMS },
   }
 
-  function Harness({ initial = '' }) {
-    const base = emptyForm(CAPABILITIES)
-    const [form, setForm] = useState({ ...base, onFinish: { ...base.onFinish, customEnabled: true, custom: initial } })
+  function Harness() {
+    const [value, setValue] = useState('')
     return (
-      <OnFinishCard
-        form={form} capabilities={CAPABILITIES} kind="claude" agentCaps={CAPABILITIES.capabilities.claude}
-        columns={{ status: 'ready', columns: BOARD_COLUMNS }} problem={() => undefined}
-        onChange={(patch) => setForm((current) => ({ ...current, ...patch, onFinish: { ...current.onFinish, ...(patch.onFinish ?? {}) } }))}
-        slash={slash}
-      />
+      <>
+        <label htmlFor="cmd">Comando</label>
+        <SlashCommandInput id="cmd" idPrefix="v3-auto-slash-cmd" value={value} onChange={setValue} slash={slash} />
+      </>
     )
   }
 
-  const open = (initial = '') => {
-    render(<Harness initial={initial} />)
-    const field = screen.getByLabelText('Comando personalizado')
+  const open = () => {
+    render(<Harness />)
+    const field = screen.getByLabelText('Comando')
     fireEvent.change(field, { target: { value: '/re', selectionStart: 3, selectionEnd: 3 } })
     return field
   }
@@ -106,7 +101,7 @@ describe('the "/" menu of the "Ao finalizar" custom field: the keyboard', () => 
 
   it('never offers /model, /login or a hidden command', () => {
     open()
-    fireEvent.change(screen.getByLabelText('Comando personalizado'), { target: { value: '/', selectionStart: 1, selectionEnd: 1 } })
+    fireEvent.change(screen.getByLabelText('Comando'), { target: { value: '/', selectionStart: 1, selectionEnd: 1 } })
     const names = screen.getAllByRole('option').map((option) => option.textContent)
     expect(names.join(' ')).not.toMatch(/\/model|\/login|\/secret/)
   })

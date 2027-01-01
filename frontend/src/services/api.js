@@ -2,6 +2,21 @@
 
 const BASE = '/api'
 
+// The routes of the board files refuse with `detail: { code, message }`, plus `files` and `bytes` when a confirmation
+// is required. The screen chooses what to do by `code`, which is null for every other shape: a 422 answers a list, a
+// proxy may answer something that is not JSON.
+async function boardFilesError(response, fallback) {
+  const body = await response.json().catch(() => null)
+  const detail = body?.detail
+  const refusal = typeof detail?.code === 'string' ? detail : null
+  const error = new Error(refusal?.message || fallback)
+  error.status = response.status
+  error.code = refusal?.code ?? null
+  error.files = refusal?.files ?? null
+  error.bytes = refusal?.bytes ?? null
+  return error
+}
+
 export const api = {
   async fetchProjects() {
     const r = await fetch(`${BASE}/projects`)
@@ -487,6 +502,47 @@ export const api = {
       const body = await r.json().catch(() => ({}))
       throw new Error(body.detail?.[0]?.msg || 'Falha ao salvar configuração de notificações')
     }
+    return r.json()
+  },
+
+  // -- Files of the cards (attachments and images): retention, usage and removal --
+
+  // { done_files_retention_days }: 0 = never erased by themselves.
+  async fetchBoardSettings() {
+    const r = await fetch(`${BASE}/settings/board`)
+    if (!r.ok) throw await boardFilesError(r, 'Falha ao buscar configuração do board')
+    return r.json()
+  },
+
+  // Without `confirmExpired`, a period that would erase files right away is refused with `confirmation_required`
+  // (`files` and `bytes` say how much) and nothing is saved.
+  async updateBoardSettings(days, { confirmExpired = false } = {}) {
+    const r = await fetch(`${BASE}/settings/board`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ done_files_retention_days: days, confirm_expired: confirmExpired }),
+    })
+    if (!r.ok) throw await boardFilesError(r, 'Falha ao salvar configuração do board')
+    return r.json()
+  },
+
+  // { as_of, done_column, total: { files, bytes }, deletable }. Without a done column the last one is null: unknown,
+  // not zero.
+  async fetchBoardFilesUsage() {
+    const r = await fetch(`${BASE}/board/files/usage`)
+    if (!r.ok) throw await boardFilesError(r, 'Falha ao calcular o espaço dos arquivos')
+    return r.json()
+  },
+
+  // Erases for good. `asOf` is the `as_of` of the usage shown to the person, sent back as it came: nothing that became
+  // eligible after it is erased.
+  async purgeBoardFiles(asOf) {
+    const r = await fetch(`${BASE}/board/files/purge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ as_of: asOf }),
+    })
+    if (!r.ok) throw await boardFilesError(r, 'Falha ao excluir arquivos')
     return r.json()
   },
 

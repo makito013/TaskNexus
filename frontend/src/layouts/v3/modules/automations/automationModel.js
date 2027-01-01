@@ -107,7 +107,6 @@ export function onFinishPhrase(onFinish, columnLabel = (slug) => slug) {
   const steps = []
   if (onFinish?.notify) steps.push('avisar')
   if (onFinish?.move_to_column) steps.push(`mover o card para ${columnLabel(onFinish.move_to_column)}`)
-  if (onFinish?.custom) steps.push('rodar um comando')
   if (steps.length === 0) return null
   return steps.length === 1 ? steps[0] : `${steps.slice(0, -1).join(', ')} e ${steps.at(-1)}`
 }

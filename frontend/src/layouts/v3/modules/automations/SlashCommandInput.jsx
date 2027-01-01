@@ -19,7 +19,7 @@ const MODE_CAPTIONS = {
 // the field (`v3-auto-slash*`, never the chat's classes). Picking replaces only the first token with "/name ".
 //   slash: { enabled, commands: { status, dispatch, all } of useReadyCommands, mode: 'card' | 'fixed' | 'unpicked', caps }
 //          (`enabled` false = an agent without slash commands: a plain textarea, no menu, no notice)
-//   idPrefix: the ids of the menu (`v3-auto-slash-cmd`, `v3-auto-slash-custom`)
+//   idPrefix: the ids of the menu (`v3-auto-slash-cmd`)
 //   describedBy: the ids the field already points at; error: the field refuses (aria-invalid)
 const SlashCommandInput = forwardRef(function SlashCommandInput(
   { id, value, onChange, slash, idPrefix, describedBy = '', error = false, className, rows = 4, spellCheck },

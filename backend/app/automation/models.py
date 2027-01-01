@@ -34,7 +34,6 @@ MAX_PARAMS = 10
 MAX_COMMAND_CHARS = 20_000
 MAX_NAME_CHARS = 80
 MAX_PARAM_VALUE_CHARS = 2_000  # finding G of the phase 1 security review
-MAX_ON_FINISH_CUSTOM_CHARS = 20_000
 
 # The limits of an event trigger (ADR-AUT-14, decision 1 = B of the gate).
 EVENT_DELAY_SECONDS = 5.0  # a fired run waits this long, then the card is checked again before anything opens
@@ -85,7 +84,6 @@ class OnFinishInput(BaseModel):
 
     notify: bool = False
     move_to_column: str | None = Field(default=None, max_length=80)
-    custom: str | None = Field(default=None, min_length=1, max_length=MAX_ON_FINISH_CUSTOM_CHARS)
 
 
 def _lstrip_command(value: str) -> str:
@@ -137,6 +135,8 @@ class AutomationInput(BaseModel):
     trigger_config: Any = None
     on_finish: OnFinishInput = Field(default_factory=OnFinishInput)
     retry_max: int = RETRY_MAX_LIMITS[2]  # the range is checked by the service (`retry_max_out_of_range`)
+    # None = no limit of its own. The range (1..the global limit) is checked by the service.
+    max_concurrent_runs: int | None = None
 
     @field_validator("name")
     @classmethod

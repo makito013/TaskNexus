@@ -6,6 +6,7 @@ import { PUSH_SUBSCRIPTION_CHANGED_EVENT, reconcilePushSubscription } from '../.
 import { areNotificationsEnabled } from '../../../utils/sessionNotifications.js'
 import { commitNotifiedEvents, readNotifiedEvents } from '../../../utils/notifiedLedger.js'
 import { mergeAttentionRows, planChatNotifications } from '../../../utils/chatNotifications.js'
+import { PROJECTS_HOME_PATH } from '../modules.js'
 import { NOTIFICATION_SETTINGS_CHANGED_EVENT } from '../../../hooks/useNotificationSettings.js'
 import { automationChatKeys, withHiddenChats } from './automationChats.js'
 import { chatPath } from './chatPath.js'
@@ -235,6 +236,16 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
     )
   }, [])
 
+  // A click on a browser notification, maybe long after it was shown: what it opens is decided then. It navigates without
+  // `openChat`, which marks the chat as looked at before the "Sair sem salvar?" of an editor is answered.
+  const openNotifiedRef = useRef(null)
+  openNotifiedRef.current = (key) => {
+    const known = [...chats, ...hiddenChats].some((chat) => chat?.session_key === key) || Boolean(ptyPersisted?.[key])
+    const target = known ? chatPath(key) : PROJECTS_HOME_PATH
+    // The chat may be the one on the screen (it ended while the tab was hidden).
+    if (window.location.pathname !== target) navigate(target)
+  }
+
   // Channel A: runs only while the poll works (`liveAvailable` and the terminal sessions known; a
   // failed tick keeps the last rows and must not reset the baseline). A conversation the user is
   // looking at (open, tab visible) never notifies itself; a hidden tab counts as "not looking", but
@@ -254,7 +265,15 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
     baselinedRef.current = true
     commitNotifiedEvents(nextNotifiedKeys, Object.keys(attentionRows))
     if (playSound) notifierRef.current.playSound()
-    for (const content of notifications) notifierRef.current.notify(content)
+    for (const content of notifications) {
+      const shown = notifierRef.current.notify(content)
+      if (!shown) continue
+      shown.onclick = () => {
+        window.focus()
+        shown.close()
+        openNotifiedRef.current(content.tag)
+      }
+    }
   }, [liveAvailable, attentionRows])
 
   const value = useMemo(

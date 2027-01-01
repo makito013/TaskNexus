@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { formatDateTime } from '../../../../utils/cardMeta.js'
 import Button from '../../components/Button/Button.jsx'
 import RunStateChip from '../automations/RunStateChip.jsx'
-import { reasonText, rowWarningText } from '../automations/runReasons.js'
+import { reasonText, rowWarningText, triesUsed } from '../automations/runReasons.js'
 import { stateOf } from '../automations/runStates.js'
 
 const TRIGGERS = { manual: 'Rodar agora', card_event: 'Evento do card', schedule: 'Horário' }
@@ -45,7 +45,7 @@ function RunItem({ run }) {
       </div>
       <p className="v3-card-run__meta v3-type-caption">
         <span className="v3-type-mono-sm">{when}</span> · {TRIGGERS[run.trigger_source] ?? run.trigger_source}
-        {run.attempt_count > 1 ? ` · ${run.attempt_count} tentativas` : ''}
+        {triesUsed(run) > 1 ? ` · ${triesUsed(run)} tentativas` : ''}
         {run.status === 'skipped' && run.repeat_count > 0 ? ` · ${run.repeat_count + 1} vezes` : ''}
       </p>
       {run.failure_kind ? <p className="v3-card-run__reason v3-type-body-sm">{reasonLine(run)}</p> : null}

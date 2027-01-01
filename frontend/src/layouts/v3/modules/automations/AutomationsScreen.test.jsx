@@ -108,7 +108,7 @@ describe('AutomationsScreen', () => {
     )
     const { rerender } = render(at('list'))
     expect(reports.at(-1)).toMatchObject({ state: 'idle', loading: true })
-    await waitFor(() => expect(reports.at(-1)).toMatchObject({ message: 'Não consegui carregar as automações.', bubble: 'sticky' }))
+    await waitFor(() => expect(reports.at(-1)).toMatchObject({ message: 'Não consegui carregar as automações.', bubble: 'sticky', failed: true }))
     expect(reports.at(-1)).not.toHaveProperty('announce')
     rerender(at('runs'))
     expect(reports.at(-1)).toMatchObject({ bubble: 'sticky', announce: true })

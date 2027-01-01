@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Annotated, Any, Literal, get_args
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StringConstraints,
+    field_validator,
+)
 
 
 # Card tipo — an informational field (bug/hotfix/historia), kept in PT-BR by
@@ -205,6 +209,20 @@ class CardQuestionAnswerRequest(BaseModel):
     answer: str = ""
 
 
+class CardLastRun(BaseModel):
+    """The one automation run the face of a card shows. `status` is free text so a status this version does not know
+    never turns the board into a 500; `triage` is "done", "error" or None."""
+    id: str
+    automation_id: int
+    automation_name: str
+    status: str
+    created_at: float
+    started_at: float | None = None
+    ended_at: float | None = None
+    triage: str | None = None
+    attention_at: float | None = None
+
+
 class Card(BaseModel):
     """Card de board, persistente por projeto — DESACOPLADO de Task (tarefas
     de validação por sessão). `parent_id` NULL = card de topo. `subcards` e
@@ -246,6 +264,8 @@ class Card(BaseModel):
     imagens: list[CardImage] = []
     attachments: list[CardAttachment] = []
     questions: list[CardQuestion] = []
+    # Only GET /api/cards fills it, for the card itself: None elsewhere means "not read", not "no run".
+    last_run: CardLastRun | None = None
 
 
 # Necessário em Pydantic v2 quando o módulo usa `from __future__ import
@@ -694,6 +714,55 @@ class VapidPublicKeyResponse(BaseModel):
     on a 500."""
     public_key: str | None
     available: bool
+
+
+def _non_finite_to_none(value: Any) -> Any:
+    """JSON bodies may carry `NaN`, `Infinity` or `1e999`. The 422 of FastAPI echoes the rejected input, and a
+    non-finite number breaks the serialization of that very answer (500 instead of 422): reject a None instead."""
+    return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
+class BoardSettings(BaseModel):
+    """Response of GET/PUT /api/settings/board. 0 = the files of done cards are never erased by themselves."""
+    done_files_retention_days: int
+
+
+class BoardSettingsUpdateRequest(BaseModel):
+    """Body of PUT /api/settings/board. Strict: "30", 1.5 and true are refused, not converted."""
+    done_files_retention_days: Annotated[StrictInt, Field(ge=0, le=3650), BeforeValidator(_non_finite_to_none)]
+    confirm_expired: StrictBool = False
+
+
+class FileUsage(BaseModel):
+    files: int
+    bytes: int
+
+
+class DoneColumnRef(BaseModel):
+    slug: str
+    label: str
+
+
+class BoardFilesUsage(BaseModel):
+    """Response of GET /api/board/files/usage. `total` is everything on the disk; `deletable` is what a purge with
+    this `as_of` erases. Without a done column, `done_column` and `deletable` are null: unknown, not zero."""
+    as_of: float
+    done_column: DoneColumnRef | None
+    total: FileUsage
+    deletable: FileUsage | None
+
+
+class BoardFilesPurgeRequest(BaseModel):
+    """`as_of` is the one of the usage shown to the person: nothing that became eligible later is erased."""
+    as_of: Annotated[StrictFloat, BeforeValidator(_non_finite_to_none)]
+
+
+class BoardFilesPurgeResult(BaseModel):
+    """`skipped_files` stopped being eligible before their turn. Files missing from the disk appear only in the log."""
+    deleted_files: int
+    freed_bytes: int
+    failed_files: int
+    skipped_files: int
 
 
 class ProjectsRootSettings(BaseModel):

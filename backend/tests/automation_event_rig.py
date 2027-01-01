@@ -43,12 +43,12 @@ class KindExecutor(FakeExecutor):
 
 
 CODEX_CAPS = replace(
-    CAPS, agent_kind="codex", panel="terminal", tool_allowlist=False, approve_all=False, send_followup=True,
+    CAPS, agent_kind="codex", panel="terminal", tool_allowlist=False, approve_all=False,
     structured_rate_limit=False, never_waits_for_approval="sandbox", max_duration_required=True, idle_end=True,
 )
 TERMINAL_CAPS = replace(
     CAPS, agent_kind="terminal", panel="terminal", tool_allowlist=False, approve_all=False, template_mode="env",
-    send_followup=False, structured_rate_limit=False, never_waits_for_approval="not_guaranteed",
+    structured_rate_limit=False, never_waits_for_approval="not_guaranteed",
     max_duration_required=True, idle_end=False,
 )
 # Lot 3.5 (F5): an Antigravity agent, registered under one of the aliases of the `gemini` kind (C23.1).

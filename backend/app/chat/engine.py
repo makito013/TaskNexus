@@ -156,7 +156,8 @@ class ConnectorPolicy:
 @dataclass(frozen=True)
 class UnattendedPolicy:
     """What an automation chat may do with nobody there to answer (ADR-AUT-01, table C3). Turned on only by
-    `ChatService.create_unattended` (no route), for as long as the run is active."""
+    `ChatService.create_unattended` and `resume_unattended` (no route), for as long as the run is
+    active."""
 
     mode: str  # one of UNATTENDED_MODES
     # Exact tool names, read only in `tool_list`: `approve_all` allows every tool and ignores them.

@@ -1,5 +1,5 @@
 """Lot 3.5, F2 (contracts C19.7 and C20, ADR-AUT-32): a slash command nobody has is a warning, not a refusal. The
-classification, the save of the command and of the custom step, the run that ends "with warnings" naming the command
+classification, the save of the command, the run that ends "with warnings" naming the command
 and its step, the one rule that promotes a success (`promote`), the recovery that reads the stored warnings, the
 monitor's real code and the preview that never refuses. Fake executors over the real runner and stores; the HTTP
 tests use the app with the scripted chat engine."""
@@ -19,7 +19,7 @@ from app.automation.models import TriggerContext
 from app.automation.runner import merge_warnings, promote
 from tests.automation_event_rig import Rig
 from tests.test_automation_api import BASE, create, run, slash_review, wait_status  # noqa: F401 - fixture
-from tests.test_automation_on_finish import FollowupExecutor, Notices, end_main, final, fire, in_final_step, until
+from tests.test_automation_on_finish import KindExecutor, Notices, end_main, final, until
 from tests.test_automation_runner_retry import (  # noqa: F401 - `retry_rig` is a fixture used below
     attempt_opened, reach_due, retry_rig, run_now, status_is,
 )
@@ -55,7 +55,7 @@ def warn_on_unknown_slash(executor) -> list:
 @pytest_asyncio.fixture
 async def rig(tmp_path):
     rig = Rig(tmp_path)
-    rig.executor, rig.codex, rig.terminal = (FollowupExecutor(kind) for kind in ("claude", "codex", "terminal"))
+    rig.executor, rig.codex, rig.terminal = (KindExecutor(kind) for kind in ("claude", "codex", "terminal"))
     await rig.start()
     rig.notices = Notices()
     rig.runner.deps = dataclasses.replace(rig.deps, move_card_if_in=rig.cards.move_if_status, notify_run=rig.notices)
@@ -106,12 +106,11 @@ def test_merge_never_repeats_the_same_unknown_command_of_the_same_step():
 # -- C19.7: the save ----------------------------------------------------------------------------------------------------
 
 
-def test_save_unknown_command_is_accepted_in_main_and_custom(slash_review):
+def test_save_unknown_command_is_accepted(slash_review):
     env = slash_review
     for card_folder in (False, True):
         response = env.client.post("/api/automations", json={
             **BASE, "use_card_folder": card_folder, "command": "/nao-existe {{card.id}}",
-            "on_finish": {"custom": "/outro-inexistente agora"},
         })
         assert response.status_code == 201, response.text
 
@@ -119,8 +118,6 @@ def test_save_unknown_command_is_accepted_in_main_and_custom(slash_review):
 @pytest.mark.parametrize("field,body", [
     ("command", {"command": "/model opus"}),
     ("command", {"command": "/login"}),
-    ("on_finish.custom", {"on_finish": {"custom": "/model opus"}}),
-    ("on_finish.custom", {"on_finish": {"custom": "  /login"}}),
 ])
 def test_save_ui_command_is_refused(slash_review, field, body):
     env = slash_review
@@ -128,16 +125,6 @@ def test_save_ui_command_is_refused(slash_review, field, body):
         response = env.client.post("/api/automations", json={**BASE, "use_card_folder": card_folder, **body})
         assert response.status_code == 422, response.text
         assert (response.json()["code"], response.json()["field"]) == ("command_not_dispatchable", field)
-
-
-def test_save_variable_in_custom_command_name_is_refused(slash_review):
-    env = slash_review
-    response = env.client.post("/api/automations", json={**BASE, "on_finish": {"custom": " /{{card.title}} now"}})
-
-    assert response.status_code == 422, response.text
-    assert (response.json()["code"], response.json()["field"]) == (
-        "variable_not_allowed_in_command_name", "on_finish.custom",
-    )
 
 
 # -- C20: the chat executor's preflight ---------------------------------------------------------------------------------
@@ -202,59 +189,6 @@ async def test_run_unknown_command_ends_succeeded_with_warnings(rig):
     attempts = await rig.store.attempts_of(run_row["id"])
     assert [a["status"] for a in attempts] == ["succeeded"]  # A1 = A: only the run is promoted
     assert "preflight" in calls and attempts[0]["id"] in calls  # admission and the attempt itself
-
-
-@pytest.mark.asyncio
-async def test_custom_unknown_command_promotes_and_marks_custom_step(rig):
-    warn_on_unknown_slash(rig.executor)
-    run_row, _card, executor = await fire(rig, {"custom": "/outro-inexistente agora"}, command="Review {{card.title}}")
-    handle = executor.handles[-1]
-
-    end_main(executor)
-    running = await in_final_step(rig, run_row["id"])
-    assert running["main_outcome"] == "succeeded" and running["warnings"] == []
-    await until(lambda: handle.sent)
-    assert handle.sent == ["/outro-inexistente agora"]
-    end_main(executor, TurnEnded("ok", generation=1))
-    row = await final(rig, run_row["id"])
-
-    assert row["status"] == "succeeded_with_warnings" and row["on_finish_state"] == "done"
-    assert row["warnings"] == [{**unknown_warning("outro-inexistente"), "step": "custom"}]
-
-
-@pytest.mark.asyncio
-async def test_custom_step_never_sent_keeps_no_unknown_warning(rig):
-    """A2 = A: the warning of the custom step stands only once its text reached the agent."""
-    warn_on_unknown_slash(rig.executor)
-    run_row, _card, executor = await fire(rig, {"custom": "/outro-inexistente agora"}, command="Review {{card.title}}")
-    handle = executor.handles[-1]
-    handle.takes_followup = False  # the send fails
-
-    end_main(executor)
-    row = await final(rig, run_row["id"])
-
-    assert row["status"] == "succeeded" and row["on_finish_state"] == "failed"
-    assert row["warnings"] == [{"code": "on_finish_failed", "step": "custom", "reason": "step_failed"}]
-
-
-@pytest.mark.asyncio
-async def test_unknown_plus_tools_denied_keeps_both_warnings(rig):
-    warn_on_unknown_slash(rig.executor)
-    run_row, _card, executor = await fire(rig, {"custom": "/outro-inexistente"}, command="/nao-existe {{card.title}}")
-
-    end_main(executor, TurnEnded("warnings", denials=("Bash",)))
-    running = await in_final_step(rig, run_row["id"])
-    assert running["main_outcome"] == "succeeded_with_warnings"
-    await until(lambda: executor.handles[-1].sent)
-    end_main(executor, TurnEnded("ok", generation=1))
-    row = await final(rig, run_row["id"])
-
-    assert row["status"] == "succeeded_with_warnings"
-    assert row["warnings"] == [
-        {**unknown_warning("nao-existe"), "step": "main"},
-        {"code": "tools_denied", "tools": ["Bash"]},
-        {**unknown_warning("outro-inexistente"), "step": "custom"},
-    ]
 
 
 @pytest.mark.asyncio
