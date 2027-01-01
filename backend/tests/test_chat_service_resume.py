@@ -277,12 +277,75 @@ def test_a_conversation_the_person_replaced_is_not_resumed(env, profile, act):
     assert env.engine.spawns == spawns
 
 
-def test_a_clear_of_before_the_end_of_the_attempt_does_not_count(env, profile):
+@pytest.mark.parametrize("act", [_reset_and_write, _clear_command])
+def test_a_clear_counts_even_before_the_end_of_the_last_attempt(env, profile, act):
+    """Another attempt may have ended after the clear without running in this chat: the request is gone either way."""
     key, _ = _ended_run(env)
-    _clear_command(env, key)
+    act(env, key)
+    spawns = env.engine.spawns
 
-    _resume(env, key, time.time())
-    assert env.engine.specs[-1].resume == _claude_id(env, key)
+    assert _code(lambda: _resume(env, key, time.time())) == "resume_unavailable"
+    assert env.engine.spawns == spawns
+
+
+def test_a_live_terminal_refuses_the_resume_even_with_the_engine_of_a_chat(env, profile, monkeypatch):
+    key, ended_at = _ended_run(env)
+    _person_writes(env, key)
+    before = _photo(env, key)
+    monkeypatch.setattr(env.main.chat_service, "pty_is_alive", lambda session_key: True)
+
+    assert _code(lambda: _resume(env, key, ended_at)) == "resume_unavailable"
+    assert _untouched(env, key, before) and not env.engine.last.closed  # refused before anything is touched
+
+
+async def _erase_now(service, key):
+    await service.discard_unattended(key)
+
+
+async def _to_terminal_now(service, key):
+    await service.store.set_engine(key, "pty")
+
+
+@pytest.mark.parametrize("act", [_erase_now, _to_terminal_now])
+def test_a_chat_erased_or_taken_to_the_terminal_during_the_resume_is_given_up(env, profile, monkeypatch, act):
+    key, ended_at = _ended_run(env)
+    service, spawns = env.main.chat_service, env.engine.spawns
+    ensure = service.ensure_runtime
+
+    async def ensure_after_the_act(session_key):
+        await act(service, session_key)
+        return await ensure(session_key)
+
+    monkeypatch.setattr(service, "ensure_runtime", ensure_after_the_act)
+    assert _code(lambda: _resume(env, key, ended_at)) == "resume_unavailable"
+    assert env.engine.spawns == spawns
+
+
+def test_a_chat_closed_while_the_resume_connects_is_looked_at_again(env, profile):
+    """A reset that passed its check before the resume closes the process that is still coming up."""
+    key, ended_at = _ended_run(env)
+    service = env.main.chat_service
+
+    async def scenario():
+        env.engine.gate = asyncio.Event()
+        resume = asyncio.ensure_future(service.resume_unattended(
+            key, model=None, policy=_policy(), run_id="run-1", original_message=ORIGINAL, last_ended_at=ended_at,
+            observer=Observer(),
+        ))
+        while env.engine.spawns < 2:
+            await asyncio.sleep(0.01)
+        close = asyncio.ensure_future(service.manager.close(key, "reset"))
+        await asyncio.sleep(0)
+        env.engine.gate.set()
+        with pytest.raises(ChatError) as raised:
+            await resume
+        await close
+        env.engine.gate = None
+        return raised.value.code
+
+    assert env.client.portal.call(scenario) == "conversation_busy"
+    assert _row(env, key)[2:] == (None, "default")
+    assert all(process.queries != [RESUME_MESSAGE] for process in env.engine.processes)
 
 
 def test_a_chat_of_another_run_or_of_a_person_is_not_resumed(env, profile):
@@ -472,7 +535,13 @@ def _open_turn(env, key):
     return env.engine.last
 
 
-@pytest.mark.parametrize("work", ["turn", "subagent", "shell", "kept shell", "approval"])
+def _start_shell(env, process, description, task_id="a1"):
+    env.client.portal.call(process.push, task_message(
+        "started", task_id=task_id, tool_use_id=f"tool-{task_id}", task_type="local_bash", description=description,
+        subagent_type=None))
+
+
+@pytest.mark.parametrize("work", ["turn", "subagent", "shell", "kept and ordinary shell", "approval"])
 def test_a_chat_that_is_working_is_not_interrupted(env, profile, work):
     key, ended_at = _ended_run(env)
     if work == "turn":
@@ -485,10 +554,13 @@ def test_a_chat_that_is_working_is_not_interrupted(env, profile, work):
                 process.ask_permission("Bash", {"command": "x"})
             env.client.portal.call(ask)
         else:
-            description = "[keep-running] dev server" if work == "kept shell" else "build"
-            task = {"is_backgrounded": True} if work == "subagent" else {
-                "task_type": "local_bash", "description": description, "subagent_type": None}
-            env.client.portal.call(process.push, task_message("started", tool_use_id="t1", **task))
+            if work == "kept and ordinary shell":
+                _start_shell(env, process, "[keep-running] dev server", task_id="kept")
+            if work == "subagent":
+                env.client.portal.call(
+                    process.push, task_message("started", tool_use_id="t1", is_backgrounded=True))
+            else:
+                _start_shell(env, process, "build")
     service = env.main.chat_service
     wait_until(lambda: service.manager.get(key).working)
     before = _photo(env, key)
@@ -498,6 +570,21 @@ def test_a_chat_that_is_working_is_not_interrupted(env, profile, work):
     assert _untouched(env, key, before) and not process.closed
     if work == "approval":
         env.client.portal.call(service.manager.close, key, "shutdown")
+
+
+def test_a_shell_marked_to_keep_running_does_not_hold_the_resume(env, profile):
+    """Contingency C5: a dev server never ends, so waiting for it would fail the run eight days later."""
+    key, ended_at = _ended_run(env)
+    _person_writes(env, key)
+    process, service = env.engine.last, env.main.chat_service
+    _start_shell(env, process, "[keep-running] dev server")
+    runtime = service.manager.get(key)
+    wait_until(lambda: runtime.turn.background_shells)
+
+    assert runtime.working and not runtime.idle  # it still protects the process from the eviction
+    assert _call(env, service.conversation_busy, key) is False
+    _resume(env, key, ended_at)
+    assert process.closed and env.engine.last.queries == [RESUME_MESSAGE]
 
 
 def test_a_message_that_comes_in_during_the_checks_is_not_cut(env, profile, monkeypatch):
@@ -734,16 +821,25 @@ def test_a_message_that_met_the_resume_never_reaches_the_process_of_the_run(env,
 @pytest.mark.parametrize("command", [
     lambda service, key: service.set_model(key, "opus"),
     lambda service, key: service.set_permission_mode(key, "fullAccess"),
+    lambda service, key: service.switch_engine(key, "pty", True),
 ])
 def test_a_switch_that_met_the_resume_never_reaches_the_run(env, profile, command):
     key, ended_at = _ended_run(env)
     service = env.main.chat_service
+    refuse = service._refuse_during_run
 
     async def scenario():
+        first_check = asyncio.Event()
+
+        async def checked(session_key):
+            await refuse(session_key)
+            first_check.set()
+
+        service._refuse_during_run = checked
         # The person waits for the lock with the first check behind them; the run took the chat meanwhile.
         async with service.session_lock(key):
             person = asyncio.ensure_future(command(service, key))
-            await asyncio.sleep(0.1)
+            await asyncio.wait_for(first_check.wait(), 5)
             await service.chat_store.update_chat_session(key, unattended_policy=_policy().to_json())
         with pytest.raises(ChatError) as raised:
             await person
@@ -751,6 +847,7 @@ def test_a_switch_that_met_the_resume_never_reaches_the_run(env, profile, comman
 
     assert env.client.portal.call(scenario) == "automation_running"
     assert _row(env, key)[3] == "default"
+    assert _call(env, service.store.get_engine, key) == "chat"
     assert "model.changed" not in env.kinds(key) and "mode.changed" not in env.kinds(key)
 
 

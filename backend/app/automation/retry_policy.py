@@ -152,9 +152,9 @@ def decide_postponement(attempts: list[dict], now: float) -> WaitDecision:
 
 
 def last_ended_at(attempts: list[dict]) -> float | None:
-    """The end of the last attempt that ran in its conversation: what happened in the chat after it is the person's.
-    One that failed to start is left out, or a reset the person made before it would go unseen. The price: when its
-    message did reach the process before the error, the work it did there is not counted."""
+    """The end of the last attempt that ran in its conversation: an answer in the chat after it is the person's.
+    One that failed to start is left out, or an answer to the person before it would be taken for work of the run. The
+    price: when its message did reach the process before the error, the work it did there is not counted."""
     counted = _counted(attempts)
     ran = [attempt for attempt in counted if attempt["error_kind"] != "spawn_failed"] or counted
     return _ended_at(ran[-1]) if ran else None
@@ -179,11 +179,15 @@ def restart_reason(attempts: list[dict]) -> str | None:
 
 def resumable_chat_key(attempts: list[dict], agent_id: str) -> str | None:
     """The conversation the next attempt goes on in: the one of the last attempt that opened a chat, when that was
-    a claude of the same agent. None opens a new one."""
+    a claude of the same agent. None opens a new one, also when no process of that chat ever came up: there is no
+    conversation to go on in."""
     if restart_reason(attempts) is not None:
         return None
-    for attempt in reversed(_counted(attempts)):
-        if attempt["chat_session_key"] and attempt["error_kind"] != RESUME_FAILED:
+    counted = _counted(attempts)
+    for attempt in reversed(counted):
+        key = attempt["chat_session_key"]
+        if key and attempt["error_kind"] != RESUME_FAILED:
             same_agent = attempt["agent_kind"] == "claude" and attempt["agent_id"] == agent_id
-            return attempt["chat_session_key"] if same_agent else None
+            came_up = any(row["chat_session_key"] == key and row["error_kind"] != "spawn_failed" for row in counted)
+            return key if same_agent and came_up else None
     return None

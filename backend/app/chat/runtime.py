@@ -289,10 +289,14 @@ class ChatRuntime:
     @property
     def working(self) -> bool:
         """Closing the process now would cut something short: `idle` without the readers (a screen left open cuts
-        nothing). The shells marked to keep running count: the command itself may outlive the process, but the agent
-        loses it (the next process is told that it stopped)."""
+        nothing). The shells marked to keep running count: the agent loses them with the process."""
+        return bool(self.working_besides_kept_shells or self.turn.background_shells)
+
+    @property
+    def working_besides_kept_shells(self) -> bool:
+        """`working` without the shells marked to keep running: what the resume of a run waits for."""
         return bool(
-            self.turn.busy or self.pending or self.turn.background_tasks or self.turn.background_shells
+            self.turn.busy or self.pending or self.turn.background_tasks or self.turn.holding_shells
         )
 
     @property
@@ -431,6 +435,10 @@ class ChatRuntime:
                 logger.warning("chat %s: could not hand a queued message to the process", self.session_key,
                                exc_info=True)
                 self.turn.active = False
+                if self.spec.unattended is not None:
+                    # Nobody is there to send it again, and the run would wait for an answer that never comes: the
+                    # process closes and the attempt fails. Asked before the writes below, which may fail as well.
+                    self.inbox.put_nowait(_Command("close", {"reason": "dispatch_failed"}))
                 # The process is alive: not "closed". The end-of-turn notice was held back for this
                 # message (`service.on_stop` skips it while the queue is not empty), so it is owed now.
                 await self._discard_queue("dispatch_failed", first=[item])

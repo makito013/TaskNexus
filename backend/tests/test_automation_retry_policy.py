@@ -238,6 +238,10 @@ def test_outside_a_limit_the_busy_deadline_counts_from_the_last_attempt_that_ran
     ([_attempt(key="one", agent="b")], None),
     ([_attempt(key="old"), _attempt(key="one", agent="b")], None),  # never an older one of the same agent
     ([_attempt(key="one", agent_kind="codex")], None),
+    # A chat whose process never came up holds no conversation: a new one, and never an older chat.
+    ([_attempt(key="one", kind="spawn_failed")], None),
+    ([_attempt(key="one"), _attempt(key="two", kind="spawn_failed")], None),
+    ([_attempt(key="one"), _attempt(key="one", kind="spawn_failed")], "one"),
 ])
 def test_the_conversation_to_resume(attempts, key):
     assert resumable_chat_key(attempts, "a") == key
@@ -276,7 +280,7 @@ def test_the_new_codes_are_in_the_contract_and_never_promote():
 
 def test_the_end_of_the_last_attempt_that_ran_in_the_conversation():
     ran = _attempt(NOW - 500, kind="process_exited")
-    # An attempt that did not start did nothing there: a reset the person made before it must still be seen.
+    # An attempt that did not start did nothing there: an answer to the person before it is not work of the run.
     attempts = [ran, _abandoned("conversation_busy", NOW - 200), _attempt(NOW - 100, kind="spawn_failed")]
     assert last_ended_at(attempts) == NOW - 500
     assert last_ended_at([_attempt(NOW - 100, kind="spawn_failed")]) == NOW - 100

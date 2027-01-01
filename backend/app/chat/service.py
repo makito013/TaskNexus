@@ -185,6 +185,7 @@ class ChatService:
             pty_evict=lambda key: self.pty_evict(key),
             history_reader=lambda claude_id, cwd: self.history_reader(claude_id, cwd),
             hub=self.hub, require_sdk=self._require_sdk,
+            refuse_during_run=lambda key: self._refuse_during_run(key),
         )
 
     # -- small helpers ----------------------------------------------------------------------------
@@ -475,8 +476,8 @@ class ChatService:
         last_ended_at: float, observer: UnattendedObserver,
     ) -> str:
         """Go on with a run in the chat it already has (card 443), under its policy again. `last_ended_at` is the end of
-        the last attempt that really ran (never an `abandoned` one): what a person did to the chat since then is judged
-        from there. Returns the key; a failure is a `ChatError` and never erases anything of the chat:
+        the last attempt that really ran (never an `abandoned` one): an answer given after it is the person's, not work
+        of the run. Returns the key; a failure is a `ChatError` and never erases anything of the chat:
 
         - `resume_unavailable`: this conversation cannot be resumed, only a new one can go on;
         - `resume_failed`: the process did not pick the conversation up this time;
@@ -497,7 +498,7 @@ class ChatService:
 
         try:
             async with self.session_lock(key):
-                row, claude_id = await self._resumable_conversation(key, run_id, last_ended_at)
+                row, claude_id = await self._resumable_conversation(key, run_id)
                 self._require_unattended_agent(row["project_ref"], row["agent_id"])
                 previous = self.manager.get(key)
                 self._refuse_if_working(key, previous)
@@ -539,7 +540,7 @@ class ChatService:
             raise
         return key
 
-    async def _resumable_conversation(self, key: str, run_id: str, last_ended_at: float) -> tuple[dict, str]:
+    async def _resumable_conversation(self, key: str, run_id: str) -> tuple[dict, str]:
         """The row and the CLI id of the conversation of this run, or `resume_unavailable`."""
         row = await self.chat_store.get_chat_session(key)
         if row is None or row.get("origin") != AUTOMATION_ORIGIN or row.get("automation_run_id") != run_id:
@@ -551,15 +552,19 @@ class ChatService:
             key, ("session.started", "session.resumed")
         ):
             raise ChatError("resume_unavailable", "the conversation never started")
-        # A reset or a `/clear` of the person: the conversation there now does not hold the request of the run.
-        if await self.chat_store.has_event_after(key, ("session.reset", "session.id_changed"), last_ended_at):
-            raise ChatError("resume_unavailable", "the conversation was cleared after the last attempt")
+        # A reset or a `/clear` of the person, whenever it was: the chat was born for the run, so the conversation there
+        # now does not hold its request. Never compared with the end of an attempt: one that did not run in this chat
+        # (another agent, a stop of the server) may have ended after the clear.
+        if await self.chat_store.has_event(key, ("session.reset", "session.id_changed")):
+            raise ChatError("resume_unavailable", "the conversation was cleared")
         return row, claude_id
 
     def _is_working(self, key: str, runtime: ChatRuntime | None) -> bool:
+        """Whether a resume has to wait for this app. A shell marked to keep running does not count (contingency C5):
+        a dev server never ends, and the run would wait for it until its deadline."""
         if key in self._observers:
             return True  # an attempt of the run still listens to it
-        return runtime is not None and (runtime.working or runtime.spec.unattended is not None)
+        return runtime is not None and (runtime.working_besides_kept_shells or runtime.spec.unattended is not None)
 
     def _refuse_if_working(self, key: str, runtime: ChatRuntime | None) -> None:
         if self._is_working(key, runtime):

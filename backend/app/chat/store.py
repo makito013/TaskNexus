@@ -621,11 +621,10 @@ class ChatStore:
         ) as cursor:
             return await cursor.fetchone() is not None
 
-    async def has_event_after(self, session_key: str, kinds: tuple[str, ...], ts: float) -> bool:
+    async def has_event(self, session_key: str, kinds: tuple[str, ...]) -> bool:
         marks = ", ".join("?" for _ in kinds)
         async with self._conn.execute(
-            f"SELECT 1 FROM chat_events WHERE session_key = ? AND kind IN ({marks}) AND ts > ? LIMIT 1",
-            (session_key, *kinds, ts),
+            f"SELECT 1 FROM chat_events WHERE session_key = ? AND kind IN ({marks}) LIMIT 1", (session_key, *kinds),
         ) as cursor:
             return await cursor.fetchone() is not None
 

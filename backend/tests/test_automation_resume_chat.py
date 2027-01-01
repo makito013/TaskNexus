@@ -14,17 +14,17 @@ import pytest
 from app.automation.executors.base import Closed, Failed, RateLimited, StartError, TurnEnded
 from app.automation.models import TriggerContext
 from app.automation.service import AutomationService
-from app.chat.engine import EngineMessage
+from app.chat.engine import EngineMessage, SpawnFailed
 from app.chat.service import RESUME_MESSAGE
 from tests.automation_event_rig import automation_values
-from tests.chat_fakes import assistant_text, default_on_query, init_message, result_message
+from tests.chat_fakes import assistant_text, default_on_query, init_message, result_message, task_message
 from tests.test_automation_boot_reconcile import boot_rig, restart, running_run  # noqa: F401 - `boot_rig` is a fixture
 from tests.test_automation_runner_retry import (  # noqa: F401 - `retry_rig` is a fixture used below
     attempt_opened, fail_last, reach_due, retry_rig, run_now, status_is, until,
 )
 from tests.test_automation_waiting_actions import waiting_run, with_agents
 from tests.test_chat_endpoints import PROJECT, env, wait_until  # noqa: F401 - `env` is a fixture
-from tests.test_chat_service_resume import profile  # noqa: F401 - a fixture
+from tests.test_chat_service_resume import _clear_command, _reset_and_write, profile  # noqa: F401 - a fixture
 
 HOUR = 3600
 DAY = 24 * HOUR
@@ -38,7 +38,7 @@ def count_notices(rig) -> list:
         sent.append((run["id"], status))
         return "sent"
 
-    rig.runner.deps = dataclasses.replace(rig.runner.deps, notify_run=notify_run)
+    rig.runner.deps = rig.deps = dataclasses.replace(rig.runner.deps, notify_run=notify_run)
     return sent
 
 
@@ -291,6 +291,20 @@ async def test_a_conversation_taken_at_the_last_moment_uses_no_try(retry_rig):
 
 
 @pytest.mark.asyncio
+async def test_a_conversation_taken_at_the_last_moment_past_the_deadline_ends_the_run(retry_rig):
+    rig = retry_rig
+    notices = count_notices(rig)
+    _, _, run = await waiting_run(rig, **NOTIFY)
+    rig.executor.start_errors = [StartError("conversation_busy", "another process")]
+    rig.clock.advance(8 * DAY)
+    rig.runner.wake()
+    final = await left(rig, run, 2)
+
+    assert (final["status"], final["failure_kind"]) == ("failed", "chat_busy_expired")
+    assert notices == [(run["id"], "failed")] and finished(rig, run) == ["failed"]
+
+
+@pytest.mark.asyncio
 async def test_a_lost_conversation_gives_way_to_a_new_one_at_once_with_one_warning(retry_rig):
     rig = retry_rig
     _, _, run = await waiting_run(rig, retry_max=1)
@@ -439,6 +453,26 @@ async def test_the_boot_keeps_the_end_of_the_limit(boot_rig, resets_in, status, 
 
     assert (row["status"], row["failure_kind"]) == (status, failure)
     assert row["next_attempt_at"] == (resets + 60 if status == "waiting_retry" else None)
+
+
+@pytest.mark.parametrize("attempt,late,failure", [
+    ({"status": "failed", "error_kind": "rate_limited"}, 0, "limit_wait_expired"),
+    ({"status": "abandoned", "error_kind": "conversation_busy"}, 8 * DAY, "chat_busy_expired"),
+])
+@pytest.mark.asyncio
+async def test_a_deadline_past_at_the_boot_ends_the_run_with_one_notice(boot_rig, attempt, late, failure):
+    rig = boot_rig
+    notices = count_notices(rig)
+    resets_at = rig.clock() + 9 * DAY if failure == "limit_wait_expired" else None
+    run = await cut_after_the_attempt_was_written(rig, resets_at=resets_at, **attempt)
+    await rig.store.update_run(run["id"], automation_snapshot={**run["automation_snapshot"], **NOTIFY})
+    rig.clock.advance(late)
+
+    await restart(rig)
+    row = await rig.store.get_run(run["id"])
+
+    assert (row["status"], row["failure_kind"], row["ended_at"]) == ("failed", failure, rig.clock())
+    assert notices == [(run["id"], "failed")] and row["attention_at"] == rig.clock()
 
 
 @pytest.mark.asyncio
@@ -641,6 +675,106 @@ def test_a_conversation_the_api_refuses_opens_a_new_chat_with_the_original_comma
     assert [row["status"] for row in rows] == ["failed", "abandoned", "succeeded"]
     assert rows[1]["chat_session_key"] == rows[0]["chat_session_key"] != rows[2]["chat_session_key"]
     assert env.engine.last.queries[0] == "do the work" and env.events(rows[0]["chat_session_key"])["last_seq"] > 0
+
+
+def _waiting_in_its_chat(env, retry_max):
+    """A run that worked, failed and waits: `(run id, chat key)`."""
+    env.engine.on_query = _limited(time.time() + HOUR, True)
+    run_id = _start_run(env, retry_max=retry_max)
+    assert _reaches(env, run_id, "waiting_retry", "failed")["status"] == "waiting_retry"
+    env.engine.on_query = default_on_query
+    return run_id, _attempts(env, run_id)[0]["chat_session_key"]
+
+
+@pytest.mark.parametrize("clear", [_reset_and_write, _clear_command])
+@pytest.mark.parametrize("later", ["another agent failed", "the server stopped"])
+def test_a_chat_cleared_before_a_later_attempt_gives_way_to_a_new_one(env, profile, clear, later):
+    """The attempt that ended after the clear never ran in the cleared chat, which lost the request of the run."""
+    run_id, key = _waiting_in_its_chat(env, 4)
+    clear(env, key)
+    store, runner = env.main.automation_store, env.main.automation_runner
+
+    async def another_attempt():
+        if later == "another agent failed":
+            attempt = await store.insert_attempt(run_id, 2, "gemini-main", "gemini")
+            await store.update_attempt(
+                attempt["id"], status="failed", error_kind="process_exited", ended_at=time.time())
+            await store.update_run(run_id, attempt_count=2)
+        else:  # between the write of the attempt and the look for a reset
+            agent_id = (await store.attempts_of(run_id))[0]["agent_id"]
+            attempt = await store.insert_attempt(run_id, 2, agent_id, "claude")
+            await store.update_attempt(attempt["id"], chat_session_key=key)
+            await store.update_run(run_id, status="running", attempt_count=2)
+            await runner._reconcile_running(await store.get_run(run_id))
+
+    env.client.portal.call(another_attempt)
+    env.client.portal.call(runner.retry_now, run_id)
+    final = _reaches(env, run_id, "succeeded", "failed")
+
+    assert final["status"] == "succeeded"
+    assert final["warnings"] == [{"code": "conversation_restarted", "reason": "resume_unavailable"}]
+    assert _attempts(env, run_id)[-1]["chat_session_key"] != key and env.engine.last.queries == ["do the work"]
+
+
+def test_a_chat_whose_process_never_came_up_is_not_promised_nor_warned_about(env, profile):
+    env.engine.fail_with = SpawnFailed("process_error", "boom")
+    run_id = _start_run(env, retry_max=2)
+    for _ in range(2):
+        assert _reaches(env, run_id, "waiting_retry", "failed")["status"] == "waiting_retry"
+        assert _listed(env, run_id)["resumes_chat"] is False
+        env.client.portal.call(env.main.automation_runner.retry_now, run_id)
+    final = _reaches(env, run_id, "failed")
+
+    assert final["warnings"] == [{"code": "retries_exhausted", "attempts": 3}]
+    rows = _attempts(env, run_id)
+    assert [row["error_kind"] for row in rows] == ["spawn_failed"] * 3
+    assert len({row["chat_session_key"] for row in rows}) == 3
+
+
+@pytest.mark.parametrize("broken", ["the process", "the process, then a task ends", "the store"])
+def test_a_resume_message_that_waited_and_could_not_be_sent_fails_the_attempt(env, profile, monkeypatch, broken):
+    """The CLI was in a turn of its own, so the message waited for its end; the process is alive when it is lost."""
+    monkeypatch.setattr("app.chat.runtime.UNATTENDED_SETTLE_GRACE_SECONDS", 0.05)
+    run_id, key = _waiting_in_its_chat(env, 2)
+    service, spawn = env.main.chat_service, env.engine.spawn
+    clear_hidden = service.chat_store.clear_hidden
+
+    async def spawn_with_an_open_turn(spec, callbacks):
+        process = await spawn(spec, callbacks)
+        process.push(init_message(process.session_id), assistant_text("a task ended"))
+        return process
+
+    async def clear_once_the_turn_is_open(session_key):
+        await clear_hidden(session_key)
+        while not service.manager.get(session_key).turn.active:
+            await asyncio.sleep(0.01)
+
+    async def refuse(process, text):
+        raise OSError("pipe")
+
+    monkeypatch.setattr(env.engine, "spawn", spawn_with_an_open_turn)
+    monkeypatch.setattr(service.chat_store, "clear_hidden", clear_once_the_turn_is_open)
+    env.engine.on_query = refuse
+    env.client.portal.call(env.main.automation_runner.retry_now, run_id)
+    wait_until(lambda: (runtime := service.manager.get(key)) is not None and len(runtime.turn.queue) == 1)
+    process, runtime = env.engine.last, service.manager.get(key)
+    if broken == "the store":
+        publish = runtime.hub.publish
+
+        async def locked(kind, payload):
+            if kind in ("message.dequeued", "message.discarded"):
+                raise sqlite3.OperationalError("database is locked")
+            return await publish(kind, payload)
+
+        monkeypatch.setattr(runtime.hub, "publish", locked)
+    tasks = [task_message("started", "a9", is_backgrounded=True),
+             task_message("notification", "a9", status="completed")] if "task" in broken else []
+    env.client.portal.call(process.push, result_message(), *tasks)
+    row = _reaches(env, run_id, "waiting_retry", "succeeded", "failed")
+
+    last = _attempts(env, run_id)[-1]
+    assert (row["status"], last["status"], last["error_kind"]) == ("waiting_retry", "failed", "process_exited")
+    assert process.closed and process.queries == ([] if broken == "the store" else [RESUME_MESSAGE])
 
 
 def test_a_person_in_the_chat_makes_the_run_wait_and_is_never_cut(env, profile):

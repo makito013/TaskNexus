@@ -316,7 +316,9 @@ class AutomationRunner:
         elif decision.waits:
             outcome, state = "waiting_retry", {"next_attempt_at": decision.next_attempt_at}
         elif decision.failure_kind == "limit_wait_expired":
-            outcome, state = "failed", {"failure_kind": decision.failure_kind, "ended_at": now}
+            # The same end as without the restart, with its notice (CA13).
+            await self._fail_run(run, _Outcome("failed", "failed", kind=decision.failure_kind))
+            return
         else:
             outcome, state = "interrupted", {"failure_kind": "server_restart", "ended_at": now}
         await self.store.update_run(run["id"], only_if=("running",), status=outcome, **state)
