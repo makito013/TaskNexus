@@ -60,6 +60,10 @@ class SettingsStore:
             # notifications. Default 1, so an existing installation keeps
             # notifying exactly as before the column existed.
             "notifications_enabled INTEGER NOT NULL DEFAULT 1",
+            # done_files_retention_days: how long the files of done cards are
+            # kept. 0 = never erased, so an existing installation loses nothing
+            # until the owner chooses a period.
+            "done_files_retention_days INTEGER NOT NULL DEFAULT 0",
         ):
             try:
                 await self._conn.execute(f"ALTER TABLE app_settings ADD COLUMN {column_def}")
@@ -158,6 +162,23 @@ class SettingsStore:
         )
         await self._conn.commit()
         return await self.get_notifications()
+
+    async def get_board(self) -> dict:
+        """Board settings, a contract of its own (/api/settings/board) like
+        the notifications above."""
+        async with self._conn.execute(
+            "SELECT done_files_retention_days FROM app_settings WHERE id = 1"
+        ) as cursor:
+            row = await cursor.fetchone()
+        return {"done_files_retention_days": row[0]}
+
+    async def update_board(self, done_files_retention_days: int) -> dict:
+        await self._conn.execute(
+            "UPDATE app_settings SET done_files_retention_days = ?, updated_at = ? WHERE id = 1",
+            (done_files_retention_days, time.time()),
+        )
+        await self._conn.commit()
+        return await self.get_board()
 
     async def close(self) -> None:
         if self._conn:

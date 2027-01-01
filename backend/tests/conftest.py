@@ -8,6 +8,10 @@ besides `localhost` and the machine name, so the suite lists it through the prod
 (ADR-AUT-18 (4)): the boot of phase 2 starts agents from the rows it finds, so a test that falls back to the
 default relative `sessions.db` (or inherits one from the shell) must never open a real database. Unconditional on
 purpose; a test that needs its own database still sets it itself.
+
+`BOARD_ATTACHMENTS_ROOT` and `BOARD_UPLOADS_ROOT` follow the same rule: every test database starts at card id 1, so a
+test that fell back to the default folders could erase the real files of card 1. The folder is shared by the whole
+session: a test that measures totals sets both roots in its own `tmp_path`.
 """
 import os
 import tempfile
@@ -20,7 +24,10 @@ for _name in [name for name in os.environ if name.startswith("CLAUDE")]:
     del os.environ[_name]
 
 os.environ["CHAT_ALLOWED_HOSTS"] = "testserver"
-os.environ["SESSIONS_DB"] = os.path.join(tempfile.mkdtemp(prefix="tn-tests-"), "sessions.db")
+_SESSION_DIR = tempfile.mkdtemp(prefix="tn-tests-")
+os.environ["SESSIONS_DB"] = os.path.join(_SESSION_DIR, "sessions.db")
+os.environ["BOARD_ATTACHMENTS_ROOT"] = os.path.join(_SESSION_DIR, "board_attachments")
+os.environ["BOARD_UPLOADS_ROOT"] = os.path.join(_SESSION_DIR, "board_uploads")
 
 
 @pytest.fixture(autouse=True)

@@ -89,6 +89,21 @@ class UnknownColumnError(ValueError):
     receives this error, the enumeration IS the discovery mechanism."""
 
 
+class DoneColumnMissingError(ValueError):
+    """No column of the board carries the done mark. A subclass of ValueError
+    because `require_done_slug` always raised one."""
+
+
+@dataclasses.dataclass(frozen=True)
+class DeletableFile:
+    """A card file the retention may erase. The store knows no paths: the caller maps `kind` to a folder."""
+
+    kind: Literal["attachment", "image"]
+    file_id: int
+    card_id: int
+    filename: str
+
+
 class CardStore:
     """Cards de board (Jira-like), persistentes por projeto — DESACOPLADO de
     Task (tarefas de validação por sessão, ver TaskStore). Mesmo padrão de
@@ -195,7 +210,8 @@ class CardStore:
                 tipo TEXT,
                 prazo TEXT,
                 board_position REAL,
-                prioridade TEXT
+                prioridade TEXT,
+                done_at REAL
             )
             """
         )
@@ -227,6 +243,12 @@ class CardStore:
             await self._conn.execute(
                 "ALTER TABLE cards ADD COLUMN prioridade TEXT"
             )
+        # `done_at`: the instant the card entered the done column, NULL outside
+        # of it. Kept by the triggers of `_initialize_done_at`, never by the
+        # writing methods, and deliberately absent from `_CARD_COLUMNS`: it
+        # only serves the file retention.
+        if "done_at" not in card_columns:
+            await self._conn.execute("ALTER TABLE cards ADD COLUMN done_at REAL")
         await self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS card_images (
@@ -304,6 +326,7 @@ class CardStore:
 
         await self._seed_board_columns()
         await self._backfill_board_position()
+        await self._initialize_done_at()
 
     async def _seed_board_columns(self) -> None:
         """One-shot seeding of `board_columns`, idempotent by the COUNT(*) == 0
@@ -377,6 +400,64 @@ class CardStore:
             "WHERE parent_id IS NULL AND board_position IS NULL"
         )
         await self._conn.commit()
+
+    # Epoch seconds from the clock of SQLite (millisecond resolution): a trigger cannot call time.time().
+    _SQL_NOW = "((julianday('now') - 2440587.5) * 86400.0)"
+
+    async def _initialize_done_at(self) -> None:
+        """Creates the triggers that keep `cards.done_at` and dates the cards that are already done.
+
+        Triggers, not a line in each writing method: `status` is written by four methods, and one that forgot the
+        date would make the retention erase files at the wrong time, with no way back. Editing, reordering or
+        answering a question does not change `status`, so it never restarts the count; leaving the done column
+        clears the date. `set_done_column` changes which column is the done one without touching any card, so it
+        updates the dates itself.
+
+        `CREATE TRIGGER IF NOT EXISTS` never replaces a body: changing one later requires a `DROP TRIGGER` first.
+
+        The two UPDATEs are idempotent. On the first boot with this column they start the count of the cards that
+        were already done; on the next ones they only repair rows that contradict the board. Runs after
+        `_seed_board_columns`, which defines the done column of a new board."""
+        done_slug_sql = "(SELECT slug FROM board_columns WHERE is_done = 1)"
+        async with self._tx_lock:
+            await self._conn.execute("BEGIN")
+            try:
+                await self._conn.execute(
+                    f"""
+                    CREATE TRIGGER IF NOT EXISTS trg_cards_done_at_insert
+                    AFTER INSERT ON cards
+                    WHEN NEW.status = {done_slug_sql}
+                    BEGIN
+                        UPDATE cards SET done_at = {self._SQL_NOW} WHERE id = NEW.id;
+                    END
+                    """
+                )
+                await self._conn.execute(
+                    f"""
+                    CREATE TRIGGER IF NOT EXISTS trg_cards_done_at_status
+                    AFTER UPDATE OF status ON cards
+                    WHEN NEW.status IS NOT OLD.status
+                    BEGIN
+                        UPDATE cards SET done_at = CASE
+                            WHEN NEW.status = {done_slug_sql} THEN {self._SQL_NOW}
+                        END
+                        WHERE id = NEW.id;
+                    END
+                    """
+                )
+                await self._conn.execute(
+                    f"UPDATE cards SET done_at = {self._SQL_NOW} "
+                    f"WHERE done_at IS NULL AND status = {done_slug_sql}"
+                )
+                await self._conn.execute(
+                    f"UPDATE cards SET done_at = NULL "
+                    f"WHERE done_at IS NOT NULL AND status IS NOT {done_slug_sql}"
+                )
+            except Exception:
+                await self._conn.rollback()
+                raise
+            else:
+                await self._conn.commit()
 
     async def close(self) -> None:
         if self._conn:
@@ -1314,7 +1395,7 @@ class CardStore:
         cards e devolveria sucesso)."""
         done_slug = await self.get_done_slug()
         if done_slug is None:
-            raise ValueError(
+            raise DoneColumnMissingError(
                 "Nenhuma coluna está marcada como concluída no board"
             )
         return done_slug
@@ -1461,8 +1542,18 @@ class CardStore:
         Limpar e marcar na MESMA transação também é obrigatório na outra
         direção: o índice único parcial proíbe duas linhas com is_done = 1, o
         que força a ordem limpar-depois-marcar; se o processo morrer entre as
-        duas, um commit intermediário teria deixado zero colunas concluídas."""
+        duas, um commit intermediário teria deixado zero colunas concluídas.
+
+        Marking the column that already is the done one writes nothing: the
+        cards in it would otherwise get a new `done_at` and restart the
+        retention of their files. On a real change, the cards of the new column
+        (subcards included) start counting now and all the others stop, in the
+        same transaction as the mark."""
         async with self._tx_lock:
+            # Before the BEGIN, so the early return leaves no open transaction.
+            if await self.get_done_slug() == slug:
+                return await self.list_columns()
+
             await self._conn.execute("BEGIN")
             try:
                 async with self._conn.execute(
@@ -1476,6 +1567,11 @@ class CardStore:
                 )
                 await self._conn.execute(
                     "UPDATE board_columns SET is_done = 1 WHERE slug = ?", (slug,)
+                )
+                await self._conn.execute(
+                    f"UPDATE cards SET done_at = CASE WHEN status = ? THEN {self._SQL_NOW} END "
+                    "WHERE status = ? OR done_at IS NOT NULL",
+                    (slug, slug),
                 )
             except Exception:
                 await self._conn.rollback()
@@ -1744,6 +1840,113 @@ class CardStore:
             )
             await self._conn.commit()
             return cursor.rowcount > 0
+
+    # -- file retention ------------------------------------------------------
+    #
+    # Which files of done cards may be erased, and erasing them one by one. `_selecionar_alvo_limpar` is not reused:
+    # it also takes the subcards that are not done.
+
+    # An attachment is inserted with size 0 and gets its size after the bytes are written. A row that young may still
+    # be receiving them; an older one is a real empty file (or an upload that died).
+    UPLOAD_IN_PROGRESS_SECONDS = 3600.0
+
+    # Table and date column of each kind.
+    _FILE_TABLES = {"attachment": ("card_attachments", "created_at"), "image": ("card_images", "criado_em")}
+
+    def _deletable_files_sql(self, kind: str) -> str:
+        """The ONE rule of what may be erased, shared by the listing and by the recheck of each file. A subcard also
+        needs its parent to be live and done, and the count starts at the latest of the dates. COALESCE because
+        `MAX(a, NULL)` is NULL in SQLite, which would leave out every top-level card."""
+        table, date_column = self._FILE_TABLES[kind]
+        return f"""
+            SELECT f.id, f.card_id, f.filename
+            FROM {table} f
+            JOIN cards card ON card.id = f.card_id
+            LEFT JOIN cards parent ON parent.id = card.parent_id
+            WHERE card.deleted_at IS NULL AND card.status = :done AND card.done_at IS NOT NULL
+              AND (
+                card.parent_id IS NULL
+                OR (parent.deleted_at IS NULL AND parent.status = :done AND parent.done_at IS NOT NULL)
+              )
+              AND MAX(card.done_at, COALESCE(parent.done_at, card.done_at), f.{date_column}) <= :cutoff
+              AND NOT (f.size_bytes = 0 AND f.{date_column} > :upload_floor)
+        """
+
+    def _deletable_files_params(self, done_slug: str, cutoff: float, now: float) -> dict:
+        return {"done": done_slug, "cutoff": cutoff, "upload_floor": now - self.UPLOAD_IN_PROGRESS_SECONDS}
+
+    async def get_done_column(self) -> dict | None:
+        """The done column, or None. Under the lock because `set_done_column` goes through a moment without any,
+        visible to the reads of this same connection."""
+        async with self._tx_lock:
+            columns = await self.list_columns()
+        return next((column for column in columns if column["is_done"]), None)
+
+    async def list_file_kinds(self) -> set[str]:
+        """The kinds of file that have at least one row, of any card."""
+        kinds = set()
+        for kind, (table, _) in self._FILE_TABLES.items():
+            async with self._conn.execute(f"SELECT EXISTS(SELECT 1 FROM {table})") as cursor:
+                (exists,) = await cursor.fetchone()
+            if exists:
+                kinds.add(kind)
+        return kinds
+
+    async def list_deletable_files(self, cutoff: float, now: float) -> list[DeletableFile]:
+        """Files whose count started at or before `cutoff`. `now` only tells an upload in progress from an empty file.
+        Raises DoneColumnMissingError."""
+        files = []
+        async with self._tx_lock:
+            params = self._deletable_files_params(await self.require_done_slug(), cutoff, now)
+            for kind in self._FILE_TABLES:
+                async with self._conn.execute(self._deletable_files_sql(kind) + " ORDER BY f.id", params) as cursor:
+                    files += [DeletableFile(kind, *row) for row in await cursor.fetchall()]
+        return files
+
+    async def delete_file_if_eligible(
+        self, file: DeletableFile, cutoff: float, now: float, remove: Callable[[DeletableFile], int | None],
+    ) -> tuple[Literal["deleted", "missing", "skipped"], int]:
+        """Erases one file and its row, if the rule still holds. Returns the outcome and the bytes freed.
+
+        `remove` erases the file from the disk and returns its size, or None when it was not there. It is synchronous
+        and runs under `_tx_lock`, so no write can reopen the card between the recheck and the removal. The disk goes
+        first: if it fails, the exception propagates, the row stays and the next attempt finds the file again.
+
+        - "skipped": no longer eligible (reopened, removed by someone else, the done column changed);
+        - "missing": the file is not on the disk; the row is kept, because a wrong folder looks exactly like this.
+
+        Neither `atualizado_em` nor the change funnel is touched: erasing files must not fire automations."""
+        async with self._tx_lock:
+            done_slug = await self.get_done_slug()
+            if done_slug is None:
+                return "skipped", 0
+            async with self._conn.execute(
+                self._deletable_files_sql(file.kind) + " AND f.id = :file_id",
+                {**self._deletable_files_params(done_slug, cutoff, now), "file_id": file.file_id},
+            ) as cursor:
+                row = await cursor.fetchone()
+            if row is None:
+                return "skipped", 0
+
+            freed_bytes = remove(DeletableFile(file.kind, *row))
+            if freed_bytes is None:
+                return "missing", 0
+            # The file is gone: one immediate retry, because a row that stays behind lists a file that never opens.
+            try:
+                await self._delete_file_row(file)
+            except Exception:  # noqa: BLE001 - the second failure propagates
+                await self._delete_file_row(file)
+            return "deleted", freed_bytes
+
+    async def _delete_file_row(self, file: DeletableFile) -> None:
+        """Called under `_tx_lock`. Never leaves the shared connection inside a transaction."""
+        table, _ = self._FILE_TABLES[file.kind]
+        try:
+            await self._conn.execute(f"DELETE FROM {table} WHERE id = ?", (file.file_id,))
+            await self._conn.commit()
+        except BaseException:
+            await self._conn.rollback()
+            raise
 
     # -- questions (agent asks, user answers) --------------------------------
 
