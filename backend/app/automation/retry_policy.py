@@ -20,8 +20,6 @@ RETRYABLE: dict[str, frozenset[str]] = {
 
 # Seconds before retry n (1-based): 1, 5, 15 and 60 minutes, then 60 minutes for every later one.
 BACKOFF_SECONDS = (60, 300, 900, 3600)
-# A `resets_at` (claude) further away than this is not trusted: the table wait applies.
-MAX_RESETS_AHEAD_SECONDS = 7 * 24 * 3600
 # The retry after a limit opens a little after the limit resets, not on the second it does.
 RESETS_MARGIN_SECONDS = 60
 
@@ -55,14 +53,6 @@ def is_retryable(agent_kind: str, failure_kind: str | None, api_error_status: in
 def backoff_seconds(n: int) -> int:
     """The wait before retry `n` (the 1st retry is n=1)."""
     return BACKOFF_SECONDS[min(max(n, 1), len(BACKOFF_SECONDS)) - 1]
-
-
-def next_attempt_at(now: float, n: int, resets_at: float | None = None) -> float:
-    """When retry `n` opens: just after the limit resets when the agent said when (and that is ahead, within 7 days),
-    else after the table wait."""
-    if resets_at is not None and now < resets_at <= now + MAX_RESETS_AHEAD_SECONDS:
-        return resets_at + RESETS_MARGIN_SECONDS
-    return now + backoff_seconds(n)
 
 
 # -- decisions taken from the attempts of a run (card 443) ----------------------------------------------------------
@@ -153,6 +143,14 @@ def decide_postponement(attempts: list[dict], now: float) -> WaitDecision:
     if deadline is not None and now >= deadline:
         return WaitDecision(failure_kind="chat_busy_expired")
     return WaitDecision(next_attempt_at=now + POSTPONE_SECONDS)
+
+
+def last_ended_at(attempts: list[dict]) -> float | None:
+    """The end of the last attempt that ran in its conversation: what happened in the chat after it is the person's.
+    One that failed to start did nothing there, and what the person did before it must still be seen."""
+    counted = _counted(attempts)
+    ran = [attempt for attempt in counted if attempt["error_kind"] != "spawn_failed"] or counted
+    return _ended_at(ran[-1]) if ran else None
 
 
 def restart_reason(attempts: list[dict]) -> str | None:

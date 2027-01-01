@@ -7,7 +7,7 @@ import pytest
 from app.automation.errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES
 from app.automation.retry_policy import (
     RETRYABLE, WaitDecision, backoff_seconds, decide_failure, decide_postponement, is_limit_wait, is_retryable,
-    limit_waits, next_attempt_at, restart_reason, resumable_chat_key, tries_used, wait_deadline,
+    last_ended_at, limit_waits, restart_reason, resumable_chat_key, tries_used, wait_deadline,
 )
 
 NOW = 1_800_000_000.0
@@ -108,17 +108,6 @@ def test_claude_turn_failed_429_and_5xx_retry(status, expected):
 def test_backoff_sequence_1_5_15_60_60():
     assert [backoff_seconds(n) for n in range(1, 8)] == [60, 300, 900, 3600, 3600, 3600, 3600]
     assert backoff_seconds(0) == 60  # never before the first wait
-
-
-def test_resets_at_waits_until_plus_one_minute():
-    resets = NOW + 2 * 3600
-    assert next_attempt_at(NOW, 1, resets) == resets + 60
-    assert next_attempt_at(NOW, 5, NOW + 7 * 24 * 3600) == NOW + 7 * 24 * 3600 + 60  # the edge of 7 days still counts
-
-
-@pytest.mark.parametrize("resets_at", [NOW - 1, NOW, NOW + 7 * 24 * 3600 + 1, None])
-def test_resets_at_in_past_or_beyond_seven_days_uses_table(resets_at):
-    assert next_attempt_at(NOW, 2, resets_at) == NOW + 300
 
 
 # -- card 443: decisions taken from the attempts of the run ---------------------------------------------------------
@@ -283,3 +272,12 @@ def test_a_resume_that_worked_breaks_the_sequence_of_failed_ones():
 def test_the_new_codes_are_in_the_contract_and_never_promote():
     assert {"limit_wait_expired", "chat_busy_expired"} <= set(REASON_CODES)
     assert "conversation_restarted" in set(WARNING_CODES) - PROMOTING_WARNING_CODES
+
+
+def test_the_end_of_the_last_attempt_that_ran_in_the_conversation():
+    ran = _attempt(NOW - 500, kind="process_exited")
+    # An attempt that did not start did nothing there: a reset the person made before it must still be seen.
+    attempts = [ran, _abandoned("conversation_busy", NOW - 200), _attempt(NOW - 100, kind="spawn_failed")]
+    assert last_ended_at(attempts) == NOW - 500
+    assert last_ended_at([_attempt(NOW - 100, kind="spawn_failed")]) == NOW - 100
+    assert last_ended_at([_abandoned()]) is None
