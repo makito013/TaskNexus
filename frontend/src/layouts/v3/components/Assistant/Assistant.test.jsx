@@ -1042,7 +1042,7 @@ describe('cards with questions', () => {
     refused.mockRestore()
   })
 
-  it('turned off, the "Avisos" list has the cards, said once, and they get no bubble when turned on', () => {
+  it('turned off, the cards are said once and get no bubble', () => {
     window.localStorage.setItem(PREFS_KEY, JSON.stringify({ enabled: false }))
     open({ items: [card(1, 4)] })
     advance(0)

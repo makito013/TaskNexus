@@ -454,6 +454,13 @@ describe('BoardTab: the card the address asks for', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('a card that was read but that the filter hides (archived project) is not opened either', async () => {
+    const { toast, onCardRequestEnd } = request(7)
+    await waitFor(() => expect(onCardRequestEnd).toHaveBeenCalled())
+    expect(said(toast)[0]).toContain('está fora do filtro atual')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('a card that does not exist gets a short notice', async () => {
     const { toast, onCardRequestEnd } = request(12345)
     await waitFor(() => expect(onCardRequestEnd).toHaveBeenCalled())

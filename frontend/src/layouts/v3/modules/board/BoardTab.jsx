@@ -497,30 +497,30 @@ export default function BoardTab({
   }
   const serveCardRequest = async (id) => {
     const held = findCardById(data.fetchedCards, id)
-    if (held) {
-      openCard(held)
-      return
+    let found = held
+    if (!held) {
+      const all = await data.fetchAllCards().catch(() => null)
+      // The person may have left the board, or asked for another card, while it was read.
+      if (!mountedRef.current || servedCardRef.current !== id) return
+      if (!Array.isArray(all)) {
+        refuseCardRequest('Não consegui abrir o card. Tente de novo.')
+        return
+      }
+      found = findCardById(all, id)
+      if (!found) {
+        refuseCardRequest('Não encontrei esse card. Ele pode ter sido excluído.')
+        return
+      }
     }
-    const all = await data.fetchAllCards().catch(() => null)
-    // The person may have left the board, or asked for another card, while it was read.
-    if (!mountedRef.current || servedCardRef.current !== id) return
-    if (!Array.isArray(all)) {
-      refuseCardRequest('Não consegui abrir o card. Tente de novo.')
-      return
-    }
-    const found = findCardById(all, id)
-    if (!found) {
-      refuseCardRequest('Não encontrei esse card. Ele pode ter sido excluído.')
-      return
-    }
+    // What was read is wider than what the filter shows (an archived project, for one).
     if (leavesView(found.projeto_id)) {
       const place = placeOf(found.projeto_id, registry)
       const folder = [place.workspace, place.project].filter(Boolean).join(' / ')
       refuseCardRequest(`O card “${found.titulo}” está fora do filtro atual. Pasta: ${folder}.`)
       return
     }
-    // It belongs to what is on screen, which was read before the card existed.
-    data.refetchCards()
+    // It belongs to what is on screen, which may have been read before the card existed.
+    if (!held) data.refetchCards()
     openCard(found)
   }
   useEffect(() => {
