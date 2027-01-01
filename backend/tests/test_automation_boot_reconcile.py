@@ -497,6 +497,22 @@ async def test_a_move_of_the_boot_fires_the_other_automations(boot_rig):
 
 
 @pytest.mark.asyncio
+async def test_a_move_of_the_boot_never_fires_its_own_automation(boot_rig):
+    """The run is already over when its card moves, so only the cause of the event tells it is its own."""
+    rig = boot_rig
+    run = await stopped(rig)
+    await rig.store.update_automation(run["automation_id"], {
+        "trigger_type": "card_event", "trigger_config": {"event": "entered_column", "column": "a_fazer"},
+    })
+
+    assert (await after_boot(rig, run))[:2] == ("interrupted", "a_fazer")
+    await rig.settle()
+
+    assert [row["id"] for row in await rig.runs(run["automation_id"])] == [run["id"]]
+    assert rig.dispatcher.own_events == 1
+
+
+@pytest.mark.asyncio
 async def test_a_run_whose_reconciliation_raises_still_moves_its_card(boot_rig, monkeypatch):
     rig = boot_rig
     run = await stopped(rig)

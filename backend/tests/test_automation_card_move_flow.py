@@ -37,6 +37,10 @@ async def rig(tmp_path):
         return outcome
 
     rig.runner.deps = dataclasses.replace(rig.deps, move_card_if_in=spy)
+    rig.written = []  # the columns a run really wrote: a repeated move to the same column writes nothing
+    rig.cards.add_change_listener(
+        lambda change: rig.written.append(change.to_column) if change.kind == "moved" and change.cause_run_id else None,
+    )
     yield rig
     await rig.stop()
 
@@ -161,7 +165,7 @@ async def test_a_retry_goes_on_when_the_start_column_became_a_done_one(rig):
     row = await reaches(rig, run, "succeeded", "skipped")
 
     assert row["status"] == "succeeded" and row["warnings"] == []
-    assert await column_of(rig, card) == "em_andamento" and [o for o in rig.moved if o[1] != "moved"] == []
+    assert await column_of(rig, card) == "em_andamento" and rig.written == ["em_andamento"]
 
 
 async def test_a_card_somebody_moved_is_never_pulled_back(rig):
@@ -212,6 +216,28 @@ async def test_the_start_move_fires_other_automations_and_takes_the_card_from_wh
     assert fired["parent_run_id"] == run["id"] and fired["chain_depth"] == 1
     assert (skipped["status"], skipped["failure_kind"]) == ("skipped", "card_left_column")
     assert len(await rig.runs(mover["id"])) == 1
+
+
+@pytest.mark.parametrize("trigger,on_finish", [
+    ({"event": "moved"}, {}),
+    # The failure destination is the very column that fires it.
+    (ON_ENTER, {"move_on_failure": "em_revisao"}),
+])
+async def test_an_automation_never_fires_itself_by_its_own_moves(rig, trigger, on_finish):
+    automation = await rig.automation(trigger_config=trigger, on_start=START, on_finish=on_finish)
+    card = await rig.card()
+    await rig.move(card, "em_revisao")
+    await rig.settle()
+    await rig.open_due()
+    [run] = await rig.runs(automation["id"])
+    await until(lambda: rig.written)
+    end(rig, Closed(1))
+    await reaches(rig, run, "failed")
+    await rig.settle()
+    await rig.open_due()
+
+    assert rig.written == ["em_andamento", *on_finish.values()]
+    assert [row["id"] for row in await rig.runs(automation["id"])] == [run["id"]]
 
 
 # -- the end by the questions (CA04, CA05) -----------------------------------------------------------------------------
@@ -291,6 +317,25 @@ async def test_only_the_final_failure_moves_the_card(rig):
     assert row["warnings"] == [{"code": "retries_exhausted", "attempts": 2}]
 
 
+async def test_the_warning_of_the_start_survives_a_failure(rig):
+    created = await rig.automation(trigger_type="manual", on_start=START, on_finish={"move_on_failure": rig.failed})
+    card = await rig.card()
+    rig.executor.capacity = False
+    run = await rig.runner.enqueue(created["id"], TriggerContext(source="manual", card_id=card))
+    await rig.move(card, "em_revisao")
+    rig.executor.capacity = True
+    rig.runner.wake()
+    await until(lambda: rig.executor.sinks)
+    await until(lambda: rig.moved)
+    end(rig, Closed(1))
+    row = await reaches(rig, run, "failed")
+
+    assert row["warnings"] == [
+        {"code": "start_move_skipped", "reason": "not_in_column"}, {"code": "move_skipped", "reason": "not_in_column"},
+    ]
+    assert await column_of(rig, card) == "em_revisao"
+
+
 async def test_a_cancelled_run_leaves_the_card_in_the_start_column(rig):
     card, run = await fire(rig, on_start=START, on_finish={"move_on_failure": rig.failed, **BY_QUESTIONS})
     await until(lambda: rig.moved)
@@ -345,8 +390,7 @@ async def test_a_run_that_goes_on_in_a_new_conversation_moves_the_card_once(rig)
     row = await reaches(rig, run, "succeeded")
 
     assert row["warnings"] == [{"code": "conversation_restarted", "reason": "resume_unavailable"}]
-    events = [e for e in rig.moved if e[1] == "moved"]
-    assert events[-1] == ("feito", "moved") and await column_of(rig, card) == "feito"
+    assert rig.written == ["em_andamento", "feito"] and await column_of(rig, card) == "feito"
 
 
 async def test_an_agent_without_an_executor_moves_only_a_run_that_had_begun(rig):
