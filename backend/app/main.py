@@ -100,6 +100,7 @@ from app.models import (
     HookTaskRequest,
     Card,
     CardAttachment,
+    CardOpenQuestions,
     CardQuestion,
     CardQuestionAnswerRequest,
     CardImage,
@@ -624,7 +625,7 @@ async def _automation_zone_line() -> str:
 
 
 async def _configure_automation_zone() -> None:
-    """The stored zone of the time triggers, applied BEFORE the runner's reconciliation starts the pump (decision T12):
+    """The stored zone of the time triggers, applied BEFORE the runner's pump starts (decision T12):
     the first pass must see the zone the schedules were computed with, or it would take the change-of-zone path and
     lose the window of the downtime. A stored name that no longer loads becomes the state shown on screen; nothing here
     keeps the server from starting."""
@@ -680,6 +681,9 @@ async def lifespan(app: FastAPI):
     chat_retention.start()
     card_file_retention.start()
     trigger_dispatcher.start()
+    # Only now: the moves a stopped run still owes its card emit events, and an event that comes before the dispatcher
+    # is running is dropped.
+    await automation_runner.start_after_boot()
     # print(), não logging: --log-level warning (uso em produção, deploy.sh)
     # suprime até o banner "Uvicorn running on..." do próprio uvicorn, deixando
     # o terminal mudo do início ao fim mesmo quando tudo sobe certo — o que já
@@ -3108,6 +3112,11 @@ async def card_attachment_file(attachment_id: int, file_path: str, download: boo
 # `ver_card`.
 
 
+@app.get("/api/cards/open-questions", response_model=list[CardOpenQuestions])
+async def list_cards_with_open_questions():
+    return await card_store.list_open_questions()
+
+
 @app.patch("/api/cards/{card_id}/questions/{question_id}", response_model=CardQuestion)
 async def answer_card_question(card_id: int, question_id: int, body: CardQuestionAnswerRequest):
     question = await card_store.answer_question(card_id, question_id, body.answer)
@@ -4032,6 +4041,7 @@ automation_deps = RunnerDeps(
     move_card_if_in=card_store.move_if_status,
     notify_run=_automation_notify_run,
     list_due_cards=card_store.list_due_cards,
+    count_open_questions=card_store.count_open_questions,
 )
 automation_chat_executor = ChatExecutor(chat_service=chat_service, get_agent=_automation_agent)
 def _automation_notify_argv(token: str) -> list[str]:

@@ -47,6 +47,7 @@ _SCHEMA = (
         approve_all_confirmed_at REAL,
         max_duration_seconds INTEGER NOT NULL,
         idle_end_seconds INTEGER,
+        on_start TEXT NOT NULL DEFAULT '{}',
         on_finish TEXT NOT NULL DEFAULT '{}',
         retry_max INTEGER NOT NULL DEFAULT 6,
         max_concurrent_runs INTEGER,
@@ -165,6 +166,7 @@ _AUTOMATION_COLUMNS_PHASE3 = {
 }
 _AUTOMATION_COLUMNS_CARD_FILTER = {"card_filter": "TEXT"}  # JSON {kind, keys}; NULL = no filter
 _AUTOMATION_COLUMNS_CONCURRENCY = {"max_concurrent_runs": "INTEGER"}  # NULL = only the global limit
+_AUTOMATION_COLUMNS_ON_START = {"on_start": "TEXT NOT NULL DEFAULT '{}'"}  # JSON {move_to_column}; {} = no step
 # Card 411: the custom final step was removed and its text goes to the end of the instruction. When the result would
 # not be a valid instruction, the text stays here: no save writes this column, so the owner never loses it.
 _AUTOMATION_COLUMNS_REMOVED_STEP = {"on_finish_unmigrated": "TEXT"}
@@ -180,6 +182,8 @@ _RUN_COLUMNS_PHASE2 = {
     "on_finish_state": "TEXT",
     "attention_at": "REAL",
 }
+# The column the automation last left the card in; NULL = it has not moved it (the card is expected where the run fired).
+_RUN_COLUMNS_CARD_MOVES = {"card_column": "TEXT"}
 # Card 414: the user's decision about a finished run, created together with the backfill of the history, in one
 # transaction. `triage` is NULL (not decided), 'done' or 'error'; `triaged_at` is NULL too when the backfill decided.
 _TRIAGE_COLUMNS = {"triage": "TEXT", "triaged_at": "REAL"}
@@ -218,7 +222,7 @@ _LAYOUT_DASHBOARD_DEFAULTS = {"kind": "chat_grid", "auto_config": None, "removed
 ENDED_RUNS_PER_KIND = 100
 
 _JSON_COLUMNS = {
-    "automations": ("trigger_config", "params", "allowed_tools", "on_finish", "card_filter"),
+    "automations": ("trigger_config", "params", "allowed_tools", "on_start", "on_finish", "card_filter"),
     "automation_runs": ("automation_snapshot", "context", "warnings", "trigger_detail"),
     "automation_run_attempts": ("permission_denials", "process_identity"),
     "monitor_layouts": ("panels", "auto_config", "removed_keys"),
@@ -229,7 +233,7 @@ _BOOLEAN_COLUMNS = ("use_card_folder", "enabled", "prompt_echo_ok")
 _RUN_UPDATABLE = frozenset({
     "status", "attempt_count", "warnings", "failure_kind", "failure_detail", "started_at", "ended_at",
     "cancel_requested_at", "next_attempt_at", "queued_at", "repeat_count", "main_outcome", "on_finish_state",
-    "attention_at", "automation_snapshot", "triage", "triaged_at",
+    "attention_at", "automation_snapshot", "triage", "triaged_at", "card_column",
 })
 _ATTEMPT_UPDATABLE = frozenset({
     "status", "chat_session_key", "pty_key", "process_pid", "process_identity", "codex_thread_id", "prompt_sha256",
@@ -242,10 +246,12 @@ _AUTOMATION_COLUMNS = (
     "name", "product", "trigger_type", "command", "params", "agent_id", "agent_kind", "model", "folder_ref",
     "use_card_folder", "card_filter", "permission_mode", "allowed_tools", "approve_all_confirmed_at",
     "max_duration_seconds",
-    "idle_end_seconds", "enabled", "trigger_config", "on_finish", "retry_max", "max_concurrent_runs",
+    "idle_end_seconds", "enabled", "trigger_config", "on_start", "on_finish", "retry_max", "max_concurrent_runs",
 )
-# Columns a caller may leave out of `create_automation`: the table default applies ({}, {}, 6, NULL).
-_AUTOMATION_OPTIONAL = frozenset({"trigger_config", "on_finish", "retry_max", "card_filter", "max_concurrent_runs"})
+# Columns a caller may leave out of `create_automation`: the table default applies ({}, {}, {}, 6, NULL, NULL).
+_AUTOMATION_OPTIONAL = frozenset({
+    "trigger_config", "on_start", "on_finish", "retry_max", "card_filter", "max_concurrent_runs",
+})
 # The fields `insert_run` takes besides the required ones, with their default.
 _RUN_INSERT_OPTIONAL = {
     "trigger_event_id": None, "dedupe_key": None, "chain_depth": 0, "parent_run_id": None, "card_id": None,
@@ -457,10 +463,12 @@ class AutomationStore:
         await self._conn.commit()
         await self._add_dedup_column_and_reset_phase1_retries()
         await self._add_missing_columns("automation_runs", _RUN_COLUMNS_PHASE2)
+        await self._add_missing_columns("automation_runs", _RUN_COLUMNS_CARD_MOVES)
         await self._add_triage_columns_and_backfill()  # after phase 2: the backfill reads `attention_at`
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_PHASE3)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_CARD_FILTER)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_CONCURRENCY)
+        await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_ON_START)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_REMOVED_STEP)
         await self._move_custom_step_into_instruction()
         await self._migrate_layouts_phase4()

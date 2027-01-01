@@ -26,6 +26,7 @@ from . import retry_policy
 from . import schedule_rules
 from . import templating
 from .capabilities import agent_kind_of, check_snapshot_for_agent
+from .card_moves import CardMoves, has_new_steps
 from .errors import PROMOTING_WARNING_CODES, AutomationError
 from .events import EventBus
 from .executors.base import (
@@ -56,7 +57,7 @@ _CANCEL = object()  # put in the queue of an attempt by `cancel`
 _SNAPSHOT_KEYS = (
     "id", "name", "product", "command", "params", "agent_id", "agent_kind", "model", "folder_ref",
     "use_card_folder", "card_filter", "permission_mode", "allowed_tools", "max_duration_seconds", "idle_end_seconds",
-    "trigger_config", "on_finish", "retry_max",
+    "trigger_config", "on_start", "on_finish", "retry_max",
 )
 # The column triggers whose card must still be in the column it entered when the run first opens (contract C10).
 _STAYS_IN_COLUMN = ("entered_column", "moved")
@@ -134,6 +135,9 @@ class RunnerDeps:
     list_due_cards: Callable[[], Awaitable[list[dict]]] | None = None
     # A workspace key of a card filter. Without it, the same check as a folder.
     workspace_exists: Callable[[str], bool] | None = None
+    # How many questions of a card have no answer (`CardStore.count_open_questions`), for the destination that depends
+    # on them. Without it that move is skipped with a warning.
+    count_open_questions: Callable[[int], Awaitable[int]] | None = None
 
 
 @dataclass(frozen=True)
@@ -250,6 +254,8 @@ class AutomationRunner:
         self._waiting_for_chat: set[str] = set()
         self._hold_until = 0.0
         self._stopping = False
+        # The runs whose card still has to move because of how the boot ended them, in order. None outside the boot.
+        self._owed_moves: list[str] | None = None
 
     # -- life cycle -----------------------------------------------------------------------------------------
 
@@ -261,11 +267,14 @@ class AutomationRunner:
         was asked; back to where it was, with no try used, when its last attempt could not go on in the conversation
         (card 443); `waiting_retry` when it waits for a usage limit or its snapshot still has a retry for that failure;
         else `interrupted`. A snapshot
-        of phase 1 has no `retry_max`: 0, it never retries on its own. `queued` and `waiting_retry` runs stay; the pump
-        starts at once and opens the due ones within the limit of simultaneous runs.
+        of phase 1 has no `retry_max`: 0, it never retries on its own. `queued` and `waiting_retry` runs stay.
+
+        Only states are written here: `start_after_boot` applies the moves the ended runs owe their cards and starts the
+        pump, which opens the due runs within the limit of simultaneous runs.
 
         Returns `{reconciled, waiting, queued}` for the boot line, counted before the pump starts (a promotion right
         after the start would otherwise move a run from one number to the other)."""
+        self._owed_moves = []
         reconciled = 0
         for run in await self.store.runs_with_status("running"):
             try:
@@ -274,14 +283,38 @@ class AutomationRunner:
                 logger.exception("automation run %s could not be reconciled after the restart", run["id"])
                 await self._interrupt_unreconciled(run["id"])
             reconciled += 1
-        counts = {
+        return {
             "reconciled": reconciled,
             "waiting": await self.store.count_with_status("waiting_retry"),
             "queued": await self.store.count_with_status("queued"),
         }
-        self.start()
-        self.wake()
-        return counts
+
+    async def start_after_boot(self) -> None:
+        """The second half of the boot, called once the trigger dispatcher listens: the event of a move made before that
+        would be dropped and fire no other automation. Whatever happens to a move, the pump starts."""
+        owed, self._owed_moves = self._owed_moves or [], None
+        try:
+            for run_id in dict.fromkeys(owed):
+                await self._move_ended_card(run_id)
+        finally:
+            self.start()
+            self.wake()
+
+    async def _move_ended_card(self, run_id: str) -> None:
+        """Move the card of a run whose final state is already written, by that state. Best effort: never raises."""
+        try:
+            run = await self.store.get_run(run_id)
+            if run is None or run["cancel_requested_at"]:
+                return
+            if run["status"] in SUCCESS_STATUSES:
+                new = await self._card_moves().on_success(run)
+            else:
+                new = await self._card_moves().on_failure(run, only_if=("failed", "interrupted"))
+            if new:  # the state is final, so nothing else writes this row
+                current = await self.store.get_run(run_id) or run
+                await self.store.update_run(run_id, warnings=[*(current["warnings"] or []), *new])
+        except Exception:  # noqa: BLE001
+            logger.exception("automation run %s: moving the card of the ended run failed", run_id)
 
     async def _reconcile_running(self, run: dict) -> None:
         if run.get("main_outcome"):
@@ -320,14 +353,23 @@ class AutomationRunner:
             return
         else:
             outcome, state = "interrupted", {"failure_kind": "server_restart", "ended_at": now}
-        await self.store.update_run(run["id"], only_if=("running",), status=outcome, **state)
+        ended = await self.store.update_run(run["id"], only_if=("running",), status=outcome, **state)
+        if ended and outcome == "interrupted":
+            self._owe_failure_move(run, attempts)
         logger.info("automation run %s after the restart: %s", run["id"], outcome)
+
+    def _owe_failure_move(self, run: dict, attempts: list[dict]) -> None:
+        """An `interrupted` run sends its card to `move_on_failure`, unless its work had succeeded or was cancelled."""
+        succeeded = run.get("main_outcome") or (attempts and attempts[-1]["status"] in SUCCESS_STATUSES)
+        if not succeeded and not run["cancel_requested_at"]:
+            self._owed_moves.append(run["id"])
 
     async def _reconcile_final_step(self, run: dict) -> None:
         """ADR-AUT-17: the main work was over and written when the server stopped during "Ao finalizar". The run ends
         with that state and `on_finish_interrupted`; it is never retried, and a cancel asked during the step does not
         turn it into `cancelled` (this branch is checked before the cancel of contingency C51: the main work is
-        done). The attempt's row is already final, but its chat or process tree may still be alive: it is closed."""
+        done). The attempt's row is already final, but its chat or process tree may still be alive: it is closed. Its
+        card still goes to the destination of a success when the run has the steps of card 465; an older one stays."""
         now = self._clock()
         attempts = await self.store.attempts_of(run["id"])
         for attempt in attempts:
@@ -338,20 +380,29 @@ class AutomationRunner:
         if attempts:
             await self._reconcile_attempt(attempts[-1])
         warnings = [*(run["warnings"] or []), {"code": "on_finish_interrupted"}]
-        await self.store.update_run(
+        ended = await self.store.update_run(
             run["id"], only_if=("running",), status=run["main_outcome"], on_finish_state="interrupted",
             warnings=warnings, ended_at=now,
         )
+        if ended and has_new_steps(run["automation_snapshot"]) and not run["cancel_requested_at"]:
+            self._owed_moves.append(run["id"])
         logger.info("automation run %s after the restart: %s (final step interrupted)", run["id"], run["main_outcome"])
 
     async def _interrupt_unreconciled(self, run_id: str) -> None:
         """A run whose reconciliation raised still leaves `running` when the write is possible: `interrupted`."""
         try:
-            await self.store.update_run(
+            ended = await self.store.update_run(
                 run_id, only_if=("running",), status="interrupted", failure_kind="server_restart", ended_at=self._clock(),
             )
         except Exception:  # noqa: BLE001
             logger.exception("automation run %s stays running: the interrupted state could not be written", run_id)
+            return
+        if not ended:
+            return
+        try:
+            self._owe_failure_move(await self._require_run(run_id), await self.store.attempts_of(run_id))
+        except Exception:  # noqa: BLE001 - the card stays where it is
+            logger.exception("automation run %s: could not tell whether its card has to move", run_id)
 
     def _decide_failure(
         self, run: dict, agent_kind: str | None, attempts: list[dict], kind: str | None, api_status: int | None,
@@ -833,10 +884,12 @@ class AutomationRunner:
                 continue
             executor = self.registry.get(run["automation_snapshot"]["agent_kind"])
             if executor is None:  # the kind of agent lost its executor since the run was queued
-                await self.store.update_run(
+                ended = await self.store.update_run(
                     run["id"], only_if=("queued",), status="failed", failure_kind="agent_kind_unsupported",
                     ended_at=self._clock(),
                 )
+                if ended and _count(run["attempt_count"]):  # refused before any attempt, the card never moved
+                    await self._move_ended_card(run["id"])
                 continue
             if not executor.has_capacity():
                 return  # waits for a slot; no try is used up
@@ -928,7 +981,10 @@ class AutomationRunner:
     async def _revalidate_resumed(self, run: dict, card: dict) -> str | None:
         """A retry: moving the card never stops a run under way (the agent itself moves it; to stop it there is cancel).
         Only a run of a column trigger or of a due date is skipped, when its card reached a done column after it fired
-        (`card_done`); a run fired with the card already in a done column goes on while the card stays there."""
+        (`card_done`); a run fired with the card already in a done column goes on while the card stays there, and so does
+        one whose card is where the automation itself left it."""
+        if card["status"] == run["card_column"]:
+            return None
         if run["trigger_source"] == "card_event":
             config = run["automation_snapshot"].get("trigger_config") or {}
             event = config.get("event")
@@ -988,6 +1044,7 @@ class AutomationRunner:
             return
         if changed:
             self.events.publish("run.finished", {"run_id": run_id, "status": "failed"})
+            await self._move_ended_card(run_id)
 
     # -- one attempt ------------------------------------------------------------------------------------------
 
@@ -1043,6 +1100,8 @@ class AutomationRunner:
         except BaseException:
             await self._close_handle(run["id"], handle)  # the chat is open: do not leave it holding the slot
             raise
+        # Only now: an attempt that found no slot or was refused leaves the card where it was.
+        await self._card_moves().on_start(run)
         outcome = await self._await_outcome(handle, queue, run["automation_snapshot"]["max_duration_seconds"])
         outcome.attempt_fields = _final_fields(handle)
         return outcome, handle
@@ -1197,8 +1256,13 @@ class AutomationRunner:
 
     async def _fail_run(self, run: dict, outcome: _Outcome, warnings: list[dict] | tuple = (),
                         only_if: tuple[str, ...] = ("running",), **fields) -> None:
-        """CA26: a failed run (its retries used up included) only notifies; the notice goes before the final write so
-        its mark lands in that same write (the push itself is sent in the background, after it)."""
+        """CA26: a failed run (its retries used up included) moves its card to `move_on_failure`, when it has one, and
+        notifies; both go before the final write so the warnings and the mark land in that same write (the push itself is
+        sent in the background, after it). During the boot the move waits for `start_after_boot`."""
+        if self._owed_moves is None:
+            warnings = [*warnings, *await self._card_moves().on_failure(run, only_if)]
+        else:
+            self._owed_moves.append(run["id"])
         notice = await self._on_finish().notify_only(run, outcome.run_status)
         if notice.attention_at is not None:
             fields["attention_at"] = notice.attention_at
@@ -1237,7 +1301,10 @@ class AutomationRunner:
 
     def _on_finish(self) -> OnFinishStep:
         # Built on each use: the deps are read as they are now (a test swaps them on a live runner).
-        return OnFinishStep(deps=self.deps, clock=self._clock)
+        return OnFinishStep(deps=self.deps, moves=self._card_moves(), clock=self._clock)
+
+    def _card_moves(self) -> CardMoves:
+        return CardMoves(deps=self.deps, store=self.store)
 
     async def _run_final_step(self, run: dict, outcome: _Outcome, settlement: _Settlement) -> None:
         """ADR-AUT-16. (1) The main work is written: `main_outcome`, `on_finish_state='running'`, and the run stays
@@ -1294,8 +1361,9 @@ class AutomationRunner:
         is closed in every case. With no outcome yet (the error came while the attempt ran), the attempt ends as a
         failed start, as before. With an outcome, that outcome stands: the attempt is written with it when it was not
         yet, and the run ends with it, never waiting for a retry (a success must not run again, a refusal must not
-        be retried). Only what used no try still waits: a usage limit and a conversation that could not go on (card
-        443). When even that write fails, the run stays `running` and the next boot reconciles it."""
+        be retried). Its card goes where that end sends it, except after a success of an automation without the steps
+        of card 465, whose card stays. Only what used no try still waits: a usage limit and a conversation that could
+        not go on (card 443). When even that write fails, the run stays `running` and the next boot reconciles it."""
         run_id = run["id"]
         await self._close_settled(run_id, settlement)
         try:
@@ -1325,9 +1393,18 @@ class AutomationRunner:
                     outcome = replace(outcome, kind=decision.failure_kind)
             base = (current.get("main_outcome") or outcome.run_status) if settlement.final_step else outcome.run_status
             status = promote(base, current.get("warnings"))
+            skipped = []
+            if outcome.run_status == "failed":
+                skipped = await self._card_moves().on_failure(current, only_if=("running",))
+            elif (
+                outcome.run_status in SUCCESS_STATUSES and has_new_steps(current["automation_snapshot"])
+                and current["status"] == "running" and not current["cancel_requested_at"]
+            ):
+                skipped = await self._card_moves().on_success(current)
+            warnings = {"warnings": [*(current["warnings"] or []), *skipped]} if skipped else {}
             if await self.store.update_run(
                 run_id, only_if=("running",), status=status, failure_kind=outcome.kind,
-                failure_detail=outcome.detail, ended_at=self._clock(), **final_step,
+                failure_detail=outcome.detail, ended_at=self._clock(), **warnings, **final_step,
             ):
                 logger.info("automation run %s finished after an error: %s", run_id, status)
                 self.events.publish("run.finished", {"run_id": run_id, "status": status})

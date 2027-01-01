@@ -297,7 +297,11 @@ const MOVE_SKIP_REASONS = {
   column_gone: 'a coluna de destino não existe mais',
   user_cancelled: 'a execução foi cancelada',
   step_failed: 'um passo anterior falhou',
+  no_card: 'a execução não tem card',
+  unavailable: 'o Board não estava disponível',
 }
+// The start step has none before it: its failure is the one of the move itself.
+const START_MOVE_SKIP_REASONS = { ...MOVE_SKIP_REASONS, step_failed: 'não foi possível mover o card' }
 
 // Why the run left its conversation for a new one (`reason` of `conversation_restarted`).
 const RESTART_MOTIVES = {
@@ -328,11 +332,17 @@ const WARNINGS = {
     const why = MOVE_SKIP_REASONS[warning.reason]
     return { text: why ? `Mover pulado: ${why}.` : 'Mover pulado.' }
   },
-  on_finish_failed: (warning) => {
+  start_move_skipped: (warning) => {
+    const why = START_MOVE_SKIP_REASONS[warning.reason]
+    return { text: why ? `O card não foi movido ao iniciar: ${why}.` : 'O card não foi movido ao iniciar.' }
+  },
+  on_finish_failed: (warning, { run }) => {
     const step = STEP_NAMES[warning.step] ?? null
+    // A failed run may move its card too: nothing there ended normally.
+    const failed = run?.status === 'failed' || run?.status === 'interrupted'
     return {
       text: step ? `Ao finalizar falhou: ${step}.` : 'Ao finalizar falhou.',
-      hint: 'O trabalho principal terminou normalmente e não foi repetido.',
+      hint: failed ? null : 'O trabalho principal terminou normalmente e não foi repetido.',
       tone: 'limit',
     }
   },

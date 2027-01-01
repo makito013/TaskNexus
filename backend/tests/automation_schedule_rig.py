@@ -60,7 +60,7 @@ class ScheduleRig(Rig):
         self.triggers = self._new_triggers()
         self.runner.time_triggers = self.triggers
         await self.runner.reconcile_on_boot()
-        self.runner.start()  # the order of the lifespan: reconcile, then the pump
+        await self.runner.start_after_boot()  # the order of the lifespan: reconcile, then the owed moves and the pump
 
     # -- helpers ----------------------------------------------------------------------------------------------
 

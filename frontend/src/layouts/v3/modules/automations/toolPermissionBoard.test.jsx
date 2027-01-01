@@ -14,11 +14,13 @@ afterEach(() => cleanup())
 // Lot 3.5 F4 (Designer F4.1-F4.3): `mover_card` in the "Board" group, the note of "Ao finalizar" and the attribution
 // text of the trigger card.
 const MOVE = 'mcp__escritorio-cards__mover_card'
+const ASK = 'mcp__escritorio-cards__perguntar_card'
 const TOOLS = [
   { name: 'Read', group: 'read', label: 'Ler arquivos dentro das pastas do projeto', approve_all_default: true },
   { name: 'Bash', group: 'shell', label: 'Rodar comandos no Bash', approve_all_default: true },
   { name: 'Agent', group: 'subagents', label: 'Abrir subagentes', approve_all_default: false },
   { name: MOVE, group: 'board', label: 'Mover um card de coluna no Board', approve_all_default: true },
+  { name: ASK, group: 'board', label: 'Criar perguntas num card para você responder', approve_all_default: true },
 ]
 
 function renderList(form) {
@@ -45,6 +47,14 @@ describe('ToolPermissionList, Board group', () => {
     const onChange = renderList({ allowedTools: ['Read'] })
     fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(MOVE) }))
     expect(onChange).toHaveBeenCalledWith({ allowedTools: ['Read', MOVE] })
+  })
+
+  it('offers perguntar_card unchecked, and checking it grants nothing else', () => {
+    const onChange = renderList({ allowedTools: ['Read', MOVE] })
+    const box = screen.getByRole('checkbox', { name: new RegExp(ASK) })
+    expect(box.checked).toBe(false)
+    fireEvent.click(box)
+    expect(onChange).toHaveBeenCalledWith({ allowedTools: ['Read', MOVE, ASK] })
   })
 
   it('shows a saved mover_card checked in the Board group, never under "Conectores liberados"', () => {

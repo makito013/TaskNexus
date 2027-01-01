@@ -185,6 +185,7 @@ async def test_a_restart_during_the_attempt_does_not_bring_the_column_check_back
 
     rig.runner._stopping = False  # the same object stands for the runner of the next boot
     await rig.runner.reconcile_on_boot()
+    await rig.runner.start_after_boot()
     waiting = await rig.store.get_run(run["id"])
     assert waiting["status"] == "waiting_retry"
 

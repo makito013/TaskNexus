@@ -324,3 +324,29 @@ async def test_a_failed_backfill_rolls_the_triage_columns_back_and_the_next_boot
     await store.initialize()
     await store.close()
     assert _rows(path, "triage") == [(triage,) for _, _, triage in HISTORY]
+
+
+@pytest.mark.asyncio
+async def test_an_existing_database_gains_the_columns_of_the_card_moves(tmp_path):
+    path = str(tmp_path / "sessions.db")
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    old = await store.create_automation({**_automation_values("old"), "on_finish": {"move_to_column": "feito"}})
+    await store.insert_run({
+        "id": "run-1", "automation_id": old["id"], "automation_name": "old", "automation_snapshot": {},
+        "trigger_source": "manual", "project_ref": "proj",
+    })
+    await store.close()
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute("ALTER TABLE automations DROP COLUMN on_start")
+        conn.execute("ALTER TABLE automation_runs DROP COLUMN card_column")
+    conn.close()
+
+    for _ in range(2):
+        store = AutomationStore(db_path=path)
+        await store.initialize()
+        (row,) = await store.list_automations()
+        assert row["on_start"] == {} and row["on_finish"] == {"move_to_column": "feito"}
+        assert (await store.get_run("run-1"))["card_column"] is None
+        await store.close()

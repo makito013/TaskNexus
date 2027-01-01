@@ -98,6 +98,7 @@ class Rig:
             resolve_folder=lambda ref, agent_id: (f"C:/work/{ref}", []),
             same_scope=lambda a, b: a.split("/")[0] == b.split("/")[0],
             project_exists=lambda ref: self._project_exists(ref),
+            move_card_if_in=self.cards.move_if_status, count_open_questions=self.cards.count_open_questions,
         )
         self.runner = AutomationRunner(
             store=self.store, registry=registry, deps=self.deps, events=events, max_concurrent=3, clock=self.clock,

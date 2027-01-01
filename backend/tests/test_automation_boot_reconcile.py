@@ -54,7 +54,10 @@ async def restart(rig, max_concurrent=3) -> dict:
         store=rig.store, registry=rig.runner.registry, deps=rig.deps, max_concurrent=max_concurrent, clock=rig.clock,
         schedule=rig._schedule,
     )
-    return await rig.fresh.reconcile_on_boot()
+    rig.dispatcher.runner = rig.fresh
+    counts = await rig.fresh.reconcile_on_boot()
+    await rig.fresh.start_after_boot()
+    return counts
 
 
 @pytest.mark.asyncio
@@ -270,6 +273,7 @@ async def test_due_waiting_runs_after_boot_within_concurrency(boot_rig):
         schedule=rig._schedule,
     )
     counts = await rig.fresh.reconcile_on_boot()
+    await rig.fresh.start_after_boot()
     await until(lambda: len(rig.executor.specs) - opened_before >= 3)
     await asyncio.sleep(0.05)
 
@@ -307,6 +311,202 @@ async def test_a_second_boot_changes_nothing(boot_rig):
 
     assert counts == {"reconciled": 0, "waiting": 1, "queued": 0}
     assert await rig.store.get_run(run["id"]) == first
+
+
+# -- the card of a run the server stopped (card 465) ------------------------------------------------------------
+
+STEPS = {
+    "on_start": {"move_to_column": "em_andamento"},
+    "on_finish": {"move_by_questions": {"open": "em_revisao", "none": "feito"}, "move_on_failure": "a_fazer"},
+}
+
+
+async def stopped(rig, *, steps=STEPS, at="em_andamento", recorded="em_andamento", attempt=None, retry_max=0,
+                  attempt_count=1, title="Card", **fields):
+    """A run with the card moves, as the server left it: its card in `at`, its last move recorded in `recorded`."""
+    run = await running_run(
+        rig, retry_max=retry_max, attempt_count=attempt_count, card_title=title, snapshot_edit=lambda s: {**s, **steps},
+    )
+    if at != "a_fazer":
+        await rig.move(run["card_id"], at)
+    await rig.store.update_run(run["id"], card_column=recorded, **fields)
+    if attempt:
+        row = (await rig.store.attempts_of(run["id"]))[-1]
+        await rig.store.update_attempt(row["id"], ended_at=rig.clock(), **attempt)
+    return run
+
+
+async def after_boot(rig, run):
+    """`(state, column of the card, warnings)` once the boot is over."""
+    await restart(rig)
+    row = await rig.store.get_run(run["id"])
+    return row["status"], (await rig.cards.get(run["card_id"]))["status"], row["warnings"]
+
+
+INTERRUPTED_STEP = {"code": "on_finish_interrupted"}
+SUCCEEDED = {"status": "succeeded"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fields,attempt,retry_max,status,column,warnings", [
+    # The work was cut and no retry is left: the failure destination.
+    ({}, None, 0, "interrupted", "a_fazer", []),
+    # It will be retried, or somebody cancelled it: the card stays.
+    ({}, None, 2, "waiting_retry", "em_andamento", []),
+    ({"cancel_requested_at": 1.0}, None, 0, "cancelled", "em_andamento", []),
+    # The last attempt had succeeded but the end was not written: neither a success nor a failure is known.
+    ({}, SUCCEEDED, 0, "interrupted", "em_andamento", []),
+    # Cut during the final step: the destination of a success, unless the step was cancelled.
+    ({"main_outcome": "succeeded"}, SUCCEEDED, 0, "succeeded", "feito", [INTERRUPTED_STEP]),
+    ({"main_outcome": "succeeded", "cancel_requested_at": 1.0}, SUCCEEDED, 0, "succeeded", "em_andamento",
+     [INTERRUPTED_STEP]),
+])
+async def test_where_the_card_of_a_stopped_run_goes(boot_rig, fields, attempt, retry_max, status, column, warnings):
+    run = await stopped(boot_rig, attempt=attempt, retry_max=retry_max, **fields)
+
+    assert await after_boot(boot_rig, run) == (status, column, warnings)
+
+
+@pytest.mark.asyncio
+async def test_the_questions_are_read_at_the_boot(boot_rig):
+    run = await stopped(boot_rig, attempt=SUCCEEDED, main_outcome="succeeded")
+    await boot_rig.cards.add_questions(run["card_id"], ["Which one?"], "agente:claude")
+
+    assert (await after_boot(boot_rig, run))[:2] == ("succeeded", "em_revisao")
+
+
+@pytest.mark.asyncio
+async def test_a_start_move_that_was_not_recorded_is_still_known(boot_rig):
+    run = await stopped(boot_rig, recorded=None)
+
+    assert await after_boot(boot_rig, run) == ("interrupted", "a_fazer", [])
+
+
+@pytest.mark.asyncio
+async def test_a_final_move_that_was_not_recorded_is_not_a_warning(boot_rig):
+    run = await stopped(boot_rig, at="feito", attempt=SUCCEEDED, main_outcome="succeeded")
+
+    assert await after_boot(boot_rig, run) == ("succeeded", "feito", [INTERRUPTED_STEP])
+
+
+@pytest.mark.asyncio
+async def test_a_card_somebody_moved_is_not_taken_back_at_the_boot(boot_rig):
+    run = await stopped(boot_rig, at="em_revisao")
+
+    assert await after_boot(boot_rig, run) == (
+        "interrupted", "em_revisao", [{"code": "move_skipped", "reason": "not_in_column"}],
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_automation_from_before_the_card_does_not_move_at_the_boot(boot_rig):
+    legacy = {"on_finish": {"move_to_column": "feito"}}
+    final = await stopped(
+        boot_rig, steps=legacy, at="a_fazer", recorded=None, attempt=SUCCEEDED, main_outcome="succeeded",
+    )
+    cut = await stopped(boot_rig, steps=legacy, at="a_fazer", recorded=None, title="Cut")
+
+    assert await after_boot(boot_rig, final) == ("succeeded", "a_fazer", [INTERRUPTED_STEP])
+    assert (await boot_rig.cards.get(cut["card_id"]))["status"] == "a_fazer"
+    assert (await boot_rig.store.get_run(cut["id"]))["warnings"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_limit_wait_that_expires_at_the_boot_is_a_failure(boot_rig):
+    rig = boot_rig
+    limit = {"status": "failed", "error_kind": "rate_limited", "resets_at": rig.clock() + 9 * 86400}
+    run = await stopped(rig, attempt=limit, retry_max=2)
+
+    assert (await after_boot(rig, run))[:2] == ("failed", "a_fazer")
+    assert (await rig.store.get_run(run["id"]))["failure_kind"] == "limit_wait_expired"
+
+
+@pytest.mark.asyncio
+async def test_a_busy_conversation_that_expires_at_the_boot_is_a_failure(boot_rig):
+    rig = boot_rig
+    run = await stopped(rig, attempt={"status": "failed", "error_kind": "process_exited"}, retry_max=2, attempt_count=2)
+    postponed = await rig.store.insert_attempt(run["id"], 2, "claude", "claude")
+    rig.clock.advance(9 * 86400)
+    await rig.store.update_attempt(
+        postponed["id"], status="abandoned", error_kind="conversation_busy", ended_at=rig.clock(),
+    )
+
+    assert (await after_boot(rig, run))[:2] == ("failed", "a_fazer")
+    assert (await rig.store.get_run(run["id"]))["failure_kind"] == "chat_busy_expired"
+
+
+@pytest.mark.asyncio
+async def test_a_move_that_raises_at_the_boot_stops_nothing(boot_rig):
+    """CA21: the other cards move, the states stay and the queued runs open."""
+    rig = boot_rig
+    broken = await stopped(rig, title="Broken")
+    healthy = await stopped(rig, title="Healthy")
+    await rig.runner.shutdown()
+    queued = await rig.automation(trigger_type="manual", name="Queued")
+    await rig.store.insert_run({
+        "id": "queued-1", "automation_id": queued["id"], "automation_name": "Queued", "trigger_source": "manual",
+        "automation_snapshot": healthy["automation_snapshot"], "project_ref": "proj", "card_id": await rig.card(),
+        "context": healthy["context"],
+    })
+
+    async def refuse(card_id, **kwargs):
+        if card_id == broken["card_id"]:
+            raise RuntimeError("database is locked")
+        return await rig.cards.move_if_status(card_id, **kwargs)
+
+    rig.deps.move_card_if_in = refuse
+    await restart(rig)
+
+    assert (await rig.cards.get(healthy["card_id"]))["status"] == "a_fazer"
+    row = await rig.store.get_run(broken["id"])
+    assert row["status"] == "interrupted"
+    assert row["warnings"] == [{"code": "on_finish_failed", "step": "move", "reason": "step_failed"}]
+    await until(lambda: any(spec.run_id == "queued-1" for spec in rig.executor.specs))
+
+
+@pytest.mark.asyncio
+async def test_a_boot_that_cannot_go_through_its_moves_still_starts_the_pump(boot_rig, monkeypatch):
+    rig = boot_rig
+    await stopped(rig)
+    started = []
+    original = AutomationRunner.start
+
+    async def boom(self, run_id):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(AutomationRunner, "_move_ended_card", boom)
+    monkeypatch.setattr(AutomationRunner, "start", lambda self: (started.append(True), original(self)))
+
+    with pytest.raises(RuntimeError):
+        await restart(rig)
+
+    assert started == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_move_of_the_boot_fires_the_other_automations(boot_rig):
+    rig = boot_rig
+    chained = await rig.automation(name="Chained", trigger_config={"event": "entered_column", "column": "a_fazer"})
+    run = await stopped(rig)
+
+    await restart(rig)
+    await rig.settle()
+
+    [fired] = await rig.runs(chained["id"])
+    assert fired["parent_run_id"] == run["id"] and fired["card_id"] == run["card_id"]
+
+
+@pytest.mark.asyncio
+async def test_a_run_whose_reconciliation_raises_still_moves_its_card(boot_rig, monkeypatch):
+    rig = boot_rig
+    run = await stopped(rig)
+
+    async def boom(self, _run):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(AutomationRunner, "_reconcile_running", boom)
+
+    assert await after_boot(rig, run) == ("interrupted", "a_fazer", [])
 
 
 # -- the boot line of the real app (ADR-AUT-18 b) ----------------------------------------------------------------

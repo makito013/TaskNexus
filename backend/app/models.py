@@ -203,6 +203,18 @@ class CardQuestion(BaseModel):
     answered_at: float | None = None
 
 
+class CardOpenQuestions(BaseModel):
+    """A card with questions still without an answer (GET /api/cards/open-questions),
+    without their text. `since` is when the oldest of them was asked."""
+    card_id: int
+    parent_id: int | None = None
+    titulo: str
+    projeto_id: str
+    count: int
+    last_question_id: int
+    since: float
+
+
 class CardQuestionAnswerRequest(BaseModel):
     """Body of PATCH /api/cards/{card_id}/questions/{question_id}. An empty
     (or blank) answer clears it, putting the question back to pending."""

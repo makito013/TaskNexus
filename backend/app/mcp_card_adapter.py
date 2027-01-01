@@ -354,7 +354,7 @@ TOOL_PERGUNTAR_CARD = {
         "com o card: faça todas as perguntas de uma vez, avise no chat que "
         "elas estão no card e pare. Quando o usuário mandar seguir, chame "
         "ver_card e leia as respostas no campo `questions`. Limite de 30 "
-        "perguntas por card. Só para cards do mesmo cliente da conversa atual."
+        "perguntas sem resposta por card (as já respondidas não contam). Só para cards do mesmo cliente da conversa atual."
     ),
     "inputSchema": {
         "type": "object",
