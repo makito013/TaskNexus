@@ -101,6 +101,24 @@ def test_the_run_goes_on_in_the_same_conversation_under_the_same_policy(env, pro
     assert env.engine.violations == []
 
 
+def test_the_end_of_a_notice_of_the_cli_is_not_the_end_of_the_resumed_run(env, profile):
+    """Contingency C1, as the real CLI does after a cut with a shell in the background."""
+    async def notice_first(process, text):
+        process.push(init_message(process.session_id), result_message(num_turns=0, cost_usd=0, terminal_reason=None),
+                     init_message(process.session_id), assistant_text("done"), result_message(num_turns=3))
+
+    key, ended_at = _ended_run(env)
+    env.engine.on_query = notice_first
+    observer = _resume(env, key, ended_at)
+    wait_until(lambda: observer.settled)
+
+    assert [(end["worked"], end["num_turns"]) for end in observer.settled] == [(True, 3)]
+
+
+def test_the_resume_message_warns_that_an_earlier_command_may_still_run():
+    assert "pode ainda estar rodando" in RESUME_MESSAGE and "verifique antes de repeti-lo" in RESUME_MESSAGE
+
+
 def test_the_chat_is_back_in_the_lists_and_closed_to_the_person_while_it_runs(env, profile):
     key, ended_at = _ended_run(env)
     assert _hidden(env, key)

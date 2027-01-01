@@ -51,9 +51,10 @@ AUTOMATION_RUN_ENV = "TASKNEXUS_AUTOMATION_RUN_ID"
 # Shown in the chat as the message that resumes the run, so it is in the language of the product.
 RESUME_MESSAGE = (
     "Mensagem automática do TaskNexus: esta automação foi interrompida e está sendo retomada neste chat. Antes de agir, "
-    "confira o que já foi feito (arquivos, comandos, commits e cards) e não repita. Leve em conta o que a pessoa tiver "
-    "escrito aqui enquanto isso. Depois siga o pedido original até o fim. Se tudo já estiver feito, apenas resuma o "
-    "resultado."
+    "confira o que já foi feito (arquivos, comandos, commits e cards) e não repita. Um comando iniciado antes da "
+    "interrupção pode ainda estar rodando, mesmo que apareça como parado: verifique antes de repeti-lo. Leve em conta "
+    "o que a pessoa tiver escrito aqui enquanto isso. Depois siga o pedido original até o fim. Se tudo já estiver feito, "
+    "apenas resuma o resultado."
 )
 # Waits between the looks for the title the CLI writes for a new conversation (30 s in all).
 AI_TITLE_DELAYS = (1, 2, 3, 5, 9, 10)
@@ -525,7 +526,7 @@ class ChatService:
             await self._refuse_external_session(row, claude_id, ignored_pids, runtime)
             await self.chat_store.clear_hidden(key)
             await runtime.submit(
-                "followup", text=RESUME_MESSAGE if worked else original_message, before_send=listen
+                "followup", text=RESUME_MESSAGE if worked else original_message, before_send=listen, resuming=True
             )
         except BaseException as exc:
             given_up = True
