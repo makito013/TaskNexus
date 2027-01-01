@@ -24,8 +24,9 @@ class ConversationStore:
     def __init__(self, db_path: str = "sessions.db"):
         self.db_path = db_path
         self._conn: aiosqlite.Connection | None = None
-        # Only for the chat's alias swap (see set_claude_session_id_with_alias).
-        self._alias_lock = asyncio.Lock()
+        # One lock for every read and write: the connection is shared by all tasks, so is its transaction.
+        # Not reentrant: inside a `_write()` block use `self._conn`, never `_query()` or a public method.
+        self._tx_lock = asyncio.Lock()
 
     async def initialize(self) -> None:
         self._conn = await aiosqlite.connect(self.db_path)
@@ -97,13 +98,38 @@ class ConversationStore:
         """)
         await self._conn.commit()
 
+    @contextlib.asynccontextmanager
+    async def _write(self):
+        """The lock and the transaction of one write; any failure (of the commit too, and cancellation) rolls it back.
+        A transaction left open would hold SQLite's write lock against the other stores of the file, or pin an old
+        snapshot and make every later write here fail at once with "database is locked"."""
+        async with self._tx_lock:
+            try:
+                # IMMEDIATE waits for the write lock (`busy_timeout`) before anything is read or written.
+                await self._conn.execute("BEGIN IMMEDIATE")
+                yield
+                await self._conn.commit()
+            except BaseException:
+                # On a cancellation the statement in flight still runs, before this: the connection's thread is a queue.
+                await self._conn.rollback()
+                raise
+
+    async def _query(self, query: str, params: tuple = ()) -> list[tuple]:
+        """A read, under the same lock as the writes. The rows are fetched in the same step as the SELECT: a cursor
+        left open by a cancelled reader would keep a read snapshot and break the next write."""
+        async with self._tx_lock:
+            return list(await self._conn.execute_fetchall(query, params))
+
+    async def _value(self, query: str, params: tuple):
+        """The first column of the first row, or None without rows."""
+        rows = await self._query(query, params)
+        return rows[0][0] if rows else None
+
     async def get(self, session_key: str) -> str | None:
-        async with self._conn.execute(
+        return await self._value(
             "SELECT claude_session_id FROM sessions WHERE session_key = ?",
             (session_key,),
-        ) as cursor:
-            row = await cursor.fetchone()
-            return row[0] if row else None
+        )
 
     async def set(self, session_key: str, claude_session_id: str) -> None:
         """Upsert real (Bug 2 fix): o antigo INSERT OR REPLACE trocava a linha
@@ -111,15 +137,15 @@ class ConversationStore:
         display_name/needs_attention de volta para os defaults a cada
         respawn. ON CONFLICT DO UPDATE só toca claude_session_id, preservando
         o resto da linha."""
-        await self._conn.execute(
-            """
-            INSERT INTO sessions (session_key, claude_session_id)
-            VALUES (?, ?)
-            ON CONFLICT(session_key) DO UPDATE SET claude_session_id = excluded.claude_session_id
-            """,
-            (session_key, claude_session_id),
-        )
-        await self._conn.commit()
+        async with self._write():
+            await self._conn.execute(
+                """
+                INSERT INTO sessions (session_key, claude_session_id)
+                VALUES (?, ?)
+                ON CONFLICT(session_key) DO UPDATE SET claude_session_id = excluded.claude_session_id
+                """,
+                (session_key, claude_session_id),
+            )
 
     async def create_if_absent(
         self, session_key: str, claude_session_id: str, engine: str
@@ -130,61 +156,46 @@ class ConversationStore:
         An engine other than 'pty'/'chat' raises ValueError: INSERT OR IGNORE would
         swallow the NOT NULL/CHECK failure and report it as "key already existed"."""
         _check_engine(engine)
-        cursor = await self._conn.execute(
-            "INSERT OR IGNORE INTO sessions (session_key, claude_session_id, engine) "
-            "VALUES (?, ?, ?)",
-            (session_key, claude_session_id, engine),
-        )
-        await self._conn.commit()
+        async with self._write():
+            cursor = await self._conn.execute(
+                "INSERT OR IGNORE INTO sessions (session_key, claude_session_id, engine) "
+                "VALUES (?, ?, ?)",
+                (session_key, claude_session_id, engine),
+            )
         return cursor.rowcount == 1
 
     async def get_engine(self, session_key: str) -> str | None:
         """'pty' | 'chat', or None when the key has no row."""
-        async with self._conn.execute(
+        return await self._value(
             "SELECT engine FROM sessions WHERE session_key = ?",
             (session_key,),
-        ) as cursor:
-            row = await cursor.fetchone()
-            return row[0] if row else None
+        )
 
     async def set_engine(self, session_key: str, engine: str) -> None:
         _check_engine(engine)
-        await self._conn.execute(
-            "UPDATE sessions SET engine = ? WHERE session_key = ?",
-            (engine, session_key),
-        )
-        await self._conn.commit()
+        async with self._write():
+            await self._conn.execute(
+                "UPDATE sessions SET engine = ? WHERE session_key = ?",
+                (engine, session_key),
+            )
 
     async def mark_was_chat(self, session_key: str) -> None:
-        await self._conn.execute(
-            "INSERT OR IGNORE INTO session_was_chat (session_key) VALUES (?)", (session_key,)
-        )
-        await self._conn.commit()
+        async with self._write():
+            await self._conn.execute(
+                "INSERT OR IGNORE INTO session_was_chat (session_key) VALUES (?)", (session_key,)
+            )
 
     async def was_chat(self, session_key: str) -> bool:
-        async with self._conn.execute(
-            "SELECT 1 FROM session_was_chat WHERE session_key = ?", (session_key,)
-        ) as cursor:
-            return await cursor.fetchone() is not None
+        return bool(await self._query("SELECT 1 FROM session_was_chat WHERE session_key = ?", (session_key,)))
 
     async def set_claude_session_id_with_alias(self, session_key: str, new_id: str) -> None:
         """Swap the conversation's claude_session_id, keeping the previous one
-        resolvable through session_claude_ids.
-
-        Serialised by `_alias_lock` (two swaps of one key never interleave their
-        read and writes) and deliberately without `rollback()`: this connection is
-        shared with every V2 write, and a rollback here would discard a write another
-        coroutine has executed but not committed yet. The order makes a failure
-        between the two statements harmless: the alias row is idempotent and still
-        points at the key whose current id is, at worst, the old one (`sessions`
-        wins over an alias when resolving)."""
-        async with self._alias_lock:
-            async with self._conn.execute(
-                "SELECT claude_session_id FROM sessions WHERE session_key = ?",
-                (session_key,),
-            ) as cursor:
-                row = await cursor.fetchone()
-            previous = row[0] if row else ""
+        resolvable through session_claude_ids. One transaction: both change or neither."""
+        async with self._write():
+            rows = list(await self._conn.execute_fetchall(
+                "SELECT claude_session_id FROM sessions WHERE session_key = ?", (session_key,)
+            ))
+            previous = rows[0][0] if rows else ""
             if previous and previous != new_id:
                 await self._conn.execute(
                     "INSERT OR REPLACE INTO session_claude_ids "
@@ -192,34 +203,16 @@ class ConversationStore:
                     "VALUES (?, ?, (julianday('now') - 2440587.5) * 86400.0)",
                     (previous, session_key),
                 )
-            try:
-                await self._conn.execute(
-                    "UPDATE sessions SET claude_session_id = ? WHERE session_key = ?",
-                    (new_id, session_key),
-                )
-            except BaseException:
-                # Not a rollback (it could discard another coroutine's executed write) but not
-                # an open transaction either: that would hold SQLite's write lock for every
-                # other store of the file. Committing keeps the harmless alias row.
-                with contextlib.suppress(Exception):
-                    await self._conn.commit()
-                raise
-            await self._conn.commit()
+            await self._conn.execute(
+                "UPDATE sessions SET claude_session_id = ? WHERE session_key = ?",
+                (new_id, session_key),
+            )
 
     async def clear(self, session_key: str) -> None:
-        await self._conn.execute(
-            "DELETE FROM sessions WHERE session_key = ?",
-            (session_key,),
-        )
-        await self._conn.execute(
-            "DELETE FROM session_claude_ids WHERE session_key = ?",
-            (session_key,),
-        )
-        await self._conn.execute(
-            "DELETE FROM session_was_chat WHERE session_key = ?",
-            (session_key,),
-        )
-        await self._conn.commit()
+        async with self._write():
+            await self._conn.execute("DELETE FROM sessions WHERE session_key = ?", (session_key,))
+            await self._conn.execute("DELETE FROM session_claude_ids WHERE session_key = ?", (session_key,))
+            await self._conn.execute("DELETE FROM session_was_chat WHERE session_key = ?", (session_key,))
 
     async def reset_claude_session_id(self, session_key: str) -> None:
         """Bug 2 fix: zera só o claude_session_id de uma sessão já existente,
@@ -235,11 +228,11 @@ class ConversationStore:
         exige nenhuma mudança nesses call sites. No-op silencioso se a linha
         não existir (mesma tolerância a chave desconhecida que ack()/rename()
         acima)."""
-        await self._conn.execute(
-            "UPDATE sessions SET claude_session_id = '' WHERE session_key = ?",
-            (session_key,),
-        )
-        await self._conn.commit()
+        async with self._write():
+            await self._conn.execute(
+                "UPDATE sessions SET claude_session_id = '' WHERE session_key = ?",
+                (session_key,),
+            )
 
     async def mark_needs_attention(self, session_key: str, kind: str = "finished") -> None:
         """Fase 4 (ADR-02 revisado): marca que o agente terminou a resposta e
@@ -257,12 +250,12 @@ class ConversationStore:
         entregue, senão a segunda pausa da mesma sessão herdaria a marca da
         primeira e o som local ficaria suprimido para sempre."""
         _check_attention_kind(kind)
-        await self._conn.execute(
-            "UPDATE sessions SET needs_attention = 1, push_notified = 0, attention_kind = ? "
-            "WHERE session_key = ?",
-            (kind, session_key),
-        )
-        await self._conn.commit()
+        async with self._write():
+            await self._conn.execute(
+                "UPDATE sessions SET needs_attention = 1, push_notified = 0, attention_kind = ? "
+                "WHERE session_key = ?",
+                (kind, session_key),
+            )
 
     async def mark_push_notified(self, session_key: str) -> None:
         """Fase 3 (Web Push): registra que o backend DECIDIU disparar um push
@@ -276,26 +269,25 @@ class ConversationStore:
         falhar depois, o som local foi suprimido para uma notificação que
         não chegou — mesmo fail-safe que a janela de silêncio já usa
         (descarta, não adia)."""
-        await self._conn.execute(
-            "UPDATE sessions SET push_notified = 1 WHERE session_key = ?",
-            (session_key,),
-        )
-        await self._conn.commit()
+        async with self._write():
+            await self._conn.execute(
+                "UPDATE sessions SET push_notified = 1 WHERE session_key = ?",
+                (session_key,),
+            )
 
     async def rename(self, session_key: str, display_name: str) -> None:
         """D-08: grava o nome customizado escolhido via toque longo/duplo clique."""
-        await self._conn.execute(
-            "UPDATE sessions SET display_name = ? WHERE session_key = ?",
-            (display_name, session_key),
-        )
-        await self._conn.commit()
+        async with self._write():
+            await self._conn.execute(
+                "UPDATE sessions SET display_name = ? WHERE session_key = ?",
+                (display_name, session_key),
+            )
 
     async def rename_if(self, session_key: str, display_name: str, expected: str | None = None) -> bool:
         """The write of an automatic name (card 413): only while the name is still `expected` (none by default), so a
         rename by the user always wins. Returns whether it wrote.
 
-        A cancelled caller still waits for the write: cut between execute and commit, it would leave this shared
-        connection holding SQLite's write lock."""
+        A cancelled caller still waits for the write, so the name already decided is not lost."""
         write = asyncio.ensure_future(self._rename_if(session_key, display_name, expected))
         try:
             return await asyncio.shield(write)
@@ -304,38 +296,33 @@ class ConversationStore:
             raise
 
     async def _rename_if(self, session_key: str, display_name: str, expected: str | None) -> bool:
-        cursor = await self._conn.execute(
-            "UPDATE sessions SET display_name = ? WHERE session_key = ? AND COALESCE(TRIM(display_name), '') = ?",
-            (display_name, session_key, expected or ""),
-        )
-        await self._conn.commit()
+        async with self._write():
+            cursor = await self._conn.execute(
+                "UPDATE sessions SET display_name = ? WHERE session_key = ? AND COALESCE(TRIM(display_name), '') = ?",
+                (display_name, session_key, expected or ""),
+            )
         return cursor.rowcount == 1
 
     async def get_display_name(self, session_key: str) -> str | None:
-        async with self._conn.execute(
+        return await self._value(
             "SELECT display_name FROM sessions WHERE session_key = ?", (session_key,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            return row[0] if row else None
+        )
 
     async def get_session_key_by_claude_id(self, claude_session_id: str) -> str | None:
         """Fase 4 (ADR-02 revisado): o hook Stop só recebe o session_id da
         CLI (UUID) via stdin, não a session_key do Escritório — resolve de
         volta pela mesma tabela que já mapeia os dois."""
-        async with self._conn.execute(
+        owner = await self._value(
             "SELECT session_key FROM sessions WHERE claude_session_id = ?",
             (claude_session_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-            if row:
-                return row[0]
+        )
+        if owner is not None:
+            return owner
         # Only when no row owns the id: an id the chat left behind after /clear.
-        async with self._conn.execute(
+        return await self._value(
             "SELECT session_key FROM session_claude_ids WHERE claude_session_id = ?",
             (claude_session_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-            return row[0] if row else None
+        )
 
     async def ack(self, session_key: str) -> None:
         """Fase 4 (D-04): chamado quando o frontend foca a sessão — zera a
@@ -344,11 +331,11 @@ class ConversationStore:
         push_notified volta a 0 junto: a pausa foi vista, então a próxima
         pausa desta sessão precisa poder tocar o som local de novo caso o
         push não seja disparado (ex: dispositivo desregistrado no meio)."""
-        await self._conn.execute(
-            "UPDATE sessions SET needs_attention = 0, push_notified = 0, attention_kind = NULL, last_activity_seen_at = ((julianday('now') - 2440587.5) * 86400.0) WHERE session_key = ?",
-            (session_key,),
-        )
-        await self._conn.commit()
+        async with self._write():
+            await self._conn.execute(
+                "UPDATE sessions SET needs_attention = 0, push_notified = 0, attention_kind = NULL, last_activity_seen_at = ((julianday('now') - 2440587.5) * 86400.0) WHERE session_key = ?",
+                (session_key,),
+            )
 
     async def get_all_meta(
         self, engine: str | None = None, include_engine: bool = False,
@@ -381,18 +368,17 @@ class ConversationStore:
             query += " WHERE engine = ?"
             params = (engine,)
         result: dict[str, dict] = {}
-        async with self._conn.execute(query, params) as cursor:
-            async for row in cursor:
-                entry = {
-                    "display_name": row[1],
-                    "needs_attention": bool(row[2]),
-                    "push_notified": bool(row[3]),
-                }
-                if include_attention_kind:
-                    entry["attention_kind"] = row[4] if row[2] else None
-                if include_engine:
-                    entry["engine"] = row[5]
-                result[row[0]] = entry
+        for row in await self._query(query, params):
+            entry = {
+                "display_name": row[1],
+                "needs_attention": bool(row[2]),
+                "push_notified": bool(row[3]),
+            }
+            if include_attention_kind:
+                entry["attention_kind"] = row[4] if row[2] else None
+            if include_engine:
+                entry["engine"] = row[5]
+            result[row[0]] = entry
         return result
 
     async def close(self) -> None:
