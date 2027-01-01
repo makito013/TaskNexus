@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { AGENT_KIND_LABELS, TRIGGER_OPTION_LABELS, agentChoiceLabel, fieldLabel, onFinishPhrase, triggerWords, usesCardVariable } from './automationModel.js'
 import {
-  agentById, agentChoiceReason, applyProjectMode, capsOfAgent, cardFilterOf, fallbackFolderOf, fallbackRemoved, fullPermissionText, isFilterable, joinNames, kindOfAgent, needsFolder, triggerHasCard, triggerMeta,
+  agentById, agentChoiceReason, applyProjectMode, capsOfAgent, cardFilterOf, fallbackFolderOf, fallbackRemoved, finishConfigOf, fullPermissionText, isFilterable, joinNames, kindOfAgent, needsFolder, startConfigOf, triggerHasCard, triggerMeta,
 } from './editorModel.js'
 import { SCHEDULE_OPTION_LABELS, formSchedulePhrase, isScheduleKind, offeredKinds, scheduleLimits } from './scheduleModel.js'
 
@@ -136,10 +136,8 @@ export default function SentenceGaps({ form, capabilities, projects, workspaces 
   const boardColumns = columns?.columns ?? []
   const columnLabel = (slug) => boardColumns.find((column) => column.slug === slug)?.label ?? slug
   const columnGone = Boolean(form.triggerColumn) && columns?.status === 'ready' && !boardColumns.some((column) => column.slug === form.triggerColumn)
-  const finishText = onFinishPhrase({
-    notify: form.onFinish.notify,
-    move_to_column: form.onFinish.moveEnabled ? form.onFinish.moveColumn : null,
-  }, columnLabel) ?? 'não fazer nada'
+  const finishText = onFinishPhrase(finishConfigOf(form), columnLabel) ?? 'não fazer nada'
+  const startColumn = startConfigOf(form).move_to_column
 
   useEffect(() => {
     if (openGap) panelRef.current?.querySelector('input:not([disabled]), select')?.focus()
@@ -248,8 +246,14 @@ export default function SentenceGaps({ form, capabilities, projects, workspaces 
         {gap('permissions', 'Permissões', permissionValue, { warn: approveAll && caps?.approve_all, danger: flagged.has('allowed_tools') })}
         <span>, por até</span>
         {gap('time', 'Tempo máximo', timeValue, { danger: flagged.has('max_duration_seconds') })}
+        {startColumn ? (
+          <>
+            <span>, movendo o card ao começar</span>
+            {gap('start', 'Ao iniciar', `para ${columnLabel(startColumn)}`, { danger: flagged.has('on_start.move_to_column') })}
+          </>
+        ) : null}
         <span>, e, ao terminar,</span>
-        {gap('finish', 'Ao terminar', finishText, { danger: flagged.has('on_finish.move_to_column') })}
+        {gap('finish', 'Ao terminar', finishText, { danger: [...flagged].some((field) => field.startsWith('on_finish.')) })}
         <span>.</span>
       </div>
       {cardFolder && event === 'manual' && !form.folderRef && !form.savedFolderRef ? (
@@ -319,9 +323,15 @@ export default function SentenceGaps({ form, capabilities, projects, workspaces 
               <p className="v3-type-caption v3-auto-muted">Para mudança de coluna, use “Um card entrar numa coluna”.</p>
             </div>
           ) : null}
+          {openGap === 'start' ? (
+            <p className="v3-type-body-sm">
+              O movimento do início fica no cartão “Ao iniciar”.{' '}
+              <button type="button" className="v3-auto-linkbtn" onClick={() => { close(false); onFocusField('v3-auto-f-onstart-move') }}>Ir para o ao iniciar</button>
+            </p>
+          ) : null}
           {openGap === 'finish' ? (
             <p className="v3-type-body-sm">
-              Os passos do ao finalizar ficam no cartão “Ao finalizar”, logo abaixo.{' '}
+              Os passos do ao finalizar ficam no cartão “Ao finalizar”.{' '}
               <button type="button" className="v3-auto-linkbtn" onClick={() => { close(false); onFocusField('v3-auto-f-onfinish') }}>Ir para o ao finalizar</button>
             </p>
           ) : null}

@@ -23,33 +23,68 @@ function setup({ kind = 'claude', form = {}, problem = () => undefined } = {}) {
 }
 
 describe('OnFinishCard', () => {
-  it('offers only the notice and the move, whatever the agent', () => {
+  it('offers only the notice and the card moves, whatever the agent', () => {
     for (const kind of ['claude', 'codex', 'terminal', 'gemini']) {
       setup({ kind })
-      expect(screen.getAllByRole('checkbox').map((box) => box.closest('label').textContent.slice(0, 13))).toEqual(['Me avisarAvis', 'Mover o card '])
+      expect(screen.getAllByRole('checkbox').map((box) => box.closest('label').textContent.slice(0, 13))).toEqual(['Me avisarAvis'])
+      expect(screen.getAllByRole('combobox').map((box) => box.getAttribute('aria-label'))).toEqual(['Ao iniciar', 'Ao terminar', 'Se falhar'])
       expect(screen.queryByText(/comando personalizado|segundo passo/)).toBeNull()
       expect(screen.queryByRole('textbox')).toBeNull()
       cleanup()
     }
   })
 
-  it('move requires a column', () => {
-    const props = setup({ form: { onFinish: { moveEnabled: true, moveColumn: '' } }, problem: (field) => (field === 'on_finish.move_to_column' ? 'Escolha a coluna para onde o card vai.' : undefined) })
-    expect(screen.getByLabelText('Coluna de destino').getAttribute('aria-invalid')).toBe('true')
-    expect(screen.getByText('Escolha a coluna para onde o card vai.')).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('Coluna de destino'), { target: { value: 'teste' } })
-    expect(props.onChange).toHaveBeenCalledWith({ onFinish: expect.objectContaining({ moveColumn: 'teste' }) })
+  it('shows the problem of a destination on its own control and writes the choice', () => {
+    const props = setup({ problem: (field) => (field === 'on_finish.move_to_column' ? 'A coluna de destino não existe mais.' : undefined) })
+    const select = screen.getByLabelText('Ao terminar')
+    expect(select.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('A coluna de destino não existe mais.').id).toBe(select.getAttribute('aria-describedby'))
+    fireEvent.change(select, { target: { value: 'teste' } })
+    expect(props.onChange).toHaveBeenCalledWith({ onFinish: expect.objectContaining({ alwaysColumn: 'teste' }) })
+  })
+
+  it('shows the fixed lines of the condition and never fills the question destination', () => {
+    setup({ form: { onFinish: { finishMode: 'by_questions' } } })
+    expect(screen.getByLabelText('Se há pergunta sem resposta').value).toBe('?')
+    expect(screen.getByLabelText('Se não há pergunta sem resposta').value).toBe('')
+    expect(screen.getByText('Se sim')).toBeTruthy()
+    expect(screen.getByText('Se não')).toBeTruthy()
+    expect(screen.getByText('Se falhar')).toBeTruthy()
+    expect(screen.getByText(/Escolha o destino para quando houver pergunta/)).toBeTruthy()
+    expect(screen.getByText(/não tem permissão para perguntar no card/)).toBeTruthy()
+    expect(screen.queryByText(/paus|retom/i)).toBeNull()
+  })
+
+  it('switches the mode with a pressed button, keeping the columns', () => {
+    const props = setup({ form: { onFinish: { alwaysColumn: 'teste' } } })
+    expect(screen.getByRole('button', { name: 'é sempre o mesmo' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'depende das perguntas' }))
+    expect(props.onChange).toHaveBeenCalledWith({ onFinish: expect.objectContaining({ finishMode: 'by_questions', alwaysColumn: 'teste' }) })
+  })
+
+  it('does not offer the done column at the start', () => {
+    const base = emptyForm(capabilities)
+    render(<OnFinishCard form={base} kind="claude" columns={{ status: 'ready', columns: [...BOARD_COLUMNS, { slug: 'feito', label: 'Feito', isDone: true }] }} problem={() => undefined} onChange={vi.fn()} />)
+    expect([...screen.getByLabelText('Ao iniciar').options].map((option) => option.value)).not.toContain('feito')
+    expect([...screen.getByLabelText('Ao terminar').options].map((option) => option.value)).toContain('feito')
+  })
+
+  it('warns about other automations and the command when a card moves', () => {
+    setup({ form: { startColumn: 'teste' } })
+    expect(screen.getByText('Mover também pode disparar outras automações dessa coluna, e uma automação que espera o card na coluna de onde ele saiu pode ser pulada.')).toBeTruthy()
+    expect(screen.getByText(/O comando não precisa mais pedir/)).toBeTruthy()
+    expect(screen.getByText('O card fica parado em Teste até você mover.')).toBeTruthy()
   })
 
   it('when-each-step-runs list is always visible', () => {
     setup()
     const list = screen.getByRole('list', { name: 'Quando cada passo roda' })
-    expect(list.textContent).toMatch(/Falhou.*só avisa/)
+    expect(list.textContent).toMatch(/Falhou.*só move o card se houver destino em “Se falhar”/)
     expect(list.textContent).toMatch(/Cancelada por você: nada acontece/)
   })
 
   it('warns when the card is moved to the column that fires the automation', () => {
-    setup({ form: { triggerEvent: 'entered_column', triggerColumn: 'review', onFinish: { moveEnabled: true, moveColumn: 'review' } } })
+    setup({ form: { triggerEvent: 'entered_column', triggerColumn: 'review', onFinish: { alwaysColumn: 'review' } } })
     expect(screen.getByText(/disparada pela coluna que você escolheu/)).toBeTruthy()
   })
 })
@@ -69,27 +104,26 @@ describe('OnFinishCard without a card (time trigger)', () => {
     return props
   }
 
-  it('does not offer the move step and says there is no card to move', () => {
+  it('does not offer the moves and says there is no card to move', () => {
     setupNoCard()
-    expect(screen.queryByRole('checkbox', { name: /Mover o card para/ })).toBeNull()
-    expect(screen.queryByLabelText('Coluna de destino')).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
     expect(screen.getByText('Este gatilho não tem card, então não há card para mover.')).toBeTruthy()
     expect(screen.getByRole('checkbox', { name: /Me avisar/ })).toBeTruthy()
   })
 
-  it('warns that a marked move step with a column was unmarked, naming the column label', () => {
-    setupNoCard({ form: { onFinish: { moveEnabled: true, moveColumn: 'review' } } })
-    expect(screen.getByText('O passo “Mover o card para Review” foi desmarcado porque este gatilho não tem card.')).toBeTruthy()
+  it('warns that the chosen moves are dropped', () => {
+    setupNoCard({ form: { triggerEvent: 'daily', onFinish: { alwaysColumn: 'review' } } })
+    expect(screen.getByText('Os movimentos de card escolhidos não vão ser salvos porque este gatilho não tem card.')).toBeTruthy()
   })
 
-  it('shows no unmarked-step warning when the move step was not marked', () => {
-    setupNoCard({ form: { onFinish: { moveEnabled: false, moveColumn: '' } } })
-    expect(screen.queryByText(/foi desmarcado porque este gatilho não tem card/)).toBeNull()
+  it('shows no warning when no move was chosen', () => {
+    setupNoCard({ form: { triggerEvent: 'daily' } })
+    expect(screen.queryByRole('note')).toBeNull()
   })
 
-  it('offers the move step, and no note, when the trigger has a card', () => {
+  it('offers the moves, and no note, when the trigger has a card', () => {
     setupNoCard({ hasCard: true })
-    expect(screen.getByRole('checkbox', { name: /Mover o card para/ })).toBeTruthy()
+    expect(screen.getByLabelText('Ao terminar')).toBeTruthy()
     expect(screen.queryByText('Este gatilho não tem card, então não há card para mover.')).toBeNull()
   })
 })

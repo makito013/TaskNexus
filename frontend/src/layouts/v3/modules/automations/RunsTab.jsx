@@ -184,7 +184,7 @@ export default function RunsTab({ search = '', replace = null, unseenErrors = 0,
   const rootRef = useRef(null)
   const listRef = useRef(null)
   const titleRef = useRef(null)
-  const columns = useBoardColumns({ enabled: runs.runs.some((run) => run.trigger_detail?.event) })
+  const columns = useBoardColumns({ enabled: runs.runs.some((run) => run.trigger_detail?.event || run.card_column) })
   const columnLabel = (slug) => columns.columns.find((column) => column.slug === slug)?.label ?? slug
   const announcement = useRunAnnouncer(runs.runs, runs.status === 'ready')
   // One status region for everything: the newest sentence wins.

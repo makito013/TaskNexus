@@ -44,6 +44,12 @@ export const FIELD_IDS = {
   on_finish: 'v3-auto-f-onfinish',
   'on_finish.notify': 'v3-auto-f-onfinish',
   'on_finish.move_to_column': 'v3-auto-f-onfinish-move',
+  'on_finish.move_by_questions': 'v3-auto-f-onfinish-mode',
+  'on_finish.move_by_questions.open': 'v3-auto-f-onfinish-open',
+  'on_finish.move_by_questions.none': 'v3-auto-f-onfinish-none',
+  'on_finish.move_on_failure': 'v3-auto-f-onfinish-failure',
+  on_start: 'v3-auto-f-onstart-move',
+  'on_start.move_to_column': 'v3-auto-f-onstart-move',
   retry_max: 'v3-auto-f-retry',
   max_concurrent_runs: 'v3-auto-f-concurrency',
 }
@@ -75,7 +81,13 @@ export const FIELD_LABELS = {
   'trigger_config.columns': 'Colunas do filtro',
   on_finish: 'Ao finalizar',
   'on_finish.notify': 'Ao finalizar',
-  'on_finish.move_to_column': 'Mover o card para',
+  'on_finish.move_to_column': 'Destino ao terminar',
+  'on_finish.move_by_questions': 'Destino conforme as perguntas',
+  'on_finish.move_by_questions.open': 'Se há pergunta sem resposta',
+  'on_finish.move_by_questions.none': 'Se não há pergunta sem resposta',
+  'on_finish.move_on_failure': 'Se falhar',
+  on_start: 'Ao iniciar',
+  'on_start.move_to_column': 'Ao iniciar',
   retry_max: 'Tentativas extras',
   max_concurrent_runs: 'Execuções simultâneas',
 }
@@ -205,6 +217,22 @@ export const requiredParamNames = (form, kind) => (kind === 'terminal' ? form.pa
 
 const usesPreviousColumn = (form, kind) => (kind === 'terminal' ? form.command.includes('TN_CARD_PREVIOUS_COLUMN') : variablesUsed(form.command).includes('card.previous_column'))
 
+// The card moves of the form. `openColumn` is null while nobody chose it (the editor asks) and '' when the choice is
+// to leave the card where it is; the columns of the mode that is not selected are kept, and not sent.
+const emptyFinish = () => ({ notify: false, finishMode: 'always', alwaysColumn: '', openColumn: null, noneColumn: '', failureColumn: '' })
+
+function finishFromAutomation(onFinish) {
+  const byQuestions = onFinish?.move_by_questions
+  return {
+    notify: Boolean(onFinish?.notify),
+    finishMode: byQuestions ? 'by_questions' : 'always',
+    alwaysColumn: onFinish?.move_to_column ?? '',
+    openColumn: byQuestions ? (byQuestions.open ?? '') : null,
+    noneColumn: byQuestions?.none ?? '',
+    failureColumn: onFinish?.move_on_failure ?? '',
+  }
+}
+
 // A new automation: the first agent that can run (Claude, in practice), the default time of its kind.
 export function emptyForm(capabilities) {
   const agent = capabilities?.agents?.find((item) => item.available) ?? capabilities?.agents?.[0] ?? null
@@ -233,7 +261,8 @@ export function emptyForm(capabilities) {
     triggerColumn: '',
     triggerField: '',
     schedule: emptySchedule(capabilities),
-    onFinish: { notify: false, moveEnabled: false, moveColumn: '' },
+    startColumn: '',
+    onFinish: emptyFinish(),
     retryMax: String(retryLimits(capabilities).default),
     maxConcurrentRuns: '',
   }
@@ -294,11 +323,8 @@ export function formFromAutomation(automation, capabilities = null) {
     triggerColumn: automation.trigger_config?.column ?? '',
     triggerField: automation.trigger_config?.field ?? '',
     schedule: scheduleFromConfig(automation.trigger_type === 'schedule' ? automation.trigger_config : null, capabilities),
-    onFinish: {
-      notify: Boolean(automation.on_finish?.notify),
-      moveEnabled: Boolean(automation.on_finish?.move_to_column),
-      moveColumn: automation.on_finish?.move_to_column ?? '',
-    },
+    startColumn: automation.on_start?.move_to_column ?? '',
+    onFinish: finishFromAutomation(automation.on_finish),
     // An automation of the phase 1 has no `retry_max` of its own: it never tries again (the server migrated it to 0).
     retryMax: String(automation.retry_max ?? 0),
     maxConcurrentRuns: automation.max_concurrent_runs ? String(automation.max_concurrent_runs) : '',
@@ -325,8 +351,9 @@ export function cloneForm(automation, capabilities) {
 // What a copy may inherit already broken from its source (a column deleted since, an agent that is gone...), shown as soon
 // as it opens. Parameter values (`params.*`) are included too.
 export const CLONE_OPEN_FIELDS = [
-  'agent_id', 'trigger_config.column', 'trigger_config.columns', 'on_finish.move_to_column', 'max_duration_seconds', 'idle_end_seconds',
-  'max_concurrent_runs',
+  'agent_id', 'trigger_config.column', 'trigger_config.columns', 'on_start.move_to_column', 'on_finish.move_to_column',
+  'on_finish.move_by_questions.open', 'on_finish.move_by_questions.none', 'on_finish.move_on_failure',
+  'max_duration_seconds', 'idle_end_seconds', 'max_concurrent_runs',
 ]
 export const isCloneOpenField = (field) => CLONE_OPEN_FIELDS.includes(field) || field.startsWith('params.')
 
@@ -366,7 +393,9 @@ export function toInput(form, capabilities) {
     max_duration_seconds: form.maxMinutes === '' ? null : minutesToSeconds(form.maxMinutes),
     idle_end_seconds: caps?.idle_end && form.idleSeconds !== '' ? Math.round(Number(form.idleSeconds)) : null,
     enabled: form.enabled,
-    on_finish: onFinishOf(form, triggerHasCard(form.triggerEvent)),
+    // Always sent: the server keeps the stored step when the field is missing, and {} clears it.
+    on_start: startConfigOf(form),
+    on_finish: finishConfigOf(form),
     retry_max: form.retryMax === '' ? retryLimits(capabilities).default : Number(form.retryMax),
     max_concurrent_runs: form.maxConcurrentRuns === '' ? null : Number(form.maxConcurrentRuns),
   }
@@ -380,13 +409,76 @@ function triggerConfigOf(form) {
   return config
 }
 
-// The steps of "Ao finalizar" that are marked; {} is no step.
-// Without a card there is nothing to move: the step is not sent (the form keeps it, so going back to a trigger with a card restores it).
-function onFinishOf(form, hasCard = true) {
+// The step of "Ao iniciar" as the server takes it; {} is no step.
+export function startConfigOf(form) {
+  return triggerHasCard(form.triggerEvent) && form.startColumn ? { move_to_column: form.startColumn } : {}
+}
+
+// The steps of "Ao finalizar" as the server takes them; {} is no step. Only the destinations of the selected mode go,
+// and without a card none does (the form keeps them, so going back to a trigger with a card restores them).
+export function finishConfigOf(form) {
+  const { notify, finishMode, alwaysColumn, openColumn, noneColumn, failureColumn } = form.onFinish
   const finish = {}
-  if (form.onFinish.notify) finish.notify = true
-  if (hasCard && form.onFinish.moveEnabled && form.onFinish.moveColumn) finish.move_to_column = form.onFinish.moveColumn
+  if (notify) finish.notify = true
+  if (!triggerHasCard(form.triggerEvent)) return finish
+  if (finishMode === 'by_questions') {
+    const byQuestions = {}
+    if (openColumn) byQuestions.open = openColumn
+    if (noneColumn) byQuestions.none = noneColumn
+    if (Object.keys(byQuestions).length > 0) finish.move_by_questions = byQuestions
+  } else if (alwaysColumn) {
+    finish.move_to_column = alwaysColumn
+  }
+  if (failureColumn) finish.move_on_failure = failureColumn
   return finish
+}
+
+// [{ field, column }] of every move the form would save, with the field as the server names it.
+export function cardMoves(form) {
+  const start = startConfigOf(form)
+  const finish = finishConfigOf(form)
+  return [
+    ['on_start.move_to_column', start.move_to_column],
+    ['on_finish.move_to_column', finish.move_to_column],
+    ['on_finish.move_by_questions.open', finish.move_by_questions?.open],
+    ['on_finish.move_by_questions.none', finish.move_by_questions?.none],
+    ['on_finish.move_on_failure', finish.move_on_failure],
+  ].filter(([, column]) => column).map(([field, column]) => ({ field, column }))
+}
+
+// The tools that let a Claude agent act on the cards; "Aprovar tudo" already lets both through.
+const MOVE_CARD_TOOL = 'mcp__escritorio-cards__mover_card'
+export const ASK_CARD_TOOL = 'mcp__escritorio-cards__perguntar_card'
+const agentMayUse = (form, tool) => form.permissionMode === 'approve_all' || form.allowedTools.includes(tool)
+
+// What the person should know about the card moves, as data: [{ code, field, params }]. None of it blocks saving.
+export function flowWarnings(form, { kind = null } = {}) {
+  const warnings = []
+  const add = (code, field, params = {}) => warnings.push({ code, field, params })
+  const byQuestions = form.onFinish.finishMode === 'by_questions'
+  if (!triggerHasCard(form.triggerEvent)) {
+    const kept = [form.startColumn, byQuestions ? form.onFinish.openColumn : form.onFinish.alwaysColumn,
+      byQuestions ? form.onFinish.noneColumn : null, form.onFinish.failureColumn]
+    if (kept.some(Boolean)) add('moves_need_card', 'on_start.move_to_column')
+    return warnings
+  }
+  const moves = cardMoves(form)
+  if (byQuestions) {
+    if (form.onFinish.openColumn === null) add('open_destination_missing', 'on_finish.move_by_questions.open')
+    if (kind === 'claude' && !agentMayUse(form, ASK_CARD_TOOL)) add('ask_not_allowed', 'on_finish.move_by_questions.open')
+    if (kind && kind !== 'claude') add('agent_cannot_ask', 'on_finish.move_by_questions.open', { kind })
+  }
+  const firesOnColumn = (form.triggerEvent === 'entered_column' || form.triggerEvent === 'created') && form.triggerColumn
+  for (const { field, column } of firesOnColumn ? moves.filter((move) => move.column === form.triggerColumn) : []) {
+    add(field === 'on_start.move_to_column' ? 'start_is_trigger' : 'destination_is_trigger', field)
+  }
+  if (moves.length > 0) {
+    if (kind === 'claude' && agentMayUse(form, MOVE_CARD_TOOL)) add('agent_can_move', 'on_finish')
+    if (kind === 'codex') add('codex_card_tools', 'on_finish')
+    add('command_need_not_move', 'on_start.move_to_column')
+    add('other_automations', 'on_finish')
+  }
+  return warnings
 }
 
 export function isDirty(form, initial) {
@@ -594,10 +686,11 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
     }
   }
 
-  const finish = form.onFinish
-  if (finish.moveEnabled && triggerHasCard(event)) {
-    if (!finish.moveColumn) add('on_finish.move_to_column', 'Escolha a coluna para onde o card vai.')
-    else if (slugs && !slugs.has(finish.moveColumn)) add('on_finish.move_to_column', 'A coluna de destino não existe mais. Escolha outra.')
+  for (const { field, column } of slugs ? cardMoves(form) : []) {
+    if (!slugs.has(column)) add(field, 'A coluna de destino não existe mais. Escolha outra.')
+    else if (field === 'on_start.move_to_column' && columns.find((item) => item.slug === column).isDone) {
+      add(field, 'O card não pode ir para a coluna de concluídos ao iniciar. Escolha outra.')
+    }
   }
   if (kind === 'claude' && modelUnavailable(form, capabilities)) add('model', MODEL_UNAVAILABLE_MESSAGE)
 

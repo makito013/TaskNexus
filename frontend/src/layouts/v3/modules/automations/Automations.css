@@ -530,8 +530,21 @@
 .v3-auto-trigger__more ul { margin: 0; padding-left: var(--v3-space-5); }
 .v3-auto-onfinish { margin: 0; min-width: 0; }
 .v3-auto-onfinish legend { padding: 0 var(--v3-space-1); }
-.v3-auto-onfinish__step { display: flex; flex-direction: column; gap: var(--v3-space-2); }
-.v3-auto-onfinish__control { display: flex; flex-direction: column; gap: var(--v3-space-2); padding-left: var(--v3-space-5); }
+/* card moves (card 465): full width; each case is a fixed line, tag beside the destination, stacked when narrow */
+.v3-auto-flow { display: flex; flex-direction: column; gap: var(--v3-space-4); grid-column: 1 / -1; min-width: 0; }
+.v3-auto-phrase, .v3-auto-outcome { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--v3-space-2) var(--v3-space-3); min-width: 0; }
+.v3-auto-phrase { align-items: center; }
+.v3-auto-outcome { padding: var(--v3-space-3); border: 1px solid var(--v3-line-strong); border-radius: var(--v3-radius-md); }
+.v3-auto-outcome__tag { display: flex; flex: 0 1 12rem; flex-direction: column; }
+.v3-auto-outcome__control { display: flex; flex: 1 1 14rem; flex-direction: column; gap: var(--v3-space-2); min-width: 0; }
+.v3-auto-move { min-height: var(--v3-control); max-width: 100%; }
+.v3-auto-phrase .v3-auto-move { flex: 1 1 14rem; width: auto; }
+.v3-auto-mode { display: flex; flex-direction: column; gap: var(--v3-space-2); }
+.v3-auto-mode [aria-pressed="true"] { border-color: var(--v3-kan-ink); background-color: var(--v3-kan-tint); color: var(--v3-kan-ink); }
+.v3-auto-trail { display: flex; flex-wrap: wrap; gap: var(--v3-space-2); margin: 0; padding: 0; list-style: none; }
+.v3-auto-trail li { padding: var(--v3-space-1) var(--v3-space-2); border-radius: var(--v3-radius-sm); background-color: var(--v3-surface-2); overflow-wrap: anywhere; }
+.v3-auto-readback { margin: 0; padding-left: var(--v3-space-5); overflow-wrap: anywhere; }
+.v3-auto-points { display: flex; align-items: center; gap: var(--v3-space-1); }
 .v3-auto-onfinish__when { display: flex; flex-direction: column; gap: var(--v3-space-1); margin: 0; padding: var(--v3-space-3); border-radius: var(--v3-radius-md); background-color: var(--v3-surface-2); list-style: none; }
 .v3-auto-paramvalue { margin-top: var(--v3-space-1); }
 .v3-auto-paramvalue--missing .v3-input { border-style: dashed; border-color: var(--v3-danger-ink); }

@@ -391,6 +391,32 @@ describe('AutomationEditor', () => {
   })
 })
 
+describe('AutomationEditor: card moves (card 465)', () => {
+  it.each([
+    ['on_start.move_to_column', 'v3-auto-f-onstart-move', { on_start: { move_to_column: 'gone' } }],
+    ['on_finish.move_by_questions.open', 'v3-auto-f-onfinish-open', { on_finish: { move_by_questions: { open: 'gone' } } }],
+    ['on_finish.move_by_questions.none', 'v3-auto-f-onfinish-none', { on_finish: { move_by_questions: { none: 'gone' } } }],
+    ['on_finish.move_on_failure', 'v3-auto-f-onfinish-failure', { on_finish: { move_on_failure: 'gone' } }],
+  ])('opens the deleted column of %s on its own control', async (field, id, config) => {
+    automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ ...config, problems: [{ code: 'column_not_found', field }] })])
+    renderEditor(9)
+    const list = await screen.findByRole('status', { name: 'Precisa de ajuste' })
+    expect(list.textContent).toMatch(/foi apagada\. Escolha outra\./)
+    fireEvent.click(within(list).getByRole('button'))
+    expect(document.activeElement.id).toBe(id)
+  })
+
+  it('summarises the moves at the top and keeps the sentence in step with them', async () => {
+    automationsApi.fetchAutomations.mockResolvedValue([eventAutomation({ on_start: { move_to_column: 'teste' }, on_finish: { move_to_column: 'review' } })])
+    renderEditor(9)
+    const summary = await screen.findByRole('region', { name: 'Resumo do card' })
+    await waitFor(() => expect(summary.textContent).toMatch(/Ao começar, a automação move o card para Teste\./))
+    expect(summary.textContent).toMatch(/haja pergunta ou não, o card vai para Review\./)
+    expect(gap('Ao iniciar').textContent).toBe('para Teste')
+    expect(gap('Ao terminar').textContent).toBe('mover o card para Review')
+  })
+})
+
 describe('AutomationEditor: limit of simultaneous runs (card 441)', () => {
   const field = () => screen.getByLabelText('Máximo ao mesmo tempo')
   const save = () => fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))

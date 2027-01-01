@@ -58,9 +58,11 @@ function DeleteDialog({ automation, onClose }) {
 export default function AutomationList() {
   const { automations, go, scheduleInfo, toast, savedId } = useAutomationsData()
   const [toDelete, setToDelete] = useState(null)
-  const hasEvents = automations.automations.some((item) => item.trigger_type === 'card_event' || item.on_finish?.move_to_column || item.trigger_config?.columns?.length > 0)
+  const namesColumns = (item) => item.trigger_type === 'card_event' || item.trigger_config?.columns?.length > 0
+    || item.on_start?.move_to_column || item.on_finish?.move_to_column || item.on_finish?.move_by_questions || item.on_finish?.move_on_failure
+  const needsColumns = automations.automations.some(namesColumns)
   const wallClock = automations.automations.some((item) => item.trigger_type === 'schedule' && kindNeedsZone(item.trigger_config?.kind))
-  const columns = useBoardColumns({ enabled: hasEvents })
+  const columns = useBoardColumns({ enabled: needsColumns })
   const columnLabel = (slug) => columns.columns.find((column) => column.slug === slug)?.label ?? slug
 
   if (automations.automations.length === 0) {

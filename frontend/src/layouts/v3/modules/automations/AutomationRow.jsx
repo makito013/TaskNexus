@@ -11,7 +11,7 @@ import { useServerClock } from './useServerClock.js'
 
 const PENDING_HELP = 'Aguardam vaga porque a automação já tem 20 execuções esperando. Entram sozinhas, da mais antiga para a mais nova, em até 24 h do horário. Depois disso viram “perdidas”.'
 
-const MOVE_COLUMN_GONE = 'A coluna do “Mover o card para” foi apagada. O passo é pulado.'
+const MOVE_COLUMN_GONE = 'A coluna de destino ao terminar foi apagada. O passo é pulado.'
 // Every problem a saved automation may have, the most serious first, by code and field.
 const PROBLEM_TEXTS = [
   [(has) => has('timezone_unavailable'), 'Sem fuso do servidor: não dispara. Veja o aviso no topo.'],
@@ -20,7 +20,11 @@ const PROBLEM_TEXTS = [
   [(has) => has(null, 'trigger_config.columns'), 'Uma coluna do filtro foi apagada. Esta automação não dispara até você ajustar o filtro.'],
   [(has) => has(null, 'trigger_config.column'), 'A coluna do gatilho foi apagada. Ela não dispara.'],
   [(has) => has('model_not_allowed'), 'O modelo salvo não está mais liberado. A execução falha até você escolher outro.'],
+  [(has) => has(null, 'on_start.move_to_column'), 'A coluna do “Ao iniciar” foi apagada. O card não é movido no início.'],
   [(has) => has(null, 'on_finish.move_to_column'), MOVE_COLUMN_GONE],
+  [(has) => has(null, 'on_finish.move_by_questions.open'), 'A coluna de quando há pergunta foi apagada. Nesse caso o card não é movido.'],
+  [(has) => has(null, 'on_finish.move_by_questions.none'), 'A coluna de quando não há pergunta foi apagada. Nesse caso o card não é movido.'],
+  [(has) => has(null, 'on_finish.move_on_failure'), 'A coluna do “Se falhar” foi apagada. Nesse caso o card não é movido.'],
 ]
 
 // The lines under the chips: one per problem the saved automation has, the most serious first, so one problem never

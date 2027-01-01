@@ -79,7 +79,7 @@ describe('AutomationRow (phase 2)', () => {
   it.each([
     ['trigger_config.column', /A coluna do gatilho foi apagada\. Ela não dispara\./],
     ['trigger_config.columns', /Uma coluna do filtro foi apagada\./],
-    ['on_finish.move_to_column', /A coluna do “Mover o card para” foi apagada\. O passo é pulado\./],
+    ['on_finish.move_to_column', /A coluna de destino ao terminar foi apagada\. O passo é pulado\./],
   ])('shows a deleted column (%s) and the unavailable model together, the column first', (field, columnText) => {
     setup(eventAutomation({ model: 'haiku', problems: [
       { code: 'model_not_allowed', field: 'model' },
@@ -92,6 +92,18 @@ describe('AutomationRow (phase 2)', () => {
     const columnAt = note.search(columnText)
     expect(field === 'on_finish.move_to_column' ? modelAt < columnAt : columnAt < modelAt).toBe(true)
     expect(screen.getAllByText('Precisa de ajuste')).toHaveLength(1)
+  })
+
+  it.each([
+    ['on_start.move_to_column', /A coluna do “Ao iniciar” foi apagada\./],
+    ['on_finish.move_by_questions.open', /A coluna de quando há pergunta foi apagada\./],
+    ['on_finish.move_by_questions.none', /A coluna de quando não há pergunta foi apagada\./],
+    ['on_finish.move_on_failure', /A coluna do “Se falhar” foi apagada\./],
+  ])('gives the deleted column of %s its own text', (field, text) => {
+    setup(eventAutomation({ problems: [{ code: 'column_not_found', field }] }))
+    const note = screen.getByRole('status').textContent
+    expect(note).toMatch(text)
+    expect(note).not.toMatch(/destino ao terminar/)
   })
 
   it('names each problem once, even when the server sends one twice', () => {
