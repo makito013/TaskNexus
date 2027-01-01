@@ -363,17 +363,6 @@ describe('AutomationEditor', () => {
       expect(screen.getByText('Roda uma vez, mesmo desligada.')).toBeTruthy()
     })
 
-    it('does not render the custom step for the terminal, and says why', async () => {
-      renderEditor(7)
-      await screen.findByRole('heading', { level: 1, name: 'Revisar card' })
-      expect(screen.getByRole('checkbox', { name: /comando personalizado/i })).toBeTruthy()
-      fireEvent.click(gap('Agente'))
-      fireEvent.click(screen.getByRole('radio', { name: /^Terminal/i }))
-      fireEvent.click(screen.getByRole('button', { name: 'Trocar mesmo assim' }))
-      expect(screen.queryByRole('checkbox', { name: /comando personalizado/i })).toBeNull()
-      expect(screen.getByText('O terminal roda um comando só e não tem segundo passo.')).toBeTruthy()
-    })
-
     it('shows the notice about the card tools for the codex', async () => {
       renderEditor(7)
       await screen.findByRole('heading', { level: 1, name: 'Revisar card' })

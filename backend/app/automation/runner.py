@@ -31,7 +31,6 @@ from .events import EventBus
 from .executors.base import (
     AttemptSpec, Closed, ExecutorRegistry, Failed, PreflightError, RateLimited, StartError, TurnEnded,
 )
-from .executors.pty import FOLLOWUP_MAX_CHARS
 from .models import ACTIVE_RUN_STATUSES, CHAIN_WINDOW_SECONDS, EVENT_DELAY_SECONDS, TriggerContext
 from .on_finish import SUCCESS_STATUSES, FinalStepIO, OnFinishStep, configured_steps
 from .store import UNREADABLE_KEY, ActivePairError, AutomationStore, DuplicateEventError
@@ -1001,7 +1000,7 @@ class AutomationRunner:
         try:
             outcome, handle = await self._execute(run, attempt, executor, queue, resume)
             if outcome is not None:
-                await self._settle_attempt(run, attempt, outcome, handle, settlement, executor=executor, queue=queue)
+                await self._settle_attempt(run, attempt, outcome, handle, settlement)
         except asyncio.CancelledError:
             raise  # the shutdown: no final state, the next boot reconciles the run
         except Exception:  # noqa: BLE001
@@ -1153,8 +1152,7 @@ class AutomationRunner:
         asyncio.get_running_loop().call_later(CAPACITY_RETRY_SECONDS + 0.05, self.wake)
 
     async def _settle_attempt(self, run: dict, attempt: dict, outcome: _Outcome, handle,
-                              settlement: _Settlement | None = None, *, executor=None,
-                              queue: asyncio.Queue | None = None) -> None:
+                              settlement: _Settlement | None = None) -> None:
         """The end of an attempt (ADR-AUT-15, contract C13). The attempt gets its final state first. A success with
         an "Ao finalizar" runs its final step before the run ends (ADR-AUT-16); a success without one, or a cancel,
         ends the run as in phase 1. A failure closes the attempt (the chat leaves the policy, the tree dies)
@@ -1170,7 +1168,7 @@ class AutomationRunner:
         await self._write_attempt(attempt, outcome)
         settlement.written = True
         if outcome.run_status in SUCCESS_STATUSES and configured_steps(run["automation_snapshot"]):
-            await self._run_final_step(run, attempt, outcome, settlement, executor, queue if queue is not None else asyncio.Queue())
+            await self._run_final_step(run, outcome, settlement)
             return
         if outcome.run_status != "failed":
             await self._end_run(run["id"], outcome)
@@ -1241,11 +1239,10 @@ class AutomationRunner:
         # Built on each use: the deps are read as they are now (a test swaps them on a live runner).
         return OnFinishStep(deps=self.deps, clock=self._clock)
 
-    async def _run_final_step(self, run: dict, attempt: dict, outcome: _Outcome, settlement: _Settlement, executor,
-                              queue: asyncio.Queue) -> None:
+    async def _run_final_step(self, run: dict, outcome: _Outcome, settlement: _Settlement) -> None:
         """ADR-AUT-16. (1) The main work is written: `main_outcome`, `on_finish_state='running'`, and the run stays
-        `running` (its slot and its pair stay held, so its own move never fires it again); (2) the custom text, the
-        close, the move and the notice; (3) the final write: the main state with every warning, never a retry."""
+        `running` (its slot and its pair stay held, so its own move never fires it again); (2) the close, the move and
+        the notice; (3) the final write: the main state with every warning, never a retry."""
         run_id = run["id"]
         current = await self.store.get_run(run_id) or run
         warnings = list(current.get("warnings") or [])
@@ -1266,16 +1263,13 @@ class AutomationRunner:
         self.events.publish("run.updated", {"run_id": run_id})
         current = {**current, "main_outcome": main}
         io = FinalStepIO(
-            handle=settlement.handle, events=queue, cancel_marker=_CANCEL,
-            render_custom=lambda text: self._render_custom(current, text, executor),
-            close=lambda: self._close_after_final_turn(run_id, attempt["id"], settlement),
+            close=lambda: self._close_settled(run_id, settlement),
             cancel_asked=lambda: self._cancel_requested(run_id),
         )
         result = await self._on_finish().run(current, main, io)
         await self._close_settled(run_id, settlement)
         fields = {"attention_at": result.attention_at} if result.attention_at is not None else {}
         final_warnings = [*warnings, *result.warnings]
-        main = promote(main, final_warnings)  # a custom step's unknown command promotes the run too
         if not await self.store.update_run(
             run_id, only_if=("running",), status=main, warnings=final_warnings,
             on_finish_state=result.state, ended_at=self._clock(), **fields,
@@ -1284,41 +1278,6 @@ class AutomationRunner:
             return
         logger.info("automation run %s finished: %s (final step %s)", run_id, main, result.state)
         self.events.publish("run.finished", {"run_id": run_id, "status": main})
-
-    async def _render_custom(self, run: dict, text: str, executor) -> tuple[str, tuple[dict, ...]]:
-        """The custom text as its agent gets it: rendered like the command (the card's values delimited), checked by
-        the executor's preflight (the size, the model, a slash command the app does not run) and, for codex, within
-        what its terminal takes; with the preflight's warnings marked `step: custom` (a slash command nobody has).
-        Raises the refusal."""
-        if executor is None:
-            raise AutomationError("capability_unsupported", "no executor for the final step")
-        snapshot = {**run["automation_snapshot"], "id": run["automation_id"], "command": text}
-        context = run["context"]
-        attempt_no = max(_count(run["attempt_count"]), 1)
-        spec = self._spec(
-            snapshot, run["id"], "final-step", attempt_no, run["project_ref"], context, executor,
-            card_folder=_opens_in_card_folder(run),
-        )
-        if executor.capabilities().agent_kind == "codex" and len(spec.prompt or "") > FOLLOWUP_MAX_CHARS:
-            raise AutomationError("prompt_too_long", f"the final step is at most {FOLLOWUP_MAX_CHARS} characters")
-        try:
-            warnings = tuple(await executor.preflight(spec) or ())
-        except PreflightError as exc:
-            raise AutomationError(exc.code, exc.detail) from None
-        rendered = spec.prompt if spec.prompt is not None else text
-        return rendered, tuple({**warning, "step": "custom"} for warning in warnings)
-
-    async def _close_after_final_turn(self, run_id: str, attempt_id: str, settlement: _Settlement) -> None:
-        """Before the attempt closes, a terminal's output tail is read again, so the attempt keeps the second turn
-        too (best effort: a tail that cannot be written never keeps the attempt open)."""
-        if not settlement.closed and settlement.handle is not None:
-            tail = _final_fields(settlement.handle).get("output_tail")
-            if tail is not None:
-                try:
-                    await self.store.update_attempt(attempt_id, output_tail=tail)
-                except Exception:  # noqa: BLE001
-                    logger.warning("automation run %s: the output tail of the final step was not kept", run_id)
-        await self._close_settled(run_id, settlement)
 
     async def _cancel_requested(self, run_id: str) -> bool:
         current = await self.store.get_run(run_id)

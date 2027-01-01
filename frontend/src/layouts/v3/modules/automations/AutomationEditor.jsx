@@ -781,14 +781,11 @@ function EditorBody({ existing, source = null, capabilities }) {
 
         <OnFinishCard
           form={form}
-          capabilities={caps}
           kind={kind}
           hasCard={hasCard}
-          agentCaps={agentCaps}
           columns={columns}
           problem={problemOf}
           onChange={setForm}
-          slash={slash}
         />
 
       </div>

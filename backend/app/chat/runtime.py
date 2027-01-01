@@ -1025,11 +1025,10 @@ class ChatRuntime:
     async def _cmd_followup(
         self, text: str, before_send: Callable[[], None] | None = None, resuming: bool = False,
     ) -> None:
-        """A new turn of the automation chat: the custom text of "Ao finalizar" (ADR-AUT-16, contract C11) or the
-        message that resumes the run (card 443). In the owner task, BEFORE the text goes: the settled of the main
-        turn is forgotten (so this turn's end tells the observer once more), with its summary and its denials (the
-        step reports its own), and a settle check still pending from the main turn is dropped. Then the same path as
-        a message; the policy and its gate are untouched.
+        """A new turn of the automation chat: the message that resumes the run (card 443). In the owner task, BEFORE
+        the text goes: the settled of the turn before is forgotten (so this turn's end tells the observer once more),
+        with its summary and its denials, and a settle check still pending from it is dropped. Then the same path as a
+        message; the policy and its gate are untouched.
 
         `resuming`: the text is the message that resumes the run (`_ends_without_answer`).
         `before_send` runs once all that is forgotten, with no `await` in between: whoever starts to listen there

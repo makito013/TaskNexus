@@ -308,7 +308,7 @@
 .v3-auto-filter { display: flex; flex-direction: column; gap: var(--v3-space-1); margin: 0; padding: 0; border: 0; min-width: 0; max-height: 14rem; overflow-y: auto; }
 .v3-auto-filter__group { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--v3-space-3); }
 .v3-auto-filter__heading { flex-basis: 100%; }
-/* lot 3.5 (Designer F2.1): the "/" menu of the command and of the custom step. IN LINE below the field (it pushes the
+/* lot 3.5 (Designer F2.1): the "/" menu of the command. IN LINE below the field (it pushes the
    content: static, no shadow, no sheet), drawn like the chat's rows with the same tokens but its own classes, so the
    chat's stylesheet (which stays in the document once a chat was opened) never moves it. */
 .v3-auto-slash-box { display: flex; flex-direction: column; gap: var(--v3-space-1); }

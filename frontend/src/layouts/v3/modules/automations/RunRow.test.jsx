@@ -321,7 +321,7 @@ describe('RunRow', () => {
 
     it('final step cancel asks confirmation', async () => {
       const data = setup(run({ status: 'running', started_at: 1765300110, main_outcome: 'succeeded', on_finish_state: 'running' }))
-      expect(screen.getByText(/Trabalho principal: concluído\. Ao finalizar: rodando o comando personalizado/)).toBeTruthy()
+      expect(screen.getByText(/Trabalho principal: concluído\. Ao finalizar: em andamento/)).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'Cancelar o passo final' }))
       expect(data.runs.cancel).not.toHaveBeenCalled()
       expect(screen.getByText('Cancelar o ao finalizar?')).toBeTruthy()
@@ -349,8 +349,9 @@ describe('RunRow', () => {
     })
 
     it('lists what the final step did in the detail', () => {
-      setup(run({ status: 'succeeded', warnings: [{ code: 'move_skipped', reason: 'card_gone' }] }), {
-        automations: [eventAutomation({ id: 7, on_finish: { notify: true, move_to_column: 'teste' } })],
+      // The rows come from the run's own snapshot, not from the automation as it is now.
+      setup(run({ status: 'succeeded', warnings: [{ code: 'move_skipped', reason: 'card_gone' }], on_finish: { notify: true, move_to_column: 'teste' } }), {
+        automations: [eventAutomation({ id: 7, on_finish: {} })],
       })
       fireEvent.click(screen.getByRole('button', { name: 'Detalhes' }))
       const block = screen.getByLabelText('Ao finalizar')

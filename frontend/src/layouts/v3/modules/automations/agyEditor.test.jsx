@@ -125,7 +125,7 @@ describe('an automation of the Antigravity in the editor', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/Trocar para Antigravity remove: a lista de 1 ferramenta, o comando pronto \/review/)
   })
 
-  it('shows "com permissão total", the warning text and no tool list, model, idle time or custom step', async () => {
+  it('shows "com permissão total", the warning text and no tool list, model or idle time', async () => {
     await switchToAgy()
 
     expect(gap('Permissões').textContent).toMatch(/com permissão total/)
@@ -137,10 +137,8 @@ describe('an automation of the Antigravity in the editor', () => {
     expect(screen.queryByText(/Área restrita fixa/)).toBeNull()
     expect(screen.queryByLabelText('Modelo')).toBeNull()
     expect(screen.queryByLabelText(/Fica parado sem avisar/)).toBeNull()
-    expect(screen.queryByLabelText(/Rodar um comando personalizado/)).toBeNull()
-    expect(screen.getByText('O Antigravity roda uma tarefa só e não tem segundo passo.')).toBeTruthy()
     expect(screen.getByText('Antigravity · via terminal')).toBeTruthy()
-    expect(screen.getByText(/Roda uma tarefa só e termina quando o processo sai\. Sem comandos prontos, sem escolha de modelo e sem segundo passo\./)).toBeTruthy()
+    expect(screen.getByText(/Roda uma tarefa só e termina quando o processo sai\. Sem comandos prontos, sem escolha de modelo\./)).toBeTruthy()
 
     fireEvent.click(gap('Permissões'))
     expect(screen.getAllByText(/Permissão total\. O Antigravity roda sem pedir confirmação/).length).toBe(2)
@@ -159,7 +157,7 @@ describe('an automation of the Antigravity in the editor', () => {
     expect(automationsApi.updateAutomation).not.toHaveBeenCalled()
   })
 
-  it('does not save before the full permission is confirmed, then sends it confirmed with no list, model or custom step', async () => {
+  it('does not save before the full permission is confirmed, then sends it confirmed with no list or model', async () => {
     automationsApi.updateAutomation.mockResolvedValue(automation(AGY_AUTOMATION))
     await switchToAgy()
 
@@ -186,7 +184,6 @@ describe('an automation of the Antigravity in the editor', () => {
       agent_id: 'agy', permission_mode: 'approve_all', approve_all_confirmed: true, allowed_tools: [], model: null, idle_end_seconds: null,
       max_duration_seconds: 7200,
     })
-    expect(body.on_finish.custom).toBeUndefined()
   })
 
   it('reopens a saved Antigravity automation already confirmed', async () => {
@@ -202,8 +199,7 @@ describe('an automation of the Antigravity in the editor', () => {
     expect(automationsApi.updateAutomation.mock.calls[0][1]).toMatchObject({ permission_mode: 'approve_all', approve_all_confirmed: true })
   })
 
-  it('shows the refusals of the server for the custom step and the permission mode', () => {
-    expect(describeSaveRefusal({ code: 'capability_unsupported', field: 'on_finish.custom' }).message).toBe('Este agente não tem segundo passo.')
+  it('shows the refusal of the server for the permission mode', () => {
     expect(describeSaveRefusal({ code: 'capability_unsupported', field: 'permission_mode' }).message).toBe('Este agente só roda com permissão total confirmada.')
   })
 })

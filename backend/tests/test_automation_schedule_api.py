@@ -393,16 +393,10 @@ def test_move_card_on_finish_accepted_on_before_due(sched):
     assert body["on_finish"] == {"move_to_column": "feito", "notify": True}
 
 
-def test_notify_and_custom_allowed_without_card(sched):
-    body = created(sched, on_finish={"notify": True, "custom": "Responda só FEITO."})
+def test_notify_allowed_without_card(sched):
+    body = created(sched, on_finish={"notify": True})
 
-    assert body["on_finish"] == {"notify": True, "custom": "Responda só FEITO."}
-
-
-def test_terminal_custom_still_refused_on_schedule(sched):
-    response = sched.client.post("/api/automations", json={**TERMINAL, "on_finish": {"custom": "next"}})
-
-    assert refusal(response) == ("capability_unsupported", "on_finish.custom")
+    assert body["on_finish"] == {"notify": True}
 
 
 def test_before_due_filter_rejects_done_and_unknown_columns(sched):

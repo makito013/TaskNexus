@@ -24,24 +24,24 @@ IDLE_END_LIMITS = {"codex": (30, 1_800, 180)}
 CAPABILITIES = {
     "claude": ExecutorCapabilities(
         agent_kind="claude", panel="chat", tool_allowlist=True, approve_all=True, slash_commands=True,
-        template_mode="inline_data", send_followup=True, structured_rate_limit=True,
+        template_mode="inline_data", structured_rate_limit=True,
         never_waits_for_approval="guaranteed", max_duration_required=False, idle_end=False,
     ),
     "codex": ExecutorCapabilities(
         agent_kind="codex", panel="terminal", tool_allowlist=False, approve_all=False, slash_commands=False,
-        template_mode="inline_data", send_followup=True, structured_rate_limit=False,
+        template_mode="inline_data", structured_rate_limit=False,
         never_waits_for_approval="sandbox", max_duration_required=True, idle_end=True,
     ),
     "terminal": ExecutorCapabilities(
         agent_kind="terminal", panel="terminal", tool_allowlist=False, approve_all=False, slash_commands=False,
-        template_mode="env", send_followup=False, structured_rate_limit=False,
+        template_mode="env", structured_rate_limit=False,
         never_waits_for_approval="not_guaranteed", max_duration_required=True, idle_end=False,
     ),
     # Lot 3.5 (contract C23.2, ADR-AUT-35): the agy in one-shot mode (`-p`) in a PTY. It always runs with
     # `--dangerously-skip-permissions`, so it takes only an automation with "Aprovar tudo" confirmed.
     "gemini": ExecutorCapabilities(
         agent_kind="gemini", panel="terminal", tool_allowlist=False, approve_all=True, approve_all_required=True,
-        slash_commands=False, template_mode="inline_data", send_followup=False, structured_rate_limit=False,
+        slash_commands=False, template_mode="inline_data", structured_rate_limit=False,
         never_waits_for_approval="guaranteed", max_duration_required=True, idle_end=False,
     ),
 }
@@ -59,7 +59,7 @@ def check_snapshot_for_agent(snapshot: dict, agent_kind: str) -> None:
     Nothing is dropped to make it fit: dropping a tool list on the way to codex would trade a per-tool allowance for
     the `workspace-write` sandbox, which widens what the run may do. So a claude run with `tool_list` never moves to
     another kind, whatever the length of its list (A2); a terminal never trades places with an agent; a slash command
-    the origin would dispatch needs a target that dispatches it; a final custom step needs a target with a second step.
+    the origin would dispatch needs a target that dispatches it.
     A target that only runs with full permission (the agy, C23.2) takes only a snapshot already in "approve all": a codex
     run (sandbox) or a claude run with a tool list never gains full permission in silence."""
     agent_kind = agent_kind_of(agent_kind)
@@ -81,8 +81,6 @@ def check_snapshot_for_agent(snapshot: dict, agent_kind: str) -> None:
     command = str(snapshot.get("command") or "").lstrip()
     if command.startswith("/") and origin_caps.slash_commands and not caps.slash_commands:
         raise AutomationError("capability_unsupported", "this agent does not run slash commands", field="command")
-    if (snapshot.get("on_finish") or {}).get("custom") and not caps.send_followup:
-        raise AutomationError("capability_unsupported", "This agent has no second step.", field="on_finish.custom")
 
 
 def serialize(kind: str) -> dict:

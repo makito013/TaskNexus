@@ -23,7 +23,7 @@ SECRET_TITLE = "Secret card title 8f3a"
 SECRET_COMMAND = "do the secret thing"
 CAPS = ExecutorCapabilities(
     agent_kind="claude", panel="chat", tool_allowlist=True, approve_all=True, slash_commands=False,
-    template_mode="inline_data", send_followup=False, structured_rate_limit=True,
+    template_mode="inline_data", structured_rate_limit=True,
     never_waits_for_approval="guaranteed", max_duration_required=False, idle_end=False,
 )
 
@@ -34,9 +34,6 @@ class FakeHandle:
         self.cancelled: list[str] = []
         self.closed = 0
         self._hang = hang_on_cancel
-
-    async def send(self, text):
-        raise NotImplementedError
 
     async def cancel(self, reason):
         self.cancelled.append(reason)

@@ -10,7 +10,6 @@ function incompatibleText(option, run) {
   if (run.agent_kind === 'terminal' || option.kind === 'terminal') return 'o terminal não troca para outro tipo'
   if (option.reason === 'capability_unsupported') {
     if (option.field === 'allowed_tools') return 'não aceita a lista de ferramentas desta execução'
-    if (option.field === 'on_finish.custom') return 'não aceita o comando personalizado do ao finalizar'
     if (option.field === 'command') return 'não aceita o comando pronto desta execução'
     // Lot 3.5 F5 (C23.3): the Antigravity only takes a run that already had a confirmed "Aprovar tudo".
     if (option.field === 'permission_mode') return 'só roda com permissão total, e esta execução não tem o Aprovar tudo'
