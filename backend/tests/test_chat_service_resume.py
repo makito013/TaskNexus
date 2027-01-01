@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.chat import external_session
-from app.chat.engine import ResumeFailed, SpawnFailed, UnattendedPolicy
+from app.chat.engine import EngineMessage, ResumeFailed, SpawnFailed, UnattendedPolicy
 from app.chat.errors import ChatError
 from app.chat.naming import claude_config_dir as real_claude_config_dir
 from app.chat.service import AUTOMATION_RUN_ENV, RESUME_MESSAGE
@@ -128,6 +128,26 @@ def test_an_attempt_that_did_no_work_gets_the_original_message_again(env, profil
     assert env.engine.last.queries == [ORIGINAL]
 
 
+@pytest.mark.parametrize("before_the_limit,message", [
+    ([], ORIGINAL), ([assistant_text("I changed two files")], RESUME_MESSAGE),
+])
+def test_the_words_of_the_cli_about_the_limit_are_not_work(env, profile, before_the_limit, message):
+    """What a refused call leaves in the log: a synthetic message, then the result."""
+    async def limited(process, text):
+        process.push(init_message(process.session_id), *before_the_limit,
+                     EngineMessage(kind="assistant", message_id="limit", model="<synthetic>",
+                                   blocks=[{"type": "text", "text": "You've hit your limit"}],
+                                   data={"error": "rate_limit"}),
+                     result_message(is_error=True, api_error_status=429))
+
+    env.engine.on_query = limited
+    key, ended_at = _ended_run(env)
+    env.engine.on_query = default_on_query
+    _resume(env, key, ended_at)
+
+    assert env.engine.last.queries == [message]
+
+
 def test_the_model_of_the_run_wins_over_the_one_the_person_chose(env, profile):
     key, ended_at = _ended_run(env)
     _call(env, env.main.chat_service.set_model, key, "opus")
@@ -169,6 +189,34 @@ def test_a_turn_the_cli_opens_by_itself_before_the_message_does_not_end_the_run(
     wait_until(lambda: "process" in gate)
     wait_until(lambda: env.kinds(key).count("turn.ended") == 2)
     assert observer.settled == []
+
+    env.client.portal.call(gate["process"].push, assistant_text("done", message_id="m2"), result_message())
+    wait_until(lambda: observer.settled)
+    assert len(observer.settled) == 1
+
+
+def test_a_turn_the_cli_ends_right_before_the_message_goes_does_not_end_the_run(env, profile, monkeypatch):
+    """The turn is still open when the process is up, and ends while the resume does its last write."""
+    key, ended_at = _ended_run(env)
+    gate = {}
+
+    async def hold(process, text):
+        gate["process"] = process
+
+    env.engine.on_query = hold
+    service = env.main.chat_service
+    clear_hidden = service.chat_store.clear_hidden
+
+    async def clear_while_a_turn_ends(session_key):
+        await clear_hidden(session_key)
+        process, runtime = env.engine.last, service.manager.get(session_key)
+        process.push(init_message(process.session_id), assistant_text("a task ended"), result_message())
+        while not runtime._settled_told:
+            await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(service.chat_store, "clear_hidden", clear_while_a_turn_ends)
+    observer = _resume(env, key, ended_at)
+    assert gate["process"].queries == [RESUME_MESSAGE] and observer.settled == []
 
     env.client.portal.call(gate["process"].push, assistant_text("done", message_id="m2"), result_message())
     wait_until(lambda: observer.settled)
@@ -281,6 +329,69 @@ def test_a_process_under_another_policy_gets_no_message(env, profile, monkeypatc
     assert env.engine.last.queries == [] and env.engine.last.closed
 
 
+@pytest.mark.parametrize("visible", [True, False])
+def test_a_message_the_process_refuses_takes_the_policy_off_and_erases_nothing(env, profile, visible):
+    key, ended_at = _ended_run(env)
+    if visible:
+        _person_writes(env, key)
+    answers = env.kinds(key).count("message.assistant")
+
+    async def broken(process, text):
+        raise RuntimeError("the CLI refused the query")
+
+    env.engine.on_query = broken
+    observer = Observer()
+    assert _code(lambda: _resume(env, key, ended_at, observer=observer)) == "process_error"
+    assert env.engine.last.closed and observer.settled == observer.closed == []
+    assert _row(env, key)[2:] == (None, "default") and _hidden(env, key) is not visible
+    assert env.kinds(key).count("message.assistant") == answers
+
+    env.engine.on_query = default_on_query
+    _resume(env, key, ended_at)
+    assert env.engine.last.queries == [RESUME_MESSAGE]
+
+
+def test_a_resume_given_up_before_its_message_went_never_sends_it(env, profile):
+    """The task of the process is held by something else until the wait for the message runs out."""
+    key, ended_at = _ended_run(env)
+    service = env.main.chat_service
+    release = {}
+
+    async def scenario():
+        ensure = service.ensure_runtime
+        release["go"] = asyncio.Event()
+
+        async def ensure_with_a_held_owner(session_key):
+            runtime = await ensure(session_key)
+            runtime.command_timeout = 0.1
+
+            async def held():
+                await release["go"].wait()
+
+            runtime._cmd_hold = held
+            asyncio.ensure_future(runtime.submit("hold")).add_done_callback(lambda task: task.exception())
+            return runtime
+
+        service.ensure_runtime = ensure_with_a_held_owner
+        observer = Observer()
+        resume = asyncio.ensure_future(service.resume_unattended(
+            key, model=None, policy=_policy(), run_id="run-1", original_message=ORIGINAL, last_ended_at=ended_at,
+            observer=observer,
+        ))
+        while (runtime := service.manager.get(key)) is None or runtime.closing_reason is None:
+            await asyncio.sleep(0.01)  # until the resume gives up and asks for the close
+        release["go"].set()
+        with pytest.raises(ChatError) as raised:
+            await resume
+        service.ensure_runtime = ensure
+        return raised.value.code, observer
+
+    code, observer = env.client.portal.call(scenario)
+    assert code == "process_error"
+    assert env.engine.last.queries == [] and observer.settled == observer.closed == []
+    assert _call(env, service.conversation_busy, key) is False  # no listener was left behind
+
+
 @pytest.mark.parametrize("request_", [
     {"model": "no-such-model"}, {"message": ""}, {"message": "/model opus"},
     {"policy": UnattendedPolicy(mode="everything")},
@@ -371,6 +482,28 @@ def test_a_chat_that_is_working_is_not_interrupted(env, profile, work):
         env.client.portal.call(service.manager.close, key, "shutdown")
 
 
+def test_a_message_that_comes_in_during_the_checks_is_not_cut(env, profile, monkeypatch):
+    """The person writes after the first look, while the records of the other processes are read."""
+    key, ended_at = _ended_run(env)
+    _person_writes(env, key)
+    persons = env.engine.last
+    service = env.main.chat_service
+    look = service._external_session
+
+    async def look_while_the_person_writes(*args):
+        async def hold(process, text):
+            process.push(init_message(process.session_id))
+
+        env.engine.on_query = hold
+        await service.manager.get(key).submit("send", text="one more thing", client_msg_id=None)
+        return await look(*args)
+
+    monkeypatch.setattr(service, "_external_session", look_while_the_person_writes)
+    assert _code(lambda: _resume(env, key, ended_at)) == "conversation_busy"
+    assert not persons.closed and persons.queries[-1] == "one more thing"
+    assert env.engine.last is persons and _row(env, key)[2] is None
+
+
 def test_a_screen_left_open_does_not_hold_the_resume(env, profile):
     from tests.test_chat_ws import open_ws, read_until
 
@@ -444,6 +577,24 @@ def test_the_processes_of_the_product_do_not_defer_it(env, profile, monkeypatch)
     assert _call(env, env.main.chat_service.conversation_busy, key) is False
     _resume(env, key, ended_at)
     assert env.engine.last.queries == [RESUME_MESSAGE]
+
+
+def test_a_process_of_unknown_pid_goes_on_with_a_warning(env, profile, caplog):
+    """Nothing could tell its own record from the one of another process: it would wait for itself for ever."""
+    key, ended_at = _ended_run(env)
+    claude_id = _claude_id(env, key)
+    spawn = env.engine.spawn
+
+    async def spawn_without_a_pid(spec, callbacks):
+        process = await spawn(spec, callbacks)
+        process.pid = None
+        write_record(profile, session_id=claude_id)
+        return process
+
+    env.engine.spawn = spawn_without_a_pid
+    _resume(env, key, ended_at)
+    assert env.engine.last.queries == [RESUME_MESSAGE]
+    assert "the PID of its process is unknown" in caplog.text
 
 
 @pytest.mark.parametrize("visible", [True, False])
@@ -620,8 +771,9 @@ def test_every_process_of_an_automation_chat_is_marked_with_or_without_a_policy(
 
 
 def test_an_ordinary_chat_is_never_marked(env):
+    _create(env)  # the same agent: its environment must not keep the mark
     env.create(first_message="hi")
-    wait_until(lambda: env.engine.specs)
+    wait_until(lambda: len(env.engine.specs) == 2)
 
     assert AUTOMATION_RUN_ENV not in env.engine.specs[-1].env
 

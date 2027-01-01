@@ -481,17 +481,25 @@ class ChatService:
         - `resume_failed`: the process did not pick the conversation up this time;
         - `conversation_busy`: somebody is working in it (this app or another process), nothing was sent;
         - `capacity_exceeded`: no slot for a process;
-        - the refusals of `create_unattended` and `ensure_runtime` for the rest."""
+        - the refusals of `create_unattended`, `ensure_runtime` and `ChatRuntime.submit` for the rest. Only a
+          `process_error` leaves in doubt whether the message reached the process, which is closed either way."""
         self._require_sdk()
         cli_mode = await self._check_unattended_request(policy, model, original_message)
-        armed, was_hidden = False, True
+        armed, was_hidden, given_up = False, True, False
+
+        def listen() -> None:
+            # In the task of the runtime, right before the message goes: a turn the CLI opened by itself and ended
+            # before it must not end the run, and a message nobody waits for any more must not go.
+            if given_up:
+                raise ChatCommandError("followup_unavailable", "the resume was given up")
+            self._observers[key] = observer
+
         try:
             async with self.session_lock(key):
                 row, claude_id = await self._resumable_conversation(key, run_id, last_ended_at)
                 self._require_unattended_agent(row["project_ref"], row["agent_id"])
                 previous = self.manager.get(key)
-                if self._is_working(key, previous):
-                    raise ChatError("conversation_busy", "the conversation is working")
+                self._refuse_if_working(key, previous)
                 ignored_pids = {previous.pid} if previous is not None else set()
                 if await self._external_session(row, claude_id, ignored_pids) is not None:
                     raise ChatError("conversation_busy", "another process is working in the conversation")
@@ -501,6 +509,8 @@ class ChatService:
                     key, ("message.assistant",), until=last_ended_at
                 )
                 was_hidden = row.get("hidden_at") is not None
+                # Again, with nothing awaited before the close: a message of the person may have come in meanwhile.
+                self._refuse_if_working(key, previous)
                 # Its process has no policy, and what the person allowed "for this conversation" goes with it.
                 await self.manager.close(key, "automation_resume")
                 armed = True  # before the write: a cancelled write may still have been committed
@@ -513,11 +523,12 @@ class ChatService:
             if runtime.spec.resume != claude_id:
                 raise ChatError("resume_unavailable", "the conversation was replaced while it was resumed")
             await self._refuse_external_session(row, claude_id, ignored_pids, runtime)
-            # Only now: a turn the CLI opened by itself while it connected must not end the run.
-            self._observers[key] = observer
             await self.chat_store.clear_hidden(key)
-            await runtime.submit("followup", text=RESUME_MESSAGE if worked else original_message)
+            await runtime.submit(
+                "followup", text=RESUME_MESSAGE if worked else original_message, before_send=listen
+            )
         except BaseException as exc:
+            given_up = True
             if not armed:
                 raise
             code = await self._resume_failure(key, exc)
@@ -548,6 +559,10 @@ class ChatService:
         if key in self._observers:
             return True  # an attempt of the run still listens to it
         return runtime is not None and (runtime.working or runtime.spec.unattended is not None)
+
+    def _refuse_if_working(self, key: str, runtime: ChatRuntime | None) -> None:
+        if self._is_working(key, runtime):
+            raise ChatError("conversation_busy", "the conversation is working")
 
     async def conversation_busy(self, key: str) -> bool:
         """Whether a resume of this automation chat has to wait: this app or another process is working in it. For the

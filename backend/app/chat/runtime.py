@@ -981,12 +981,15 @@ class ChatRuntime:
             if isinstance(name, str):
                 self._note_denial(name)
 
-    async def _cmd_followup(self, text: str) -> None:
+    async def _cmd_followup(self, text: str, before_send: Callable[[], None] | None = None) -> None:
         """A new turn of the automation chat: the custom text of "Ao finalizar" (ADR-AUT-16, contract C11) or the
-        message that resumes the run (card 443). In the owner task, BEFORE the text goes: the settled of the main turn is forgotten (so this turn's end tells the
-        observer once more), with its summary and its denials (the step reports its own), and a settle check still
-        pending from the main turn is dropped. Then the same path as a message; the policy and its gate are
-        untouched."""
+        message that resumes the run (card 443). In the owner task, BEFORE the text goes: the settled of the main
+        turn is forgotten (so this turn's end tells the observer once more), with its summary and its denials (the
+        step reports its own), and a settle check still pending from the main turn is dropped. Then the same path as
+        a message; the policy and its gate are untouched.
+
+        `before_send` runs once all that is forgotten, with no `await` in between: whoever starts to listen there
+        hears of no turn that ended before this message. What it raises stops the message."""
         if self.spec.unattended is None:
             raise ChatCommandError("followup_unavailable", "this conversation is not an automation chat")
         if self._settle_timer is not None and not self._settle_timer.done():
@@ -996,6 +999,8 @@ class ChatRuntime:
         self._unattended_turn_ended = False
         self._last_turn = {}
         self._run_denials = []
+        if before_send is not None:
+            before_send()
         await self._cmd_send(text)
 
     def _note_denial(self, tool_name: str) -> None:

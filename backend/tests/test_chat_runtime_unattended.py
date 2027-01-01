@@ -133,7 +133,7 @@ async def test_settled_is_told_once_after_the_turn_with_the_summary(db):
     assert key == rig.session_key
     assert summary == {"is_error": False, "subtype": "success", "terminal_reason": "end_turn",
                        "api_error_status": None, "assistant_error": None, "permission_denials": [],
-                       "num_turns": 1, "cost_usd": 0.001}
+                       "num_turns": 1, "cost_usd": 0.001, "worked": True}
 
 
 async def test_settled_waits_for_a_background_shell_and_its_injected_turn(db):
