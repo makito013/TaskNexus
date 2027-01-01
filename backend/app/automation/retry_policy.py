@@ -179,8 +179,8 @@ def restart_reason(attempts: list[dict]) -> str | None:
 
 def resumable_chat_key(attempts: list[dict], agent_id: str) -> str | None:
     """The conversation the next attempt goes on in: the one of the last attempt that opened a chat, when that was
-    a claude of the same agent. None opens a new one, also when no process of that chat ever came up: there is no
-    conversation to go on in."""
+    a claude of the same agent. None opens a new one, also when every attempt in that chat failed to start: there
+    is hardly ever a conversation to go on in."""
     if restart_reason(attempts) is not None:
         return None
     counted = _counted(attempts)
