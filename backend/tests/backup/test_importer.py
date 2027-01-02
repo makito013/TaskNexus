@@ -1,6 +1,7 @@
 import hashlib
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -183,7 +184,8 @@ def test_code_hidden_in_the_database_does_not_come_in(backup, target, tmp_path):
 
     staged = stage_import(forged, PASSWORD, target)
 
-    assert query(_staged_db(staged, target), "SELECT name FROM sqlite_master WHERE type IN ('trigger', 'view')") == []
+    assert query(_staged_db(staged, target), "SELECT name FROM sqlite_master WHERE type IN ('trigger', 'view') "
+                 "AND name NOT LIKE 'trg_cards_done_at_%'") == []
     assert query(_staged_db(staged, target), "SELECT COUNT(*) FROM cards")[0][0] == staged.counts["cards"]
 
 
@@ -322,8 +324,15 @@ def test_a_refused_mapping_can_be_corrected(backup, target, tmp_path):
     assert confirm_import(staged.staging_id, [], False, target).rewritten_paths == 0
 
 
-def test_a_projects_root_that_does_not_exist_here_is_forgotten(backup, target, tmp_path):
-    for root, expected in ((str(tmp_path), str(tmp_path)), (str(tmp_path / "gone"), None)):
+def test_a_projects_root_that_cannot_be_used_here_is_forgotten(backup, target, tmp_path, home):
+    """It is served over HTTP like the folder of a project, so the same rules apply."""
+    good, disk = tmp_path / "projects", Path(tmp_path.anchor)
+    good.mkdir()
+    (home / ".ssh").mkdir()
+    for root, expected in (
+        (good, str(good)), (tmp_path / "gone", None), (disk, None), (home, None), (home / ".ssh", None),
+        ("\\\\srv\\share", None),
+    ):
         forged = change_database(backup, f"UPDATE app_settings SET projects_root_path = '{root}'", folder=tmp_path)
         staged = stage_import(forged, PASSWORD, target)
         confirm_import(staged.staging_id, [], False, target)

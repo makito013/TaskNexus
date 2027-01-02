@@ -28,13 +28,15 @@ from app.backup.archive import (
     UPLOADS_PREFIX, BackupArchive, invalid_archive, open_archive,
 )
 from app.backup.errors import BackupError
-from app.backup.inventory import COUNTED_TABLES, ENV_ALLOWLIST, ENV_SECRET_PATTERN, REQUIRED_TABLES
+from app.backup.inventory import COUNTED_TABLES, ENV_ALLOWLIST, ENV_SECRET_PATTERN
 from app.backup.manifest import check_compat, secrets_aad
 from app.backup.remap import (
-    PathGroup, PathMapping, apply_mappings, collect_paths, exists_here, group_by_prefix,
+    PathGroup, PathMapping, apply_mappings, collect_paths, group_by_prefix, import_policy,
 )
 from app.backup.secrets_box import CorruptSecrets, WrongPassword, decrypt
-from app.backup.snapshot import column_names, sanitize, table_names
+from app.backup.snapshot import column_names, table_names
+from app.backup.staged_db import copy_known_rows, create_database, integrity_failed, migrate_database, open_database
+from app.folder_validation import FolderValidationError, validate_folder_path
 from app.paths import AppPaths
 from app.version import APP_VERSION, SCHEMA_VERSION
 
@@ -42,12 +44,11 @@ READY = "READY"
 JOURNAL = "APPLYING"  # written by `app.backup.apply` while it moves things
 SUMMARY = "summary.json"  # written last in the folder of an import: without it the preparation did not finish
 STAGED_DB = "sessions.db"
+RECEIVED_DB = "received.db"  # the database of the backup, read once and erased
 STAGED_UPLOADS = "board_uploads"
 STAGED_ATTACHMENTS = "board_attachments"
 
 _STAGING_ID = re.compile(r"[0-9a-f]{16}")
-# What the disk and not the content of the database is to blame for.
-_ENVIRONMENT_ERRORS = (sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_NOMEM)
 _VAPID_COLUMNS = ("private_pem", "public_key")
 
 
@@ -114,7 +115,8 @@ def stage_import(archive: Path | BinaryIO, password: str | None, paths: AppPaths
     with open_archive(archive) as opened:
         check_compat(opened.manifest, app_version=APP_VERSION, schema_version=SCHEMA_VERSION)
         paths.staging.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _check_free_space(paths.staging, opened.unpacked_bytes)
+        # The database exists twice while its rows are copied.
+        _check_free_space(paths.staging, opened.unpacked_bytes + opened.database_bytes)
         staging_id = random.token_hex(8)
         folder = staging_dir(staging_id, paths)
         folder.mkdir(mode=0o700)
@@ -130,12 +132,11 @@ def _prepare(
 ) -> StagedImport:
     manifest = archive.manifest
     database = folder / STAGED_DB
-    archive.copy(DATABASE, manifest.db.sha256, database)
-    files, ended_runs, disabled_automations = _check_and_clean_database(database, archive)
+    files, ended_runs, disabled_automations = _build_database(archive, folder)
     _extract_files(archive, files, folder)
     settings = _read_settings(archive)
     payload, secrets_status = _open_secrets(archive, password)
-    with _open_database(database) as conn:
+    with open_database(database) as conn:
         if payload is not None:
             _store_secrets(conn, payload)
         to_reconfigure = agents_without_env(conn, manifest.agents_with_env) if payload is None else ()
@@ -160,86 +161,35 @@ def _check_free_space(folder: Path, required: int) -> None:
         )
 
 
-class _open_database:
-    """The staged database in one transaction. Whatever SQLite says about its content means a bad backup."""
-
-    def __init__(self, path: Path):
-        self._path = path
-
-    def __enter__(self) -> sqlite3.Connection:
-        self._conn = sqlite3.connect(self._path, isolation_level=None)
-        # The file must never need a `-wal` next to it, and its own SQL (defaults, indexes) is not trusted.
-        try:
-            self._conn.execute("PRAGMA trusted_schema=OFF")
-            self._conn.execute("PRAGMA journal_mode=DELETE")
-            self._conn.execute("PRAGMA secure_delete=ON")
-        except sqlite3.Error as exc:
-            self._conn.close()
-            self._raise(exc)
-        return self._conn
-
-    def __exit__(self, kind, error, _traceback) -> None:
-        try:
-            if self._conn.in_transaction:
-                self._conn.execute("ROLLBACK" if kind else "COMMIT")
-        finally:
-            self._conn.close()
-        if isinstance(error, sqlite3.Error):
-            self._raise(error)
-
-    @staticmethod
-    def _raise(error: sqlite3.Error) -> None:
-        # The low byte is the primary code of an extended one.
-        if getattr(error, "sqlite_errorcode", 0) & 0xFF in _ENVIRONMENT_ERRORS:
-            raise error
-        raise _integrity_failed(str(error)) from error
-
-
-def _integrity_failed(problem: str) -> BackupError:
-    return BackupError("integrity_failed", "O banco de dados deste backup está corrompido.", {"problem": problem})
-
-
-def _check_and_clean_database(path: Path, archive: BackupArchive) -> tuple[dict[str, tuple[Path, str]], int, int]:
-    """Returns the files the cards point to (see `_wanted_files`) and what was done to the automations."""
+def _build_database(archive: BackupArchive, folder: Path) -> tuple[dict[str, tuple[Path, str]], int, int]:
+    """Writes the staged database. Returns the files the cards point to (see `_wanted_files`) and what was done to the
+    automations."""
     expected = archive.manifest.db
-    with _open_database(path) as conn:
+    received, database = folder / RECEIVED_DB, folder / STAGED_DB
+    archive.copy(DATABASE, expected.sha256, received)
+    with open_database(received) as conn:
         problem = conn.execute("PRAGMA integrity_check").fetchone()[0]
         if problem != "ok":
-            raise _integrity_failed(str(problem))
+            raise integrity_failed(str(problem))
         # The number the database itself carries: the manifest could say another one.
-        user_version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if user_version != expected.user_version:
-            raise _integrity_failed("user_version")
-        _drop_executable_schema(conn)
+        if conn.execute("PRAGMA user_version").fetchone()[0] != expected.user_version:
+            raise integrity_failed("user_version")
+    schema = create_database(database)
+    with open_database(database) as conn:
+        copy_known_rows(conn, received)
         tables = table_names(conn)
-        missing = sorted(REQUIRED_TABLES - tables)
-        if missing:
-            raise BackupError(
-                "missing_required", "O backup não tem o quadro, as tarefas ou os projetos do TaskNexus.",
-                {"tables": missing},
-            )
         counts = {
             name: conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0] if table in tables else 0
             for name, table in COUNTED_TABLES.items()
         }
         if counts != expected.counts:
-            raise _integrity_failed("counts")
-        # The export already did this; a file made by something else must not bring process ids or readable secrets.
-        if "env" in column_names(conn, "global_agents"):
-            conn.execute("UPDATE global_agents SET env = NULL")
-        sanitize(conn, tables, {})
-        conn.execute("BEGIN")
-        return _wanted_files(conn), *_quiet_automations(conn)
-
-
-def _drop_executable_schema(conn: sqlite3.Connection) -> None:
-    """A trigger or a view is code that would run later inside the app. The stores create their own again at boot."""
-    for kind, name, sql in conn.execute("SELECT type, name, sql FROM sqlite_master").fetchall():
-        if kind in ("trigger", "view"):
-            quoted = name.replace('"', '""')
-            conn.execute(f'DROP {kind} "{quoted}"')
-        elif kind == "table" and re.match(r"\s*CREATE\s+VIRTUAL\b", sql or "", re.IGNORECASE):
-            raise invalid_archive(field=DATABASE)
+            raise integrity_failed("counts")
+        ended_runs, disabled_automations = _quiet_automations(conn)
+        files = _wanted_files(conn)
+        conn.execute(f"PRAGMA user_version = {int(expected.user_version)}")
+    received.unlink()
+    migrate_database(database, schema)
+    return files, ended_runs, disabled_automations
 
 
 def _quiet_automations(conn: sqlite3.Connection) -> tuple[int, int]:
@@ -456,14 +406,15 @@ def confirm_import(
             "confirm_replace_required", "Já existem dados neste TaskNexus. Confirme que eles podem ser substituídos.",
         )
     database = folder / STAGED_DB
-    with _open_database(database) as conn:
+    with open_database(database) as conn:
         conn.execute("BEGIN")
         result = apply_mappings(conn, mappings)
-        _forget_missing_projects_root(conn)
-    kept = _free_name(paths.backups, time.strftime("pre-import-%Y%m%d-%H%M%S"))
+        _forget_unusable_projects_root(conn)
+    kept = _free_name(paths.backups, paths.own_name(time.strftime("pre-import-%Y%m%d-%H%M%S")))
     try:
         write_json(paths.staging / READY, {
             "staging_id": staging_id, "db_sha256": file_sha256(database), "pre_import_name": kept,
+            "confirmed_at": time.time(),
             "discarded_folders": list(result.discarded_folders),
             **{name: value for name, value in summary.items() if name not in ("staging_id", "will_replace_existing")},
         })
@@ -476,12 +427,17 @@ def confirm_import(
     return ConfirmedImport(staging_id, paths.backups / kept, result.rewritten, result.discarded_folders)
 
 
-def _forget_missing_projects_root(conn: sqlite3.Connection) -> None:
-    """A stored root wins over `PROJECTS_ROOT`, so one that does not exist here would hide the right one."""
+def _forget_unusable_projects_root(conn: sqlite3.Connection) -> None:
+    """A stored root wins over `PROJECTS_ROOT`, so one that does not exist here would hide the right one. And the files
+    below it are served over HTTP, so a whole disk or the folder of the user never comes in through a backup."""
     if "projects_root_path" not in column_names(conn, "app_settings"):
         return
     for rowid, path in conn.execute("SELECT rowid, projects_root_path FROM app_settings").fetchall():
-        if path is not None and not exists_here(path):
+        if path is None:
+            continue
+        try:
+            validate_folder_path(path, import_policy())
+        except FolderValidationError:
             conn.execute("UPDATE app_settings SET projects_root_path = NULL WHERE rowid = ?", (rowid,))
 
 

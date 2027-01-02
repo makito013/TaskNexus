@@ -290,6 +290,62 @@ def test_mapping_a_folder_to_itself_shields_it_from_a_shorter_mapping(conn, home
     ).fetchall() == [(keep,), (str(home / "new" / "move"),)]
 
 
+# -- network paths ---------------------------------------------------------------------------------------------------------
+
+
+NETWORK_PATHS = ["\\\\srv\\share\\x", "//srv/share/x", "/\\srv/share/x", "\\/srv\\share\\x", "\\\\?\\UNC\\srv\\x", "\\??\\UNC\\srv\\x"]
+
+
+def _without_disk(monkeypatch):
+    for name in ("realpath", "exists"):
+        real = getattr(os.path, name)
+        monkeypatch.setattr(os.path, name, lambda text, real=real, **kwargs: (
+            pytest.fail(f"looked at {text}") if "srv" in str(text) else real(text, **kwargs)))
+
+
+@pytest.mark.parametrize("path", NETWORK_PATHS)
+def test_a_chat_does_not_bring_a_folder_of_the_network(conn, monkeypatch, path):
+    """Opening its list of commands would send the credentials of this account to that server."""
+    _without_disk(monkeypatch)
+    local = CLONE_ROOT + "\\Docs"
+    conn.execute("UPDATE chat_sessions SET cwd = ?, add_dirs = ?", (path, json.dumps([path, local])))
+
+    apply_mappings(conn, [])
+
+    assert conn.execute("SELECT DISTINCT cwd, add_dirs FROM chat_sessions").fetchall() == [("", json.dumps([local]))]
+
+
+@pytest.mark.parametrize("column, value", [
+    ("cmd", lambda path: [path, "--verbose"]), ("env", lambda path: {"CLAUDE_CONFIG_DIR": path}),
+])
+@pytest.mark.parametrize("path", NETWORK_PATHS)
+def test_an_agent_on_the_network_needs_a_folder_of_this_computer(conn, monkeypatch, column, value, path):
+    _without_disk(monkeypatch)
+    conn.execute(f"UPDATE global_agents SET {column} = ? WHERE id = 'claude-1'", (json.dumps(value(path)),))
+
+    (problem,) = _refused(conn)
+
+    assert (problem["from_prefix"], problem["to_prefix"], problem["code"]) == (path, "", "unc_or_device")
+
+
+@pytest.mark.parametrize("path", NETWORK_PATHS[:4])
+def test_what_is_on_the_network_can_be_mapped(conn, home, path):
+    conn.execute("UPDATE chat_sessions SET cwd = ?", (path,))
+    conn.execute("UPDATE global_agents SET cmd = ? WHERE id = 'claude-1'", (json.dumps([path]),))
+
+    apply_mappings(conn, [PathMapping(path, str(home / "tool"))])
+
+    assert conn.execute("SELECT DISTINCT cwd FROM chat_sessions").fetchall() == [(str(home / "tool"),)]
+    assert conn.execute("SELECT cmd FROM global_agents WHERE id = 'claude-1'").fetchone() == (json.dumps([str(home / "tool")]),)
+
+
+@pytest.mark.parametrize("table", ["app_settings", "chat_sessions", "global_agents"])
+def test_a_table_an_older_version_did_not_have_is_skipped(conn, table):
+    conn.execute(f"DROP TABLE {table}")
+
+    assert apply_mappings(conn, []).rewritten == 0
+
+
 # -- groups ----------------------------------------------------------------------------------------------------------
 
 

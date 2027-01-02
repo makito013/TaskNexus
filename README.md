@@ -302,6 +302,8 @@ O que saber antes:
 - **Automações com gatilho chegam desligadas**, e as execuções que não tinham
   terminado chegam encerradas, para nada rodar sozinho na máquina nova. Religue
   as que quiser.
+- **Pastas de rede não entram** (`\\servidor`): um agente que usa uma precisa de uma
+  pasta local no lugar, e os chats a deixam de lado.
 - **O `.env` não é alterado.** O resumo mostra as configurações da origem para
   você copiar, se quiser.
 - **Os dados anteriores ficam** em `backups/pre-import-*`, ao lado do banco. Essa

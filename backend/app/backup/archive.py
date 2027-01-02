@@ -93,6 +93,10 @@ class BackupArchive:
     def unpacked_bytes(self) -> int:
         return sum(info.file_size for info in self._infos.values())
 
+    @property
+    def database_bytes(self) -> int:
+        return self._infos[DATABASE].file_size
+
     def _check_contents(self) -> None:
         expected = {MANIFEST, DATABASE, *(entry.path for entry in self.manifest.files)}
         if self.manifest.secrets is not None:

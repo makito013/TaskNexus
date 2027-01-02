@@ -55,12 +55,18 @@ def parse_path(text: Any) -> ParsedPath | None:
     """None for what is not an absolute path of either system (a bare command name, a relative path)."""
     if not isinstance(text, str) or "\0" in text:
         return None
-    if re.match(r"[A-Za-z]:[\\/]", text) or text.startswith("\\\\"):
+    if re.match(r"[A-Za-z]:[\\/]", text) or text.startswith(("\\\\", "\\/")):
         pure = PureWindowsPath(ntpath.normpath(text))
         return ParsedPath("windows", pure.anchor, pure.parts[1:]) if pure.anchor else None
     if text.startswith("/"):
         return ParsedPath("posix", "/", tuple(part for part in posixpath.normpath(text).split("/") if part))
     return None
+
+
+def is_network_path(text: Any) -> bool:
+    """Whether Windows may contact another computer (and identify this account to it) or a device only by looking at
+    this path. By the text alone, on every system: a backup goes on to other computers."""
+    return isinstance(text, str) and re.match(r"[\\/](?:[\\/]|\?\?[\\/])", text) is not None
 
 
 @dataclass(frozen=True)
@@ -221,6 +227,7 @@ def apply_mappings(conn: sqlite3.Connection, mappings: list[PathMapping]) -> Rem
     mapper = _Mapper(checked)
     folders = _folder_rows(conn)
     problems += _check_folders(mapper, folders)
+    problems += _check_agents(conn, mapper)
     if problems:
         raise BackupError(
             "invalid_mapping", "Uma das pastas não pode ser usada: " + problems[0]["message"],
@@ -233,6 +240,7 @@ def apply_mappings(conn: sqlite3.Connection, mappings: list[PathMapping]) -> Rem
         for rule in rules:
             rewritten += _write_changes(conn, table, rule.column, lambda value: _rewrite_column(value, rule, mapper))
     rewritten += _write_changes(conn, "global_agents", "env", lambda value: _rewrite_env(value, mapper))
+    _forget_network_folders_of_chats(conn)
     return RemapResult(rewritten=rewritten, discarded_folders=tuple(discarded))
 
 
@@ -240,8 +248,40 @@ def _write_changes(
     conn: sqlite3.Connection, table: str, column: str, change: Callable[[Any], str | None],
 ) -> int:
     changes = [(new, rowid) for rowid, value in _values(conn, table, column) if (new := change(value)) is not None]
+    if not changes:
+        return 0  # the table may not even exist: an older version made the backup
     conn.executemany(f'UPDATE "{table}" SET "{column}" = ? WHERE rowid = ?', changes)
     return len(changes)
+
+
+def _check_agents(conn: sqlite3.Connection, mapper: _Mapper) -> list[dict[str, str]]:
+    """The program and the folders of an agent are looked at before the agent is ever used, so one on the network needs
+    a mapping to a folder of this computer."""
+    refused: set[str] = set()
+
+    def check(text: Any) -> None:
+        if is_network_path(text) and mapper(text) is None:
+            refused.add(text)
+
+    for rule in PATH_COLUMNS["global_agents"]:
+        for _rowid, value in _values(conn, "global_agents", rule.column):
+            _rewrite_column(value, rule, check)
+    for _rowid, value in _values(conn, "global_agents", "env"):
+        _rewrite_env(value, check)
+    return [_problem(PathMapping(text, ""), "unc_or_device") for text in sorted(refused)]
+
+
+def _forget_network_folders_of_chats(conn: sqlite3.Connection) -> None:
+    """Opening the list of commands of a chat reads its folders. They are only a record of the last start, which finds
+    them again from the project, so an empty one is enough (the app writes the same when the project has no folder)."""
+    _write_changes(conn, "chat_sessions", "cwd", lambda value: "" if is_network_path(value) else None)
+
+    def without_network(value: Any) -> str | None:
+        folders = _json(value, list) or []
+        kept = [folder for folder in folders if not is_network_path(folder)]
+        return json.dumps(kept) if len(kept) < len(folders) else None
+
+    _write_changes(conn, "chat_sessions", "add_dirs", without_network)
 
 
 def _check_mappings(mappings: list[PathMapping]):
@@ -271,7 +311,7 @@ def _destination_problem(text: str) -> str | None:
         return "nul_char"
     if len(text) > MAX_PATH_LENGTH:
         return "too_long"
-    if text[:1] in "\\/" and text[1:2] and text[1:2] in "\\/":
+    if is_network_path(text):
         return "unc_or_device"
     target = parse_path(text)
     if target is None or target.style != LOCAL_STYLE:
@@ -312,7 +352,7 @@ def _folder_rows(conn: sqlite3.Connection) -> list[_Folder]:
     ]
 
 
-def _policy() -> FolderPolicy:
+def import_policy() -> FolderPolicy:
     """The rules for a folder typed in the app, without the one about the projects root: it is being imported too. The
     home stands in for it, which the rules refuse anyway."""
     policy = default_policy(os.path.expanduser("~"))
@@ -324,7 +364,7 @@ def _check_folders(mapper: _Mapper, folders: list[_Folder]) -> list[dict[str, st
     mapping reached it or not: the backup could have been forged. A mapping itself may point at a home, because only
     what lands on a project matters. A folder that does not exist here is accepted, and the project shows it as not
     found."""
-    policy = _policy()
+    policy = import_policy()
     problems: dict[PathMapping, dict[str, str]] = {}
     for folder in folders:
         found = mapper.find(folder.path)
