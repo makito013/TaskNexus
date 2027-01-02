@@ -5,6 +5,7 @@ import { connect } from '../../../../services/chatSocket.js'
 import { createChatState, reduceChat, reduceChatEvents } from '../../../../utils/chatEvents.js'
 import { shouldAckChat, shouldAckTerminal } from '../../../../utils/chatNotifications.js'
 import { useProjectsSessions } from '../../sessions/useProjectsSessions.js'
+import { discardChatDrafts, restoredChatDrafts, saveChatDrafts } from './chatDraftStorage.js'
 
 // Owner of the WebSocket of ONE conversation: opens /ws/chat/{key}, folds every frame into the chat
 // state (utils/chatEvents.js) and exposes the actions the screen needs. It is one of the five
@@ -84,7 +85,8 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
   const socketRef = useRef(null)
   // Folds the frames of the opening received so far into the state.
   const flushOpeningRef = useRef(() => {})
-  const draftsRef = useRef(new Map())
+  const draftsRef = useRef(null)
+  if (draftsRef.current === null) draftsRef.current = restoredChatDrafts()
   const handedBackRef = useRef(null)
   // The sub-agents asked for since the conversation was loaded: a new set each time, so an answer that comes after it
   // was loaded again, or changed, finds another one and is dropped.
@@ -329,6 +331,14 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
     if (targetKey === sessionKey) setDraftState(next)
   }, [sessionKey])
 
+  // Right before the page reloads by the choice of the person: keeps the drafts of every conversation for the next boot, and
+  // says what would be lost: { draftsSaved, unsent } (`unsent`: something has not left the browser yet; what already left
+  // goes on in the server). `cancelReload` is for a reload that in the end does not happen.
+  const prepareReload = useCallback(() => ({
+    draftsSaved: saveChatDrafts(draftsRef.current),
+    unsent: (socketRef.current?.pendingRequestIds() ?? []).length > 0,
+  }), [])
+
   return useMemo(
     () => ({
       sessionKey: sessionKey ?? null,
@@ -351,7 +361,9 @@ export function useChatSession(sessionKey, { enabled = true, terminal = false } 
       dismissBanner,
       interior,
       loadInterior,
+      prepareReload,
+      cancelReload: discardChatDrafts,
     }),
-    [sessionKey, state, connection, decisions, actionError, draft, setDraft, queueDraft, send, interrupt, setModel, setPermissionMode, cancelRequest, decide, open, reset, retryNow, dismissBanner, interior, loadInterior],
+    [sessionKey, state, connection, decisions, actionError, draft, setDraft, queueDraft, send, interrupt, setModel, setPermissionMode, cancelRequest, decide, open, reset, retryNow, dismissBanner, interior, loadInterior, prepareReload],
   )
 }

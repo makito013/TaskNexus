@@ -6,6 +6,13 @@
     "notSaved": "This browser did not save the choice. The screen stays in <1>{{current}}</1>.",
     "retry": "Try again",
     "reload": "Reload",
-    "changed": "Language changed to {{name}}."
+    "changed": "Language changed to {{name}}.",
+    "confirm": {
+      "title": "Reload the page now?",
+      "unsent": "A chat message has not been sent yet. It is lost when the page reloads.",
+      "draftsNotSaved": "This browser did not keep the drafts of the chat. They are lost when the page reloads.",
+      "cancel": "Cancel",
+      "reload": "Reload anyway"
+    }
   }
 }

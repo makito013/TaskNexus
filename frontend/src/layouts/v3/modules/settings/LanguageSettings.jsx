@@ -3,7 +3,9 @@ import { changeLanguage, getLanguage, getLanguageBoot, t, Trans } from '../../..
 import { allowedLanguages, resolveLanguage } from '../../../../i18n/languagePreference.js'
 import { LANGUAGES, languageName } from '../../../../i18n/languages.js'
 import Button from '../../components/Button/Button.jsx'
+import Dialog from '../../components/Dialog/Dialog.jsx'
 import { useAnnounce } from '../../components/StatusAnnouncer/StatusAnnouncer.jsx'
+import { useChatSessionContext } from '../chat/ChatSessionHost.jsx'
 
 // A fast download says nothing.
 export const LOADING_TEXT_DELAY_MS = 200
@@ -41,6 +43,33 @@ function problemOfBoot(languages) {
 // A name inside a sentence, read in its own language.
 const spoken = (code) => <span lang={code} />
 
+const NOTHING_TO_LOSE = { draftsSaved: true, unsent: false }
+
+// Asked only when the reload would lose something of the chats.
+// Always mounted, and opened by `loss`: a Dialog that mounts open is closed at once by the second effect of StrictMode.
+//   loss: { draftsSaved, unsent } (useChatSession.prepareReload), or null
+function ReloadDialog({ loss, onAnswer }) {
+  return (
+    <Dialog
+      open={loss !== null}
+      size="narrow"
+      title={t('settings:language.confirm.title')}
+      titleId="v3-settings-language-reload"
+      onClose={() => onAnswer(false)}
+      footer={(
+        <>
+          <span className="v3-dialog__footer-spacer" />
+          <Button data-autofocus onClick={() => onAnswer(false)}>{t('settings:language.confirm.cancel')}</Button>
+          <Button onClick={() => onAnswer(true)}>{t('settings:language.confirm.reload')}</Button>
+        </>
+      )}
+    >
+      {loss?.unsent ? <p className="v3-type-body-sm">{t('settings:language.confirm.unsent')}</p> : null}
+      {loss?.draftsSaved === false ? <p className="v3-type-body-sm">{t('settings:language.confirm.draftsNotSaved')}</p> : null}
+    </Dialog>
+  )
+}
+
 function GlobeIcon() {
   return (
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true" focusable="false">
@@ -52,17 +81,26 @@ function GlobeIcon() {
 
 function LanguageList({ languages, reload }) {
   const announce = useAnnounce()
+  const chat = useChatSessionContext()
   const current = getLanguage()
   const [loading, setLoading] = useState(null)
   const [loadingIsSlow, setLoadingIsSlow] = useState(false)
   // { reason: 'load_failed' | 'not_saved', language, failures, silent }
   const [problem, setProblem] = useState(() => problemOfBoot(languages))
+  // { loss, answer(goOn) } while the person is asked about the reload.
+  const [question, setQuestion] = useState(null)
   const buttonsRef = useRef({})
   const mountedRef = useRef(false)
+  const questionRef = useRef(null)
+  questionRef.current = question
 
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false }
+    return () => {
+      mountedRef.current = false
+      // Leaving with the browser's back while being asked is a no.
+      questionRef.current?.answer(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -82,29 +120,41 @@ function LanguageList({ languages, reload }) {
     }
   }, [loading])
 
+  // Keeps the drafts of the chats for after the reload and resolves to whether it may happen.
+  const prepareReload = async () => {
+    // Whoever left this screen during the download must not have the page reloaded under another one.
+    if (!mountedRef.current) return false
+    const loss = chat?.prepareReload() ?? NOTHING_TO_LOSE
+    if (loss.draftsSaved && !loss.unsent) return true
+    const goOn = await new Promise((resolve) => setQuestion({ loss, answer: resolve }))
+    setQuestion(null)
+    return goOn
+  }
+
   // The language on the screen goes through here too: it is stored, and a change in progress is given up.
   const choose = async (language) => {
     const failures = problem?.reason === 'load_failed' && problem.language === language ? problem.failures : 0
+    // "Tentar de novo" goes away, and Safari does not focus a button that is clicked: the question gives the focus back here.
+    buttonsRef.current[language].focus()
     setProblem(null)
     setLoading(language === current ? null : language)
     const { ok, reason } = await changeLanguage(language, {
-      // Whoever left this screen during the download must not have the page reloaded under another one.
-      beforeReload: () => mountedRef.current,
+      beforeReload: prepareReload,
       reload: () => {
         leaveChangedMark(language)
         reload()
       },
     })
     if (ok || reason === 'superseded') return
+    chat?.cancelReload()
     setLoading(null)
     if (reason === 'load_failed') setProblem({ reason, language, failures: failures + 1 })
     if (reason === 'not_saved') setProblem({ reason, language })
   }
 
-  const retry = () => {
-    // This button goes away.
-    buttonsRef.current[problem.language].focus()
-    choose(problem.language)
+  const reloadOnly = async () => {
+    if (await prepareReload()) reload()
+    else chat?.cancelReload()
   }
 
   return (
@@ -145,12 +195,13 @@ function LanguageList({ languages, reload }) {
           </p>
           {/* A deploy with the page open changes the names of the files: only a reload gets the new ones. */}
           {problem.reason === 'load_failed' ? (
-            <Button onClick={problem.failures > 1 ? reload : retry}>
+            <Button onClick={problem.failures > 1 ? reloadOnly : () => choose(problem.language)}>
               {problem.failures > 1 ? t('settings:language.reload') : t('settings:language.retry')}
             </Button>
           ) : null}
         </div>
       ) : null}
+      <ReloadDialog loss={question?.loss ?? null} onAnswer={(goOn) => question?.answer(goOn)} />
     </div>
   )
 }

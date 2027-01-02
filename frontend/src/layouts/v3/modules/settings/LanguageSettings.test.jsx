@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadCatalog } from '../../../../i18n/catalogs.js'
 import { getLanguageBoot, installCatalog, resetLanguage, showLanguage } from '../../../../i18n/index.js'
+import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 import StatusAnnouncer from '../../components/StatusAnnouncer/StatusAnnouncer.jsx'
 import GeneralSettings from './GeneralSettings.jsx'
 import LanguageSettings, { CHANGED_STORAGE_KEY, LOADING_TEXT_DELAY_MS } from './LanguageSettings.jsx'
@@ -15,6 +16,10 @@ vi.mock('../../../../i18n/index.js', async (importOriginal) => {
   const original = await importOriginal()
   return { ...original, getLanguageBoot: vi.fn(original.getLanguageBoot) }
 })
+
+let chat = null
+vi.mock('../chat/ChatSessionHost.jsx', () => ({ useChatSessionContext: () => chat }))
+installDialogElementStub()
 
 const STORED = 'tasknexus.language'
 const NAMES = ['Português (Brasil)', 'Português (Portugal)', 'English', 'Español', 'Français', 'Italiano', '中文（简体）']
@@ -37,6 +42,7 @@ const setup = () => render(<StrictMode><LanguageSettings reload={reload} /></Str
 
 beforeEach(() => {
   reload = vi.fn()
+  chat = null
   window.localStorage.setItem('tasknexus.i18nPreview', '1')
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -203,6 +209,90 @@ describe('when it does not work', () => {
     setup()
     expect(screen.queryByText(/Não foi possível carregar/)).toBeNull()
     getLanguageBoot.mockReset()
+  })
+})
+
+describe('the work in the chats', () => {
+  const chatWith = (loss) => ({ prepareReload: vi.fn(() => loss), cancelReload: vi.fn() })
+  const dialog = () => screen.queryByRole('dialog', { name: 'Recarregar a página agora?' })
+  const askAbout = async (loss) => {
+    chat = chatWith(loss)
+    loadCatalog.mockResolvedValueOnce({})
+    const view = setup()
+    await click(option('English'))
+    await waitFor(() => expect(dialog()).toBeTruthy())
+    expect(reload).not.toHaveBeenCalled()
+    return view
+  }
+
+  it('is kept before the page reloads, with no question', async () => {
+    chat = chatWith({ draftsSaved: true, unsent: false })
+    loadCatalog.mockResolvedValueOnce({})
+    setup()
+    await click(option('English'))
+    expect(chat.prepareReload).toHaveBeenCalledTimes(1)
+    expect(chat.cancelReload).not.toHaveBeenCalled()
+    expect(dialog()).toBeNull()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('is not touched by choosing the language on the screen', async () => {
+    chat = chatWith({ draftsSaved: true, unsent: false })
+    setup()
+    await click(option('Português (Brasil)'))
+    expect(chat.prepareReload).not.toHaveBeenCalled()
+  })
+
+  it('asks when a message has not left yet, and staying changes nothing', async () => {
+    await askAbout({ draftsSaved: true, unsent: true })
+    expect(dialog().textContent).toContain('Há uma mensagem de chat que ainda não foi enviada.')
+    expect(dialog().textContent).not.toContain('rascunhos')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancelar' }))
+    await click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(dialog()).toBeNull()
+    expect(document.activeElement).toBe(option('English'))
+    expect(chat.cancelReload).toHaveBeenCalledTimes(1)
+    expect(stored()).toBeNull()
+    expect(reload).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('asks when the drafts could not be kept, and goes on if the person wants', async () => {
+    await askAbout({ draftsSaved: false, unsent: false })
+    expect(dialog().textContent).toContain('Este navegador não guardou os rascunhos do chat.')
+    await click(screen.getByRole('button', { name: 'Recarregar mesmo assim' }))
+    expect(stored()).toBe('en')
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes leaving the screen during the question as a no', async () => {
+    const { unmount } = await askAbout({ draftsSaved: true, unsent: true })
+    unmount()
+    await act(async () => {})
+    expect(chat.cancelReload).toHaveBeenCalledTimes(1)
+    expect(stored()).toBeNull()
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('leaves no copy of the drafts behind when the choice is not stored', async () => {
+    chat = chatWith({ draftsSaved: true, unsent: false })
+    loadCatalog.mockResolvedValueOnce({})
+    setup()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied') })
+    await click(option('English'))
+    expect(screen.getByRole('alert')).toBeTruthy()
+    expect(chat.cancelReload).toHaveBeenCalledTimes(1)
+  })
+
+  it('is kept by "Recarregar" too, after two failures', async () => {
+    chat = chatWith({ draftsSaved: true, unsent: false })
+    loadCatalog.mockRejectedValueOnce(new Error('chunk')).mockRejectedValueOnce(new Error('chunk'))
+    setup()
+    await click(option('Français'))
+    await click(option('Tentar de novo'))
+    await click(option('Recarregar'))
+    expect(chat.prepareReload).toHaveBeenCalledTimes(1)
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 })
 

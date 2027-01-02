@@ -84,6 +84,7 @@ export const CHAT_CHAIN_SOURCES = [
   './modules/chat/chatPlace.js',
   './modules/chat/groupChatsByProject.js',
   './modules/chat/chatPanelStorage.js',
+  './modules/chat/chatDraftStorage.js',
   // The chats panel draws the folder accordion that Projetos also uses (C39).
   './modules/projects/ChatFolderAccordion.jsx',
   './modules/projects/ChatFolderAccordion.css',
