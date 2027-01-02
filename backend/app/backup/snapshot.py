@@ -57,7 +57,7 @@ def _snapshot_from(
     # One read transaction for the whole copy. Without it every commit of the app between two steps would restart the
     # copy from the first page, and a busy database would never finish.
     source.execute("BEGIN")
-    tables = _table_names(source)
+    tables = table_names(source)
     missing = sorted(REQUIRED_TABLES - tables)
     if missing:
         raise BackupError(
@@ -75,7 +75,7 @@ def _snapshot_from(
             # The header of the copy says WAL, as in the source; a file that travels must not need a second one.
             copy.execute("PRAGMA journal_mode=DELETE")
             copy.execute("PRAGMA secure_delete=ON")
-            _sanitize(copy, tables, secrets)
+            sanitize(copy, tables, secrets)
             copy.execute("VACUUM")
             problem = copy.execute("PRAGMA integrity_check").fetchone()[0]
             if problem != "ok":
@@ -95,12 +95,12 @@ def _snapshot_from(
     return snapshot
 
 
-def _sanitize(copy: sqlite3.Connection, tables: set[str], secrets: dict[str, Any]) -> None:
+def sanitize(copy: sqlite3.Connection, tables: set[str], secrets: dict[str, Any]) -> None:
     """Move the secrets out of the copy and clear what only makes sense on this machine. A database of an older
     version may miss tables and columns: what is not there has nothing to hide."""
     copy.execute("BEGIN")
     secrets["agents"] = {}
-    if "env" in _column_names(copy, "global_agents"):
+    if "env" in column_names(copy, "global_agents"):
         for agent_id, env in copy.execute("SELECT id, env FROM global_agents WHERE env IS NOT NULL"):
             if not _is_empty_json(env):
                 secrets["agents"][agent_id] = env
@@ -115,16 +115,16 @@ def _sanitize(copy: sqlite3.Connection, tables: set[str], secrets: dict[str, Any
     for table in sorted(EMPTY_TABLES & tables):
         copy.execute(f'DELETE FROM "{table}"')
     for table, columns in CLEARED_COLUMNS.items():
-        for column in _column_names(copy, table) & set(columns):
+        for column in column_names(copy, table) & set(columns):
             copy.execute(f'UPDATE "{table}" SET "{column}" = NULL WHERE "{column}" IS NOT NULL')
     copy.execute("COMMIT")
     _check_no_secret_left(copy)
 
 
 def _check_no_secret_left(copy: sqlite3.Connection) -> None:
-    """A column added to `SECRET_COLUMNS` without a rule in `_sanitize` stops the backup instead of leaking."""
+    """A column added to `SECRET_COLUMNS` without a rule in `sanitize` stops the backup instead of leaking."""
     for table, columns in SECRET_COLUMNS.items():
-        for column in _column_names(copy, table) & set(columns):
+        for column in column_names(copy, table) & set(columns):
             if copy.execute(f'SELECT 1 FROM "{table}" WHERE "{column}" IS NOT NULL LIMIT 1').fetchone():
                 raise BackupError(
                     "sanitize_failed", "O backup foi cancelado: um segredo não pôde ser retirado da cópia.",
@@ -153,11 +153,11 @@ def _step_reporter(progress: Callable[[float], None] | None):
     return report
 
 
-def _table_names(conn: sqlite3.Connection) -> set[str]:
+def table_names(conn: sqlite3.Connection) -> set[str]:
     return {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
 
-def _column_names(conn: sqlite3.Connection, table: str) -> set[str]:
+def column_names(conn: sqlite3.Connection, table: str) -> set[str]:
     """Empty when the table does not exist."""
     return {row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')}
 
