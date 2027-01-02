@@ -91,6 +91,16 @@ async function addTyped(path) {
 }
 
 describe('ProjectDialog: the form', () => {
+  it('adds the typed folder with Enter, but not with the Enter of an input method', async () => {
+    const { mutations } = open()
+    fireEvent.change(addField(), { target: { value: 'D:\\文' } })
+    fireEvent.keyDown(addField(), { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(addField(), { key: 'Enter', keyCode: 229 })
+    expect(mutations.inspectFolders).not.toHaveBeenCalled()
+    fireEvent.keyDown(addField(), { key: 'Enter' })
+    await screen.findByText('D:\\文', { selector: '.v3-folder__path' })
+  })
+
   it('shows the plan copy and starts on the name field', () => {
     open()
     expect(screen.getByRole('heading', { name: 'Adicionar pasta' })).toBeTruthy()

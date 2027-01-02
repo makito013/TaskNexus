@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import Button from '../../components/Button/Button.jsx'
+import { isComposingEvent } from '../../../../utils/imeComposition.js'
 import { columnErrorMessage } from './columnErrors.js'
 
 const FALLBACK = 'Não consegui criar a coluna. Tente de novo.'
@@ -111,6 +112,7 @@ export default function NewColumn({ onCreate, onCreated, first = false }) {
           if (failure) setFailure('')
         }}
         onKeyDown={(event) => {
+          if (isComposingEvent(event)) return
           if (event.key === 'Enter') {
             event.preventDefault()
             commit()

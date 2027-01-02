@@ -61,6 +61,14 @@ describe('the "/" menu of the automation editor', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
   })
 
+  it('does not pick with the Enter of an input method', () => {
+    const { field } = setup()
+    type(field, '/re')
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 })
+    expect(field.value).toBe('/re')
+  })
+
   it('closes with a space and with Esc, which keeps the text', () => {
     const { field } = setup()
     type(field, '/re')

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { isComposingEvent } from '../../../../utils/imeComposition.js'
 import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
 import { CARD_OPTIONS_SEARCH_LIMIT, useCardOptions } from './useCardOptions.js'
@@ -34,6 +35,7 @@ export default function CardSearchSelect({ value, onChange, label = 'Qual card u
       setOpen(false)
       return
     }
+    if (isComposingEvent(event)) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       if (!open) setOpen(true)

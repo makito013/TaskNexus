@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { isComposingEvent } from '../../../../utils/imeComposition.js'
 
 // Inline rename of a chat (list row and header): Enter saves, Esc cancels (and stops there, so it
 // never reaches the chat's "Esc interrupts"), a failed save keeps the field open with the error.
@@ -20,6 +21,11 @@ export default function RenameField({ initial, label, error = false, busy = fals
   }
 
   const onKeyDown = (event) => {
+    if (isComposingEvent(event)) {
+      // The input method takes the key. Its Escape must not reach the chat either, where it interrupts the turn.
+      event.stopPropagation()
+      return
+    }
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()

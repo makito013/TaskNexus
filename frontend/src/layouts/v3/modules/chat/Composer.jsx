@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../components/Button/Button.jsx'
 import { useMediaQuery } from '../../../../hooks/useMediaQuery.js'
+import { isComposingEvent } from '../../../../utils/imeComposition.js'
 import SlashMenu, { SLASH_LIST_ID, slashOptionId } from './SlashMenu.jsx'
 import { QUEUE_FULL_TEXT, QUEUE_LIMIT, QUEUE_PLACEHOLDER_PHONE, queueSupportLine } from './chatLabels.js'
 import { UI_COMMAND_CARDS, commandNameOf, matchCommands } from './slashCommands.js'
@@ -135,7 +136,7 @@ const Composer = forwardRef(function Composer(
   }
 
   const onKeyDown = (event) => {
-    if (event.nativeEvent?.isComposing) return
+    if (isComposingEvent(event)) return
     if (open) {
       if (event.key === 'Escape') {
         event.preventDefault()

@@ -37,6 +37,7 @@ describe('Composer', () => {
     fireEvent.keyDown(box(), { key: 'Enter', shiftKey: true })
     expect(onSend).not.toHaveBeenCalled()
     fireEvent.keyDown(box(), { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(box(), { key: 'Enter', keyCode: 229 })
     expect(onSend).not.toHaveBeenCalled()
     fireEvent.keyDown(box(), { key: 'Enter' })
     expect(onSend).toHaveBeenCalledTimes(1)

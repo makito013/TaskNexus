@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { isComposingEvent } from '../../../../utils/imeComposition.js'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import SlashMenu, { slashListId, slashOptionIdOf } from '../chat/SlashMenu.jsx'
 import { matchCommands, selectableCommands } from '../chat/slashCommands.js'
@@ -86,7 +87,7 @@ const SlashCommandInput = forwardRef(function SlashCommandInput(
   }
 
   const onKeyDown = (event) => {
-    if (!open || event.nativeEvent?.isComposing) return
+    if (!open || isComposingEvent(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       setDismissedFor(value)
