@@ -41,10 +41,15 @@ class AppPaths:
             board_attachments=Path(env.get("BOARD_ATTACHMENTS_ROOT") or _BACKEND_DIR / "board_attachments").resolve(),
             frontend_dist=Path(env.get("FRONTEND_DIST", str(_REPO_ROOT / "frontend" / "dist"))).resolve(),
             data_dir=data_dir,
-            staging=data_dir / "import-staging",
+            staging=data_dir / _own_name(db, "import-staging"),
             backups=data_dir / "backups",
             config_env=_find_config_env(),
         )
+
+    def own_name(self, name: str) -> str:
+        """Two servers may keep their databases in one folder. What belongs to the data of only one of them has the
+        name of its database, so that an import confirmed in one is never applied, shown or erased by the other."""
+        return _own_name(self.db, name)
 
     def shares_folders_of_default_db(self) -> bool:
         """A second instance (a copy of the database) left with the card folders of the default database: replacing
@@ -55,6 +60,10 @@ class AppPaths:
             return False
         defaults = {(_BACKEND_DIR / name).resolve() for name in ("board_uploads", "board_attachments")}
         return bool(defaults & {self.board_uploads, self.board_attachments})
+
+
+def _own_name(db: Path, name: str) -> str:
+    return name if os.path.normcase(db.name) == "sessions.db" else f"{name}-{db.name}"
 
 
 def _find_config_env() -> Path | None:

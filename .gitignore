@@ -107,14 +107,14 @@ backend/sessions.db.chat-archive-*
 chat-archive*.json
 
 # Backups (backend/app/backup): every one of these holds personal data
-backend/import-staging/
+backend/import-staging*/
 backend/backups/
 backend/runtime/
 .pre-import-*/
 .import-incoming-*/
 *.tnxbak
 *.tnxbak.part
-import-last-error.json
+import-last-error*.json
 
 # Desktop and mobile shell: build output and signing material
 shell/src-tauri/target/

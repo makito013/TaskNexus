@@ -50,7 +50,7 @@ def backup_filename() -> str:
 
 def exports_dir(paths: AppPaths) -> Path:
     """Where the temporary files of an export live: private, on the disk of the database, emptied at every boot."""
-    return paths.backups / "exports"
+    return paths.backups / paths.own_name("exports")
 
 
 def export_backup(paths: AppPaths, password: str, out_path: Path, *, progress: Progress | None = None) -> Manifest:
