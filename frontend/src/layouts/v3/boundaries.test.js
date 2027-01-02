@@ -55,7 +55,8 @@ function isInsideV3(srcRelative) {
 }
 
 function isTestFile(file) {
-  return /\.test\.(js|jsx)$/.test(file)
+  // Shared test kits sit next to the tests that use them and are test code too.
+  return /(\.test|TestKit)\.(js|jsx)$/.test(file)
 }
 
 // Violations of the rules for a file that lives inside layouts/v3.
