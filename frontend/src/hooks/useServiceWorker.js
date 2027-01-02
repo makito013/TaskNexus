@@ -1,14 +1,13 @@
 // frontend/src/hooks/useServiceWorker.js
 //
 // Named like the project's other `use*` hooks for consistency, but exports a
-// plain async function rather than a React hook: it is called once from
-// boot/bootV2.jsx (the V3 boot never calls it, ADR-04), outside the React
-// tree (see the call site there), where no component exists to host a
-// useEffect. Making it a hook would
-// force it into a component just to satisfy the Rules of Hooks, adding a
-// render cycle for something that only needs to run once at boot.
+// plain async function rather than a React hook: boot/bootV2.jsx calls it once
+// outside the React tree (see the call site there), where no component exists
+// to host a useEffect, and the V3 calls it from a click. The V3 boot never
+// does (ADR-04): there the worker only exists on a device whose owner turned
+// push on (layouts/v3/modules/settings/usePushDevice.js).
 //
-// Fire-and-forget by design, same spirit as the `api.fetchAppearance()
+// Fire-and-forget at boot by design, same spirit as the `api.fetchAppearance()
 // .catch()` call already in boot/bootV2.jsx: registration failure must never break
 // app boot. That's why this function never rejects — every failure path is
 // caught internally and reported through the returned `error` field instead

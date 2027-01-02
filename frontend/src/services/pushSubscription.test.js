@@ -15,6 +15,8 @@ import {
   onOpenSessionMessage,
   getCurrentRegistration,
   showWorkerNotification,
+  isIosOutsideInstalledApp,
+  usesServerKey,
 } from './pushSubscription.js';
 
 function fakeSubscription({
@@ -270,5 +272,36 @@ describe('showWorkerNotification', () => {
     await expect(
       showWorkerNotification({ title: 't', body: 'b', tag: 'k' }, { getRegistration: async () => registration }),
     ).rejects.toThrow();
+  });
+});
+
+describe('isIosOutsideInstalledApp', () => {
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)';
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+  const displayed = (standalone) => ({ matchMedia: () => ({ matches: standalone }) });
+
+  it.each([
+    ['an iPhone in Safari', { userAgent: IPHONE }, displayed(false), true],
+    ['an iPad that says it is a Mac', { userAgent: MAC, maxTouchPoints: 5 }, displayed(false), true],
+    ['a Mac', { userAgent: MAC, maxTouchPoints: 0 }, displayed(false), false],
+    ['the installed app, by navigator.standalone', { userAgent: IPHONE, standalone: true }, {}, false],
+    ['the installed app, by display-mode', { userAgent: IPHONE }, displayed(true), false],
+    ['another system', { userAgent: 'Mozilla/5.0 (Windows NT 10.0)', maxTouchPoints: 10 }, displayed(false), false],
+  ])('%s', (_name, nav, win, expected) => {
+    expect(isIosOutsideInstalledApp(nav, win)).toBe(expected);
+  });
+});
+
+describe('usesServerKey', () => {
+  const withKey = (bytes) => ({ options: { applicationServerKey: new Uint8Array(bytes).buffer } });
+
+  it('compares the key of the subscription with the one of the server', () => {
+    expect(usesServerKey(withKey([1, 2, 3]), 'AQID')).toBe(true);
+    expect(usesServerKey(withKey([1, 2, 4]), 'AQID')).toBe(false);
+    expect(usesServerKey(withKey([1, 2]), 'AQID')).toBe(false);
+  });
+
+  it('trusts a subscription whose browser does not tell the key', () => {
+    expect(usesServerKey({}, 'AQID')).toBe(true);
   });
 });

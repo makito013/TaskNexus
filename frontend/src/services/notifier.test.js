@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createBrowserNotifier } from './notifier.js'
+import { createBrowserNotifier, requestNotificationPermission } from './notifier.js'
 
 describe('createBrowserNotifier master switch', () => {
   it('neither plays nor notifies while disabled, and resumes when re-enabled', () => {
@@ -76,5 +76,60 @@ describe('createBrowserNotifier showing through the service worker', () => {
     notifier.setEnabled(false)
     await settle()
     expect(Notification).not.toHaveBeenCalled()
+  })
+})
+
+describe('requestNotificationPermission', () => {
+  let Notification
+  let answer
+  beforeEach(() => {
+    Notification = {
+      permission: 'default',
+      requestPermission: vi.fn(() => new Promise((resolve) => { answer = resolve })),
+    }
+  })
+
+  const notifierWith = (resume) => createBrowserNotifier({
+    notificationApi: Notification,
+    audioContextFactory: () => ({ state: 'suspended', resume }),
+  })
+
+  it('asks the browser before it returns, and shares the request while it is open', async () => {
+    const first = requestNotificationPermission(Notification)
+    expect(Notification.requestPermission).toHaveBeenCalledTimes(1)
+    const second = requestNotificationPermission(Notification)
+    expect(Notification.requestPermission).toHaveBeenCalledTimes(1)
+    answer('default')
+    expect(await Promise.all([first, second])).toEqual(['default', 'default'])
+
+    void requestNotificationPermission(Notification)
+    expect(Notification.requestPermission).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks again after the browser threw', async () => {
+    Notification.requestPermission.mockImplementationOnce(() => { throw new Error('no') })
+    await expect(requestNotificationPermission(Notification)).rejects.toThrow('no')
+    void requestNotificationPermission(Notification)
+    expect(Notification.requestPermission).toHaveBeenCalledTimes(2)
+  })
+
+  it('the first touch asks by itself', async () => {
+    const unlocked = notifierWith(async () => {}).unlock()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(Notification.requestPermission).toHaveBeenCalledTimes(1)
+    answer('granted')
+    await unlocked
+  })
+
+  it('the first touch does not ask when a button did in the same gesture, even if it was closed already', async () => {
+    let resumed
+    const unlocked = notifierWith(() => new Promise((resolve) => { resumed = resolve })).unlock()
+    const asked = requestNotificationPermission(Notification)
+    answer('default')
+    await asked
+    resumed()
+    await unlocked
+    expect(Notification.requestPermission).toHaveBeenCalledTimes(1)
   })
 })

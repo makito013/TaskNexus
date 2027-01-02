@@ -74,11 +74,42 @@ export function isPushSupported(nav = typeof navigator === 'undefined' ? null : 
 }
 
 /**
+ * Whether this is an iPhone or iPad with the app open in the browser, where
+ * push does not exist: it only works from the icon on the Home Screen.
+ */
+export function isIosOutsideInstalledApp(
+  nav = typeof navigator === 'undefined' ? null : navigator,
+  win = typeof window === 'undefined' ? null : window,
+) {
+  const userAgent = nav?.userAgent ?? '';
+  const isIos = /iPad|iPhone|iPod/.test(userAgent) ||
+    // An iPad says it is a Mac by default; no Mac has a touch screen.
+    (/Macintosh/.test(userAgent) && nav.maxTouchPoints > 1);
+  if (!isIos) return false;
+  const isInstalled = nav.standalone === true ||
+    Boolean(win?.matchMedia?.('(display-mode: standalone)')?.matches);
+  return !isInstalled;
+}
+
+/**
+ * Whether the subscription was made with the key the server has now. One made
+ * with another key (the server's database was created again) receives nothing.
+ * A browser that does not tell the key gets the benefit of the doubt.
+ */
+export function usesServerKey(subscription, publicKey) {
+  const key = subscription?.options?.applicationServerKey;
+  if (!key) return true;
+  const current = new Uint8Array(key);
+  const expected = urlBase64ToUint8Array(publicKey);
+  return current.length === expected.length && current.every((byte, i) => byte === expected[i]);
+}
+
+/**
  * The active ServiceWorkerRegistration.
  *
- * boot/bootV2.jsx registers the worker when the V2 boots (the V3 boot never
- * does, ADR-04) and discards the registration, so
- * there is no registration held anywhere in the React tree — this awaits
+ * boot/bootV2.jsx registers the worker when the V2 boots, and the V3 only when
+ * the person turns push on in its settings (ADR-04). Both discard the
+ * registration, so none is held anywhere in the React tree — this awaits
  * `navigator.serviceWorker.ready` instead of threading one through. That
  * promise resolves once the worker is active and never rejects; the timeout
  * exists because it also never resolves when registration silently failed

@@ -155,6 +155,12 @@
   width: 140px;
 }
 
+/* ---- Notificações: this device ---- */
+.v3-settings__device-button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 767px) {
   .v3-settings__purge {
     width: 100%;

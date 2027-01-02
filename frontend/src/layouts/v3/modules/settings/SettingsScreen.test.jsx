@@ -71,6 +71,14 @@ describe('SettingsScreen', () => {
     expect(toggle().checked).toBe(false)
   })
 
+  it('has the block of this device in the notifications panel, which jsdom cannot offer', async () => {
+    render(<SettingsScreen search={NOTIFICATIONS} />)
+    await loaded()
+    const panel = within(screen.getByRole('region', { name: 'Notificações' }))
+    expect(panel.getByRole('group', { name: 'Neste aparelho' }).textContent).toContain('Este navegador não oferece notificações')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('has the categories in order, as links, and shows one panel at a time', async () => {
     const { rerender } = render(<SettingsScreen theme="light" />)
     const menu = within(screen.getByRole('navigation', { name: 'Categorias de configurações' }))

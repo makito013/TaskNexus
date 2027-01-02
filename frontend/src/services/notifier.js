@@ -50,6 +50,38 @@ function scheduleTone(audioContext, { frequency, startOffset, duration }, startA
   oscillator.stop(begin + duration + 0.02);
 }
 
+// notificationApi -> { count, pending } of the requests made on this page.
+const permissionRequests = new WeakMap();
+
+function permissionRequestCount(notificationApi) {
+  return permissionRequests.get(notificationApi)?.count ?? 0;
+}
+
+/**
+ * Asks for the notification permission. While a request is open everybody
+ * gets the same promise: the first touch on the page may be the very button
+ * that asks for it, and the person must see a single prompt.
+ *
+ * The browser is called before this returns, which is what keeps the request
+ * inside the user gesture.
+ *
+ * @returns {Promise<'granted'|'denied'|'default'>}
+ */
+export function requestNotificationPermission(
+  notificationApi = typeof Notification === 'undefined' ? null : Notification,
+) {
+  if (!notificationApi) return Promise.reject(new Error('Notification API unavailable'));
+  const previous = permissionRequests.get(notificationApi);
+  if (previous?.pending) return previous.pending;
+  const request = { count: permissionRequestCount(notificationApi) + 1, pending: null };
+  permissionRequests.set(notificationApi, request);
+  const answer = (async () => notificationApi.requestPermission())();
+  const settle = () => { request.pending = null; };
+  request.pending = answer;
+  answer.then(settle, settle);
+  return answer;
+}
+
 /**
  * @param {object} deps Injectable for tests — in production they stay at
  *   the defaults.
@@ -105,6 +137,7 @@ export function createBrowserNotifier({
     async unlock() {
       if (unlocked) return;
       unlocked = true;
+      const requestsBefore = permissionRequestCount(notificationApi);
       const context = ensureAudioContext();
       if (context?.state === 'suspended') {
         try {
@@ -115,9 +148,12 @@ export function createBrowserNotifier({
       }
       // 'default' = haven't asked yet. 'denied' is irreversible from
       // JavaScript — don't insist, the badge/title remains the warning.
-      if (notificationApi?.permission === 'default') {
+      // A request made while resume() was pending came from this same touch
+      // (on the button of the settings): asking again would insist too.
+      const alreadyAsked = permissionRequestCount(notificationApi) !== requestsBefore;
+      if (notificationApi?.permission === 'default' && !alreadyAsked) {
         try {
-          await notificationApi.requestPermission();
+          await requestNotificationPermission(notificationApi);
         } catch (e) {
           console.warn('[notifier] requestPermission falhou', e);
         }
