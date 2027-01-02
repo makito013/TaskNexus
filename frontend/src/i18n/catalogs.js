@@ -1,7 +1,7 @@
 // The catalogs: pt-BR comes with the app, each other language is one chunk, downloaded when it is used, whose gaps the build
 // already filled (scripts/vite-locale-plugin.mjs). A catalog is { [namespace]: texts }.
 
-import { PSEUDO_LANGUAGE } from './languages.js'
+import { BASE_LANGUAGE, PSEUDO_LANGUAGE } from './languages.js'
 
 const baseFiles = import.meta.glob('./locales/pt-BR/*.json', { eager: true, import: 'default' })
 
@@ -10,6 +10,8 @@ export const baseCatalog = Object.fromEntries(
 )
 
 const loaders = {
+  // Embedded: going back to it downloads nothing.
+  [BASE_LANGUAGE]: async () => ({ default: baseCatalog }),
   'pt-PT': () => import('virtual:i18n-catalog/pt-PT'),
   en: () => import('virtual:i18n-catalog/en'),
   es: () => import('virtual:i18n-catalog/es'),

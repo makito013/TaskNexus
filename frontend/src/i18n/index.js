@@ -6,12 +6,11 @@
 // them behind. For the same reason `t` at module scope is fine in a V3 screen (loaded after the boot) and forbidden in
 // utils, hooks, services and terminal, which the V2 shares and always shows in pt-BR.
 import i18next from 'i18next'
-import { Trans, initReactI18next } from 'react-i18next'
+import { createElement } from 'react'
+import { Trans as I18nTrans, initReactI18next } from 'react-i18next'
 import { baseCatalog, loadCatalog, withManyForms } from './catalogs.js'
 import { BASE_LANGUAGE } from './languages.js'
 import { applyPreviewFromAddress, rememberLanguageForPush, resolveLanguage, writeLanguagePreference } from './languagePreference.js'
-
-export { Trans }
 
 const MISSING_TEXT_KEY = 'common:missingText'
 const MISSING_VALUE = '—'
@@ -52,6 +51,17 @@ instance.use(initReactI18next).init({
 })
 installCatalog(BASE_LANGUAGE, baseCatalog)
 
+// i18next prints a null variable as nothing, and only calls the handler above for an undefined one.
+function nullsAsMissing(values) {
+  if (!values) return values
+  return Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value === null ? undefined : value]))
+}
+
+// Done in the interpolator, after the plural form was picked from the original count, and for `t` and `Trans` alike.
+const { interpolator } = instance.services
+const interpolate = interpolator.interpolate.bind(interpolator)
+interpolator.interpolate = (text, values, ...rest) => interpolate(text, nullsAsMissing(values), ...rest)
+
 // Adds the texts of a language. The page does not change language with it.
 export function installCatalog(language, catalog) {
   for (const [namespace, texts] of Object.entries(catalog)) {
@@ -61,7 +71,14 @@ export function installCatalog(language, catalog) {
 
 // t('board:deleteCard.title', { count, name }). The key is always a literal (see checks/usage.test.js).
 export function t(key, options) {
+  // A lookup in a map of keys that found nothing: i18next would answer with an empty text.
+  if (!key) return missingText(key)
   return instance.t(key, options)
+}
+
+export function Trans({ i18nKey, ...props }) {
+  if (!i18nKey) return missingText(i18nKey)
+  return createElement(I18nTrans, { i18nKey, ...props })
 }
 
 // The texts of a group of a namespace, in the language on the screen ({} when there is none). For names that come from the

@@ -57,6 +57,24 @@ describe('i18n core', () => {
     expect(error).toHaveBeenCalled()
   })
 
+  it.each([[undefined], [null], ['']])('never renders a blank for the key %j', (key) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(t(key)).toBe('Texto indisponível')
+    const { container } = render(<Trans i18nKey={key} />)
+    expect(container.textContent).toBe('Texto indisponível')
+  })
+
+  it('treats a null variable as a missing one, in t and in Trans', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    installCatalog('pt-BR', { board: { farewell: 'Tchau, {{who}}', richFarewell: 'Tchau, <1>{{who}}</1>' } })
+    expect(t('board:farewell', { who: null })).toBe('Tchau, —')
+    const { container } = render(<Trans i18nKey="board:richFarewell" values={{ who: null }} components={{ 1: <strong /> }} />)
+    expect(container.textContent).toBe('Tchau, —')
+    expect(error).toHaveBeenCalled()
+    expect(t('board:farewell', { who: 0 })).toBe('Tchau, 0')
+    expect(t('board:farewell', { who: '' })).toBe('Tchau, ')
+  })
+
   it('shows another language once its catalog is installed, falling back to pt-BR', async () => {
     installCatalog('en', await loadCatalog('en'))
     await showLanguage('en')
@@ -79,6 +97,15 @@ describe('changeLanguage', () => {
     const reload = vi.fn()
     expect(await changeLanguage('en', { reload })).toEqual({ ok: true, reloading: true })
     expect(window.localStorage.getItem('tasknexus.language')).toBe('en')
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes back to pt-BR, which is embedded, from another language', async () => {
+    installCatalog('en', await loadCatalog('en'))
+    await showLanguage('en')
+    const reload = vi.fn()
+    expect(await changeLanguage('pt-BR', { reload })).toEqual({ ok: true, reloading: true })
+    expect(window.localStorage.getItem('tasknexus.language')).toBe('pt-BR')
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
