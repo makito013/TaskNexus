@@ -266,6 +266,49 @@ artefatos do Claude.
 Detalhes e decisões: `docs/melhorias-tablet/07-planejamento-artefatos.md`
 (seções 7.10 e 7.11).
 
+## Backup
+
+O backup é um arquivo `.tnxbak` com cards, tarefas, projetos, chats, automações,
+agentes e os arquivos dos cards. Serve para trocar de máquina, inclusive entre
+Windows, macOS e Linux. O código dos projetos não vai junto.
+
+**Pela tela:** na V3, em **Configurações > Backup**; na V2, no fim da tela
+**Configuração**.
+
+- **Exportar:** escolha uma senha (mínimo de 8 caracteres), gere e baixe. O
+  arquivo fica no servidor por 15 minutos e sai dele depois do download.
+- **Importar:** envie o arquivo (até 2 GB), confira o resumo, diga onde cada
+  pasta fica no computador novo e confirme. A troca só acontece quando o servidor
+  **reiniciar**; até lá dá para desfazer.
+
+**Pela linha de comando,** sempre de dentro de `backend/`, com o Python do venv
+do servidor (`.venv\Scripts\python` no Windows, `.venv/bin/python` no
+macOS/Linux):
+
+```bash
+python -m app.backup export --out ~/meu.tnxbak
+python -m app.backup inspect ~/meu.tnxbak          # mostra e confere, sem senha
+python -m app.backup import ~/meu.tnxbak --yes --map "C:\projetos=/home/eu/projetos"
+```
+
+`--map` pode repetir, e `--yes` confirma a substituição dos dados atuais. Com o
+servidor parado, `--apply-now` aplica na hora, sem esperar o próximo início.
+
+O que saber antes:
+
+- **A senha protege só os segredos** (variáveis dos agentes e chave do push).
+  Cards, conversas e anexos vão em claro: guarde o arquivo como guardaria o
+  `sessions.db`. Com a senha errada, tudo é importado menos os segredos.
+- **Automações com gatilho chegam desligadas**, e as execuções que não tinham
+  terminado chegam encerradas, para nada rodar sozinho na máquina nova. Religue
+  as que quiser.
+- **O `.env` não é alterado.** O resumo mostra as configurações da origem para
+  você copiar, se quiser.
+- **Os dados anteriores ficam** em `backups/pre-import-*`, ao lado do banco. Essa
+  pasta guarda os segredos antigos e não é apagada sozinha.
+- **Importe só backups em que você confia:** eles trazem os comandos dos agentes,
+  que rodam na sua máquina.
+
 ## ⚠️ Segurança e escopo de deployment
 
 O backend sobe sem nenhuma autenticação, escutando em `0.0.0.0` (porta 8000 no
