@@ -343,3 +343,17 @@ def test_without_an_import_there_is_nothing_to_say(server):
     summary.parent.mkdir(exist_ok=True)
     summary.write_text("unreadable", encoding="utf-8")
     assert client.get("/api/backup/last-import").json() == {"last_import": None}
+
+
+def test_a_confirmed_import_is_found_again_and_survives_a_discarded_upload(server, backup):
+    client, _service = server
+    assert client.get("/api/backup/import-state").json() == {"pending": None, "last_error": None}
+    first = _upload(client, backup.read_bytes()).json()["staging_id"]
+    assert client.post(f"{IMPORTS}/{first}/confirm", json={"confirm_replace": True}).status_code == 202
+
+    second = _upload(client, backup.read_bytes()).json()["staging_id"]
+    assert client.delete(f"{IMPORTS}/{second}").status_code == 200
+
+    assert client.get("/api/backup/import-state").json()["pending"]["staging_id"] == first
+    assert client.delete(f"{IMPORTS}/{first}").status_code == 200
+    assert client.get("/api/backup/import-state").json()["pending"] is None

@@ -10,10 +10,11 @@ from pathlib import Path
 import pytest
 
 from app.backup import apply as apply_mod
-from app.backup.apply import apply_pending_import, last_import_file
+from app.backup.apply import apply_pending_import, last_import_file, read_import_state, read_last_import
 from app.backup.errors import BackupError
 from app.backup.exporter import export_backup
 from app.backup.importer import confirm_import, stage_import
+from app.paths import AppPaths
 from tests.backup.conftest import IMAGE, NOTES, PASSWORD, insert, query, write_card_files
 from tests.registry_helpers import make_client, make_tree
 
@@ -301,6 +302,149 @@ def test_a_file_open_in_another_program_reverts_the_import(pending, monkeypatch)
         assert _error(paths).code == "import_failed"
 
     assert _state(paths) == OLD
+
+
+# -- held by another program --------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def held_ready(monkeypatch):
+    """`READY` cannot be removed while the list has something, as when an antivirus has it open on Windows."""
+    monkeypatch.setattr(apply_mod, "MOVE_WAIT_SECONDS", 0)
+    held = [True]
+
+    def is_held(path):
+        return held and Path(path).name == "READY"
+
+    real_unlink, real_rmtree = Path.unlink, apply_mod.remove_tree
+
+    def unlink(self, missing_ok=False):
+        if is_held(self):
+            raise PermissionError("held")
+        real_unlink(self, missing_ok=missing_ok)
+
+    def remove_tree(path):
+        if not (held and path.name == "import-staging"):
+            return real_rmtree(path)
+        for child in path.iterdir():
+            if child.name != "READY":
+                real_rmtree(child) if child.is_dir() else real_unlink(child)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(apply_mod, "remove_tree", remove_tree)
+    return held
+
+
+def test_a_ready_that_cannot_be_removed_never_costs_the_copy_of_the_old_data(pending, held_ready):
+    paths, confirmed = pending
+    apply_pending_import(paths)
+    summary = last_import_file(paths).read_text(encoding="utf-8")
+
+    for _boot_number in range(2):
+        assert apply_pending_import(paths) is not None
+        assert _state(paths) == NEW and (paths.staging / "READY").exists()
+        assert query(confirmed.pre_import_dir / "sessions.db", "SELECT COUNT(*) FROM cards") == [(1,)]
+        assert last_import_file(paths).read_text(encoding="utf-8") == summary, "a dismissed notice would come back"
+
+    held_ready.clear()
+    apply_pending_import(paths)
+
+    _assert_applied(paths, confirmed)
+    assert not apply_mod.last_error_file(paths).exists()
+    assert apply_pending_import(paths) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to remove what is open")
+def test_a_ready_really_open_in_another_program(pending, monkeypatch):
+    paths, confirmed = pending
+    monkeypatch.setattr(apply_mod, "MOVE_WAIT_SECONDS", 0.01)
+    with open(paths.staging / "READY", "rb"):
+        apply_pending_import(paths)
+        apply_pending_import(paths)
+        assert (confirmed.pre_import_dir / "sessions.db").exists()
+
+    apply_pending_import(paths)
+
+    _assert_applied(paths, confirmed)
+
+
+def test_giving_up_never_erases_a_copy(pending, monkeypatch):
+    """Where the disk has no second names for a file, what is kept aside is a copy."""
+    paths, confirmed = pending
+    monkeypatch.setattr(apply_mod.os, "link", lambda *_args: (_ for _ in ()).throw(OSError("not supported")))
+    monkeypatch.setattr(apply_mod, "_move", lambda *_args: (_ for _ in ()).throw(OSError("held")))
+
+    assert _error(paths).code == "import_failed"
+
+    assert _state(paths) == OLD
+    assert query(confirmed.pre_import_dir / "sessions.db", "SELECT COUNT(*) FROM cards") == [(1,)]
+
+
+# -- two servers in one folder ------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def neighbour(server):
+    """Another server whose database is beside the first one, with its own folders."""
+    paths = AppPaths.from_env({
+        "SESSIONS_DB": str(server.data_dir / "copy.db"), "BOARD_UPLOADS_ROOT": str(server.data_dir / "uploads-2"),
+        "BOARD_ATTACHMENTS_ROOT": str(server.data_dir / "attachments-2"),
+    })
+    shutil.copyfile(server.db, paths.db)
+    write_card_files(paths, image=OLD_IMAGE, notes=OLD_NOTES)
+    return paths
+
+
+def test_an_import_only_reaches_the_server_it_was_confirmed_in(pending, neighbour):
+    paths, confirmed = pending
+
+    assert apply_pending_import(neighbour) is None
+    assert _state(neighbour) == OLD and read_import_state(neighbour)["pending"] is None
+
+    assert apply_pending_import(paths) is not None
+    _assert_applied(paths, confirmed)
+    assert _state(neighbour) == OLD and read_last_import(neighbour) is None
+
+
+def test_a_server_does_not_discard_what_the_other_is_preparing(backup, server, neighbour):
+    staged = stage_import(backup, PASSWORD, server)
+
+    assert apply_pending_import(neighbour) is None
+
+    assert confirm_import(staged.staging_id, [], True, server).staging_id == staged.staging_id
+
+
+def test_imports_confirmed_together_in_both_are_kept_apart(pending, neighbour, backup):
+    paths, confirmed = pending
+    other = confirm_import(stage_import(backup, PASSWORD, neighbour).staging_id, [], True, neighbour)
+
+    apply_pending_import(neighbour)
+    apply_pending_import(paths)
+
+    assert other.pre_import_dir != confirmed.pre_import_dir
+    _assert_applied(paths, confirmed)
+    assert _state(neighbour) == NEW and (other.pre_import_dir / "copy.db").exists()
+
+
+# -- what the screen is told --------------------------------------------------------------------------------------------
+
+
+def test_the_state_says_what_waits_for_the_boot_and_what_failed(pending, backup):
+    paths, confirmed = pending
+    state = read_import_state(paths)
+    assert state["last_error"] is None
+    assert state["pending"]["staging_id"] == confirmed.staging_id
+    assert state["pending"]["pre_import_dir"] == str(confirmed.pre_import_dir)
+    assert "db_sha256" not in state["pending"]
+
+    (paths.staging / confirmed.staging_id / "sessions.db").unlink()
+    _error(paths)
+    state = read_import_state(paths)
+    assert state["pending"] is None and state["last_error"].keys() == {"failed_at"}
+
+    confirm_import(stage_import(backup, PASSWORD, paths).staging_id, [], True, paths)
+    apply_pending_import(paths)
+    assert read_import_state(paths) == {"pending": None, "last_error": None}
 
 
 # -- at boot -----------------------------------------------------------------------------------------------------------

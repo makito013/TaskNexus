@@ -29,10 +29,13 @@ from app.paths import AppPaths
 
 logger = logging.getLogger(__name__)
 
-LAST_ERROR = "import-last-error.json"
 # An antivirus or an indexer may hold a file for a moment on Windows.
 MOVE_ATTEMPTS = 5
 MOVE_WAIT_SECONDS = 0.2
+_PENDING_FIELDS = (
+    "staging_id", "confirmed_at", "secrets_status", "agents_to_reconfigure", "ended_runs", "disabled_automations",
+    "discarded_folders",
+)
 _IN_USE = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 
@@ -43,7 +46,11 @@ class ApplyResult:
 
 
 def last_import_file(paths: AppPaths) -> Path:
-    return paths.data_dir / "runtime" / "last-import.json"
+    return paths.data_dir / "runtime" / f"{paths.own_name('last-import')}.json"
+
+
+def last_error_file(paths: AppPaths) -> Path:
+    return paths.data_dir / f"{paths.own_name('import-last-error')}.json"
 
 
 def apply_pending_import(paths: AppPaths) -> ApplyResult | None:
@@ -54,13 +61,14 @@ def apply_pending_import(paths: AppPaths) -> ApplyResult | None:
     mixed, so the app must not open it; the next call tries to go back again."""
     if not paths.staging.is_dir():
         return None
-    result = _recover(paths)
+    if (finished := _recover(paths)) is not None:
+        return finished
     ready: dict[str, Any] | None = None
     try:
         ready = read_json(paths.staging / READY)
         if ready is None:
             remove_tree(paths.staging)
-            return result
+            return None
         folder = staging_dir(ready.get("staging_id"), paths)
         close_database(paths.db)
         require_own_folders(paths)
@@ -107,6 +115,23 @@ def _check_prepared(folder: Path, ready: dict[str, Any], paths: AppPaths) -> Non
         raise ValueError("the prepared database changed after it was confirmed")
 
 
+def read_import_state(paths: AppPaths) -> dict[str, Any]:
+    """`pending`: the import the next boot will apply, in the form a confirmation shows, or None. `last_error`: the last
+    boot could not apply one, until another import works."""
+    pending = last_error = None
+    try:
+        ready = read_json(paths.staging / READY)
+        if ready is not None and not (paths.staging / JOURNAL).exists():
+            pending = {name: ready[name] for name in _PENDING_FIELDS if name in ready}
+            pending["pre_import_dir"] = str(paths.backups / str(ready["pre_import_name"]))
+        # Only the instant: what happened is in the log, in the words of the system.
+        if (failure := read_json(last_error_file(paths))) is not None:
+            last_error = {"failed_at": failure["failed_at"]}
+    except (OSError, ValueError, KeyError):
+        logger.warning("the state of the imports could not be read", exc_info=True)
+    return {"pending": pending, "last_error": last_error}
+
+
 def read_last_import(paths: AppPaths) -> dict[str, Any] | None:
     """What an import left for the user to do, or None when there was none. An agent leaves the list as soon as it has
     variables again, or is deleted."""
@@ -140,7 +165,7 @@ def _swap(paths: AppPaths, folder: Path, kept: Path, ready: dict[str, Any]) -> N
         name = paths.db.name + suffix
         moves.append({"live": str(paths.data_dir / name), "incoming": None, "kept": str(kept / name)})
     write_json(paths.staging / JOURNAL, {
-        "staging_id": ready["staging_id"], "staged_db": str(staged_db), "moves": moves,
+        "ready": ready, "staged_db": str(staged_db), "moves": moves,
     })
     try:
         for move in moves:
@@ -210,7 +235,7 @@ def _recover(paths: AppPaths) -> ApplyResult | None:
     """Settle an import that was cut by the death of the process."""
     try:
         journal = read_json(paths.staging / JOURNAL)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         raise _rollback_failed(exc) from exc
     if journal is None:
         return None
@@ -218,14 +243,8 @@ def _recover(paths: AppPaths) -> ApplyResult | None:
         logger.warning("an import was interrupted half way: going back to the previous data")
         _undo(paths, journal["moves"])
         return None
-    try:
-        ready = read_json(paths.staging / READY)
-    except ValueError:
-        ready = None
-    if ready is None or ready.get("staging_id") != journal["staging_id"]:
-        _remove_file(paths.staging / JOURNAL)
-        return None
-    return _finish(paths, ready)
+    # Applied. Nothing here depends on `READY`, which another program may be holding.
+    return _finish(paths, journal["ready"])
 
 
 def _undo(paths: AppPaths, moves: list[dict[str, str | None]]) -> None:
@@ -263,18 +282,27 @@ def _give_up(paths: AppPaths, ready: dict[str, Any] | None, cause: Exception) ->
     )
     logger.error("the import could not be applied: %r", cause)
     _best_effort(lambda: write_json(
-        paths.data_dir / LAST_ERROR, {"failed_at": time.time(), "code": error.code, **error.detail},
+        last_error_file(paths), {"failed_at": time.time(), "code": error.code, **error.detail},
     ))
     if ready is not None and isinstance(name := ready.get("pre_import_name"), str):
-        # Maybe a second name of the database in use, which nobody should find and open.
+        # A second name of the database in use, which nobody should find and open. Anything else there is a copy, and
+        # a copy is never erased: it could be the only one.
         kept = paths.backups / name
-        _remove_file(kept / paths.db.name)
+        if _is_same_file(kept / paths.db.name, paths.db):
+            _remove_file(kept / paths.db.name)
         for folder in (kept, *(parent / f".{name}" for parent in _card_folder_parents(paths))):
             _best_effort(lambda: folder.rmdir() if folder.is_dir() else None)
         _remove_incoming(paths, ready.get("staging_id"))
     _remove_file(paths.staging / READY)
     remove_tree(paths.staging)
     return error
+
+
+def _is_same_file(one: Path, other: Path) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
 
 
 def _card_folder_parents(paths: AppPaths) -> set[Path]:
@@ -290,7 +318,8 @@ def _remove_incoming(paths: AppPaths, staging_id: Any) -> None:
 
 
 def _finish(paths: AppPaths, ready: dict[str, Any]) -> ApplyResult:
-    """The new data is in place, so from here on nothing may fail the import."""
+    """The new data is in place, so from here on nothing may fail the import. May run again at the next boots, while
+    another program does not let the staging go."""
     kept = paths.backups / str(ready["pre_import_name"])
     hidden = ("staging_id", "db_sha256", "pre_import_name")
     summary = {
@@ -300,17 +329,32 @@ def _finish(paths: AppPaths, ready: dict[str, Any]) -> ApplyResult:
 
     def write_summary() -> None:
         target = last_import_file(paths)
+        try:
+            if (read_json(target) or {}).get("pre_import_dir") == summary["pre_import_dir"]:
+                return  # written by an earlier boot, and maybe already dismissed by the user
+        except ValueError:
+            pass
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_json(target, summary)
 
     _best_effort(write_summary)
-    _remove_file(paths.data_dir / LAST_ERROR)
+    _remove_file(last_error_file(paths))
     _remove_incoming(paths, ready["staging_id"])
-    # `READY` before the journal: alone, it would ask for an import whose database is gone.
-    _remove_file(paths.staging / READY)
-    _remove_file(paths.staging / JOURNAL)
-    remove_tree(paths.staging)
+    # `READY` before the journal: alone, it would ask for an import whose database is gone. While it cannot be removed
+    # the journal stays, and the next boot comes back here.
+    if _remove_held_file(paths.staging / READY):
+        _remove_file(paths.staging / JOURNAL)
+        remove_tree(paths.staging)
     return ApplyResult(pre_import_dir=kept, summary=summary)
+
+
+def _remove_held_file(path: Path) -> bool:
+    for _attempt in range(MOVE_ATTEMPTS):
+        _remove_file(path)
+        if not path.exists():
+            return True
+        time.sleep(MOVE_WAIT_SECONDS)
+    return False
 
 
 def _remove_file(path: Path) -> None:
