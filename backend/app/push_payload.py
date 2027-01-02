@@ -27,6 +27,10 @@ which is the documented exception to the English-only code convention.
 # losing the notification entirely.
 MAX_BODY_LENGTH = 300
 
+# The pieces the service worker writes the text with in another language (card 440). Shorter than the text: they travel
+# next to it, and in Chinese every character is 3 bytes.
+MAX_PART_LENGTH = 120
+
 # Card 95: the two kinds of attention that notify, and the title of each.
 # The suffix after the label is the whole difference between them.
 _TITLE_SUFFIX_BY_KIND = {
@@ -53,7 +57,13 @@ def build_push_payload(session_key: str, meta: dict | None = None, kind: str = "
     with the same tag replaces the previous one instead of stacking.
     `data.session_key` is what the `notificationclick` handler deep-links
     with.
+
+    `title` and `body` are the whole text in Portuguese, for a service worker
+    that knows no other language. `kind`, `label` and `location` are its
+    pieces, for the one that does (card 440).
     """
+    if kind not in _TITLE_SUFFIX_BY_KIND:
+        kind = "finished"
     meta = meta or {}
     # projectId can contain '/' (sub-projects) but never '::', so the
     # positional split is safe. The third segment (the random suffix of a
@@ -73,7 +83,10 @@ def build_push_payload(session_key: str, meta: dict | None = None, kind: str = "
 
     return {
         "tag": session_key,
-        "title": _truncate(f"{label} {_TITLE_SUFFIX_BY_KIND.get(kind, _TITLE_SUFFIX_BY_KIND['finished'])}"),
+        "title": _truncate(f"{label} {_TITLE_SUFFIX_BY_KIND[kind]}"),
         "body": _truncate(f"Projeto {location}" if location else session_key),
         "data": {"session_key": session_key},
+        "kind": kind,
+        "label": _truncate(label, MAX_PART_LENGTH),
+        "location": _truncate(location, MAX_PART_LENGTH),
     }

@@ -54,7 +54,8 @@ def test_websocket_pty_answers_spawn_failed_and_never_spawns_for_a_chat_row(env)
             frame = ws.receive_json()
 
     assert frame["type"] == "spawn_failed"
-    assert "chat engine" in frame["detail"]
+    assert frame["detail"] == "Session is owned by the chat engine"
+    assert (frame["code"], frame["params"]) == ("terminal_owned_by_chat", {})
     spawn.assert_not_called()
     provision.assert_not_called()
 
@@ -69,6 +70,8 @@ def test_continue_and_paste_report_provisioning_failed_for_a_chat_row(env):
     for response in (continued, pasted):
         assert response.status_code == 200
         assert response.json()["status"] == "provisioning_failed"
+        assert response.json()["detail"] == "Session is owned by the chat engine"
+        assert (response.json()["code"], response.json()["params"]) == ("terminal_owned_by_chat", {})
     spawn.assert_not_called()
 
 

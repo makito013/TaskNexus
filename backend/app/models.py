@@ -12,6 +12,8 @@ from pydantic import (
     field_validator,
 )
 
+from app.api_errors import CodedValueError
+
 
 # Card tipo — an informational field (bug/hotfix/historia), kept in PT-BR by
 # decision for consistency with the other domain fields already in PT-BR in the
@@ -523,7 +525,7 @@ class AppearanceUpdateRequest(BaseModel):
     @classmethod
     def _valid_theme_mode(cls, v: str | None) -> str | None:
         if v is not None and v not in ("dark", "light"):
-            raise ValueError("theme_mode deve ser 'dark' ou 'light'")
+            raise CodedValueError("theme_mode deve ser 'dark' ou 'light'", "theme_mode_invalid")
         return v
 
 
@@ -570,7 +572,7 @@ class NotificationSettingsUpdateRequest(BaseModel):
         from .quiet_hours import parse_time_of_day
 
         if v is not None and parse_time_of_day(v) is None:
-            raise ValueError("horário deve estar no formato HH:MM (24h)")
+            raise CodedValueError("horário deve estar no formato HH:MM (24h)", "time_of_day_invalid")
         return v
 
 
@@ -586,7 +588,7 @@ class PushSubscriptionKeys(BaseModel):
     @classmethod
     def _not_blank(cls, v: str) -> str:
         if not v.strip():
-            raise ValueError("chave de subscription não pode ser vazia")
+            raise CodedValueError("chave de subscription não pode ser vazia", "push_key_empty")
         return v
 
 
@@ -699,13 +701,13 @@ class PushSubscriptionRequest(BaseModel):
         except ValueError:
             # Malformed URL (an unclosed IPv6 bracket, for instance) — must
             # come out as a clean 422, not an exception inside the validator.
-            raise ValueError("endpoint de push malformado") from None
+            raise CodedValueError("endpoint de push malformado", "push_endpoint_malformed") from None
         # https only: every browser push service is TLS, so accepting http://
         # buys nothing and gives an attacker a cleartext target to point at.
         if parts.scheme != "https":
-            raise ValueError("endpoint deve ser uma URL https")
+            raise CodedValueError("endpoint deve ser uma URL https", "push_endpoint_not_https")
         if not host or not _is_known_push_host(host.lower()):
-            raise ValueError("endpoint não pertence a um serviço de push conhecido")
+            raise CodedValueError("endpoint não pertence a um serviço de push conhecido", "push_endpoint_unknown")
         return endpoint
 
 
@@ -987,6 +989,7 @@ class DiscoverResponse(BaseModel):
 class InspectProblem(BaseModel):
     code: str
     message: str
+    params: dict[str, int] = {}
 
 
 class InspectResult(BaseModel):

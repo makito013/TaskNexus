@@ -114,6 +114,32 @@ def test_unknown_synthetic_key_with_an_explicit_agent_is_no_agent(env):
     assert response.json() == {"status": "no_agent", "session_key": f".w1/.p404::{agent_id}"}
 
 
+def test_the_frame_of_an_agent_that_is_not_there_carries_its_code(env):
+    client, _, _ = env
+    agent_id = _create_global_agent(client)
+    with client.websocket_connect(f"/ws/pty/.w1/.p404::{agent_id}") as ws:
+        ws.send_json({"type": "init", "project_id": ".w1/.p404", "agent_id": agent_id, "cols": 80, "rows": 24})
+        frame = ws.receive_json()
+    assert frame["type"] == "spawn_failed"
+    assert frame["detail"] == (
+        f"Agent '{agent_id}' não disponível para o projeto '.w1/.p404' (projeto não elegível ou agente removido)."
+    )
+    assert frame["code"] == "terminal_agent_unavailable"
+    assert frame["params"] == {"agent_id": agent_id, "project_id": ".w1/.p404"}
+
+
+def test_the_frame_of_an_error_of_the_system_has_its_message_and_no_code(env):
+    client, main_mod, _ = env
+    agent_id = _create_global_agent(client)
+    with patch.object(main_mod.pty_manager, "spawn", side_effect=FileNotFoundError("no such executable")):
+        with client.websocket_connect(f"/ws/pty/.w1/.p1::{agent_id}") as ws:
+            ws.send_json({"type": "init", "project_id": ".w1/.p1", "agent_id": agent_id, "cols": 80, "rows": 24})
+            frame = ws.receive_json()
+    assert frame == {
+        "type": "spawn_failed", "session_key": f".w1/.p1::{agent_id}", "detail": "no such executable",
+    }
+
+
 def test_registry_project_without_a_primary_folder_resolves_to_nothing(env):
     _, main_mod, _ = env
     snapshot = main_mod.workspace_store.snapshot

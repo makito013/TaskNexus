@@ -52,6 +52,35 @@ WARNING_CODES = (
     # Card 465: the card was not moved when the work began (`reason` says why).
     "start_move_skipped",
 )
+# What a request can be refused with (card 440): the `code` of an error body, never a list of run codes, though a check made
+# before a run refuses "run now" with the code the run would fail with. The client keeps one text per code, in every
+# language (`serverCodes.test.js`), and a test of the backend refuses a code that is not here.
+REQUEST_CODES = (
+    "automation_not_found", "run_not_found", "layout_not_found", "card_not_found", "column_not_found", "folder_not_found",
+    "project_not_found",
+    "automation_disabled", "automation_has_active_run", "automation_unreadable", "run_already_active",
+    "run_already_finished", "run_not_waiting", "run_not_paused", "questions_pending", "run_not_finished",
+    "run_not_triageable",
+    "validation_error", "internal_error",
+    # The agent and what it may do
+    "agent_unavailable", "agent_kind_unsupported", "agy_cmd_unsupported", "codex_cmd_not_configured",
+    "codex_project_not_trusted", "terminal_shell_unsupported", "approve_all_not_confirmed", "capability_unsupported",
+    "model_not_allowed", "tool_not_allowed", "tool_unknown",
+    # The command, its variables and its folder
+    "command_not_dispatchable", "prompt_too_long", "param_value_required", "variable_missing", "variable_unknown",
+    "variable_not_allowed_for_terminal", "variable_not_allowed_in_command_name", "variable_not_available_for_trigger",
+    "card_required", "card_folder_unavailable", "folder_required", "folder_unavailable",
+    # The limits
+    "max_duration_out_of_range", "idle_end_out_of_range", "retry_max_out_of_range", "max_concurrent_runs_out_of_range",
+    # The trigger, the start and the end
+    "trigger_config_invalid", "field_not_allowed", "schedule_invalid", "schedule_time_invalid",
+    "schedule_interval_too_short", "schedule_in_past", "timezone_invalid", "tzdata_missing",
+    "start_column_is_done", "on_finish_requires_card", "on_finish_move_conflict", "pause_open_destination_conflict",
+    # The grids
+    "source_invalid", "layout_conflict", "layout_id_invalid", "layout_name_invalid", "layout_scope_invalid", "last_layout",
+    "swap_unavailable", "revision_invalid", "panel_invalid", "too_many_layouts", "too_many_panels",
+    "too_many_terminal_panels",
+)
 # Contract C20 (ADR-AUT-32): the warnings that turn a succeeded run into "succeeded with warnings". The others (a skipped
 # move, a switched agent) are told but never change the state. `runner.promote` is the one reader.
 PROMOTING_WARNING_CODES = frozenset({"tools_denied", "slash_command_unknown"})

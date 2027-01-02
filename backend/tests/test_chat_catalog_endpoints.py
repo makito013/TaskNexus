@@ -66,7 +66,8 @@ def test_the_list_joins_project_user_plugin_session_and_builtin_commands(env, ho
 
     assert items["orquestrador-status"] == {
         "name": "orquestrador-status", "description": "Pipeline status", "argument_hint": "[run]",
-        "source": "project", "handling": "dispatch", "disable_model_invocation": False}
+        "source": "project", "handling": "dispatch", "disable_model_invocation": False,
+        "description_is_default": False}
     assert items["pausar-trabalho"]["source"] == "user"
     assert items["superpowers:brainstorming"]["source"] == "plugin"
     assert items["only-live"]["source"] == "session" and items["only-live"]["argument_hint"] == "<x>"

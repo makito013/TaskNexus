@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { installCatalog, showLanguage } from './index.js'
 import { loadCatalog } from './catalogs.js'
 import { commandDescription, toolLabel, variableLabel } from './serverCatalogs.js'
-import { describeServerError, readServerError } from './serverErrors.js'
+import { describeFolderProblem, describeServerError, readServerError } from './serverErrors.js'
 
 installCatalog('en', await loadCatalog('en'))
 installCatalog('en', {
@@ -79,11 +79,21 @@ describe('describeServerError', () => {
   })
 })
 
+describe('describeFolderProblem', () => {
+  it('writes the problem of a folder with its numbers, and keeps the message of an unknown one', async () => {
+    await showLanguage('en')
+    const problem = { path: 'x', code: 'too_long', message: 'Caminho muito longo', params: { max: 1024 } }
+    expect(describeFolderProblem(problem)).toBe('The path is too long (maximum of 1024 characters).')
+    expect(describeFolderProblem({ code: 'brand_new', message: 'Outro problema' })).toBe('Outro problema')
+  })
+})
+
 describe('server catalogs', () => {
   it('translates by name and falls back to what the server sent', async () => {
-    expect(toolLabel({ name: 'Read', label: 'Ler arquivos' })).toBe('Ler arquivos')
+    const label = 'Ler arquivos dentro das pastas do projeto'
+    expect(toolLabel({ name: 'Read', label })).toBe(label)
     await showLanguage('en')
-    expect(toolLabel({ name: 'Read', label: 'Ler arquivos' })).toBe('Read files')
+    expect(toolLabel({ name: 'Read', label })).toBe('Read files')
     expect(toolLabel({ name: 'toString', label: 'Outra' })).toBe('Outra')
     expect(variableLabel({ name: 'card.title', label: 'Nome do card' })).toBe('Card title')
   })

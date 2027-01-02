@@ -3,5 +3,11 @@
   "shell:languageBoot.failed": "Shown in pt-BR, when the texts of the chosen language could not be downloaded at start. {{name}} is the language.",
   "shell:languageBoot.failedEnglish": "Shown after the sentence above for people who do not read Portuguese. English in every catalog.",
   "shell:languageBoot.retry": "Bilingual in pt-BR on purpose: the button next to the two sentences above.",
+  "serverErrors:codes.confirmation_required": "Shared by the chat and by the files of the board: it must be true for both.",
+  "serverErrors:codes.queue_full": "Shared by the chat and by the automations: it must be true for both.",
+  "serverErrors:codes.coluna_inexistente": "{{valid}} is a list of technical names of columns, separated by commas.",
+  "serverErrors:codes.agent_chat_failed": "{{output}} is what the program wrote, in whatever language it came. Keep the commands as they are.",
+  "serverErrors:folderProblems.too_many_folders": "{{max}} counts the main folder and the {{additional}} additional ones.",
+  "serverCatalogs:commands.model": "The texts of this group describe the built-in \"/\" commands of the chat.",
   "serverErrors:detail": "Shown below a generic error. {{message}} is the original text of the server, in whatever language it came."
 }

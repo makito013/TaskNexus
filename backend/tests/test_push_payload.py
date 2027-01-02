@@ -5,9 +5,11 @@ frontend/src/utils/sessionNotifications.test.js, case for case — the two
 implementations are twins and this pair of tables is the only thing stopping
 them from silently drifting apart (Risk R-9).
 """
+import json
+
 import pytest
 
-from app.push_payload import MAX_BODY_LENGTH, build_push_payload
+from app.push_payload import MAX_BODY_LENGTH, MAX_PART_LENGTH, build_push_payload
 
 
 def test_tag_is_the_session_key_so_one_session_never_stacks_two_notifications():
@@ -92,6 +94,21 @@ def test_an_unknown_kind_falls_back_to_finished():
 def test_data_carries_the_session_key_for_the_deep_link():
     payload = build_push_payload("meu-projeto::claude")
     assert payload["data"] == {"session_key": "meu-projeto::claude"}
+
+
+@pytest.mark.parametrize("kind, sent", [("finished", "finished"), ("question", "question"), ("bogus", "finished")])
+def test_the_pieces_of_the_text_go_next_to_it(kind, sent):
+    payload = build_push_payload("cliente/site::claude", {"display_name": "Bugfix"}, kind=kind)
+    assert (payload["kind"], payload["label"], payload["location"]) == (sent, "Bugfix", "cliente/site · claude")
+
+
+def test_the_whole_payload_fits_the_push_services_with_long_chinese_names():
+    """They refuse ~4KB, encryption included. Measured in bytes, as `_send_one` writes it."""
+    name = "漢" * 5000
+    payload = build_push_payload(f"{'客' * 120}::{'a' * 64}::x7f2ab", {"display_name": name}, kind="question")
+    assert len(payload["label"]) == MAX_PART_LENGTH and payload["label"].endswith("…")
+    assert len(payload["location"]) == MAX_PART_LENGTH
+    assert len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) <= 3500
 
 
 def test_an_absurdly_long_custom_name_is_truncated_instead_of_blowing_the_payload():

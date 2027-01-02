@@ -110,7 +110,9 @@ def _send_one(subscription: dict, payload: dict, vapid_keys, timeout: float) -> 
             "endpoint": subscription["endpoint"],
             "keys": {"p256dh": subscription["p256dh"], "auth": subscription["auth"]},
         },
-        data=json.dumps(payload),
+        # Real characters, not \uXXXX: an escaped name costs twice the bytes in Chinese, and the limit is ~4KB.
+        # pywebpush encodes the text as UTF-8.
+        data=json.dumps(payload, ensure_ascii=False),
         vapid_private_key=_build_signer(vapid_keys.private_pem),
         # A fresh dict per call on purpose: pywebpush writes the endpoint's
         # origin into `aud`, so a shared dict would carry the first

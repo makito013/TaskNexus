@@ -108,6 +108,9 @@ async def test_payload_is_serialized_as_json_with_the_vapid_claims(fake_webpush)
     await send_push_to_all(PAYLOAD, store=FakeStore([_subscription("a")]), vapid_keys=VAPID)
     kwargs = fake_webpush.call_args.kwargs
     assert json.loads(kwargs["data"]) == PAYLOAD
+    # Real characters: escaped ones would double the bytes of a name in Chinese.
+    await send_push_to_all({"label": "漢字"}, store=FakeStore([_subscription("a")]), vapid_keys=VAPID)
+    assert fake_webpush.call_args.kwargs["data"] == '{"label": "漢字"}'
     # NOT the PEM string: pywebpush would base64-decode that and parse it as
     # DER. See _build_signer.
     assert kwargs["vapid_private_key"].__class__.__name__ == "Vapid02"

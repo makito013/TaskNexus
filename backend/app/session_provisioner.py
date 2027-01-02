@@ -29,6 +29,7 @@ import subprocess
 import uuid
 from typing import Any, Awaitable, Callable
 
+from .api_errors import CodedOSError
 from .command_runner import run_capture
 
 # `create-chat` timeout. 10s rather than 5: this is a network call (the CLI talks
@@ -53,7 +54,7 @@ _UUID_LINE = re.compile(
 )
 
 
-class SessionProvisioningError(OSError):
+class SessionProvisioningError(CodedOSError):
     """Failure while provisioning an agent's session id.
 
     Inherits from `OSError` ON PURPOSE, not from `Exception`: the `pty_endpoint`
@@ -133,7 +134,8 @@ async def _create_cursor_chat(agent, cwd: str) -> str:
         raise SessionProvisioningError(
             "Não foi possível criar um chat no Cursor: o agente está cadastrado "
             "sem comando. Informe o caminho do executável 'cursor-agent' no "
-            "campo de comando do agente."
+            "campo de comando do agente.",
+            "agent_chat_command_missing",
         )
 
     argv = [agent.cmd[0], "create-chat"]
@@ -151,7 +153,9 @@ async def _create_cursor_chat(agent, cwd: str) -> str:
         raise SessionProvisioningError(
             f"Não foi possível criar um chat no Cursor: tempo esgotado após "
             f"{CURSOR_CREATE_CHAT_TIMEOUT_SECONDS:.0f}s. Verifique se "
-            f"'{argv[0]}' está instalado e autenticado (cursor-agent status)."
+            f"'{argv[0]}' está instalado e autenticado (cursor-agent status).",
+            "agent_chat_timeout",
+            {"seconds": round(CURSOR_CREATE_CHAT_TIMEOUT_SECONDS), "command": argv[0]},
         ) from exc
 
     # FileNotFoundError/NotADirectoryError/PermissionError are deliberately NOT
@@ -164,15 +168,26 @@ async def _create_cursor_chat(agent, cwd: str) -> str:
             f"Não foi possível criar um chat no Cursor: '{argv[0]} create-chat' "
             f"terminou com código {result.exit_code}. "
             f"Verifique se o Cursor está autenticado (cursor-agent status). "
-            f"Saída de erro: {_truncate(result.stderr)}"
+            f"Saída de erro: {_truncate(result.stderr)}",
+            "agent_chat_failed",
+            {"command": argv[0], "exit_code": result.exit_code, "output": _truncate(result.stderr)},
         )
 
     chat_id = _extract_chat_id(result.stdout)
     if chat_id is None:
+        output = _truncate(result.stdout)
+        if not output:
+            raise SessionProvisioningError(
+                f"Não foi possível criar um chat no Cursor: '{argv[0]} create-chat' "
+                f"não devolveu um id de chat reconhecível. Saída recebida: (vazia)",
+                "agent_chat_no_output",
+                {"command": argv[0]},
+            )
         raise SessionProvisioningError(
             f"Não foi possível criar um chat no Cursor: '{argv[0]} create-chat' "
-            f"não devolveu um id de chat reconhecível. "
-            f"Saída recebida: {_truncate(result.stdout) or '(vazia)'}"
+            f"não devolveu um id de chat reconhecível. Saída recebida: {output}",
+            "agent_chat_id_missing",
+            {"command": argv[0], "output": output},
         )
     return chat_id
 

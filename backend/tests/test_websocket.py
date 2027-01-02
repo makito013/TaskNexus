@@ -1524,7 +1524,8 @@ async def test_provisioning_failure_sends_spawn_failed_and_keeps_socket_open():
               "Verifique se 'cursor-agent' esta instalado e autenticado.")
 
     with patch("app.main.provision_session_id", new_callable=AsyncMock,
-               side_effect=SessionProvisioningError(detail)):
+               side_effect=SessionProvisioningError(
+                   detail, "agent_chat_timeout", {"seconds": 10, "command": "cursor-agent"})):
         with patch("app.main._resolve_agent", return_value=(None, _cursor_agent(), ".")):
             task = asyncio.create_task(pty_endpoint(ws, session_key))
             await asyncio.sleep(0.3)
@@ -1539,6 +1540,8 @@ async def test_provisioning_failure_sends_spawn_failed_and_keeps_socket_open():
             # A mensagem é renderizada no terminal do usuário — precisa chegar
             # inteira, não como um "OSError" genérico.
             assert "Nao foi possivel criar um chat no Cursor" in frame["detail"]
+            assert frame["code"] == "agent_chat_timeout"
+            assert frame["params"] == {"seconds": 10, "command": "cursor-agent"}
 
             # Nada meio-criado: sem id no store, então a próxima tentativa cai
             # limpa no fluxo de sessão nova.
@@ -1752,7 +1755,7 @@ def test_continue_endpoint_reports_provisioning_failure_without_5xx(client):
     from app.session_provisioner import SessionProvisioningError
 
     with patch("app.main.provision_session_id", new_callable=AsyncMock,
-               side_effect=SessionProvisioningError("Falha ao criar chat no Cursor.")):
+               side_effect=SessionProvisioningError("Falha ao criar chat no Cursor.", "agent_chat_command_missing")):
         r = client.post("/api/sessions/meu-projeto/continue")
 
     assert r.status_code == 200, "o contrato é nunca 4xx/5xx, nem quando o CLI falha"
@@ -1761,6 +1764,7 @@ def test_continue_endpoint_reports_provisioning_failure_without_5xx(client):
     # sua", mas a causa é diferente (agente inexistente vs. CLI do agente falhou).
     assert body["status"] == "provisioning_failed"
     assert "Cursor" in body["detail"]
+    assert (body["code"], body["params"]) == ("agent_chat_command_missing", {})
 
 
 def test_paste_endpoint_reports_provisioning_failure_without_5xx(client):
@@ -1769,11 +1773,12 @@ def test_paste_endpoint_reports_provisioning_failure_without_5xx(client):
     from app.session_provisioner import SessionProvisioningError
 
     with patch("app.main.provision_session_id", new_callable=AsyncMock,
-               side_effect=SessionProvisioningError("Falha ao criar chat no Cursor.")):
+               side_effect=SessionProvisioningError("Falha ao criar chat no Cursor.", "agent_chat_command_missing")):
         r = client.post("/api/sessions/meu-projeto/paste", json={"text": "algo"})
 
     assert r.status_code == 200
     assert r.json()["status"] == "provisioning_failed"
+    assert (r.json()["code"], r.json()["params"]) == ("agent_chat_command_missing", {})
 
 
 # ==========================================================================
@@ -1815,7 +1820,7 @@ async def test_session_lock_is_released_when_provisioning_raises():
             return existing_id
         calls.append(len(calls))
         if len(calls) == 1:
-            raise SessionProvisioningError("create-chat falhou na primeira vez.")
+            raise SessionProvisioningError("create-chat falhou na primeira vez.", "agent_chat_command_missing")
         return chat_id
 
     def fake_spawn(key, cmd, **kwargs):

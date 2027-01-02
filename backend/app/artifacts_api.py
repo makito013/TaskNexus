@@ -27,12 +27,13 @@ import logging
 import os
 import time
 import unicodedata
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Mapping, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from app import file_serving
+from app.api_errors import CodedError, CodedHTTPException, code_fields
 from app.agent_discovery import (
     _EXCLUDED as _EXCLUDED_PROJECT_DIRS,
     cliente_id_from_projeto_id,
@@ -86,12 +87,12 @@ _IGNORED_DIRS = frozenset({
 _PROJECT_MARKERS = (".claude", ".gemini", ".codex")
 
 
-class ArtifactError(Exception):
+class ArtifactError(CodedError):
     """Recusa legível: `message` vai para a tela/agente, `status_code` para a
     rota do usuário (o hook do agente responde 200 com success=false)."""
 
-    def __init__(self, message: str, status_code: int):
-        super().__init__(message)
+    def __init__(self, message: str, status_code: int, code: str, params: Mapping[str, Any] | None = None):
+        super().__init__(message, code, params)
         self.message = message
         self.status_code = status_code
 
@@ -99,12 +100,12 @@ class ArtifactError(Exception):
 def _error(exc: ArtifactError) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,
-        content={"success": False, "error": exc.message},
+        content={"success": False, "error": exc.message, **code_fields(exc)},
     )
 
 
 def _not_found() -> JSONResponse:
-    return JSONResponse(status_code=404, content={"success": False, "error": ARTIFACT_NOT_FOUND})
+    return _error(ArtifactError(ARTIFACT_NOT_FOUND, 404, "artifact_not_found"))
 
 
 def _optional_text(value: Any) -> str | None:
@@ -133,19 +134,19 @@ def _inspect_file(project_root: str, caminho: Any) -> dict:
     # Sem caminho é pedido malformado (400), não recusa de regra: o
     # `resolve_safe_path` classificaria como 403 (InvalidPathError).
     if not isinstance(caminho, str) or not caminho.strip():
-        raise ArtifactError("Informe o caminho do arquivo.", 400)
+        raise ArtifactError("Informe o caminho do arquivo.", 400, "path_required")
     if artifact_kind_for(caminho.strip()) is None:
-        raise ArtifactError(UNSUPPORTED_KIND_ERROR, 400)
+        raise ArtifactError(UNSUPPORTED_KIND_ERROR, 400, "artifact_kind_unsupported")
     try:
         real = resolve_safe_path(project_root, caminho)
     except OSError as exc:
         shown = caminho.strip() if isinstance(caminho, str) else ""
         error = file_serving.http_error(exc, shown)
-        raise ArtifactError(error.detail, error.status_code) from None
+        raise ArtifactError(error.detail, error.status_code, error.code, error.params) from None
     rel = to_relative_posix(os.path.realpath(project_root), real)
     kind = artifact_kind_for(rel)
     if kind is None:
-        raise ArtifactError(UNSUPPORTED_KIND_ERROR, 400)
+        raise ArtifactError(UNSUPPORTED_KIND_ERROR, 400, "artifact_kind_unsupported")
     st = os.stat(real)
     meta = extract_meta(real)
     return {
@@ -343,7 +344,10 @@ class ArtifactService:
             if project_id:
                 path = await asyncio.to_thread(self._find_project_path, project_id)
             if path is None:
-                raise ArtifactError(f"Projeto da sessão não encontrado: {project_id}", 404)
+                raise ArtifactError(
+                    f"Projeto da sessão não encontrado: {project_id}", 404,
+                    "session_project_not_found", {"project_id": project_id},
+                )
             project_path = path
         return await self.publish(
             project_id,
@@ -390,11 +394,13 @@ class ArtifactService:
 
     async def find_project_path(self, project_id: Any) -> str:
         if not isinstance(project_id, str) or not project_id.strip():
-            raise ArtifactError("Informe o projeto (project_id).", 400)
+            raise ArtifactError("Informe o projeto (project_id).", 400, "artifact_project_required")
         project_id = project_id.strip()
         path = await asyncio.to_thread(self._find_project_path, project_id)
         if path is None:
-            raise ArtifactError(f"Projeto não encontrado: {project_id}", 404)
+            raise ArtifactError(
+                f"Projeto não encontrado: {project_id}", 404, "file_project_not_found", {"project_id": project_id}
+            )
         return path
 
     async def publish(
@@ -469,10 +475,11 @@ class ArtifactService:
         """Publica vários arquivos como o usuário. Um caminho ruim não
         derruba os outros: vira uma entrada em `errors`."""
         if not isinstance(caminhos, list) or not caminhos:
-            raise ArtifactError("Informe a lista de caminhos (caminhos).", 400)
+            raise ArtifactError("Informe a lista de caminhos (caminhos).", 400, "artifact_paths_required")
         if len(caminhos) > MAX_CANDIDATES:
             raise ArtifactError(
                 "Importe no máximo {0} arquivos por vez.".format(MAX_CANDIDATES), 400,
+                "artifact_import_limit", {"max": MAX_CANDIDATES},
             )
         project_path = await self.find_project_path(project_id)
         project_id = project_id.strip()
@@ -488,6 +495,7 @@ class ArtifactService:
                 errors.append({
                     "caminho": caminho if isinstance(caminho, str) else str(caminho),
                     "erro": exc.message,
+                    **code_fields(exc),
                 })
                 continue
             created_count += 1 if created else 0
@@ -518,10 +526,10 @@ class ArtifactService:
         if tipo_key and tipo_key != "todos":
             kind = _KIND_FILTERS.get(tipo_key)
             if kind is None:
-                raise ArtifactError("Tipo inválido. Use md, html ou pdf.", 400)
+                raise ArtifactError("Tipo inválido. Use md, html ou pdf.", 400, "artifact_kind_filter_invalid")
         order = (ordem or "recentes").strip().lower()
         if order not in _ORDERS:
-            raise ArtifactError("Ordem inválida. Use recentes ou nome.", 400)
+            raise ArtifactError("Ordem inválida. Use recentes ou nome.", 400, "artifact_order_invalid")
 
         artifacts = await self.store.list_artifacts(
             cliente_id=_optional_text(cliente_id),
@@ -560,7 +568,7 @@ async def _read_json_object(request: Request) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
-_BAD_BODY = ArtifactError("Corpo da requisição inválido.", 400)
+_BAD_BODY = ArtifactError("Corpo da requisição inválido.", 400, "request_body_invalid")
 
 
 def _parse_bool(value: Any, default: bool) -> bool:
@@ -589,7 +597,7 @@ def _parse_window_days(value: str | None) -> int | None:
         return None
     text = value.strip()
     if not text.isascii() or not text.isdigit() or not 1 <= int(text) <= MAX_WINDOW_DAYS:
-        raise ArtifactError(_BAD_WINDOW, 400)
+        raise ArtifactError(_BAD_WINDOW, 400, "artifact_window_invalid", {"max": MAX_WINDOW_DAYS})
     return int(text)
 
 
@@ -733,7 +741,7 @@ def create_artifacts_router(service: ArtifactService) -> APIRouter:
             return _error(_BAD_BODY)
         titulo = payload.get("titulo")
         if titulo is not None and not _optional_text(titulo):
-            return _error(ArtifactError("O título não pode ficar vazio.", 400))
+            return _error(ArtifactError("O título não pode ficar vazio.", 400, "artifact_title_required"))
         clear_description = "descricao" in payload and not _optional_text(payload.get("descricao"))
         artifact = await service.store.update(
             artifact_id,
@@ -758,12 +766,12 @@ def create_artifacts_router(service: ArtifactService) -> APIRouter:
         `content`/`f/` do artefato e da aba com o mesmo código."""
         artifact = await service.store.get(artifact_id)
         if artifact is None:
-            raise HTTPException(status_code=404, detail=ARTIFACT_NOT_FOUND)
+            raise CodedHTTPException(404, ARTIFACT_NOT_FOUND, "artifact_not_found")
         root = await asyncio.to_thread(service.project_root_for, artifact["project_id"])
         if root is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Projeto não encontrado: {artifact['project_id']}",
+            raise CodedHTTPException(
+                404, f"Projeto não encontrado: {artifact['project_id']}",
+                "file_project_not_found", {"project_id": artifact["project_id"]},
             )
         return artifact, root
 

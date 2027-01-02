@@ -21,6 +21,8 @@ import os
 import posixpath
 import sys
 
+from app.api_errors import CodedError
+
 # Quantos bytes do início do arquivo `detect_kind` olha para decidir entre
 # texto e binário. 8 KB é a mesma janela que o git usa para a mesma pergunta.
 HEAD_BYTES = 8192
@@ -39,22 +41,22 @@ HEAD_BYTES = 8192
 # projeto mora no disco.
 
 
-class InvalidPathError(PermissionError):
+class InvalidPathError(CodedError, PermissionError):
     """Caminho vazio ou com caractere proibido (`\\x00`, `\\` fora do Windows)."""
 
 
-class OutsideProjectError(PermissionError):
+class OutsideProjectError(CodedError, PermissionError):
     """O caminho resolve para fora da raiz do projeto."""
 
     def __init__(self, message: str = "Caminho fora do projeto"):
-        super().__init__(message)
+        super().__init__(message, "path_outside_project")
 
 
-class ProtectedFileError(PermissionError):
+class ProtectedFileError(CodedError, PermissionError):
     """O caminho cai na denylist de segredos (`is_denied`)."""
 
     def __init__(self, message: str = "Arquivo protegido (segredos não são exibidos)"):
-        super().__init__(message)
+        super().__init__(message, "file_protected")
 
 
 # --- Contenção ---------------------------------------------------------------
@@ -104,12 +106,12 @@ def _normalize_separators(caminho: str) -> str:
       tool não passa por ele, por isso a checagem existe aqui também.
     """
     if not isinstance(caminho, str) or not caminho.strip():
-        raise InvalidPathError("Informe o caminho do arquivo.")
+        raise InvalidPathError("Informe o caminho do arquivo.", "path_required")
     if "\x00" in caminho:
-        raise InvalidPathError("Caminho inválido (caractere proibido).")
+        raise InvalidPathError("Caminho inválido (caractere proibido).", "path_character_invalid")
     if "\\" in caminho:
         if sys.platform != "win32":
-            raise InvalidPathError("Caminho inválido (use / como separador).")
+            raise InvalidPathError("Caminho inválido (use / como separador).", "path_separator_invalid")
         caminho = caminho.replace("\\", "/")
     return caminho.strip()
 

@@ -157,6 +157,8 @@ _SEED_COMMANDS = (
     ("permissions", None, "hidden"),
     ("resume", None, "hidden"),
 )
+# The descriptions the product wrote: while the registry still has one of them, the screen may show it in its language.
+SEED_COMMAND_DESCRIPTIONS = {name: description for name, description, _ in _SEED_COMMANDS if description}
 _SEED_MODELS = (("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"))
 # Models a binary reports sort after the seeds and the user's own ordering.
 _SERVER_INFO_SORT_BASE = 100
