@@ -208,6 +208,8 @@ async def test_cursor_timeout_becomes_session_provisioning_error():
             await provision_session_id(agent, cwd="/proj", existing_id=None)
 
     assert "tempo esgotado" in str(exc_info.value)
+    assert exc_info.value.code == "agent_chat_timeout"
+    assert exc_info.value.params == {"seconds": 10, "command": "cursor-agent"}
     assert "cursor-agent" in str(exc_info.value)
 
 
@@ -225,6 +227,10 @@ async def test_cursor_nonzero_exit_becomes_error_with_stderr_in_detail():
             await provision_session_id(agent, cwd="/proj", existing_id=None)
 
     assert "not logged in" in str(exc_info.value)
+    assert exc_info.value.code == "agent_chat_failed"
+    assert exc_info.value.params == {
+        "command": "cursor-agent", "exit_code": 1, "output": "Error: not logged in",
+    }
 
 
 @pytest.mark.asyncio
@@ -264,8 +270,13 @@ async def test_cursor_unparseable_stdout_becomes_error_never_a_bare_resume(stdou
         "app.session_provisioner.run_capture", new_callable=AsyncMock,
         return_value=_ok(stdout),
     ):
-        with pytest.raises(SessionProvisioningError):
+        with pytest.raises(SessionProvisioningError) as exc_info:
             await provision_session_id(agent, cwd="/proj", existing_id=None)
+
+    output = " ".join(stdout.split())
+    assert str(exc_info.value).endswith(f"Saída recebida: {output or '(vazia)'}")
+    assert exc_info.value.code == ("agent_chat_id_missing" if output else "agent_chat_no_output")
+    assert exc_info.value.params == {"command": "cursor-agent", **({"output": output} if output else {})}
 
 
 @pytest.mark.asyncio
@@ -288,6 +299,7 @@ async def test_empty_agent_cmd_raises_session_provisioning_error_not_index_error
     runner.assert_not_called()
     assert not isinstance(exc_info.value, IndexError)
     assert "sem comando" in str(exc_info.value)
+    assert exc_info.value.code == "agent_chat_command_missing"
 
 
 @pytest.mark.asyncio

@@ -95,6 +95,17 @@ ERROR_PARAMS: dict[str, tuple[str, ...]] = {
     "artifact_window_invalid": ("max",),
     "artifact_title_required": (),
     "request_body_invalid": (),
+    # Terminal: what goes in the `spawn_failed` frame and in the `provisioning_failed` of `/paste` and `/continue`.
+    # An error of the system itself (the executable is not there) has no code: its own message says more.
+    "terminal_key_reserved": (),
+    "terminal_owned_by_chat": (),
+    "project_folder_unavailable": ("project_id",),
+    "terminal_agent_unavailable": ("agent_id", "project_id"),
+    "agent_chat_command_missing": (),
+    "agent_chat_timeout": ("seconds", "command"),
+    "agent_chat_failed": ("command", "exit_code", "output"),
+    "agent_chat_id_missing": ("command", "output"),
+    "agent_chat_no_output": ("command",),
 }
 
 # The same for `problems[]`, what the registry says about each folder typed: a list of its own, because these codes are

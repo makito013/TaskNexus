@@ -809,6 +809,7 @@ class ChatService:
             await self.hub(key).publish("system.notice", {
                 "kind": "folder_skipped",
                 "text": f"{len(skipped)} extra folder(s) of the project are unavailable and were left out.",
+                "count": len(skipped),
             })
         return runtime
 

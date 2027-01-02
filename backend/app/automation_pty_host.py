@@ -15,6 +15,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .api_errors import CodedOSError
 from .process_tree import ProcessIdentity, kill_tree_async, process_identity
 from .pty_manager import PTYProcess
 
@@ -30,7 +31,7 @@ EXIT_POLL_SECONDS = 0.25
 EXIT_GRACE_SECONDS = 1.0
 
 
-class ReservedSessionKeyError(OSError):
+class ReservedSessionKeyError(CodedOSError):
     """A V2 terminal was asked for a key reserved to automation runs. An OSError, so every V2 caller of `_ensure_pty`
     (the WebSocket, `.../continue`, `.../paste`) already turns it into its friendly failure (contingency C18)."""
 

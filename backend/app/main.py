@@ -23,7 +23,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pydantic import ValidationError
 from dotenv import load_dotenv
-from app.api_errors import CodedHTTPException, http_error_from, install_error_handlers
+from app.api_errors import (
+    CodedHTTPException, CodedLookupError, CodedOSError, code_fields, http_error_from, install_error_handlers,
+)
 from app.background_notice import is_keep_running, with_keep_running_instruction
 from app.conversation_store import ConversationStore
 from app.card_file_retention import BoardFilesError, CardFileRetention
@@ -1695,7 +1697,7 @@ async def _ensure_pty_locked(session_key: str, project_id: str, agent_id: str | 
     if is_reserved_automation_key(session_key):
         # The terminals of automation runs live in AutomationPtyHost, never here: a V2 socket on such a key must not
         # spawn anything. An OSError, so the WS, .../continue and .../paste report it without a 500 or a storm (C18).
-        raise ReservedSessionKeyError("this key belongs to an automation run")
+        raise ReservedSessionKeyError("this key belongs to an automation run", "terminal_key_reserved")
     proc = pty_manager.get(session_key)
     if proc and proc.active:
         return proc, False, False, None
@@ -1703,7 +1705,7 @@ async def _ensure_pty_locked(session_key: str, project_id: str, agent_id: str | 
     # A conversation owned by the chat engine never gets a PTY (one engine per
     # key). Callers already map OSError to spawn_failed / provisioning_failed.
     if await store.get_engine(session_key) == "chat":
-        raise OSError("Session is owned by the chat engine")
+        raise CodedOSError("Session is owned by the chat engine", "terminal_owned_by_chat")
 
     proj, agent, cwd = _resolve_agent(project_id, agent_id)
     if (
@@ -1714,7 +1716,9 @@ async def _ensure_pty_locked(session_key: str, project_id: str, agent_id: str | 
         # S-5r: the folder is gone or no longer resolves to the canonical path
         # validated at registration (junction/symlink swap). Never spawn there;
         # OSError lands on spawn_failed / provisioning_failed.
-        raise OSError(f"Project folder is unavailable: {project_id}")
+        raise CodedOSError(
+            f"Project folder is unavailable: {project_id}", "project_folder_unavailable", {"project_id": project_id}
+        )
     if agent_id and (agent is None or agent.id != agent_id):
         # Um agent_id explícito foi pedido mas _resolve_agent não achou (projeto
         # não "elegível" — sem .claude/.gemini/.codex, então proj.agentes vem vazio —
@@ -1724,9 +1728,10 @@ async def _ensure_pty_locked(session_key: str, project_id: str, agent_id: str | 
         # CLAUDE_CONFIG_DIR próprio (perfil separado) spawna com o perfil
         # padrão errado, sem qualquer aviso. Levantar aqui em vez de deixar
         # passar: caller decide como reportar (ver pty_endpoint).
-        raise LookupError(
+        raise CodedLookupError(
             f"Agent '{agent_id}' não disponível para o projeto '{project_id}' "
-            "(projeto não elegível ou agente removido)."
+            "(projeto não elegível ou agente removido).",
+            "terminal_agent_unavailable", {"agent_id": agent_id, "project_id": project_id},
         )
     claude_sid = await store.get(session_key)
     # Antes desta linha o id era SEMPRE inventado localmente (`uuid4`). Continua
@@ -3744,6 +3749,7 @@ async def continue_session(session_key: str):
             "status": "provisioning_failed",
             "session_key": session_key,
             "detail": str(exc),
+            **code_fields(exc),
         }
     message = "Pode continuar — validei as tarefas pendentes.\r"
     try:
@@ -3777,6 +3783,7 @@ async def paste_to_session(session_key: str, body: PasteRequest):
             "status": "provisioning_failed",
             "session_key": session_key,
             "detail": str(exc),
+            **code_fields(exc),
         }
     try:
         if _input_ends_a_prompt(body.text):
@@ -4269,6 +4276,7 @@ async def pty_endpoint(websocket: WebSocket, session_key: str):
                 "type": "spawn_failed",
                 "session_key": session_key,
                 "detail": str(exc),
+                **code_fields(exc),
             }))
             while True:
                 message = await websocket.receive()

@@ -315,6 +315,22 @@ def test_open_resumes_with_the_stored_id_after_a_close(env):
     assert "session.resumed" in env.kinds(key) or env.engine.last.queries == []
 
 
+def test_the_notice_of_the_folders_left_out_says_how_many(env):
+    resolve = env.main.chat_service.resolve_project
+
+    def with_two_missing(project_ref, agent_id):
+        cwd, add_dirs, _skipped = resolve(project_ref, agent_id)
+        return cwd, add_dirs, ["C:/Users/bob/one", "C:/Users/bob/two"]
+
+    env.main.chat_service.resolve_project = with_two_missing
+    key = env.create()
+    notice = wait_until(lambda: [e for e in env.events(key)["events"] if e["kind"] == "system.notice"])[0]["payload"]
+    assert notice == {
+        "kind": "folder_skipped", "count": 2,
+        "text": "2 extra folder(s) of the project are unavailable and were left out.",
+    }
+
+
 def test_a_spawn_failure_becomes_a_status_and_last_error_without_local_paths(env):
     env.engine.fail_with = SpawnFailed("process_error", "could not start C:\\Users\\bob\\bin\\claude.exe")
     key = env.create()

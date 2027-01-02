@@ -29,7 +29,7 @@ import yaml
 from .engine import is_valid_model
 from .errors import ChatCommandError
 from .runtime import InitInfo
-from .store import ChatStore
+from .store import SEED_COMMAND_DESCRIPTIONS, ChatStore
 
 COMMAND_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9:_-]{0,63}$")
 HANDLINGS = ("dispatch", "ui", "hidden")
@@ -321,10 +321,14 @@ class CommandCatalog:
                 handling = "hidden"
             if handling == "hidden" or (row is not None and not row["enabled"]):
                 continue
+            found = (disk_item.description if disk_item else "") or _text(live_item.get("description"), MAX_DESCRIPTION)
+            registered = _text(row and row["description"], MAX_DESCRIPTION)
             items.append({
                 "name": name,
-                "description": (disk_item.description if disk_item else "")
-                or _text(live_item.get("description"), MAX_DESCRIPTION) or _text(row and row["description"], MAX_DESCRIPTION),
+                "description": found or registered,
+                # The text of the product, which the screen translates; anything else was written by somebody.
+                "description_is_default": not found and bool(registered)
+                and registered == SEED_COMMAND_DESCRIPTIONS.get(name),
                 "argument_hint": (disk_item.argument_hint if disk_item else "")
                 or _text(live_item.get("argumentHint"), MAX_ARGUMENT_HINT) or _text(row and row["argument_hint"], MAX_ARGUMENT_HINT),
                 "source": disk_item.source if disk_item else ("builtin" if row else "session"),

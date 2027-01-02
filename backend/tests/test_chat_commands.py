@@ -210,6 +210,26 @@ async def test_names_only_the_session_knows_are_listed_as_session_and_metadata_p
     assert items["compact"]["source"] == "builtin"
 
 
+async def test_only_the_text_the_product_wrote_is_marked_as_default(tree, store):
+    project, _, home = tree
+    before = await listed(store, home, project)
+    assert before["compact"]["description_is_default"] is True
+    assert before["orquestrador-status"]["description_is_default"] is False  # a file of the project
+
+    live = await listed(store, home, project, live=LIVE)
+    assert live["compact"]["description_is_default"] is False  # the words of the CLI, on a command of ours
+    assert live["clear"]["description_is_default"] is True
+
+    await store.put_commands(validate_command_items([
+        {"name": "compact", "handling": "dispatch", "description": "Meu resumo"},
+        {"name": "clear", "handling": "dispatch"},
+    ]))
+    edited = await listed(store, home, project)
+    assert edited["compact"]["description"] == "Meu resumo"
+    assert edited["compact"]["description_is_default"] is False
+    assert edited["clear"]["description_is_default"] is False  # no text to translate
+
+
 async def test_without_a_live_process_the_list_is_the_disk_and_the_registry(tree, store):
     project, _, home = tree
     items = await listed(store, home, project, live=None)
