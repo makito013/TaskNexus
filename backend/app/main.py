@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pydantic import ValidationError
 from dotenv import load_dotenv
+from app.api_errors import http_error_from, install_error_handlers
 from app.background_notice import is_keep_running, with_keep_running_instruction
 from app.conversation_store import ConversationStore
 from app.card_file_retention import BoardFilesError, CardFileRetention
@@ -799,6 +800,7 @@ class RejectBackslashPathMiddleware:
 
 
 app = FastAPI(title="TaskNexus API", lifespan=lifespan)
+install_error_handlers(app)
 # Read after `load_dotenv()` and rebuilt on every reload of this module (the test fixtures reload it).
 guard_policy = GuardPolicy.from_env()
 # CORS only for the origins the operator listed in CHAT_ALLOWED_ORIGINS (the V2/V3 are same-origin and
@@ -1890,7 +1892,7 @@ async def register_push_subscription(body: PushSubscriptionRequest):
             user_agent=body.user_agent,
         )
     except TooManySubscriptionsError as exc:
-        raise HTTPException(status_code=429, detail=str(exc))
+        raise http_error_from(exc, 429)
     return {"status": "subscribed", "endpoint": body.endpoint}
 
 

@@ -4,6 +4,8 @@ import time
 
 import aiosqlite
 
+from app.api_errors import CodedError
+
 # Ceiling on how many devices may be registered at once. This is a personal
 # install: a handful of browsers, never a fleet. The cap is a cost bound, not
 # a quota — send_push_to_all() walks the table SEQUENTIALLY with a
@@ -12,7 +14,7 @@ import aiosqlite
 MAX_SUBSCRIPTIONS = 20
 
 
-class TooManySubscriptionsError(RuntimeError):
+class TooManySubscriptionsError(CodedError, RuntimeError):
     """Raised by upsert() when registering a NEW endpoint would push the
     table past MAX_SUBSCRIPTIONS. Refreshing an endpoint that is already
     registered never raises: a legitimate device must not lose the ability
@@ -140,7 +142,9 @@ class PushSubscriptionStore:
         if not is_refresh:
             raise TooManySubscriptionsError(
                 f"limite de {MAX_SUBSCRIPTIONS} dispositivos registrados atingido; "
-                "remova um dispositivo antes de registrar outro"
+                "remova um dispositivo antes de registrar outro",
+                "push_device_limit",
+                {"max": MAX_SUBSCRIPTIONS},
             )
 
     async def list_all(self) -> list[dict]:

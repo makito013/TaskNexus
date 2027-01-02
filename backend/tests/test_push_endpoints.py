@@ -213,6 +213,7 @@ def test_register_subscription_answers_429_past_the_cap(client, monkeypatch):
     body = _subscription_body(endpoint="https://fcm.googleapis.com/fcm/send/dev-overflow")
     r = client.post("/api/push/subscriptions", json=body)
     assert r.status_code == 429
+    assert (r.json()["code"], r.json()["params"]) == ("push_device_limit", {"max": 2})
     assert r.json()["detail"]
 
 
