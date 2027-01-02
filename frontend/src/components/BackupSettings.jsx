@@ -8,7 +8,7 @@ import {
   REPLACE_WARNING, RESTART_FALLBACK, automationNotices, countRows, exportMissingText, originText, passwordErrors,
   pathItemsText, reviewNotices,
 } from '../utils/backupText.js';
-import { formatBytes } from '../utils/viewerPaths.js';
+import { formatBytes } from '../features/viewer/viewerPaths.js';
 
 const BORDER = '1px solid var(--v2-border, var(--border-strong, #2a2a2a))';
 const TEXT = 'var(--v2-text, var(--text-primary, #e0e0e0))';
