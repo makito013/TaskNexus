@@ -4,6 +4,7 @@ final fields of the attempt on every end, and the codex trust precondition."""
 from __future__ import annotations
 
 import asyncio
+import sys
 import tempfile
 import time
 
@@ -20,6 +21,11 @@ from tests.test_automation_pty_executor import (  # noqa: F401 - fixtures
     _automation, _final_run, _started, executors, host, rig, spec, world,
 )
 from tests.test_automation_pty_host import FakeProcess
+
+needs_windows_folder_keys = pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the trust fixture writes the folder in lower case with backslashes, which only Windows reads as the same folder",
+)
 
 
 # -- the real app ---------------------------------------------------------------------------------------------------
@@ -192,6 +198,7 @@ async def test_shutdown_returns_after_a_kill_that_was_cancelled_midway():
 
 
 @pytest.mark.asyncio
+@needs_windows_folder_keys
 async def test_a_repeated_notify_and_a_later_exit_finish_the_run_once(rig):
     finished = []
     rig.runner.events.subscribe(lambda topic, payload: finished.append(payload) if topic == "run.finished" else None)
@@ -212,6 +219,7 @@ async def test_a_repeated_notify_and_a_later_exit_finish_the_run_once(rig):
 
 
 @pytest.mark.asyncio
+@needs_windows_folder_keys
 async def test_a_mismatched_echo_then_silence_is_no_turn_end_and_records_the_failed_proof(rig, monkeypatch):
     automation = await _automation(rig.store, "codex", "reply ok")
     await rig.store.update_automation(automation["id"], {"idle_end_seconds": 1})
@@ -232,6 +240,7 @@ async def test_a_mismatched_echo_then_silence_is_no_turn_end_and_records_the_fai
 
 
 @pytest.mark.asyncio
+@needs_windows_folder_keys
 async def test_a_codex_process_that_exits_first_records_its_exit_code(rig):
     automation = await _automation(rig.store, "codex", "reply ok")
     run = await rig.runner.enqueue(automation["id"], TriggerContext(source="manual"))

@@ -161,7 +161,9 @@ def test_row5_a_read_outside_the_folders_is_denied_even_when_listed(folders, mod
     {"pattern": "../**/*"},
     {"pattern": "src/../../x"},
     {"path": "~/secrets"},
-    {"path": "..\\outside"},
+    pytest.param({"path": "..\\outside"}, marks=pytest.mark.skipif(
+        os.name != "nt", reason="the backslash is an ordinary character of a file name on macOS and Linux",
+    )),
 ])
 def test_row5_a_glob_that_escapes_by_its_pattern_or_path_is_denied(folders, mode, tool_input):
     assert verdict(folders, mode, "Glob", tool_input, allowed=["Glob"]) == ("deny", REASON_OUTSIDE)

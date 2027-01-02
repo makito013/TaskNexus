@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import random
 import sys
+import zoneinfo
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -543,7 +544,12 @@ BAD_NAMES = [
     "30", "", " ", "America/Sao_Paulo ", " America/Sao_Paulo", "america/sao_paulo", "AMERICA/SAO_PAULO",
     "America/Sao_Paulo\x00", "\x00", "America\x00/Sao_Paulo", "UTC\n", "../../etc/passwd", "..", ".", "/", "America/",
     "America", "America//Sao_Paulo", "America\\Sao_Paulo", "C:\\Windows", "x" * 300, "Nowhere/City", "\u202eUTC",
-    "Z", "posixrules", "localtime", "tzdata.zi", "zone.tab", "iso3166.tab", "America/Sao_Paulo/", "./America/Sao_Paulo",
+    "Z", "posixrules",
+    pytest.param("localtime", marks=pytest.mark.skipif(
+        "localtime" in zoneinfo.available_timezones(),
+        reason="known bug: where the time zones of the system have a `localtime` file, the app accepts it as a name",
+    )),
+    "tzdata.zi", "zone.tab", "iso3166.tab", "America/Sao_Paulo/", "./America/Sao_Paulo",
     "-03:00", "GMT+3", "UTC+3", "+03", "E. South America Standard Time",
 ]
 

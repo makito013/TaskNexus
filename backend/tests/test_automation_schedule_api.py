@@ -694,9 +694,15 @@ def test_new_routes_pass_request_guard(sched, method, path, body):
 # -- carry-over of the phase B review (phase C) ---------------------------------------------------------------------
 
 
-def test_a_rename_after_a_zone_change_keeps_the_stored_zone_so_the_pass_sees_the_change(sched):
+def test_a_rename_after_a_zone_change_keeps_the_stored_zone_so_the_pass_sees_the_change(sched, monkeypatch):
     """Ressalva 1: a PUT that only renames, after the zone changed with no pass in between, keeps `schedule_zone`; the
     next pass then takes the change-of-zone path (no run, no missed, the schedule recomputed on the new zone)."""
+    async def no_pass(_now):
+        pass
+
+    run_pass = sched.main.time_triggers.run_pass
+    # Saving wakes the scheduler, and its own pass could see the new zone before the rename does.
+    monkeypatch.setattr(sched.main.time_triggers, "run_pass", no_pass)
     body = created(sched, trigger_config={"kind": "daily", "at": "09:00"})
     assert sched.sql("SELECT schedule_zone FROM automations WHERE id = ?", (body["id"],)) == [("America/Sao_Paulo",)]
     sched.main.automation_clock.configure("America/New_York")
@@ -707,7 +713,7 @@ def test_a_rename_after_a_zone_change_keeps_the_stored_zone_so_the_pass_sees_the
 
     assert renamed.status_code == 200, renamed.text
     assert sched.sql("SELECT schedule_zone FROM automations WHERE id = ?", (body["id"],)) == [("America/Sao_Paulo",)]
-    sched.client.portal.call(sched.main.time_triggers.run_pass, NOW + 30)
+    sched.client.portal.call(run_pass, NOW + 30)
     zone, checked, next_fire = sched.sql(
         "SELECT schedule_zone, schedule_checked_at, next_fire_at FROM automations WHERE id = ?", (body["id"],),
     )[0]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 import time
 
 import pytest
@@ -135,6 +136,10 @@ def test_an_agent_of_a_kind_without_executor_is_listed_as_unavailable(env):
     assert agents["aider"]["available"] is False and agents["aider"]["reason"] == "agent_kind_unsupported"
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the powershell command only exists on Windows",
+)
 def test_codex_and_terminal_agents_are_available_only_when_configured(env, tmp_path):
     # Phase D: codex and terminal have executors now; what is left is the agent's own command (ADR-AUT-08, R2).
     node, script = tmp_path / "node.exe", tmp_path / "codex.js"
