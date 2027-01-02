@@ -53,10 +53,14 @@ def insert(conn: sqlite3.Connection, table: str, **columns) -> int:
     return conn.execute(f"INSERT INTO {table} ({names}) VALUES ({marks})", tuple(columns.values())).lastrowid
 
 
-def _seed(conn: sqlite3.Connection) -> None:
+def seed(conn: sqlite3.Connection, root: str = CLONE_ROOT, separator: str = "\\") -> None:
+    """The rows of a server whose projects are in `root`, a path of the system that `separator` belongs to."""
+    def under(name: str) -> str:
+        return root + separator + name
+
     now = time.time()
     stamps = {"created_at": now, "updated_at": now}
-    conn.execute("UPDATE app_settings SET projects_root_path = ?", (CLONE_ROOT,))
+    conn.execute("UPDATE app_settings SET projects_root_path = ?", (root,))
     for title in ("First card", "Second card"):
         insert(conn, "cards", titulo=title, projeto_id="Pessoal/site", status="a_fazer", origem="bruno",
                ultima_atualizacao_por="bruno", criado_em=now, atualizado_em=now)
@@ -69,15 +73,16 @@ def _seed(conn: sqlite3.Connection) -> None:
     workspace = insert(conn, "workspaces", key=".w90", name="Moved", origin="user", **stamps)
     project = insert(conn, "workspace_projects", key=".w90/.p90", workspace_id=workspace, name="Site", origin="user",
                      **stamps)
-    insert(conn, "project_folders", project_id=project, path=CLONE_ROOT + "\\Site",
-           canonical_path=CLONE_ROOT.lower() + "\\site", is_primary=1, position=0, created_at=now)
+    insert(conn, "project_folders", project_id=project, path=under("Site"),
+           canonical_path=under("Site").lower() if separator == "\\" else under("Site"), is_primary=1, position=0,
+           created_at=now)
     for number in (1, 2):
         insert(conn, "chat_sessions", session_key=f"chat-{number}", project_ref="Pessoal/site", agent_id="claude-1",
-               cli_path=CLONE_ROOT + "\\claude.exe", cli_version="2.1.0", cwd=CLONE_ROOT + "\\Site",
-               add_dirs=json.dumps([CLONE_ROOT + "\\Docs"]), runtime_owner_pid=4321, **stamps)
+               cli_path=under("claude.exe"), cli_version="2.1.0", cwd=under("Site"),
+               add_dirs=json.dumps([under("Docs")]), runtime_owner_pid=4321, **stamps)
     insert(conn, "global_agents", id="claude-1", nome="Dev", papel="Dev", ia="claude",
-           cmd=json.dumps([CLONE_ROOT + "\\claude.exe", "--verbose"]),
-           env=json.dumps({"ANTHROPIC_AUTH_TOKEN": AGENT_TOKEN, "CLAUDE_CONFIG_DIR": CLONE_ROOT + "\\.claude"}),
+           cmd=json.dumps([under("claude.exe"), "--verbose"]),
+           env=json.dumps({"ANTHROPIC_AUTH_TOKEN": AGENT_TOKEN, "CLAUDE_CONFIG_DIR": under(".claude")}),
            **stamps)
     insert(conn, "global_agents", id="gemini-1", nome="QA", papel="QA", ia="gemini", cmd=json.dumps(["gemini"]),
            env=json.dumps({"GEMINI_API_KEY": SECOND_AGENT_TOKEN}), **stamps)
@@ -102,6 +107,17 @@ def _seed(conn: sqlite3.Connection) -> None:
         insert(conn, "vapid_keys", id=1, private_pem=pair["private_pem"], public_key=pair["public_key"], created_at=now)
 
 
+def seeded_database(folder: Path, root: str = CLONE_ROOT, separator: str = "\\") -> Path:
+    """The database of a real boot in `folder` (every store creates its tables), with the rows."""
+    with make_client(folder, root=make_tree(folder / "projects")):
+        pass
+    with closing(sqlite3.connect(folder / "sessions.db")) as conn:
+        seed(conn, root, separator)
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return folder / "sessions.db"
+
+
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch) -> Path:
     """A profile of its own: the temporary folder is inside the real one, which the rules for project folders refuse."""
@@ -114,15 +130,8 @@ def home(tmp_path, monkeypatch) -> Path:
 
 @pytest.fixture(scope="session")
 def _seeded_template(tmp_path_factory) -> Path:
-    """One real boot per session (every store creates its tables), then the rows."""
-    root = tmp_path_factory.mktemp("backup-template")
-    with make_client(root, root=make_tree(root / "projects")):
-        pass
-    with closing(sqlite3.connect(root / "sessions.db")) as conn:
-        _seed(conn)
-        conn.commit()
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    return root / "sessions.db"
+    """One real boot per session, then the rows."""
+    return seeded_database(tmp_path_factory.mktemp("backup-template"))
 
 
 @pytest.fixture
