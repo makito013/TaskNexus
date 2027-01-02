@@ -630,11 +630,14 @@ def test_activity_of_a_project_lists_its_chats_and_marks_the_automation_ones(env
     wait_status(env, started["id"], "succeeded")
     scope = env.main.workspace_store.snapshot and env.main.scope_workspace_key(PROJECT, env.main.workspace_store.snapshot)
 
-    rows = env.client.get(f"/api/monitor/activity?source=project&workspace_key={scope}").json()["rows"]
+    def origins():
+        rows = env.client.get(f"/api/monitor/activity?source=project&workspace_key={scope}").json()["rows"]
+        return {row["id"]: row["origin"] for row in rows}
 
-    origins = {row["id"]: row["origin"] for row in rows}
-    # the automation chat is hidden once its run ends (card 415): only the manual one is listed
-    assert origins[manual] == "manual" and "automation" not in origins.values()
+    # the automation chat is hidden once its run ends (card 415), a moment after the run itself is marked as ended:
+    # only the manual one is listed
+    wait_until(lambda: "automation" not in origins().values())
+    assert origins()[manual] == "manual"
     assert env.client.get("/api/monitor/activity?source=project&workspace_key=ghost").json()["rows"] == []
 
 
