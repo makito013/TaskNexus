@@ -617,6 +617,10 @@ def test_stop_marks_attention_and_pushes_once_per_turn_and_once_per_new_approval
 # -- the agent environment ---------------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="%USERPROFILE% is the syntax of Windows; os.path.expandvars leaves it as it is elsewhere",
+)
 def test_percent_variables_in_the_agent_env_are_expanded_like_the_pty_does(env, monkeypatch):
     monkeypatch.setenv("USERPROFILE", "C:\\Users\\tester")
     env.add_agent(id="work", env={"CLAUDE_CONFIG_DIR": "%USERPROFILE%\\.claude-work", "PLAIN": "x"})

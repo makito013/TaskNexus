@@ -3,6 +3,8 @@ retry fails at the attempt's own preflight (contract C98); `promote` leaves ever
 keeps its edges with the optional folder."""
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from app.automation.executors.base import Closed, PreflightError
@@ -19,6 +21,10 @@ from tests.test_automation_runner_retry import (  # noqa: F401 - `retry_rig` is 
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the trust fixture writes the folder in lower case with backslashes, which only Windows reads as the same folder",
+)
 async def test_codex_preflight_passes_with_trust_then_refuses_after_the_trust_is_lost(world, host):  # noqa: F811
     _, codex, _ = executors(world, host)
     attempt = spec(world, agent_id="codex", prompt="hi")

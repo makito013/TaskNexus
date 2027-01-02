@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 import time
 
 import pytest
@@ -135,6 +136,10 @@ def test_an_agent_of_a_kind_without_executor_is_listed_as_unavailable(env):
     assert agents["aider"]["available"] is False and agents["aider"]["reason"] == "agent_kind_unsupported"
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the powershell command only exists on Windows",
+)
 def test_codex_and_terminal_agents_are_available_only_when_configured(env, tmp_path):
     # Phase D: codex and terminal have executors now; what is left is the agent's own command (ADR-AUT-08, R2).
     node, script = tmp_path / "node.exe", tmp_path / "codex.js"
@@ -625,11 +630,14 @@ def test_activity_of_a_project_lists_its_chats_and_marks_the_automation_ones(env
     wait_status(env, started["id"], "succeeded")
     scope = env.main.workspace_store.snapshot and env.main.scope_workspace_key(PROJECT, env.main.workspace_store.snapshot)
 
-    rows = env.client.get(f"/api/monitor/activity?source=project&workspace_key={scope}").json()["rows"]
+    def origins():
+        rows = env.client.get(f"/api/monitor/activity?source=project&workspace_key={scope}").json()["rows"]
+        return {row["id"]: row["origin"] for row in rows}
 
-    origins = {row["id"]: row["origin"] for row in rows}
-    # the automation chat is hidden once its run ends (card 415): only the manual one is listed
-    assert origins[manual] == "manual" and "automation" not in origins.values()
+    # the automation chat is hidden once its run ends (card 415), a moment after the run itself is marked as ended:
+    # only the manual one is listed
+    wait_until(lambda: "automation" not in origins().values())
+    assert origins()[manual] == "manual"
     assert env.client.get("/api/monitor/activity?source=project&workspace_key=ghost").json()["rows"] == []
 
 

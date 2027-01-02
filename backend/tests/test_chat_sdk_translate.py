@@ -4,6 +4,7 @@ translated into `EngineMessage`. Skipped where the package is not installed (the
 from __future__ import annotations
 
 import asyncio
+import sys
 
 import pytest
 
@@ -11,6 +12,11 @@ from app.chat import engine as engine_module
 from app.chat.engine import ArgvValueError, ChatSpec, EngineCallbacks
 from app.chat.sdk_engine import AgentSdkEngine, SdkTranslator
 from tests.test_chat_argv_validation import CALLBACKS, EVIL, GOOD_UUID, _spec
+
+needs_drive_paths = pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the folders of the test are drive paths (C:/work/proj), which are not absolute on macOS and Linux",
+)
 
 sdk = pytest.importorskip("claude_agent_sdk")
 
@@ -59,6 +65,7 @@ def test_control_without_the_validator_the_sdk_still_carries_the_raw_value_to_th
     assert evil not in argv
 
 
+@needs_drive_paths
 def test_a_valid_spec_builds_the_expected_argv_and_nothing_else():
     argv = _argv(_spec(model="haiku", add_dirs=["C:/work/b"], permission_mode="plan"))
 
@@ -141,6 +148,7 @@ def test_the_gates_of_the_product_fail_closed_and_the_connector_gate_keeps_its_d
     assert on_failure["mcp__claude_ai_.*"] is None
 
 
+@needs_drive_paths
 def test_there_is_one_edit_gate_that_covers_every_editing_tool_and_names_the_reason():
     """Matchers of the same event run in parallel, so a second gate over the same tools would
     race the first one on which reason the card shows."""
@@ -164,6 +172,7 @@ def test_there_is_one_edit_gate_that_covers_every_editing_tool_and_names_the_rea
     assert _run_hook(options, gate, "NotebookEdit", {"notebook_path": "C:/work/proj/n.ipynb"}) == {}
 
 
+@needs_drive_paths
 def test_the_edit_gate_covers_the_extra_folders_of_the_conversation():
     options = _hook_options(_spec(add_dirs=["C:/work/extra"]))
     gate = "Edit|MultiEdit|NotebookEdit|Write"
@@ -176,6 +185,7 @@ def test_the_edit_gate_covers_the_extra_folders_of_the_conversation():
     assert _run_hook(options, gate, "Write", {"file_path": "C:/work/extra/notes.md"}) == {}
 
 
+@needs_drive_paths
 def test_the_edit_gate_hook_does_not_resolve_paths_on_the_event_loop(monkeypatch):
     import threading
 
@@ -201,6 +211,7 @@ def test_the_edit_gate_hook_does_not_resolve_paths_on_the_event_loop(monkeypatch
     assert threads and loop_thread not in threads
 
 
+@needs_drive_paths
 def test_a_hook_that_has_no_opinion_answers_an_empty_dict_never_none():
     """With `on_failure="block"` a callback that returns None blocks the tool."""
     options = _hook_options()
@@ -286,6 +297,7 @@ def test_in_full_access_the_edit_gate_lets_edits_anywhere_through(tool, tool_inp
     assert _run_hook(options, EDIT_GATE, tool, tool_input, permission_mode="acceptEdits") == {}
 
 
+@needs_drive_paths
 def test_leaving_full_access_turns_the_gates_back_on_at_once():
     modes = {"mode": "fullAccess"}
     options = _hook_options(current_permission_mode=lambda: modes["mode"])

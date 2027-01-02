@@ -96,7 +96,8 @@ certs/
 # runtime, não faz parte do produto. Escopo mínimo: só attachments/.
 .escritorio/attachments/
 
-# Card file attachments from the Board (real user uploads, runtime data).
+# Card files from the Board: pictures and attachments (real user uploads, runtime data).
+backend/board_uploads/
 backend/board_attachments/
 
 # Chat rollback archives (backend/scripts/revert_chat_sessions.py): raw event and
@@ -104,3 +105,21 @@ backend/board_attachments/
 backend/sessions.db.chat-archive-*
 # Any other name a person gives the archive (`--archive chat-archive.json`)
 chat-archive*.json
+
+# Backups (backend/app/backup): every one of these holds personal data
+backend/import-staging*/
+backend/backups/
+backend/runtime/
+.pre-import-*/
+.import-incoming-*/
+*.tnxbak
+*.tnxbak.part
+import-last-error*.json
+
+# Desktop and mobile shell: build output and signing material
+shell/src-tauri/target/
+shell/src-tauri/gen/apple/
+shell/ios.local.json
+keystore.properties
+*.jks
+*.keystore

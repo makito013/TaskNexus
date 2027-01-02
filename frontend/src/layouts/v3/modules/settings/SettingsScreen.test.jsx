@@ -87,6 +87,7 @@ describe('SettingsScreen', () => {
       ['Assistente', '/settings?section=assistant'],
       ['Notificações', '/settings?section=notifications'],
       ['Board', '/settings?section=board'],
+      ['Backup', '/settings?section=backup'],
     ])
     const panels = () => screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent)
     expect(panels()).toEqual(['Geral'])

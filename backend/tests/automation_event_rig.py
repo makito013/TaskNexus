@@ -156,21 +156,24 @@ class Rig:
             started = {spec.run_id for ex in (self.executor, self.codex, self.terminal) for spec in ex.specs}
             if not set(self.runner._queues) <= started:
                 continue  # an attempt is still starting
+            if self.runner._clock_monotonic() < self.runner._hold_until:
+                return  # an attempt found no room: nothing opens until the test moves the clock
             due = await self.store.next_queued(self.clock())
             if due is None or len(self.runner._queues) >= self.runner.max_concurrent:
                 return
         raise AssertionError("the pump never went idle")
 
     async def finish_all(self, executor=None) -> None:
-        """End every open attempt of an executor as succeeded."""
+        """End every open attempt of an executor as succeeded, the ones the pump opens meanwhile included: a run that
+        ends gives its place to the next of the queue, sometimes before this looks at it."""
         from app.automation.executors.base import TurnEnded
 
         executor = executor or self.executor
-        ended = getattr(executor, "ended", 0)
-        for sink in executor.sinks[ended:]:
-            sink(TurnEnded("ok"))
-        executor.ended = len(executor.sinks)
         for _ in range(200):
+            ended = getattr(executor, "ended", 0)
+            executor.ended = len(executor.sinks)
+            for sink in executor.sinks[ended:executor.ended]:
+                sink(TurnEnded("ok"))
             await asyncio.sleep(0.005)
             if not self.runner._queues:
                 return

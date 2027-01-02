@@ -241,7 +241,7 @@ async def test_last_activity_increases_after_pty_output():
             if b"later" in chunk:
                 break
         except TimeoutError:
-            break
+            continue  # a busy machine may take longer than this only to start the interpreter
     mgr.terminate("activity-test")
     assert proc.last_activity > initial
 

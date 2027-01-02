@@ -3,6 +3,7 @@ import Panel from '../../components/Panel/Panel.jsx'
 import { useAnnounce } from '../../components/StatusAnnouncer/StatusAnnouncer.jsx'
 import { internalLinkHandler } from '../projects/internalLink.js'
 import AssistantSettings from './AssistantSettings.jsx'
+import BackupSettings from './BackupSettings.jsx'
 import BoardSettings from './BoardSettings.jsx'
 import GeneralSettings from './GeneralSettings.jsx'
 import NotificationSettings from './NotificationSettings.jsx'
@@ -14,6 +15,7 @@ const CATEGORIES = [
   { id: 'assistant', label: 'Assistente', Component: AssistantSettings },
   { id: 'notifications', label: 'Notificações', Component: NotificationSettings },
   { id: 'board', label: 'Board', Component: BoardSettings },
+  { id: 'backup', label: 'Backup', Component: BackupSettings },
 ]
 
 const pathOf = (id) => `/settings?section=${id}`

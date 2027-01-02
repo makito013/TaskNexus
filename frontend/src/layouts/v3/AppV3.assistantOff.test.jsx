@@ -416,7 +416,7 @@ describe('a card with questions while the assistant is off', () => {
       { card_id: 5, parent_id: null, titulo: 'Fix login', projeto_id: 'acme/site', count: 1, last_question_id: 8, since: 1 },
     ])
     startOff()
-    await open('/settings')
+    await open('/settings?section=assistant')
     expect(avisos().getAttribute('aria-label')).toBe('Avisos, 1 novos')
     expect(bubble()).toBeNull()
     await press(avisos())

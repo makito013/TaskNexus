@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import sys
 import time
 from types import SimpleNamespace
 
@@ -19,6 +20,11 @@ from app.automation.notify_registry import prompt_sha256
 from tests.automation_event_rig import make_rig
 from tests.test_automation_pty_executor import (  # noqa: F401 - `world`, `host` and `rig` are fixtures used below
     FakeProcess, _automation, _final_run, _shrink_wait_for, _started, _wait, host, rig, world,
+)
+
+needs_windows_folder_keys = pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the trust fixture writes the folder in lower case with backslashes, which only Windows reads as the same folder",
 )
 
 
@@ -372,6 +378,7 @@ async def _attempts_of(rig, run_id, count):
 
 
 @pytest.mark.asyncio
+@needs_windows_folder_keys
 async def test_codex_process_exited_and_no_turn_end_retry_in_new_pty(rig):
     automation = await _automation(rig.store, "codex", "reply ok")
     await rig.store.update_automation(automation["id"], {"retry_max": 2, "idle_end_seconds": 1})
@@ -400,6 +407,7 @@ async def _status_after(rig, run_id, attempts):
 
 
 @pytest.mark.asyncio
+@needs_windows_folder_keys
 async def test_codex_project_not_trusted_never_retries(rig, world):
     automation = await _automation(rig.store, "codex", "reply ok")
     await rig.store.update_automation(automation["id"], {"retry_max": 3})

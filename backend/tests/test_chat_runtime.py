@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import sys
 
 import pytest
 
@@ -11,6 +12,11 @@ from app.chat.engine import ConnectorPolicy, ResumeFailed, SpawnFailed
 from app.chat.hub import MAX_READERS, OVERFLOW, TooManyReaders
 from app.chat.runtime import ChatCommandError
 from tests.chat_fakes import KEY, SESSION_UUID, Rig, assistant_text, default_on_query, init_message, result_message
+
+needs_drive_paths = pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the folders of the test are drive paths (C:/work/proj), which are not absolute on macOS and Linux",
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -750,6 +756,7 @@ async def test_a_request_without_a_gate_has_no_reason_and_no_agent(db):
     assert request["reason"] is None and request["agent_id"] is None
 
 
+@needs_drive_paths
 async def test_an_edit_of_a_protected_path_is_published_with_its_reason_and_without_the_conversation_button(db):
     async with Rig(db) as rig:
         runtime = await rig.start()
@@ -771,6 +778,7 @@ async def test_an_edit_of_a_protected_path_is_published_with_its_reason_and_with
     assert result.behavior == "allow" and result.updated_permissions == []
 
 
+@needs_drive_paths
 async def test_the_reason_of_an_edit_is_computed_from_the_input_not_taken_from_the_hook(db):
     """The CLI may ask before the product's hook does (its own protection of `.claude`), and then
     no decision reason comes along: the card must still know."""
@@ -797,6 +805,7 @@ async def test_an_edit_outside_the_folders_says_so_and_keeps_the_button_it_alway
     assert request["reason"] == "outside_folders" and request["allow_session"] is True
 
 
+@needs_drive_paths
 async def test_an_ordinary_edit_inside_the_folders_has_no_reason(db):
     async with Rig(db) as rig:
         runtime = await rig.start()
@@ -809,6 +818,7 @@ async def test_an_ordinary_edit_inside_the_folders_has_no_reason(db):
     assert request["reason"] is None and request["allow_session"] is True
 
 
+@needs_drive_paths
 async def test_a_conversation_rule_for_a_protected_path_is_refused_by_the_backend_even_if_the_card_was_old(db):
     """`decide` recomputes the protection from the stored input: a client that ignores
     `allow_session: false` gets `scope_not_allowed` all the same."""
@@ -887,6 +897,7 @@ async def test_a_shell_in_the_default_mode_has_no_reason(db):
 # -- phase 2, rework: extra folders and a path that does not resolve ----------------------------------------
 
 
+@needs_drive_paths
 async def test_a_protected_path_in_an_extra_folder_gets_its_reason_and_no_conversation_rule(db):
     async with Rig(db) as rig:
         runtime = await rig.start(add_dirs=["C:/work/extra"])
@@ -903,6 +914,7 @@ async def test_a_protected_path_in_an_extra_folder_gets_its_reason_and_no_conver
     assert refused.value.code == "scope_not_allowed"
 
 
+@needs_drive_paths
 async def test_a_path_that_does_not_resolve_in_time_asks_with_the_outside_reason_and_the_loop_keeps_running(db, monkeypatch):
     import time
 

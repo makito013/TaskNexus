@@ -8,6 +8,7 @@ on the fixed SDK as its own guard.
 from __future__ import annotations
 
 import asyncio
+import sys
 
 import pytest
 
@@ -87,6 +88,10 @@ def test_add_dirs_must_be_absolute_paths_not_starting_with_a_dash(bad):
         validate_add_dirs(bad)
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the folders of the test are drive paths (C:/work/proj), which are not absolute on macOS and Linux",
+)
 def test_absolute_folders_from_the_registry_pass():
     assert validate_add_dirs(["C:/work/b", "D:\\projects\\c", "/home/u/d"]) == ["C:/work/b", "D:\\projects\\c", "/home/u/d"]
 

@@ -108,6 +108,7 @@ export const CHAT_CHAIN_SOURCES = [
   './modules/chat/terminal/terminalTheme.js',
   './modules/chat/terminal/ptySessionKey.js',
   './sessions/ProjectsSessionsProvider.jsx',
+  './sessions/useCardQuestions.js',
   './sessions/useProjectsSessions.js',
   './sessions/sessionsPoll.js',
   './sessions/automationChats.js',

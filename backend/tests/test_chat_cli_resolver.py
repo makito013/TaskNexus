@@ -416,6 +416,10 @@ def test_a_claude_exe_in_the_current_directory_is_not_found_by_the_default_looku
     assert (info.ok, info.reason) == (False, "cli_not_found")
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="a claude.exe is only what the name claude finds on Windows",
+)
 def test_a_claude_exe_on_path_is_still_found_by_the_default_lookup(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

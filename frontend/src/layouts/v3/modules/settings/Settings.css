@@ -101,8 +101,10 @@
 }
 
 /* ---- Board ---- */
+/* Some of these texts hold folders, which have no spaces to break at. */
 .v3-settings__text {
   max-width: 70ch;
+  overflow-wrap: anywhere;
   margin: 0;
 }
 
@@ -165,6 +167,96 @@
   .v3-settings__purge {
     width: 100%;
   }
+}
+
+/* ---- Backup ---- */
+.v3-panel .v3-settings__group--wide {
+  align-items: stretch;
+  gap: var(--v3-space-3);
+}
+
+.v3-settings__group--wide > .v3-button,
+.v3-settings__form > .v3-button {
+  align-self: flex-start;
+}
+
+.v3-settings__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-4);
+}
+
+/* The labels can be folders, which have no spaces to break at. */
+.v3-settings__field {
+  max-width: 70ch;
+  overflow-wrap: anywhere;
+}
+
+.v3-settings__field input[type="file"] {
+  height: auto;
+  min-height: var(--v3-control);
+  padding: var(--v3-space-2);
+}
+
+.v3-settings__field input::file-selector-button {
+  min-height: 28px;
+  margin-right: var(--v3-space-3);
+  padding: 0 var(--v3-space-3);
+  border: 1px solid var(--v3-line-strong);
+  border-radius: var(--v3-radius-md);
+  background-color: var(--v3-surface);
+  color: var(--v3-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.v3-settings__progress {
+  width: 100%;
+  max-width: 420px;
+  accent-color: var(--v3-action);
+}
+
+.v3-settings__notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v3-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.v3-settings__notice-button {
+  align-self: flex-start;
+}
+
+.v3-settings__counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: var(--v3-space-3);
+  margin: 0;
+}
+
+.v3-settings__count dt {
+  color: var(--v3-ink-muted);
+}
+
+.v3-settings__count dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.v3-settings__details {
+  overflow-wrap: anywhere;
+}
+
+.v3-settings__details summary {
+  min-height: var(--v3-control);
+  align-content: center;
+  cursor: pointer;
+}
+
+.v3-settings__details ul {
+  margin: 0;
+  padding-left: var(--v3-space-5);
 }
 
 /* On or off right away, drawn as a switch. With forced colours the browser draws its own checkbox. */
