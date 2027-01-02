@@ -11,6 +11,7 @@ import os
 import posixpath
 import re
 import sqlite3
+import sys
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import PureWindowsPath
@@ -336,12 +337,20 @@ def _check_folders(mapper: _Mapper, folders: list[_Folder]) -> list[dict[str, st
             validate_folder_path(path, policy)
         except FolderValidationError as exc:
             code = exc.problems[0].code
+            if found is None and code == "system_folder" and _is_linux_home(path):
+                continue
             if found is None and (code == "not_a_directory" or (code == "not_absolute" and not os.path.exists(path))):
                 continue  # of another system: nothing here answers by that name
             if code != "not_found":
                 code = "home_root" if code == "projects_root_or_ancestor" else code
                 problems[mapping] = _problem(mapping, code)
     return list(problems.values())
+
+
+def _is_linux_home(path: str) -> bool:
+    """macOS keeps an empty `/home` that leads into `/System`, so the projects of a Linux backup look like folders of
+    the system there. One that does not exist is just a folder of another computer."""
+    return sys.platform == "darwin" and posixpath.normpath(path).startswith("/home/") and not os.path.exists(path)
 
 
 def _write_folders(conn: sqlite3.Connection, mapper: _Mapper, folders: list[_Folder]) -> tuple[int, list[str]]:

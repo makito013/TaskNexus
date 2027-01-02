@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+import sys
 from contextlib import closing
 
 import pytest
@@ -250,6 +251,22 @@ def test_a_project_folder_of_another_computer_is_kept_as_it_is(conn, path):
 
     assert apply_mappings(conn, []).rewritten == 0
     assert _seeded_folder(conn)[0] == path
+
+
+@pytest.mark.skipif(os.name == "nt", reason="there /home is not an absolute path")
+@pytest.mark.parametrize("path, accepted", [("/home/ana/site", True), ("/etc/site", False), ("/var/link/site", False)])
+def test_a_mac_takes_the_projects_of_a_linux_backup(conn, monkeypatch, path, accepted):
+    """There `/home` leads into `/System`. What is simulated here is real in the macOS job, in the test above."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    real = os.path.realpath
+    monkeypatch.setattr(os.path, "realpath", lambda text, **kwargs: (
+        "/System/Volumes/Data" + str(text) if str(text).startswith(("/home", "/var/link")) else real(text, **kwargs)))
+    _store_folder(conn, path)
+
+    if accepted:
+        assert apply_mappings(conn, []).rewritten == 0
+    else:
+        assert _refused(conn)[0]["code"] == "system_folder"
 
 
 def test_a_refused_project_folder_can_be_mapped(conn, home):
