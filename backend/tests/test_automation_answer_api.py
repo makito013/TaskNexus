@@ -58,16 +58,14 @@ def test_only_an_agent_that_goes_on_in_its_conversation_can_pause(env):
 def test_a_stored_pause_is_checked_against_the_new_agent_and_the_new_trigger(env):
     env.add_agent(id="codex-agent", ia="codex", cmd=["codex"])
     saved = create(env, **{**EVENT, "on_finish": PAUSE})
+    moves = create(env, **{**EVENT, "on_finish": {"move_to_column": "feito"}})
+    assert refusal(put(env, moves, command="go", **SCHEDULE))[0] == "on_finish_requires_card"
 
     to_codex = put(env, saved, agent_id="codex-agent", allowed_tools=[])
     to_schedule = put(env, saved, command="go", **SCHEDULE)
 
     assert refusal(to_codex) == ("capability_unsupported", FIELD)
-    # Like the other final steps, a stored one never makes a trigger without a card impossible to save.
-    if to_schedule.status_code == 200:
-        assert not to_schedule.json()["on_finish"].get("pause_on_questions")
-    else:
-        assert refusal(to_schedule) == ("on_finish_requires_card", FIELD)
+    assert refusal(to_schedule) == ("on_finish_requires_card", FIELD)  # as a stored destination is
 
 
 # -- a run that pauses and goes on ---------------------------------------------------------------------------------

@@ -236,6 +236,33 @@ async def test_a_card_moved_during_the_pause_is_only_taken_from_the_columns_of_t
     assert await column_of(rig, run) == final
 
 
+@pytest.mark.parametrize("moved_to,final", [(None, "feito"), ("a_fazer", "a_fazer"), ("feito", None)])
+async def test_a_run_fired_by_a_column_resumes_wherever_its_card_is_but_done(rig, moved_to, final):
+    automation = await rig.automation(on_start=START, on_finish=TO_DONE)  # fires when a card enters "em_revisao"
+    card = await rig.card()
+    await rig.move(card, "em_revisao")
+    await rig.settle()
+    await rig.open_due()
+    [run] = await rig.runs(automation["id"])
+    await until(lambda: _in_column(rig, run, "em_andamento"))
+    [question] = await paused_with(rig, run)
+    await rig.store.update_automation(automation["id"], {"enabled": False})
+    if moved_to is not None:
+        await rig.move(card, moved_to)
+
+    await answer(rig, run, question)
+    await advance(rig, 90)
+
+    if final is None:
+        row = await reaches(rig, run, "skipped")
+        assert row["failure_kind"] == "card_done" and len(rig.executor.specs) == 1
+        return
+    assert (await working(rig, run, 2)).resume_session_key == "chat-1"
+    end(rig, run)
+    await reaches(rig, run, "succeeded", "succeeded_with_warnings")
+    assert await column_of(rig, run) == final
+
+
 # -- the end of a paused run (CA10) --------------------------------------------------------------------------------
 
 

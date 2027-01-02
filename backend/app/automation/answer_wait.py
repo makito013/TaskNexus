@@ -19,7 +19,7 @@ the card store (`wall`); every other time uses the clock of the runner (`now`)."
 from __future__ import annotations
 
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 SETTLE_SECONDS = 90.0
 # The wait before trying again to open a resume that an error stopped. It never reserves a slot.
@@ -162,8 +162,8 @@ class Resumption:
     """What an attempt after a pause carries. A resumed chat gets only what it has not received; a new chat knows
     nothing, so it gets every answer given since the work began."""
 
-    answers: tuple[dict, ...]  # rows of `CardStore.list_questions`
-    undelivered: tuple[dict, ...]
+    answers: tuple[dict, ...] = field(repr=False)  # rows of `CardStore.list_questions`; never in a log
+    undelivered: tuple[dict, ...] = field(repr=False)
     removed: bool = False
 
     @property

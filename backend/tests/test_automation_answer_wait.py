@@ -135,6 +135,12 @@ def test_a_resumed_chat_gets_only_what_it_lacks_and_a_new_one_gets_everything():
     assert made.sent == {"1": 200.0, "2": 300.0}
 
 
+def test_what_a_resume_carries_is_not_in_its_repr():
+    row = {"id": 1, "question": "the-question", "answer": "the-answer", "answered_at": 5.0}
+    shown = repr(answer_wait.resumption({"since": 1.0}, [row]))
+    assert "the-question" not in shown and "the-answer" not in shown
+
+
 def test_the_agent_is_told_about_the_questions_that_were_deleted():
     everything = resumption({"since": 1.0, "removed": True}, [])
     assert everything.resume_message(MAX_SEND_CHARS) == answer_wait.NO_ANSWERS_MESSAGE

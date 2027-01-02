@@ -44,7 +44,7 @@ class AttemptSpec:
     project_ref: str
     cwd: str
     add_dirs: tuple[str, ...]
-    prompt: str | None
+    prompt: str | None = field(repr=False)
     script: str | None
     extra_env: dict[str, str]
     policy: dict | None  # {"mode": "tool_list" | "approve_all", "allowed_tools": [...]} (claude)
