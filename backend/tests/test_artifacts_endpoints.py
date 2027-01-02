@@ -133,32 +133,38 @@ def test_create_pdf_has_page_count_and_absolute_path_is_stored_relative(client, 
     assert artifact["excerpt"] == "3 páginas"
 
 
-@pytest.mark.parametrize("caminho,status,error", [
-    ("app.py", 400, "Artefatos aceitam .md, .html e .pdf"),
-    ("docs/style.css", 400, "Artefatos aceitam .md, .html e .pdf"),
-    (".env", 400, "Artefatos aceitam .md, .html e .pdf"),
-    (".env.md", 403, "Arquivo protegido (segredos não são exibidos)"),
-    ("../../outro/app/notas.md", 403, "Caminho fora do projeto"),
-    ("nao-existe.md", 404, "Arquivo não encontrado: nao-existe.md"),
-    ("", 400, "Informe o caminho do arquivo."),
+@pytest.mark.parametrize("caminho,status,error,code,params", [
+    ("app.py", 400, "Artefatos aceitam .md, .html e .pdf", "artifact_kind_unsupported", {}),
+    ("docs/style.css", 400, "Artefatos aceitam .md, .html e .pdf", "artifact_kind_unsupported", {}),
+    (".env", 400, "Artefatos aceitam .md, .html e .pdf", "artifact_kind_unsupported", {}),
+    (".env.md", 403, "Arquivo protegido (segredos não são exibidos)", "file_protected", {}),
+    ("../../outro/app/notas.md", 403, "Caminho fora do projeto", "path_outside_project", {}),
+    ("nao-existe.md", 404, "Arquivo não encontrado: nao-existe.md", "file_not_found", {"path": "nao-existe.md"}),
+    ("", 400, "Informe o caminho do arquivo.", "path_required", {}),
 ])
-def test_create_refusals_are_readable(client, caminho, status, error):
+def test_create_refusals_are_readable(client, caminho, status, error, code, params):
     r = _create(client, caminho)
     assert r.status_code == status
-    assert r.json() == {"success": False, "error": error}
+    assert r.json() == {"success": False, "error": error, "code": code, "params": params}
 
 
 def test_create_with_unknown_project_or_bad_body(client):
     r = _create(client, "README.md", project_id="nao/existe")
     assert r.status_code == 404
-    assert r.json() == {"success": False, "error": "Projeto não encontrado: nao/existe"}
+    assert r.json() == {
+        "success": False, "error": "Projeto não encontrado: nao/existe",
+        "code": "file_project_not_found", "params": {"project_id": "nao/existe"},
+    }
     r = client.post("/api/artifacts", json={"caminho": "README.md"})
     assert r.status_code == 400
     assert r.json()["error"] == "Informe o projeto (project_id)."
     r = client.post("/api/artifacts", content=b"isto nao e json",
                     headers={"Content-Type": "application/json"})
     assert r.status_code == 400
-    assert r.json() == {"success": False, "error": "Corpo da requisição inválido."}
+    assert r.json() == {
+        "success": False, "error": "Corpo da requisição inválido.",
+        "code": "request_body_invalid", "params": {},
+    }
 
 
 # -- GET /api/artifacts -------------------------------------------------------
@@ -204,7 +210,10 @@ def test_list_by_tipo(client):
     assert len(_list(client, tipo="todos")) == 5
     r = client.get("/api/artifacts", params={"tipo": "docx"})
     assert r.status_code == 400
-    assert r.json() == {"success": False, "error": "Tipo inválido. Use md, html ou pdf."}
+    assert r.json() == {
+        "success": False, "error": "Tipo inválido. Use md, html ou pdf.",
+        "code": "artifact_kind_filter_invalid", "params": {},
+    }
 
 
 def test_list_search_in_title_path_and_description_ignoring_accents(client):
@@ -251,7 +260,10 @@ def test_get_one_and_unknown_is_404(client):
     assert r.json() == created
     r = client.get("/api/artifacts/af_nao_existe")
     assert r.status_code == 404
-    assert r.json() == {"success": False, "error": "Artefato não encontrado"}
+    assert r.json() == {
+        "success": False, "error": "Artefato não encontrado",
+        "code": "artifact_not_found", "params": {},
+    }
 
 
 def test_patch_renames_and_edits_description(client):
@@ -271,7 +283,10 @@ def test_patch_refusals(client):
     artifact_id = _create(client, "README.md").json()["artifact_id"]
     r = client.patch(f"/api/artifacts/{artifact_id}", json={"titulo": "   "})
     assert r.status_code == 400
-    assert r.json() == {"success": False, "error": "O título não pode ficar vazio."}
+    assert r.json() == {
+        "success": False, "error": "O título não pode ficar vazio.",
+        "code": "artifact_title_required", "params": {},
+    }
     r = client.patch("/api/artifacts/af_nao_existe", json={"titulo": "x"})
     assert r.status_code == 404
 
@@ -306,10 +321,12 @@ def test_content_of_deleted_file_and_unknown_artifact_are_404(client, projects):
     (projects / "podesubir" / "site" / "README.md").unlink()
     r = client.get(f"/api/artifacts/{artifact_id}/content")
     assert r.status_code == 404
-    assert r.json() == {"detail": "Arquivo não encontrado: README.md"}
+    assert r.json() == {
+        "detail": "Arquivo não encontrado: README.md", "code": "file_not_found", "params": {"path": "README.md"},
+    }
     r = client.get("/api/artifacts/af_nao_existe/content")
     assert r.status_code == 404
-    assert r.json() == {"detail": "Artefato não encontrado"}
+    assert r.json() == {"detail": "Artefato não encontrado", "code": "artifact_not_found", "params": {}}
 
 
 def test_f_serves_html_and_neighbors_with_the_viewer_headers(client):
@@ -516,7 +533,10 @@ def test_candidates_window_boundary_is_inclusive(client, projects, monkeypatch):
 def test_candidates_invalid_window_days_is_400(client, value):
     r = client.get(f"/api/projects/{PROJ}/artifact-candidates", params={"window_days": value})
     assert r.status_code == 400
-    assert r.json() == {"success": False, "error": "Informe window_days entre 1 e 3650."}
+    assert r.json() == {
+        "success": False, "error": "Informe window_days entre 1 e 3650.",
+        "code": "artifact_window_invalid", "params": {"max": 3650},
+    }
 
 
 def test_candidates_window_has_older_ignores_published_and_denied_old_files(client, projects):
@@ -624,7 +644,10 @@ def test_candidates_hidden_or_excluded_segment_id_falls_back_to_404(client, proj
     (folder / "inside.md").write_text("# inside", encoding="utf-8")
     r = client.get(f"/api/projects/{project_id}/artifact-candidates")
     assert r.status_code == 404
-    assert r.json() == {"success": False, "error": "Projeto não encontrado: " + project_id}
+    assert r.json() == {
+        "success": False, "error": "Projeto não encontrado: " + project_id,
+        "code": "file_project_not_found", "params": {"project_id": project_id},
+    }
 
 
 def test_candidates_ignore_symlink_pointing_outside_the_project(client, projects, tmp_path_factory):
@@ -642,7 +665,10 @@ def test_candidates_ignore_symlink_pointing_outside_the_project(client, projects
 def test_candidates_of_unknown_project_is_404(client):
     r = client.get("/api/projects/nao/existe/artifact-candidates")
     assert r.status_code == 404
-    assert r.json() == {"success": False, "error": "Projeto não encontrado: nao/existe"}
+    assert r.json() == {
+        "success": False, "error": "Projeto não encontrado: nao/existe",
+        "code": "file_project_not_found", "params": {"project_id": "nao/existe"},
+    }
 
 
 def test_import_creates_artifacts_and_reports_errors_per_path(client):
@@ -658,9 +684,11 @@ def test_import_creates_artifacts_and_reports_errors_per_path(client):
     assert sorted(a["path"] for a in body["artifacts"]) == ["README.md", "docs/manual.pdf", "docs/relatorio.html"]
     assert all(a["created_by"] == "user" for a in body["artifacts"])
     assert body["errors"] == [
-        {"caminho": "app.py", "erro": "Artefatos aceitam .md, .html e .pdf"},
-        {"caminho": "sumiu.md", "erro": "Arquivo não encontrado: sumiu.md"},
-        {"caminho": "7", "erro": "Informe o caminho do arquivo."},
+        {"caminho": "app.py", "erro": "Artefatos aceitam .md, .html e .pdf",
+         "code": "artifact_kind_unsupported", "params": {}},
+        {"caminho": "sumiu.md", "erro": "Arquivo não encontrado: sumiu.md",
+         "code": "file_not_found", "params": {"path": "sumiu.md"}},
+        {"caminho": "7", "erro": "Informe o caminho do arquivo.", "code": "path_required", "params": {}},
     ]
     assert len(_list(client, projeto_id=PROJ)) == 3
     assert _candidates(client)["candidates"] == []
@@ -669,7 +697,10 @@ def test_import_creates_artifacts_and_reports_errors_per_path(client):
 def test_import_refusals(client):
     r = client.post("/api/artifacts/import", json={"project_id": PROJ, "caminhos": []})
     assert r.status_code == 400
-    assert r.json() == {"success": False, "error": "Informe a lista de caminhos (caminhos)."}
+    assert r.json() == {
+        "success": False, "error": "Informe a lista de caminhos (caminhos).",
+        "code": "artifact_paths_required", "params": {},
+    }
     r = client.post("/api/artifacts/import", json={"project_id": PROJ, "caminhos": ["a.md"] * 301})
     assert r.status_code == 400
     r = client.post("/api/artifacts/import", json={"project_id": "nao/existe", "caminhos": ["a.md"]})

@@ -73,6 +73,28 @@ ERROR_PARAMS: dict[str, tuple[str, ...]] = {
     "adopt_workspace_archived": (),
     "adopt_workspace_exists": (),
     "adopt_workspace_unknown": (),
+    # Files, viewer and artifacts
+    "path_required": (),
+    "path_character_invalid": (),
+    "path_separator_invalid": (),
+    "path_outside_project": (),
+    "file_protected": (),
+    "file_not_found": ("path",),
+    "path_is_folder": ("path",),
+    "file_unreadable": ("path",),
+    "file_project_not_found": ("project_id",),
+    "session_project_not_found": ("project_id",),
+    "viewer_item_not_found": (),
+    "artifact_not_found": (),
+    "artifact_kind_unsupported": (),
+    "artifact_project_required": (),
+    "artifact_paths_required": (),
+    "artifact_import_limit": ("max",),
+    "artifact_kind_filter_invalid": (),
+    "artifact_order_invalid": (),
+    "artifact_window_invalid": ("max",),
+    "artifact_title_required": (),
+    "request_body_invalid": (),
 }
 
 # The same for `problems[]`, what the registry says about each folder typed: a list of its own, because these codes are

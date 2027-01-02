@@ -23,13 +23,14 @@ import ipaddress
 import os
 import posixpath
 import re
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Mapping
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app import file_serving
+from app.api_errors import CodedError, CodedHTTPException, code_fields
 from app.file_access import (
     HEAD_BYTES,
     detect_kind,
@@ -56,12 +57,12 @@ AnnounceFn = Callable[[str, dict, bool, list, str], Awaitable[bool]]
 AgentOpenFn = Callable[[str, dict], Awaitable[Any]]
 
 
-class ViewerOpenError(Exception):
+class ViewerOpenError(CodedError):
     """Falha ao abrir: `message` vai para o agente/tela; `status_code` é usado
     pela rota do usuário (o hook responde sempre 200 com success=false)."""
 
-    def __init__(self, message: str, status_code: int):
-        super().__init__(message)
+    def __init__(self, message: str, status_code: int, code: str, params: Mapping[str, Any] | None = None):
+        super().__init__(message, code, params)
         self.message = message
         self.status_code = status_code
 
@@ -169,14 +170,17 @@ class ViewerService:
         if project_id:
             project_path = await asyncio.to_thread(self._find_project_path, project_id)
         if project_path is None:
-            raise ViewerOpenError(f"Projeto da sessão não encontrado: {project_id}", 404)
+            raise ViewerOpenError(
+                f"Projeto da sessão não encontrado: {project_id}", 404,
+                "session_project_not_found", {"project_id": project_id},
+            )
 
         try:
             rel_path, kind = await asyncio.to_thread(_inspect_file, project_path, caminho)
         except OSError as exc:
             shown = caminho.strip() if isinstance(caminho, str) else ""
             error = file_serving.http_error(exc, shown)
-            raise ViewerOpenError(error.detail, error.status_code) from None
+            raise ViewerOpenError(error.detail, error.status_code, error.code, error.params) from None
 
         item, reused, evicted = await self.store.open_item(
             session_key=session_key,
@@ -370,7 +374,7 @@ def create_viewer_router(
         except ViewerOpenError as exc:
             return JSONResponse(
                 status_code=exc.status_code,
-                content={"success": False, "error": exc.message},
+                content={"success": False, "error": exc.message, **code_fields(exc)},
             )
 
     @router.get("/api/sessions/{session_key:path}/viewer")
@@ -380,7 +384,7 @@ def create_viewer_router(
     @router.delete("/api/sessions/{session_key:path}/viewer/{item_id}")
     async def close_viewer_item(session_key: str, item_id: str):
         if not await service.store.delete(session_key, item_id):
-            raise HTTPException(status_code=404, detail=ITEM_NOT_FOUND)
+            raise CodedHTTPException(404, ITEM_NOT_FOUND, "viewer_item_not_found")
         return {"status": "closed"}
 
     @router.delete("/api/sessions/{session_key:path}/viewer")
@@ -391,12 +395,12 @@ def create_viewer_router(
     async def _item_and_root(item_id: str) -> tuple[dict, str]:
         item = await service.store.get(item_id)
         if item is None:
-            raise HTTPException(status_code=404, detail=ITEM_NOT_FOUND)
+            raise CodedHTTPException(404, ITEM_NOT_FOUND, "viewer_item_not_found")
         root = await asyncio.to_thread(service.project_root_for, item["project_id"])
         if root is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Projeto não encontrado: {item['project_id']}",
+            raise CodedHTTPException(
+                404, f"Projeto não encontrado: {item['project_id']}",
+                "file_project_not_found", {"project_id": item["project_id"]},
             )
         return item, root
 

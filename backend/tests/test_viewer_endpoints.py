@@ -162,6 +162,25 @@ def test_hook_refusals_are_readable_errors(client, loopback, caminho, error):
     assert r.json() == {"success": False, "error": error}
 
 
+@pytest.mark.parametrize("caminho,status,error,code,params", [
+    ("docs/x.md", 404, "Arquivo não encontrado: docs/x.md", "file_not_found", {"path": "docs/x.md"}),
+    ("../fora.txt", 403, "Caminho fora do projeto", "path_outside_project", {}),
+    (".env", 403, "Arquivo protegido (segredos não são exibidos)", "file_protected", {}),
+    ("docs", 400, "É uma pasta, não um arquivo: docs", "path_is_folder", {"path": "docs"}),
+    ("a\x00b", 403, "Caminho inválido (caractere proibido).", "path_character_invalid", {}),
+])
+def test_the_refusals_of_the_person_carry_a_code(client, caminho, status, error, code, params):
+    r = _open(client, caminho)
+    assert r.status_code == status
+    assert r.json() == {"success": False, "error": error, "code": code, "params": params}
+
+
+def test_an_unknown_tab_has_a_code(client):
+    for r in (client.get("/api/viewer/nope/content"), client.delete(f"/api/sessions/{SK}/viewer/nope")):
+        assert r.status_code == 404
+        assert r.json() == {"detail": "Aba não encontrada", "code": "viewer_item_not_found", "params": {}}
+
+
 def test_hook_without_caminho_or_with_bad_body_never_422(client, loopback):
     sid = _register_session(client)
     missing = _hook(client, sid)

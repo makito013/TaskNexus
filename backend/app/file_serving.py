@@ -25,9 +25,9 @@ import unicodedata
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import HTTPException
 from fastapi.responses import FileResponse
 
+from app.api_errors import CodedHTTPException
 from app.file_access import (
     HEAD_BYTES,
     InvalidPathError,
@@ -220,7 +220,7 @@ def build_file_response(project_root: str, rel_path: str, download: bool) -> Fil
     )
 
 
-def http_error(exc: OSError, rel_path: str) -> HTTPException:
+def http_error(exc: OSError, rel_path: str) -> CodedHTTPException:
     """Traduz o erro de file_access/disco para a resposta HTTP.
 
     403 para o que é recusado por regra (fora do projeto, protegido, caminho
@@ -229,12 +229,18 @@ def http_error(exc: OSError, rel_path: str) -> HTTPException:
     leitura. A mensagem do 500 não repassa o texto do SO, que traz o caminho
     absoluto."""
     if isinstance(exc, (InvalidPathError, OutsideProjectError, ProtectedFileError)):
-        return HTTPException(status_code=403, detail=str(exc))
+        return CodedHTTPException(403, str(exc), exc.code, exc.params)
     if isinstance(exc, FileNotFoundError):
-        return HTTPException(status_code=404, detail=f"Arquivo não encontrado: {rel_path}")
+        return CodedHTTPException(
+            404, f"Arquivo não encontrado: {rel_path}", "file_not_found", {"path": rel_path}
+        )
     if isinstance(exc, IsADirectoryError):
-        return HTTPException(status_code=400, detail=f"É uma pasta, não um arquivo: {rel_path}")
-    return HTTPException(status_code=500, detail=f"Não foi possível ler o arquivo: {rel_path}")
+        return CodedHTTPException(
+            400, f"É uma pasta, não um arquivo: {rel_path}", "path_is_folder", {"path": rel_path}
+        )
+    return CodedHTTPException(
+        500, f"Não foi possível ler o arquivo: {rel_path}", "file_unreadable", {"path": rel_path}
+    )
 
 
 async def content_payload(project_root: str, rel_path: str) -> dict[str, Any]:
