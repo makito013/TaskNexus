@@ -1,11 +1,14 @@
+import PausedActions from '../automations/PausedActions.jsx'
 import WaitingActions from '../automations/WaitingActions.jsx'
 import {
-  CHAT_WAIT_TEXT, LIMIT_WAIT_TEXT, continuesAt, formatClock, lastFailureNote, limitWaitNote, triesUsed, waitKind,
+  ANSWER_IN_CARD_TEXT, CHAT_WAIT_TEXT, LIMIT_WAIT_TEXT, PAUSE_NOTE, RESUMES_NEXT_TEXT, continuesAt, formatClock,
+  lastFailureNote, limitWaitNote, triesUsed, waitKind,
 } from '../automations/runReasons.js'
+import { questionsText } from '../board/CardSignals.jsx'
 import { useProjectName } from './projectNameContext.js'
 
 // The body of a panel whose run waits: no connection is open (the attempt is over), what it waits for (the next try, the
-// usage limit or a busy conversation) and the same three actions as the row of the runs. The panel follows the next
+// usage limit, a busy conversation or the answers of its card) and the same actions as the row of the runs. The panel follows the next
 // attempt by itself, in the same chat or in a new one.
 //   row: the row of the activity; waiting: { actions, notify } or null (without it the block only informs)
 export default function WaitingBlock({ row, waiting = null }) {
@@ -23,12 +26,18 @@ export default function WaitingBlock({ row, waiting = null }) {
       </p>
       {note ? <p className="v3-type-caption v3-mon-muted">{note}</p> : null}
       {waiting ? <WaitingActions run={row} actions={waiting.actions} notify={waiting.notify} /> : null}
+      {waiting ? <PausedActions run={row} pending={row.pause?.pending_count} actions={waiting.actions} notify={waiting.notify} showCancel /> : null}
     </div>
   )
 }
 
 function waitingTexts(row, projectName) {
   const kind = waitKind(row)
+  if (kind === 'answers') {
+    const pending = row.pause?.pending_count
+    if (pending === 0) return { headline: RESUMES_NEXT_TEXT, detail: '', note: null }
+    return { headline: ANSWER_IN_CARD_TEXT, detail: pending > 0 ? ` ${questionsText(pending)}.` : '', note: PAUSE_NOTE }
+  }
   if (kind === 'chat') return { headline: CHAT_WAIT_TEXT, detail: '', note: null }
   if (kind === 'limit') {
     const when = continuesAt(row)

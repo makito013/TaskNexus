@@ -2,7 +2,8 @@
 // closed list REASON_CODES of backend/app/automation/errors.py) and this file owns the text. A code that is not here
 // shows the `unknown` text. runReasons.test.js reads the backend list and fails when a code has no text.
 
-import { formatServerClock, formatServerWhen } from './serverClock.js'
+import { questionsText } from '../board/CardSignals.jsx'
+import { formatServerClock, formatServerDay, formatServerWhen } from './serverClock.js'
 
 // "14:30" in the zone of the SERVER (the device's while the zone is unknown), never the device's own: the times of the
 // waits and of the limits are the server's. `withSuffix` adds "(hora do servidor)" when the device's offset differs.
@@ -236,9 +237,30 @@ export function lastFailureReason(run, automation = null, { projectName = null }
 export const LIMIT_WAIT_TEXT = 'Aguardando o limite de uso do Claude.'
 export const CHAT_WAIT_TEXT = 'Esperando a conversa ficar livre.'
 
-// 'chat' | 'limit' | 'retry'. A run whose limit ended and found its conversation busy is both: the conversation is what
+// -- a run paused on the questions of its card (card 465) ------------------------------------------------------------
+
+export const ANSWER_IN_CARD_TEXT = 'Responda no card para continuar.'
+export const RESUMES_NEXT_TEXT = 'Tudo respondido. É a próxima da fila.'
+export const PAUSE_NOTE = 'Sem prazo. A vaga é liberada, e ao responder ela vira a próxima da fila.'
+
+// `pending`: questions without an answer, undefined while unknown.
+export function pauseHeadline(pending, resumeAt = null) {
+  if (pending === undefined) return ANSWER_IN_CARD_TEXT
+  if (pending > 0) return `${questionsText(pending)}. O card não se moveu: a execução espera você, sem prazo.`
+  const clock = formatClock(resumeAt)
+  return `${RESUMES_NEXT_TEXT}${clock ? ` Retoma às ${clock}.` : ''}`
+}
+
+// "qua, 30/12, 14:00" of an instant, or null.
+export function dayAndHour(epochSeconds) {
+  if (typeof epochSeconds !== 'number') return null
+  return `${formatServerDay(epochSeconds)}, ${formatClock(epochSeconds)}`
+}
+
+// 'answers' | 'chat' | 'limit' | 'retry'. A run whose limit ended and found its conversation busy is both: the conversation is what
 // it waits for now.
 export function waitKind(run) {
+  if (run?.status === 'waiting_answers') return 'answers'
   if (run?.waiting_for_chat) return 'chat'
   return run?.limit_wait ? 'limit' : 'retry'
 }

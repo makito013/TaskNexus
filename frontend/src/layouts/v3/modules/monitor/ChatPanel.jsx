@@ -4,7 +4,7 @@ import { hasPendingAttention } from '../automations/runStates.js'
 import AgentBubble from '../chat/bubbles/AgentBubble.jsx'
 import SystemRow from '../chat/bubbles/SystemRow.jsx'
 import UserBubble from '../chat/bubbles/UserBubble.jsx'
-import { isEndedRun, isWaitingRow } from './activityModel.js'
+import { isEndedRun, isPausedRow, isWaitingRow } from './activityModel.js'
 import { useFocusReturn } from './focusReturn.js'
 import PanelHeader from './PanelHeader.jsx'
 import ResultStrip from './ResultStrip.jsx'
@@ -99,7 +99,7 @@ export default function ChatPanel({ panelId, row, title, caption, sessionKey, ag
   }
   return (
     <article ref={ref} className="v3-mon-panel v3-mon-panel--chat" aria-labelledby={`${panelId}-title`}>
-      <PanelHeader id={`${panelId}-title`} titleRef={titleRef} row={row} title={title} caption={caption} onOpenFull={liveKey && !gone ? onOpenFull : null} onUnpin={onUnpin} />
+      <PanelHeader id={`${panelId}-title`} titleRef={titleRef} row={row} title={title} caption={caption} onOpenFull={(liveKey && !gone) || (isPausedRow(row) && sessionKey) ? onOpenFull : null} onUnpin={onUnpin} />
       <div className="v3-mon-panel__body">{body}</div>
       {row && isEndedRun(row) ? <ResultStrip row={row} onSeeDenied={onSeeDenied} actions={waiting?.actions} notify={waiting?.notify} /> : null}
       <p className="v3-mon-panel__foot v3-type-caption">

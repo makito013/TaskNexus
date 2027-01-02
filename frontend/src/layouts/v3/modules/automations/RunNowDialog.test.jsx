@@ -3,7 +3,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
 
 vi.mock('../../../../services/automationsApi.js', () => ({
-  automationsApi: { fetchCardOptions: vi.fn(), previewCommand: vi.fn() },
+  automationsApi: { fetchCardOptions: vi.fn(), previewCommand: vi.fn(), fetchRun: vi.fn(() => new Promise(() => {})) },
 }))
 vi.mock('../projects/useWorkspaceRegistry.js', () => ({
   useWorkspaceRegistry: () => ({ status: 'ready', index: { projects: [] } }),
@@ -22,10 +22,10 @@ beforeEach(() => {
 })
 afterEach(() => cleanup())
 
-function setup(item, { runNow = vi.fn().mockResolvedValue(run()), initialCard = null, runs = [] } = {}) {
+function setup(item, { runNow = vi.fn().mockResolvedValue(run()), initialCard = null, runs = [], cancel = vi.fn() } = {}) {
   const props = { onClose: vi.fn(), onCreated: vi.fn(), onViewRun: vi.fn() }
   render(
-    <AutomationsProvider value={{ automations: { runNow }, runs: { runs } }}>
+    <AutomationsProvider value={{ automations: { runNow }, runs: { runs, cancel } }}>
       <RunNowDialog automation={item} initialCard={initialCard} {...props} />
     </AutomationsProvider>,
   )
@@ -124,6 +124,20 @@ describe('RunNowDialog', () => {
     setup(automation(), { runNow: vi.fn().mockRejectedValue(conflict), initialCard: { id: 132, title: 'T', column: 'Todo' }, runs: [{ id: 'w1', status: 'waiting_retry' }] })
     fireEvent.click(runButton())
     await waitFor(() => expect(screen.getByText(/Já existe uma execução desta automação para o card #132, em espera\./)).toBeTruthy())
+  })
+})
+
+describe('RunNowDialog, a card held by a paused run (card 465)', () => {
+  it('explains the wait of a run read by its id and cancels it on request', async () => {
+    automationsApi.fetchRun.mockResolvedValueOnce({ id: 'p1', status: 'waiting_answers' })
+    const conflict = Object.assign(new Error('x'), { code: 'run_already_active', body: { run_id: 'p1' } })
+    const cancel = vi.fn().mockResolvedValue({})
+    setup(automation(), { runNow: vi.fn().mockRejectedValue(conflict), initialCard: { id: 132, title: 'T', column: 'Todo' }, cancel })
+    fireEvent.click(runButton())
+    await screen.findByText(/para o card #132, esperando a sua resposta no card\./)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar a execução' }))
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(screen.queryByText(/esperando a sua resposta/)).toBeNull())
   })
 })
 

@@ -335,3 +335,14 @@ def test_open_questions_route(client):
     assert set(item) == {"card_id", "parent_id", "titulo", "projeto_id", "count", "last_question_id", "since"}
     client.patch(f"/api/cards/{card_id}/questions/{item['last_question_id']}", json={"answer": "this"})
     assert client.get("/api/cards/open-questions").json() == []
+
+
+def test_the_questions_of_a_card_can_be_read_alone(client):
+    sid = _register_session(client)
+    card_id = _create_card(client)
+    _ask(client, sid, card_id, ["Which database?"])
+
+    [question] = client.get(f"/api/cards/{card_id}/questions").json()
+
+    assert (question["question"], question["answer"]) == ("Which database?", None)
+    assert client.get("/api/cards/999999/questions").status_code == 404

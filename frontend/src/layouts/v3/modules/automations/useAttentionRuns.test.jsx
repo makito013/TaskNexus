@@ -106,3 +106,14 @@ describe('useAttentionRuns', () => {
     expect(automationsApi.fetchRuns).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('useAttentionRuns, old paused runs (card 465)', () => {
+  it('reads the active runs when the summary counts more than the newest runs hold', async () => {
+    const old = run({ id: 'p', status: 'waiting_answers' })
+    automationsApi.fetchRuns.mockImplementation(async ({ view }) => (view === 'active' ? head([old]) : { ...head([failed]), summary: { attention: 0, active: 1 } }))
+    const { result } = renderHook(() => useAttentionRuns())
+    await settle()
+    expect(automationsApi.fetchRuns).toHaveBeenLastCalledWith({ view: 'active', limit: 200 })
+    expect(result.current.runs.map((item) => item.id)).toEqual(['f', 'p'])
+  })
+})

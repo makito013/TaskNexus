@@ -128,3 +128,11 @@ describe('useRunAnnouncer and the waits (card 443)', () => {
     expect(result.current).toBe('')
   })
 })
+
+describe('useRunAnnouncer and the pause (card 465)', () => {
+  it('says that a run now waits for the answers of its card', () => {
+    const { result, rerender } = mount([running('a')])
+    rerender({ runs: [{ ...running('a'), status: 'waiting_answers' }], ready: true })
+    expect(result.current).toBe('A execução de Relatório está esperando respostas no card.')
+  })
+})

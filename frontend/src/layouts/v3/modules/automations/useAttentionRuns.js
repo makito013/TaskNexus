@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { automationsApi } from '../../../../services/automationsApi.js'
 import { createSessionsPoll } from '../../sessions/sessionsPoll.js'
-import { needsAttention } from './runStates.js'
+import { isActive, needsAttention } from './runStates.js'
 
 const PAGE = 50
 const ATTENTION_LIMIT = 200
@@ -14,13 +14,17 @@ async function readRuns(params) {
 }
 
 // The newest runs (the same read as useRuns, so the badges and the list of notices agree), plus the queue of attention
-// when the server counts more of it than those hold.
+// and the active ones when the server counts more of them than those hold. A run paused for weeks is old and still
+// active: unread, its chat would be announced as finished.
 async function readAttentionRuns() {
   const head = await readRuns({ limit: PAGE, summary: 1 })
-  if ((head.summary?.attention ?? 0) <= head.runs.filter(needsAttention).length) return head.runs
-  const queue = await readRuns({ view: 'attention', limit: ATTENTION_LIMIT })
-  // The queue is read last: its copy of a run wins.
-  return [...new Map([...head.runs, ...queue.runs].map((run) => [run.id, run])).values()]
+  const views = []
+  if ((head.summary?.active ?? 0) > head.runs.filter(isActive).length) views.push('active')
+  if ((head.summary?.attention ?? 0) > head.runs.filter(needsAttention).length) views.push('attention')
+  if (views.length === 0) return head.runs
+  const queues = await Promise.all(views.map((view) => readRuns({ view, limit: ATTENTION_LIMIT })))
+  // The queues are read last: their copy of a run wins.
+  return [...new Map([head, ...queues].flatMap((body) => body.runs).map((run) => [run.id, run])).values()]
 }
 
 // The runs the shell watches to warn about, every 7 s while the tab is visible. Read only. A failed cycle keeps the last

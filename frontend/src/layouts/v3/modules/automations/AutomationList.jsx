@@ -25,7 +25,7 @@ function DeleteDialog({ automation, onClose }) {
     } catch (failure) {
       setBusy(false)
       setError(failure?.code === 'automation_has_active_run'
-        ? 'Esta automação tem execução em andamento. Cancele-a ou espere terminar.'
+        ? 'Esta automação tem execução em andamento ou esperando a sua resposta no card. Cancele-a ou espere terminar.'
         : 'Não consegui excluir. Nada foi alterado.')
     }
   }

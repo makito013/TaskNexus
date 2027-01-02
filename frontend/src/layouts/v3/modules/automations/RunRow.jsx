@@ -5,18 +5,19 @@ import Dialog, { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { dashboardRunPath } from '../../modules.js'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
 import { useAutomationsData } from './AutomationsContext.jsx'
+import PausedRun from './PausedRun.jsx'
 import RunStateChip from './RunStateChip.jsx'
 import WaitingActions from './WaitingActions.jsx'
 import { agentLabel, cardLabel, describeTrigger, formatAgo, formatDuration, formatIn } from './automationModel.js'
 import { finalStepRunning, onFinishRows } from './onFinishModel.js'
 import {
-  CHAT_WAIT_TEXT, LIMIT_WAIT_TEXT, continuesAt, denialsOf, formatClock, lastCountedAttempt, lastFailureNote, limitWaitNote,
-  reasonFor, triesUsed, waitKind, warningLines,
+  CHAT_WAIT_TEXT, LIMIT_WAIT_TEXT, RESUMES_NEXT_TEXT, continuesAt, dayAndHour, denialsOf, formatClock, lastCountedAttempt,
+  lastFailureNote, limitWaitNote, reasonFor, triesUsed, waitKind, warningLines,
 } from './runReasons.js'
 import { scheduleOriginText } from './scheduleModel.js'
 import { canCancel, hasPendingAttention, naturalViewOf, viewLabel } from './runStates.js'
 import { failureEndOf } from './runsSeen.js'
-import { formatServerDay, formatServerWhen } from './serverClock.js'
+import { formatServerWhen } from './serverClock.js'
 import { useNow } from './useNow.js'
 
 const REASON_ACTIONS = {
@@ -111,11 +112,6 @@ function repeatText(run) {
   if (run.status === 'skipped') return ` · ${times} vezes na última hora`
   if (run.status === 'failed' && run.failure_kind === 'model_not_allowed') return ` · bloqueada ${times} vezes`
   return ''
-}
-
-function dayAndHour(epochSeconds) {
-  if (typeof epochSeconds !== 'number') return null
-  return `${formatServerDay(epochSeconds)}, ${formatClock(epochSeconds)}`
 }
 
 const TRIAGE_CHOICES = [
@@ -238,6 +234,11 @@ export default function RunRow({
   const detailTime = bySchedule ? scheduleFacts(run) : []
   const finalRunning = finalStepRunning(run)
   const finishRows = onFinishRows(run, run.on_finish, columnLabel)
+  const paused = run.status === 'waiting_answers'
+  const otherPaused = paused && run.card_id != null
+    ? (allRuns.runs ?? []).filter((item) => item.id !== run.id && item.card_id === run.card_id && item.status === 'waiting_answers')
+    : []
+  const timeline = pauseTimeline(run)
 
   const doCancel = async () => {
     setCancelling(true)
@@ -318,6 +319,10 @@ export default function RunRow({
           <WaitingLines run={run} automation={automation} now={now} projectName={projectName} />
         </div>
       ) : null}
+
+      {paused ? <PausedRun run={run} others={otherPaused} actions={runs} notify={(text, kind) => toast.push({ text, kind })} go={go} /> : null}
+      {run.resumes_next && run.status === 'queued' ? <p className="v3-type-body-sm">{RESUMES_NEXT_TEXT}</p> : null}
+      {run.resumed_at && run.status === 'running' ? <p className="v3-type-caption v3-auto-muted">{`Retomada em ${dayAndHour(run.resumed_at)}, com as respostas.`}</p> : null}
 
       {finalRunning ? (
         <p className="v3-type-body-sm">Trabalho principal: concluído. Ao finalizar: em andamento…</p>
@@ -404,6 +409,11 @@ export default function RunRow({
               {detailTime.map((row) => <FactRow key={row.label} label={row.label} value={row.value} />)}
             </dl>
           ) : null}
+          {timeline.length > 0 ? (
+            <dl className="v3-auto-run__facts v3-type-caption" aria-label="Linha do tempo">
+              {timeline.map((row) => <FactRow key={row.label} label={row.label} value={row.value} />)}
+            </dl>
+          ) : null}
           <dl className="v3-auto-run__facts v3-type-caption">
             <dt>Id</dt><dd className="v3-type-mono-sm">{run.id}</dd>
             {run.project_ref ? <><dt>Pasta</dt><dd>{projectName?.(run.project_ref) || run.project_ref}</dd></> : null}
@@ -428,7 +438,22 @@ function withChangeNotice(runs, onChanged) {
     if (error?.status === 409) onChanged()
     throw error
   })
-  return { ...runs, cancel: telling(runs.cancel), retryNow: telling(runs.retryNow), switchAgent: telling(runs.switchAgent), ack: telling(runs.ack) }
+  return { ...runs, cancel: telling(runs.cancel), retryNow: telling(runs.retryNow), continueRun: telling(runs.continueRun), switchAgent: telling(runs.switchAgent), ack: telling(runs.ack) }
+}
+
+// The instants of a run that paused, in order, from what the run already carries (card 465). Empty for the others.
+function pauseTimeline(run) {
+  if (!run.pause && !run.resumed_at) return []
+  const moments = [
+    ['Na fila', run.queued_at],
+    ['Início', run.started_at],
+    ...(run.attempts ?? []).map((attempt, index) => [`Tentativa ${index + 1}`, attempt.started_at]),
+    ['Pausada desde', run.pause?.paused_at],
+    ['Retomada em', run.resumed_at],
+    ['Fim', run.ended_at],
+  ]
+  return moments.filter(([, at]) => typeof at === 'number').sort((a, b) => a[1] - b[1])
+    .map(([label, at]) => ({ label, value: dayAndHour(at) }))
 }
 
 const LATE_SHOWN_AFTER_SECONDS = 60

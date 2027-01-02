@@ -23,8 +23,8 @@ function pollWhileVisible(read) {
 
 // The newest runs of every kind (GET /api/automations/runs), polled. What the badges, the queue, the announcer and the
 // parent of a run read; the lists of the tab "Execuções" have their own source (useRunTab below).
-// One of the two files that write (cancel, retryNow, switchAgent, ack, triage, untriage); see automationWriteGuard.test.js.
-//   -> { status, runs, summary, error, refetch, cancel, retryNow, switchAgent, ack, triage, untriage }
+// One of the two files that write (cancel, retryNow, continueRun, switchAgent, ack, triage, untriage); see automationWriteGuard.test.js.
+//   -> { status, runs, summary, error, refetch, cancel, retryNow, continueRun, switchAgent, ack, triage, untriage }
 //   summary: { attention, attention_capped, active }, counted by the server over every run; null until it arrives.
 export function useRuns() {
   const [state, setState] = useState({ status: 'loading', runs: [], summary: null, error: null })
@@ -87,6 +87,7 @@ export function useRuns() {
   )
   const cancel = useCallback((runId) => act(automationsApi.cancelRun(runId)), [act])
   const retryNow = useCallback((runId) => act(automationsApi.retryNow(runId)), [act])
+  const continueRun = useCallback((runId) => act(automationsApi.continueRun(runId)), [act])
   const switchAgent = useCallback((runId, agentId) => act(automationsApi.switchAgent(runId, agentId)), [act])
   // `endedAt`: given for a failure, which is then also marked as seen on this device. Marked inside the call, so the
   // mark is there before the read that follows.
@@ -116,8 +117,8 @@ export function useRuns() {
   const untriage = useCallback((runId) => decide(runId, () => automationsApi.untriageRun(runId)), [decide])
 
   return useMemo(
-    () => ({ ...state, refetch: retry, cancel, retryNow, switchAgent, ack, triage, untriage }),
-    [state, retry, cancel, retryNow, switchAgent, ack, triage, untriage],
+    () => ({ ...state, refetch: retry, cancel, retryNow, continueRun, switchAgent, ack, triage, untriage }),
+    [state, retry, cancel, retryNow, continueRun, switchAgent, ack, triage, untriage],
   )
 }
 

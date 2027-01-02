@@ -14,6 +14,7 @@ const isFresh = (run) => {
 
 function sentenceOf(run) {
   const subject = `A execução de ${run.automation_name}${run.card_id != null ? ` (card #${run.card_id})` : ''}`
+  if (run.status === 'waiting_answers') return `${subject} está esperando respostas no card.`
   if (run.status === 'waiting_retry') {
     if (waitKind(run) === 'limit') {
       const when = continuesAt(run)
@@ -25,7 +26,7 @@ function sentenceOf(run) {
   return `${subject} foi pulada: ${reasonText(run.failure_kind, { attemptCount: run.attempt_count }).replace(/\.$/, '').toLocaleLowerCase('pt-BR')}.`
 }
 
-// What the ONE status region says when a run enters the wait or is skipped: at most one sentence every 2 s, the newest
+// What the ONE status region says when a run enters a wait or a pause, or is skipped: at most one sentence every 2 s, the newest
 // wins. A run already waiting or skipped when the list first arrives is not news. Never a live region per row.
 export function useRunAnnouncer(runs, ready) {
   const [text, setText] = useState('')
@@ -40,7 +41,7 @@ export function useRunAnnouncer(runs, ready) {
     previousRef.current = new Map(runs.map((run) => [run.id, run.status]))
     if (!previous) return
     // A run that waits for a busy conversation goes back to the queue and to the wait every minute: never news.
-    const news = runs.filter((run) => ((run.status === 'waiting_retry' && waitKind(run) !== 'chat') || run.status === 'skipped')
+    const news = runs.filter((run) => ((run.status === 'waiting_retry' && waitKind(run) !== 'chat') || run.status === 'skipped' || run.status === 'waiting_answers')
       && (previous.has(run.id) ? previous.get(run.id) !== run.status : isFresh(run)))
     if (news.length === 0) return
     pendingRef.current = sentenceOf(news.at(-1))

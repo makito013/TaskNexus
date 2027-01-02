@@ -66,18 +66,18 @@ export const viewOfStatus = (status) => (status in RUN_STATES ? viewOf({ status 
 export const needsAttention = (run) => viewOf(run) === 'attention'
 export const canCancel = (run) => isActive(run)
 
-// Group of the fixed order of the list: running, queued, waiting, what asks for attention, then the rest (skipped
+// Group of the fixed order of the list: running, queued, waiting, paused for answers, what asks for attention, then the rest (skipped
 // included).
-const GROUP_ORDER = { running: 0, queued: 1, waiting_retry: 2 }
+const GROUP_ORDER = { running: 0, queued: 1, waiting_retry: 2, waiting_answers: 3 }
 
 function groupOf(run) {
   if (run.status in GROUP_ORDER) return GROUP_ORDER[run.status]
-  return needsAttention(run) ? 3 : 4
+  return needsAttention(run) ? 4 : 5
 }
 
 const nextAttempt = (run) => run.next_attempt_at ?? Number.POSITIVE_INFINITY
 
-// The fixed order of the list: running, queued, waiting (the earliest next attempt first), then the ones that ask for
+// The fixed order of the list: running, queued, waiting (the earliest next attempt first), paused, the ones that ask for
 // attention, then the ended ones; newest first inside a group. Only the status moves a run between groups.
 export function sortRuns(runs) {
   return [...runs].sort((a, b) => {

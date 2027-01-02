@@ -48,7 +48,7 @@ function renderPanel(props = {}) {
   const onOpenFull = vi.fn()
   render(
     <ChatPanel panelId="p1" row={props.row === undefined ? row() : props.row} title="Revisar PR" caption="Automação · Claude"
-      sessionKey={props.sessionKey === undefined ? KEY : props.sessionKey} onUnpin={vi.fn()} onOpenFull={onOpenFull} onSeeDenied={vi.fn()} />,
+      sessionKey={props.sessionKey === undefined ? KEY : props.sessionKey} onUnpin={vi.fn()} onOpenFull={props.onOpenFull ?? onOpenFull} onSeeDenied={vi.fn()} waiting={props.waiting} />,
   )
   return { onOpenFull }
 }
@@ -192,5 +192,31 @@ describe('the panel title as a focus destination', () => {
   it('is focusable by script only, out of the Tab order', () => {
     renderPanel()
     expect(screen.getByRole('heading', { name: 'Revisar PR' }).getAttribute('tabindex')).toBe('-1')
+  })
+})
+
+describe('ChatPanel, paused run (card 465)', () => {
+  const paused = (pending) => ({
+    kind: 'run', id: 'r1', status: 'waiting_answers', origin: 'automation', title: 'Refinar', card_id: 465,
+    automation_name: 'Refinar', refs: { chat_session_key: KEY }, pause: { pending_count: pending },
+  })
+
+  it('asks for the answers in the card and still opens the chat', () => {
+    const onOpenFull = vi.fn()
+    const actions = { continueRun: vi.fn().mockResolvedValue({}), cancel: vi.fn().mockResolvedValue({}) }
+    renderPanel({ row: paused(2), sessionKey: KEY, onOpenFull, waiting: { actions, notify: vi.fn() } })
+    expect(screen.getByText('Responda no card para continuar.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Continuar agora/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /Cancelar a execução pausada/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Abrir completo/ }))
+    expect(onOpenFull).toHaveBeenCalled()
+    expect(sockets).toHaveLength(0)
+  })
+
+  it('offers to continue once everything was answered', async () => {
+    const actions = { continueRun: vi.fn().mockResolvedValue({}) }
+    renderPanel({ row: paused(0), sessionKey: KEY, waiting: { actions, notify: vi.fn() } })
+    fireEvent.click(screen.getByRole('button', { name: /Continuar agora/ }))
+    await waitFor(() => expect(actions.continueRun).toHaveBeenCalledWith('r1'))
   })
 })

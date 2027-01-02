@@ -60,6 +60,7 @@ def test_the_runs_of_a_card_come_newest_first_with_the_skipped_and_the_total(cli
         "status": "succeeded_with_warnings", "main_outcome": "succeeded", "on_finish_state": "done",
         "failure_kind": None, "failure_detail": None, "warnings": ["tools_denied"], "attempt_count": 0, "tries_used": 0,
         "queued_at": now - 100, "started_at": now - 99, "ended_at": now - 40, "repeat_count": 0,
+        "pause": None, "resumed_at": None, "resumes_next": False,
     }
     assert body["runs"][2]["failure_kind"] == "timeout"
 
@@ -121,3 +122,14 @@ def test_the_history_stays_after_the_chat_of_the_run_is_erased(client, tmp_path)
         conn.close()
     body = client.get(f"/api/cards/{card_id}/automation-runs").json()
     assert [run["id"] for run in body["runs"]] == [run_id]
+
+
+def test_a_paused_run_tells_the_card_since_when_it_waits(client, tmp_path):
+    db = str(tmp_path / "sessions.db")
+    card_id = _insert_card_direct(db, titulo="Pausado", projeto_id="meu-projeto")
+    insert_run(db, card_id, status="waiting_answers", created_at=time.time() - 60, ended_at=None,
+               wait_state=json.dumps({"attempt_no": 1, "paused_at": 100.0, "question_ids": [4, 5]}))
+
+    [run] = client.get(f"/api/cards/{card_id}/automation-runs").json()["runs"]
+
+    assert run["pause"] == {"paused_at": 100.0, "resume_at": None, "pending_count": 2}

@@ -38,7 +38,9 @@ export function rowState(row) {
 const ENDED_RUN = new Set(['succeeded', 'succeeded_with_warnings', 'failed', 'interrupted', 'cancelled', 'skipped'])
 export const isEndedRun = (row) => row?.kind === 'run' && ENDED_RUN.has(row.status)
 
-export const isWaitingRow = (row) => row?.kind === 'run' && row.status === 'waiting_retry'
+export const isPausedRow = (row) => row?.kind === 'run' && row.status === 'waiting_answers'
+// A run with no attempt open: waiting for the next one, or paused on the questions of its card.
+export const isWaitingRow = (row) => isPausedRow(row) || (row?.kind === 'run' && row.status === 'waiting_retry')
 
 // What the activity row does not carry (the attempts, the retry numbers, the chain, the notice) is read from the run of
 // the list of runs, joined by the run id. `details` is a Map (run id -> run).
@@ -46,6 +48,7 @@ const RUN_DETAIL_FIELDS = [
   'automation_name', 'card_id', 'agent_kind', 'attempt_count', 'retry_max', 'next_attempt_at', 'chain_depth', 'parent_run_id',
   'warnings', 'attention_at', 'triage', 'attempts', 'main_outcome', 'on_finish_state', 'card_column', 'queued_at',
   'tries_used', 'limit_waits', 'limit_wait', 'waiting_for_chat', 'chat_session_key', 'resumes_chat',
+  'pause', 'resumed_at', 'resumes_next',
 ]
 export function withRunDetails(rows, details) {
   if (!details || details.size === 0) return rows

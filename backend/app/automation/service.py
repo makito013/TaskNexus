@@ -1007,6 +1007,8 @@ class AutomationService:
             "tries_used": retry_policy.tries_used(run["attempt_count"], attempts),
             "queued_at": run["queued_at"], "started_at": run["started_at"],
             "ended_at": run["ended_at"], "repeat_count": run["repeat_count"],
+            # Card 465: by class name, because callers may pass this function on its own.
+            **AutomationService._pause_progress(run),
         }
 
     @staticmethod
