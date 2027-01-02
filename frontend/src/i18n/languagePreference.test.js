@@ -68,9 +68,9 @@ describe('resolveLanguage', () => {
 describe('preview', () => {
   it('is turned on and off by the address', () => {
     applyPreviewFromAddress('?i18nPreview=1&x=2')
-    expect(allowedLanguages()).toHaveLength(7)
+    expect(allowedLanguages()).toEqual(['pt-BR', 'pt-PT', 'en', 'es', 'fr', 'it', 'zh-CN', 'en-XA'])
     applyPreviewFromAddress('?x=2')
-    expect(allowedLanguages()).toHaveLength(7)
+    expect(allowedLanguages()).toHaveLength(8)
     applyPreviewFromAddress('?i18nPreview=0')
     expect(allowedLanguages()).toEqual(['pt-BR'])
   })

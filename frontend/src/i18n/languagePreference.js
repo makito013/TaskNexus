@@ -1,6 +1,6 @@
 // The only module that reads or writes the language of this device, and the only one that looks at the language of the
 // browser. Nothing here runs on import: the tests (jsdom answers en-US) and the V2 depend on that.
-import { AVAILABLE_LANGUAGES, BASE_LANGUAGE, LANGUAGES } from './languages.js'
+import { AVAILABLE_LANGUAGES, BASE_LANGUAGE, LANGUAGES, PSEUDO_LANGUAGE } from './languages.js'
 
 export const LANGUAGE_STORAGE_KEY = 'tasknexus.language'
 export const PREVIEW_STORAGE_KEY = 'tasknexus.i18nPreview'
@@ -42,7 +42,7 @@ export function applyPreviewFromAddress(search = window.location.search) {
 }
 
 export function allowedLanguages() {
-  return isPreviewOn() ? LANGUAGES.map((language) => language.code) : AVAILABLE_LANGUAGES
+  return isPreviewOn() ? [...LANGUAGES.map((language) => language.code), PSEUDO_LANGUAGE] : AVAILABLE_LANGUAGES
 }
 
 // What the person chose on this device, or null. Only the selector writes it: a detected language is never stored, so

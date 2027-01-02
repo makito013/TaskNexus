@@ -13,6 +13,7 @@ import { applyPreviewFromAddress, rememberLanguageForPush, resolveLanguage, writ
 
 export { Trans }
 
+const MISSING_TEXT_KEY = 'common:missingText'
 const MISSING_VALUE = '—'
 const instance = i18next.createInstance()
 const reported = new Set()
@@ -26,7 +27,7 @@ function reportOnce(problem) {
 // A text that exists in no catalog: never the key on the screen.
 function missingText(key) {
   reportOnce(`missing text: ${key}`)
-  return instance.getResource(getLanguage(), 'common', 'missingText') ?? baseCatalog.common.missingText
+  return instance.getResource(getLanguage(), ...MISSING_TEXT_KEY.split(':')) ?? baseCatalog.common.missingText
 }
 
 instance.use(initReactI18next).init({

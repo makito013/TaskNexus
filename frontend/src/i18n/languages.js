@@ -14,6 +14,10 @@ export const LANGUAGES = [
   { code: 'zh-CN', name: '中文（简体）' },
 ]
 
+// pt-BR with every text marked and about 35% longer, to see what was not extracted and what does not fit. Only with the
+// preview on. A real tag ("en-XA" is the one reserved for this), so `Intl` accepts it.
+export const PSEUDO_LANGUAGE = 'en-XA'
+
 // What the person can use. Releasing the translations is changing this line (all the languages at once: with only some
 // of them, a device in Spanish would open in English). It also turns the detection on, see languagePreference.js.
 export const AVAILABLE_LANGUAGES = ['pt-BR']
