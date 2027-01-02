@@ -240,7 +240,7 @@ async def test_an_unreadable_marker_arms_nothing_and_is_written_again(h):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", ["queued", "running", "waiting_retry"])
+@pytest.mark.parametrize("status", ["queued", "running", "waiting_retry", "waiting_answers"])
 async def test_a_chat_of_a_run_that_is_not_over_is_never_erased(h, status):
     await h.chat("proj::claude::active", status=status)
 

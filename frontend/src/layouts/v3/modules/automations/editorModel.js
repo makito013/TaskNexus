@@ -48,6 +48,7 @@ export const FIELD_IDS = {
   'on_finish.move_by_questions.open': 'v3-auto-f-onfinish-open',
   'on_finish.move_by_questions.none': 'v3-auto-f-onfinish-none',
   'on_finish.move_on_failure': 'v3-auto-f-onfinish-failure',
+  'on_finish.pause_on_questions': 'v3-auto-f-onfinish-pause',
   on_start: 'v3-auto-f-onstart-move',
   'on_start.move_to_column': 'v3-auto-f-onstart-move',
   retry_max: 'v3-auto-f-retry',
@@ -86,6 +87,7 @@ export const FIELD_LABELS = {
   'on_finish.move_by_questions.open': 'Se há pergunta sem resposta',
   'on_finish.move_by_questions.none': 'Se não há pergunta sem resposta',
   'on_finish.move_on_failure': 'Se falhar',
+  'on_finish.pause_on_questions': 'Pausar com perguntas',
   on_start: 'Ao iniciar',
   'on_start.move_to_column': 'Ao iniciar',
   retry_max: 'Tentativas extras',
@@ -219,15 +221,17 @@ const usesPreviousColumn = (form, kind) => (kind === 'terminal' ? form.command.i
 
 // The card moves of the form. `openColumn` is null while nobody chose it (the editor asks) and '' when the choice is
 // to leave the card where it is; the columns of the mode that is not selected are kept, and not sent.
-const emptyFinish = () => ({ notify: false, finishMode: 'always', alwaysColumn: '', openColumn: null, noneColumn: '', failureColumn: '' })
+const emptyFinish = () => ({ notify: false, pause: false, finishMode: 'always', alwaysColumn: '', openColumn: null, noneColumn: '', failureColumn: '' })
 
 function finishFromAutomation(onFinish) {
   const byQuestions = onFinish?.move_by_questions
   return {
     notify: Boolean(onFinish?.notify),
+    pause: Boolean(onFinish?.pause_on_questions),
     finishMode: byQuestions ? 'by_questions' : 'always',
     alwaysColumn: onFinish?.move_to_column ?? '',
-    openColumn: byQuestions ? (byQuestions.open ?? '') : null,
+    // A paused automation never stored this destination: it is still to be chosen if the pause is turned off.
+    openColumn: byQuestions ? (byQuestions.open ?? (onFinish.pause_on_questions ? null : '')) : null,
     noneColumn: byQuestions?.none ?? '',
     failureColumn: onFinish?.move_on_failure ?? '',
   }
@@ -395,7 +399,7 @@ export function toInput(form, capabilities) {
     enabled: form.enabled,
     // Always sent: the server keeps the stored step when the field is missing, and {} clears it.
     on_start: startConfigOf(form),
-    on_finish: finishConfigOf(form),
+    on_finish: finishConfigOf(form, caps),
     retry_max: form.retryMax === '' ? retryLimits(capabilities).default : Number(form.retryMax),
     max_concurrent_runs: form.maxConcurrentRuns === '' ? null : Number(form.maxConcurrentRuns),
   }
@@ -414,16 +418,27 @@ export function startConfigOf(form) {
   return triggerHasCard(form.triggerEvent) && form.startColumn ? { move_to_column: form.startColumn } : {}
 }
 
+// Card 465: the kill switch of "Pausar enquanto houver pergunta sem resposta". `false` takes the switch off the editor
+// and stops sending the field.
+export const FEATURES = { pauseOnQuestions: true }
+
+// Whether the pause is in force: switched on, for an agent that can go on with the answers and a trigger with a card.
+export const pauseOn = (form, agentCaps) => FEATURES.pauseOnQuestions && Boolean(form.onFinish.pause)
+  && Boolean(agentCaps?.answer_pause) && triggerHasCard(form.triggerEvent)
+
 // The steps of "Ao finalizar" as the server takes them; {} is no step. Only the destinations of the selected mode go,
 // and without a card none does (the form keeps them, so going back to a trigger with a card restores them).
-export function finishConfigOf(form) {
+export function finishConfigOf(form, agentCaps = null) {
   const { notify, finishMode, alwaysColumn, openColumn, noneColumn, failureColumn } = form.onFinish
   const finish = {}
   if (notify) finish.notify = true
   if (!triggerHasCard(form.triggerEvent)) return finish
+  const paused = pauseOn(form, agentCaps)
+  if (paused) finish.pause_on_questions = true
   if (finishMode === 'by_questions') {
     const byQuestions = {}
-    if (openColumn) byQuestions.open = openColumn
+    // A run that pauses never ends with an open question.
+    if (openColumn && !paused) byQuestions.open = openColumn
     if (noneColumn) byQuestions.none = noneColumn
     if (Object.keys(byQuestions).length > 0) finish.move_by_questions = byQuestions
   } else if (alwaysColumn) {
@@ -434,9 +449,9 @@ export function finishConfigOf(form) {
 }
 
 // [{ field, column }] of every move the form would save, with the field as the server names it.
-export function cardMoves(form) {
+export function cardMoves(form, agentCaps = null) {
   const start = startConfigOf(form)
-  const finish = finishConfigOf(form)
+  const finish = finishConfigOf(form, agentCaps)
   return [
     ['on_start.move_to_column', start.move_to_column],
     ['on_finish.move_to_column', finish.move_to_column],
@@ -452,7 +467,7 @@ export const ASK_CARD_TOOL = 'mcp__escritorio-cards__perguntar_card'
 const agentMayUse = (form, tool) => form.permissionMode === 'approve_all' || form.allowedTools.includes(tool)
 
 // What the person should know about the card moves, as data: [{ code, field, params }]. None of it blocks saving.
-export function flowWarnings(form, { kind = null } = {}) {
+export function flowWarnings(form, { kind = null, agentCaps = null } = {}) {
   const warnings = []
   const add = (code, field, params = {}) => warnings.push({ code, field, params })
   const byQuestions = form.onFinish.finishMode === 'by_questions'
@@ -462,11 +477,13 @@ export function flowWarnings(form, { kind = null } = {}) {
     if (kept.some(Boolean)) add('moves_need_card', 'on_start.move_to_column')
     return warnings
   }
-  const moves = cardMoves(form)
-  if (byQuestions) {
-    if (form.onFinish.openColumn === null) add('open_destination_missing', 'on_finish.move_by_questions.open')
-    if (kind === 'claude' && !agentMayUse(form, ASK_CARD_TOOL)) add('ask_not_allowed', 'on_finish.move_by_questions.open')
-    if (kind && kind !== 'claude') add('agent_cannot_ask', 'on_finish.move_by_questions.open', { kind })
+  const moves = cardMoves(form, agentCaps)
+  const paused = pauseOn(form, agentCaps)
+  if (byQuestions || paused) {
+    const askField = paused ? 'on_finish.pause_on_questions' : 'on_finish.move_by_questions.open'
+    if (byQuestions && !paused && form.onFinish.openColumn === null) add('open_destination_missing', 'on_finish.move_by_questions.open')
+    if (kind === 'claude' && !agentMayUse(form, ASK_CARD_TOOL)) add('ask_not_allowed', askField)
+    if (byQuestions && kind && kind !== 'claude') add('agent_cannot_ask', 'on_finish.move_by_questions.open', { kind })
   }
   const namesColumn = ['entered_column', 'created', 'left_column'].includes(form.triggerEvent) && form.triggerColumn
   for (const { field, column } of namesColumn ? moves.filter((move) => move.column === form.triggerColumn) : []) {
@@ -688,7 +705,7 @@ export function validateForm(form, capabilities, { commands = null, columns = nu
     }
   }
 
-  for (const { field, column } of slugs ? cardMoves(form) : []) {
+  for (const { field, column } of slugs ? cardMoves(form, caps) : []) {
     if (!slugs.has(column)) add(field, 'A coluna de destino não existe mais. Escolha outra.')
     else if (field === 'on_start.move_to_column' && columns.find((item) => item.slug === column).isDone) {
       add(field, 'O card não pode ir para a coluna de concluídos ao iniciar. Escolha outra.')

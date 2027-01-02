@@ -136,7 +136,7 @@ export default function SentenceGaps({ form, capabilities, projects, workspaces 
   const boardColumns = columns?.columns ?? []
   const columnLabel = (slug) => boardColumns.find((column) => column.slug === slug)?.label ?? slug
   const columnGone = Boolean(form.triggerColumn) && columns?.status === 'ready' && !boardColumns.some((column) => column.slug === form.triggerColumn)
-  const finishText = onFinishPhrase(finishConfigOf(form), columnLabel) ?? 'não fazer nada'
+  const finishText = onFinishPhrase(finishConfigOf(form, caps), columnLabel) ?? 'não fazer nada'
   const startColumn = startConfigOf(form).move_to_column
 
   useEffect(() => {

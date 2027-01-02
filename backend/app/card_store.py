@@ -1963,6 +1963,32 @@ class CardStore:
             (count,) = await cursor.fetchone()
         return count
 
+    async def questions_state(self, card_ids: list[int]) -> dict[int, dict]:
+        """Of each card, `{exists, open, answered}`: whether it is still there, the ids of its
+        questions without an answer and `{id: answered_at}` of the others. One query, never the
+        text of a question. Subcards do not count."""
+        states = {card_id: {"exists": False, "open": [], "answered": {}} for card_id in card_ids}
+        async with self._conn.execute(
+            """
+            SELECT cards.id, q.id, q.answer IS NULL, COALESCE(q.answered_at, q.created_at)
+            FROM cards LEFT JOIN card_questions AS q ON q.card_id = cards.id
+            WHERE cards.id IN ({}) AND cards.deleted_at IS NULL
+            ORDER BY q.id
+            """.format(",".join("?" * len(states))),
+            tuple(states),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        for card_id, question_id, is_open, answered_at in rows:
+            state = states[card_id]
+            state["exists"] = True
+            if question_id is None:
+                continue
+            if is_open:
+                state["open"].append(question_id)
+            else:
+                state["answered"][question_id] = answered_at
+        return states
+
     async def list_open_questions(self) -> list[dict]:
         """One item per live card (subcards and finished cards included) with a
         question without an answer, the longest waiting first. Never the text of

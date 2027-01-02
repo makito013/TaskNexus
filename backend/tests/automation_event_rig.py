@@ -99,10 +99,11 @@ class Rig:
             same_scope=lambda a, b: a.split("/")[0] == b.split("/")[0],
             project_exists=lambda ref: self._project_exists(ref),
             move_card_if_in=self.cards.move_if_status, count_open_questions=self.cards.count_open_questions,
+            questions_state=self.cards.questions_state, list_questions=self.cards.list_questions,
         )
         self.runner = AutomationRunner(
             store=self.store, registry=registry, deps=self.deps, events=events, max_concurrent=3, clock=self.clock,
-            schedule=self._schedule,
+            schedule=self._schedule, wall_clock=self.clock,
         )
         self.runner.start()
         self.dispatcher = TriggerDispatcher(store=self.store, runner=self.runner, deps=self.deps, clock=self.clock)

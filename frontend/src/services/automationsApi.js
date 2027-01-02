@@ -102,6 +102,12 @@ export const automationsApi = {
     return request(`/runs/${encodeURIComponent(runId)}/retry-now`, { method: 'POST' })
   },
 
+  // A paused run whose questions are all answered goes on without waiting the 90 seconds: 202 with the run (`status:
+  // queued`); 404 `run_not_found`, 409 `run_not_paused` or `questions_pending`.
+  continueRun(runId) {
+    return request(`/runs/${encodeURIComponent(runId)}/continue`, { method: 'POST' })
+  },
+
   // Another agent for the rest of this run only: 200 with the run; 409 `run_not_waiting`; 422 `agent_unavailable`,
   // `agent_kind_unsupported` or `capability_unsupported` (with `field`).
   switchAgent(runId, agentId) {

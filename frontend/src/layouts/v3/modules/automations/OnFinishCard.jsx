@@ -1,7 +1,7 @@
 import Button from '../../components/Button/Button.jsx'
 import { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { AGENT_KIND_LABELS } from './automationModel.js'
-import { cardMoves, fieldIdFor, flowWarnings } from './editorModel.js'
+import { FEATURES, cardMoves, fieldIdFor, flowWarnings, pauseOn } from './editorModel.js'
 
 const STAY_LABEL = 'deixar o card onde está'
 const STAY_PHRASE = 'o card fica onde está'
@@ -84,13 +84,46 @@ function Outcome({ tag, text, children }) {
 }
 
 // When each step runs: always on screen (a closed decision of the gate), as three lines of text, never as colour.
-function WhenEachRuns() {
+function WhenEachRuns({ paused }) {
   return (
     <ul className="v3-auto-onfinish__when v3-type-caption" aria-label="Quando cada passo roda">
+      {paused ? <li><b>Com pergunta sem resposta:</b> pausa e espera você; os passos abaixo só rodam quando terminar de verdade.</li> : null}
       <li><b>Concluída ou concluída com avisos:</b> avisa e move o card para o destino escolhido.</li>
       <li><b>Falhou (inclui tentativas esgotadas):</b> avisa, e só move o card se houver destino em “Se falhar”.</li>
       <li><b>Cancelada por você:</b> nada acontece.</li>
     </ul>
+  )
+}
+
+// The switch of the pause (card 465). An agent that cannot go on with the answers sees it off, with the reason.
+function PauseSwitch({ checked, supported, error, warnings, onChange }) {
+  return (
+    <div className="v3-auto-pause">
+      <label className="v3-auto-check">
+        <input
+          id="v3-auto-f-onfinish-pause"
+          type="checkbox"
+          checked={supported && checked}
+          disabled={!supported}
+          aria-invalid={error ? 'true' : undefined}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <span>
+          <span className="v3-type-body-sm">Pausar enquanto houver pergunta sem resposta</span>
+          {supported ? null : <span className="v3-type-caption v3-auto-muted v3-auto-block">Indisponível para este agente.</span>}
+        </span>
+      </label>
+      {error ? <span className="v3-msg v3-msg--err">{error}</span> : null}
+      {supported && checked ? (
+        <>
+          <p className="v3-type-caption v3-auto-muted">Enquanto espera, o card não muda de coluna. Ele ganha a marcação de pergunta e o assistente avisa você.</p>
+          <p className="v3-type-caption v3-auto-muted">Sem prazo. A vaga é liberada, e ao responder ela vira a próxima da fila.</p>
+          <p className="v3-type-caption v3-auto-muted">Quando todas forem respondidas, ela espera 90 segundos e continua no mesmo chat.</p>
+          <p className="v3-type-caption v3-auto-muted">Para rodar um card por vez, use Execuções simultâneas = 1.</p>
+        </>
+      ) : null}
+      {warningList(warnings)}
+    </div>
   )
 }
 
@@ -99,10 +132,11 @@ const MODES = [['by_questions', 'depende das perguntas'], ['always', 'é sempre 
 // The card moves of the editor: "Ao iniciar" (only with a card) and "Ao finalizar (opcional)", each destination in a
 // sentence or a fixed line, and each warning next to what caused it. `columns` is the Board ({ status, columns });
 // `problem(field)` is the message of a field (or undefined).
-export default function OnFinishCard({ form, kind, columns, problem, onChange, hasCard = true }) {
+export default function OnFinishCard({ form, kind, agentCaps = null, columns, problem, onChange, hasCard = true }) {
   const finish = form.onFinish
   const set = (patch) => onChange({ onFinish: { ...finish, ...patch } })
-  const warnings = flowWarnings(form, { kind })
+  const warnings = flowWarnings(form, { kind, agentCaps })
+  const paused = pauseOn(form, agentCaps)
   const at = (...fields) => warnings.filter((warning) => fields.includes(warning.field) && !NOTES.has(warning.code)
     && warning.code !== 'agent_can_move' && warning.code !== 'codex_card_tools' && warning.code !== 'moves_need_card')
   const general = warnings.filter((warning) => NOTES.has(warning.code) || warning.code === 'agent_can_move' || warning.code === 'codex_card_tools')
@@ -136,6 +170,15 @@ export default function OnFinishCard({ form, kind, columns, problem, onChange, h
 
         {hasCard ? (
           <>
+            {FEATURES.pauseOnQuestions && agentCaps ? (
+              <PauseSwitch
+                checked={finish.pause}
+                supported={Boolean(agentCaps.answer_pause)}
+                error={problem('on_finish.pause_on_questions')}
+                warnings={at('on_finish.pause_on_questions')}
+                onChange={(pause) => set({ pause })}
+              />
+            ) : null}
             <div className="v3-auto-mode" id="v3-auto-f-onfinish-mode" tabIndex={-1} role="group" aria-label="Quando termina bem, o destino do card">
               <span className="v3-type-body-sm">Quando termina bem, o destino do card</span>
               <div className="v3-auto-inline-actions">
@@ -148,15 +191,19 @@ export default function OnFinishCard({ form, kind, columns, problem, onChange, h
             {byQuestions ? (
               <>
                 <Outcome tag="Se sim" text="há pergunta sem resposta">
-                  <ColumnSelect
-                    id="v3-auto-f-onfinish-open"
-                    label="Se há pergunta sem resposta"
-                    value={finish.openColumn}
-                    columns={columns}
-                    error={problem('on_finish.move_by_questions.open')}
-                    onChange={(openColumn) => set({ openColumn })}
-                  />
-                  {warningList(at('on_finish.move_by_questions.open'))}
+                  {paused ? <p className="v3-type-body-sm">o card fica onde está e a execução espera você responder</p> : (
+                    <>
+                      <ColumnSelect
+                        id="v3-auto-f-onfinish-open"
+                        label="Se há pergunta sem resposta"
+                        value={finish.openColumn}
+                        columns={columns}
+                        error={problem('on_finish.move_by_questions.open')}
+                        onChange={(openColumn) => set({ openColumn })}
+                      />
+                      {warningList(at('on_finish.move_by_questions.open'))}
+                    </>
+                  )}
                 </Outcome>
                 <p className="v3-type-caption v3-auto-muted">Conta qualquer pergunta sem resposta no card, mesmo antiga ou de outra execução.</p>
                 <Outcome tag="Se não" text="nenhuma pendente">
@@ -172,7 +219,7 @@ export default function OnFinishCard({ form, kind, columns, problem, onChange, h
                 </Outcome>
               </>
             ) : (
-              <Outcome tag="Sempre" text="haja pergunta ou não">
+              <Outcome tag="Sempre" text={paused ? 'depois que não houver pergunta pendente' : 'haja pergunta ou não'}>
                 <ColumnSelect
                   id="v3-auto-f-onfinish-move"
                   label="Ao terminar"
@@ -221,17 +268,20 @@ export default function OnFinishCard({ form, kind, columns, problem, onChange, h
           </span>
         </label>
 
-        <WhenEachRuns />
+        <WhenEachRuns paused={paused} />
       </fieldset>
     </div>
   )
 }
 
-function readback(form, columnLabel) {
+function readback(form, columnLabel, paused) {
   const { finishMode, alwaysColumn, openColumn, noneColumn, failureColumn } = form.onFinish
   const goes = (column) => (column ? `o card vai para ${columnLabel(column)}` : STAY_PHRASE)
   const lines = [form.startColumn ? `Ao começar, a automação move o card para ${columnLabel(form.startColumn)}.` : `Ao começar, ${STAY_PHRASE}.`]
-  if (finishMode === 'by_questions') {
+  if (paused) {
+    lines.push('Se sobrar pergunta sem resposta, o card fica onde está e a execução pausa, sem prazo, liberando a vaga. Respondeu tudo, ela vira a próxima da fila, espera 90 segundos e continua no mesmo chat.',
+      `Sem pergunta pendente, ${goes(finishMode === 'by_questions' ? noneColumn : alwaysColumn)}.`)
+  } else if (finishMode === 'by_questions') {
     lines.push(`Se sobrar pergunta sem resposta, ${goes(openColumn)}.`, `Sem pergunta pendente, ${goes(noneColumn)}.`)
   } else {
     lines.push(`Ao terminar, haja pergunta ou não, ${goes(alwaysColumn)}.`)
@@ -241,30 +291,34 @@ function readback(form, columnLabel) {
   return lines
 }
 
-function trail(form, columnLabel) {
+function trail(form, columnLabel, paused) {
   const { finishMode, alwaysColumn, openColumn, noneColumn, failureColumn } = form.onFinish
   const to = (column) => (column ? columnLabel(column) : 'não move')
   return [
     `início: ${to(form.startColumn)}`,
-    ...(finishMode === 'by_questions' ? [`com pergunta: ${to(openColumn)}`, `sem pergunta: ${to(noneColumn)}`] : [`fim: ${to(alwaysColumn)}`]),
+    ...(paused ? ['com pergunta: fica onde está (pausa)'] : []),
+    ...(finishMode === 'by_questions'
+      ? [...(paused ? [] : [`com pergunta: ${to(openColumn)}`]), `sem pergunta: ${to(noneColumn)}`]
+      : [`${paused ? 'sem pergunta' : 'fim'}: ${to(alwaysColumn)}`]),
     `falha: ${to(failureColumn)}`,
   ]
 }
 
 // The summary at the top of the editor: where the card goes in each case, and how many points ask for a look. Only for
-// an automation that moves a card.
-export function CardFlowSummary({ form, kind, columns }) {
-  if (cardMoves(form).length === 0) return null
+// an automation that moves a card or pauses on its questions.
+export function CardFlowSummary({ form, kind, agentCaps = null, columns }) {
+  const paused = pauseOn(form, agentCaps)
+  if (cardMoves(form, agentCaps).length === 0 && !paused) return null
   const columnLabel = columnLabelIn(columns)
-  const points = flowWarnings(form, { kind }).filter((warning) => !NOTES.has(warning.code))
+  const points = flowWarnings(form, { kind, agentCaps }).filter((warning) => !NOTES.has(warning.code))
   return (
     <section className="v3-auto-card" aria-label="Resumo do card">
       <h2 className="v3-type-label">Resumo do card</h2>
       <ul className="v3-auto-trail v3-type-caption" aria-label="Caminho do card">
-        {trail(form, columnLabel).map((step) => <li key={step}>{step}</li>)}
+        {trail(form, columnLabel, paused).map((step) => <li key={step}>{step}</li>)}
       </ul>
       <ol className="v3-auto-readback v3-type-body-sm">
-        {readback(form, columnLabel).map((line) => <li key={line}>{line}</li>)}
+        {readback(form, columnLabel, paused).map((line) => <li key={line}>{line}</li>)}
       </ol>
       {points.length > 0 ? (
         <p className="v3-msg v3-msg--warn v3-auto-points">

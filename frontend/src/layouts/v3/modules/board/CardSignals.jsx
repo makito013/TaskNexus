@@ -6,6 +6,7 @@ const RUN_TEXTS = {
   queued: 'Na fila',
   running: 'Rodando',
   waiting_retry: 'Em espera',
+  waiting_answers: 'Esperando respostas',
   succeeded: 'Run concluída',
   succeeded_with_warnings: 'Run concluída com avisos',
   failed: 'Run falhou',

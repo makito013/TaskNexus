@@ -293,10 +293,11 @@
 .v3-board-card__questions-mark {
   font-weight: 700;
 }
-/* these three have no accent of their own */
+/* these have no accent of their own */
 .v3-board-card__run .v3-chip[data-status="interrupted"],
 .v3-board-card__run .v3-chip[data-status="queued"],
-.v3-board-card__run .v3-chip[data-status="waiting_retry"] {
+.v3-board-card__run .v3-chip[data-status="waiting_retry"],
+.v3-board-card__run .v3-chip[data-status="waiting_answers"] {
   border-color: var(--v3-line-strong);
 }
 .v3-board-card__run--quiet .v3-chip,

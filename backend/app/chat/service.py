@@ -473,11 +473,13 @@ class ChatService:
 
     async def resume_unattended(
         self, key: str, *, model: str | None, policy: UnattendedPolicy, run_id: str, original_message: str,
-        last_ended_at: float, observer: UnattendedObserver,
+        last_ended_at: float, observer: UnattendedObserver, resume_message: str | None = None,
     ) -> str:
         """Go on with a run in the chat it already has (card 443), under its policy again. `last_ended_at` is the end of
         the last attempt that really ran (never an `abandoned` one): an answer given after it is the person's, not work
-        of the run. Returns the key; a failure is a `ChatError` and never erases anything of the chat:
+        of the run. `resume_message` replaces the text of an interruption (card 465: the answers the run waited for); a
+        conversation where the agent never answered still gets `original_message`. Returns the key; a failure is a
+        `ChatError` and never erases anything of the chat:
 
         - `resume_unavailable`: this conversation cannot be resumed, only a new one can go on;
         - `resume_failed`: the process did not pick the conversation up this time;
@@ -487,6 +489,9 @@ class ChatService:
           `process_error` leaves in doubt whether the message reached the process, which is closed either way."""
         self._require_sdk()
         cli_mode = await self._check_unattended_request(policy, model, original_message)
+        message = RESUME_MESSAGE if resume_message is None else resume_message
+        if not message or len(message) > MAX_SEND_CHARS:
+            raise ChatError("first_message_too_long", f"the resume message is 1 to {MAX_SEND_CHARS} characters")
         armed, was_hidden, given_up = False, True, False
 
         def listen() -> None:
@@ -527,7 +532,7 @@ class ChatService:
             await self._refuse_external_session(row, claude_id, ignored_pids, runtime)
             await self.chat_store.clear_hidden(key)
             await runtime.submit(
-                "followup", text=RESUME_MESSAGE if worked else original_message, before_send=listen, resuming=True
+                "followup", text=message if worked else original_message, before_send=listen, resuming=True
             )
         except BaseException as exc:
             given_up = True

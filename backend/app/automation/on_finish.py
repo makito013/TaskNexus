@@ -57,14 +57,19 @@ class OnFinishStep:
         self._moves = moves
         self._clock = clock
 
-    async def run(self, run: dict, main_outcome: str, io: FinalStepIO) -> FinalStepResult:
+    async def run(
+        self, run: dict, main_outcome: str, io: FinalStepIO, *, questions_unread: bool = False,
+    ) -> FinalStepResult:
         """The final step of a run whose main work succeeded. Never raises (each step turns its own failure into a
-        warning); the caller writes the final state with what it returns."""
+        warning); the caller writes the final state with what it returns. `questions_unread`: the run should pause on
+        open questions and nobody could tell whether there is one, so its card does not move."""
         steps = configured_steps(run["automation_snapshot"])
         result = FinalStepResult()
         await self._close(run["id"], io)
         cancelled = move_skipped("user_cancelled")
-        if "move_to_column" in steps or "move_by_questions" in steps:
+        if questions_unread:
+            result.warnings.append(failed_step("move", "step_failed"))
+        elif "move_to_column" in steps or "move_by_questions" in steps:
             if await self._cancel_asked(run["id"], io):
                 result.warnings.append(cancelled)
             else:

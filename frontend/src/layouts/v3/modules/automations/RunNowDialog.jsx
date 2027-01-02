@@ -9,6 +9,7 @@ import { savedTriggerHasCard } from './editorModel.js'
 import { describeRefusal } from './runErrors.js'
 import { useBoardColumns } from './useBoardColumns.js'
 import { useCommandPreview } from './useCommandPreview.js'
+import { useRunById } from './useRuns.js'
 
 const TITLE_ID = 'v3-auto-runnow-title'
 
@@ -86,6 +87,12 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
   const [values, setValues] = useState(() => Object.fromEntries((automation.params ?? []).filter((spec) => spec.value).map((spec) => [spec.name, spec.value])))
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState(null)
+  const [cancelFailed, setCancelFailed] = useState(false)
+  // The run that holds the card: a long pause may have left the loaded page, so it is then read by its id.
+  const listedHolder = refusal?.runId ? runs?.runs?.find((item) => item.id === refusal.runId) ?? null : null
+  const fetched = useRunById(listedHolder ? null : refusal?.runId ?? null)
+  const holder = listedHolder ?? fetched.run
+  const holderPaused = holder?.status === 'waiting_answers'
   const registry = useWorkspaceRegistry()
   const columns = useBoardColumns({ enabled: specs.some((spec) => spec.type === 'column') })
   const needsProjects = specs.some((spec) => spec.type === 'project')
@@ -109,14 +116,29 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
       onCreated(await automations.runNow(automation.id, body))
     } catch (error) {
       setBusy(false)
-      const holder = error?.code === 'run_already_active' ? runs?.runs?.find((item) => item.id === error.body?.run_id) : null
+      setCancelFailed(false)
       setRefusal({
-        text: error?.code === 'run_already_active'
-          ? `Já existe uma execução desta automação${card ? ` para o card #${card.id}` : ''}, ${holder?.status === 'waiting_retry' ? 'em espera' : 'em andamento'}.`
-          : describeRefusal(error, { projectName }),
+        // The text of an active run depends on its state, so it is written at render time.
+        text: error?.code === 'run_already_active' ? null : describeRefusal(error, { projectName }),
+        cardId: card?.id ?? null,
         runId: error?.code === 'run_already_active' ? error.body?.run_id ?? null : null,
         field: error?.field ?? null,
       })
+    }
+  }
+
+  const holderText = () => {
+    const subject = `Já existe uma execução desta automação${refusal.cardId != null ? ` para o card #${refusal.cardId}` : ''}`
+    if (holderPaused) return `${subject}, esperando a sua resposta no card. Responda para ela continuar, ou cancele a execução.`
+    return `${subject}, ${holder?.status === 'waiting_retry' ? 'em espera' : 'em andamento'}.`
+  }
+  const cancelHolder = async () => {
+    setCancelFailed(false)
+    try {
+      await runs.cancel(holder.id)
+      setRefusal(null)
+    } catch {
+      setCancelFailed(true)
     }
   }
 
@@ -230,7 +252,14 @@ export default function RunNowDialog({ automation, initialCard = null, onClose, 
         <p className="v3-callout v3-callout--warn" role="alert">
           <DialogIcon name="alert" />
           <span>
-            {refusal.text}
+            {refusal.text ?? holderText()}
+            {holderPaused ? (
+              <>
+                {' '}
+                <Button variant="text" size="sm" onClick={cancelHolder}>Cancelar a execução</Button>
+              </>
+            ) : null}
+            {cancelFailed ? ' Não consegui cancelar.' : null}
             {refusal.runId ? (
               <>
                 {' '}

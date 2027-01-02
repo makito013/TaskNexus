@@ -5,6 +5,7 @@
   {"name": "running with a notice", "status": "running", "triage": null, "attention_at": 1765299000.25, "triaged_at": null, "view": "active"},
   {"name": "waiting for the next attempt", "status": "waiting_retry", "triage": null, "attention_at": null, "triaged_at": null, "view": "active"},
   {"name": "waiting for the next attempt with a notice", "status": "waiting_retry", "triage": null, "attention_at": 1765299000.25, "triaged_at": null, "view": "active"},
+  {"name": "waiting for the answers of its card", "status": "waiting_answers", "triage": null, "attention_at": null, "triaged_at": null, "view": "active"},
   {"name": "succeeded", "status": "succeeded", "triage": null, "attention_at": null, "triaged_at": null, "view": "done"},
   {"name": "succeeded with a pending notice", "status": "succeeded", "triage": null, "attention_at": 1765299000.25, "triaged_at": null, "view": "attention"},
   {"name": "succeeded with a notice, triaged as done", "status": "succeeded", "triage": "done", "attention_at": 1765299000.25, "triaged_at": 1765300000.5, "view": "done"},

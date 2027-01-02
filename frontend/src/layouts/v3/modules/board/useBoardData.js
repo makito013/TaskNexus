@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { api } from '../../../../services/api.js'
+import { automationsApi } from '../../../../services/automationsApi.js'
 import { useCards } from '../../../../hooks/useCards.js'
 import { useColumns } from '../../../../hooks/useColumns.js'
 import { columnDeleteRefusal } from './columnErrors.js'
@@ -51,6 +52,7 @@ export { columnDeleteRefusal }
 //   answerQuestion(cardId, questionId, text)  deleteQuestion(cardId, questionId)  previewClear(key)  executeClear(key)
 //   fetchAllCards()  the cards of every project; a read, it rethrows
 //   loadCardRuns(cardId)  the automation runs of a card ({ runs, total }); a read, it rethrows
+//   continueRun(runId)  goes on with a run paused on the questions of a card; it rethrows
 //                  the dialogs' writes: they rethrow (the dialog tells the failure) and leave no generic notice;
 //                  a failed update or delete whose card is no longer on the server rethrows { cardGone: true }
 //   mutationError  the generic failure notice of the shared hook (the card dialogs clear it and show their own)
@@ -245,6 +247,7 @@ export function useBoardData({ scope }) {
   const fetchAllCards = useCallback(() => api.fetchCards(), [])
   // A read of its own (card 415): the "Runs" section of the dialog tells its own failure.
   const loadCardRuns = useCallback((cardId) => api.fetchCardRuns(cardId), [])
+  const continueRun = useCallback((runId) => automationsApi.continueRun(runId), [])
 
   return {
     columns,
@@ -279,6 +282,7 @@ export function useBoardData({ scope }) {
     answerQuestion,
     deleteQuestion,
     loadCardRuns,
+    continueRun,
     fetchAllCards,
     setCardDragActive,
     moveNotice,

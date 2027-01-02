@@ -5,18 +5,19 @@ import Dialog, { DialogIcon } from '../../components/Dialog/Dialog.jsx'
 import { dashboardRunPath } from '../../modules.js'
 import { chatPath } from '../../sessions/ProjectsSessionsProvider.jsx'
 import { useAutomationsData } from './AutomationsContext.jsx'
+import PausedRun from './PausedRun.jsx'
 import RunStateChip from './RunStateChip.jsx'
 import WaitingActions from './WaitingActions.jsx'
 import { agentLabel, cardLabel, describeTrigger, formatAgo, formatDuration, formatIn } from './automationModel.js'
 import { finalStepRunning, onFinishRows } from './onFinishModel.js'
 import {
-  CHAT_WAIT_TEXT, LIMIT_WAIT_TEXT, continuesAt, denialsOf, formatClock, lastCountedAttempt, lastFailureNote, limitWaitNote,
-  reasonFor, triesUsed, waitKind, warningLines,
+  CHAT_WAIT_TEXT, LIMIT_WAIT_TEXT, RESUMES_NEXT_TEXT, continuesAt, dayAndHour, denialsOf, formatClock, lastCountedAttempt,
+  lastFailureNote, limitWaitNote, reasonFor, triesUsed, waitKind, warningLines,
 } from './runReasons.js'
 import { scheduleOriginText } from './scheduleModel.js'
 import { canCancel, hasPendingAttention, naturalViewOf, viewLabel } from './runStates.js'
 import { failureEndOf } from './runsSeen.js'
-import { formatServerDay, formatServerWhen } from './serverClock.js'
+import { formatServerWhen } from './serverClock.js'
 import { useNow } from './useNow.js'
 
 const REASON_ACTIONS = {
@@ -113,11 +114,6 @@ function repeatText(run) {
   return ''
 }
 
-function dayAndHour(epochSeconds) {
-  if (typeof epochSeconds !== 'number') return null
-  return `${formatServerDay(epochSeconds)}, ${formatClock(epochSeconds)}`
-}
-
 const TRIAGE_CHOICES = [
   { outcome: 'done', label: 'Marcar como concluída' },
   { outcome: 'error', label: 'Marcar como erro' },
@@ -167,11 +163,12 @@ function rowName(run) {
 //   triageMode: 'attention' offers the two choices of the triage in place of "Marcar como vista"
 //   autoAck: whether opening the detail, the chat or the Dashboard counts as seeing the notice
 //   onTriage(run, outcome), onUntriage(run), triageError: see Triage; extraActions: more controls of that group
+//   tabRuns: the runs of the list on screen
 //   findRun(id): a run already loaded, or undefined (the parent of a chain); without it, only the newest runs are looked at
 //   onChanged(): an action changed the run on the server (or found it changed), so the list is stale
 export default function RunRow({
   run, marked = false, columnLabel = (slug) => slug, triageMode = null, autoAck = true, onTriage = null, onUntriage = null,
-  triageError = null, extraActions = null, findRun = null, onChanged = null,
+  triageError = null, extraActions = null, findRun = null, onChanged = null, tabRuns = [],
 }) {
   const { automations, runs: allRuns, go, openRunNow, toast, capabilities, projectName } = useAutomationsData()
   const asking = triageMode === 'attention'
@@ -238,6 +235,13 @@ export default function RunRow({
   const detailTime = bySchedule ? scheduleFacts(run) : []
   const finalRunning = finalStepRunning(run)
   const finishRows = onFinishRows(run, run.on_finish, columnLabel)
+  const paused = run.status === 'waiting_answers'
+  const otherPaused = paused && run.card_id != null
+    // A pause has no deadline: the other one may be older than the newest page, and still in the list of the tab.
+    ? [...new Map([...tabRuns, ...(allRuns.runs ?? [])].map((item) => [item.id, item])).values()]
+      .filter((item) => item.id !== run.id && item.card_id === run.card_id && item.status === 'waiting_answers')
+    : []
+  const timeline = pauseTimeline(run)
 
   const doCancel = async () => {
     setCancelling(true)
@@ -318,6 +322,10 @@ export default function RunRow({
           <WaitingLines run={run} automation={automation} now={now} projectName={projectName} />
         </div>
       ) : null}
+
+      {paused ? <PausedRun run={run} others={otherPaused} actions={runs} notify={(text, kind) => toast.push({ text, kind })} go={go} /> : null}
+      {run.resumes_next && run.status === 'queued' ? <p className="v3-type-body-sm">{RESUMES_NEXT_TEXT}</p> : null}
+      {run.resumed_at && run.status === 'running' ? <p className="v3-type-caption v3-auto-muted">{`Retomada em ${dayAndHour(run.resumed_at)}, com as respostas.`}</p> : null}
 
       {finalRunning ? (
         <p className="v3-type-body-sm">Trabalho principal: concluído. Ao finalizar: em andamento…</p>
@@ -404,6 +412,11 @@ export default function RunRow({
               {detailTime.map((row) => <FactRow key={row.label} label={row.label} value={row.value} />)}
             </dl>
           ) : null}
+          {timeline.length > 0 ? (
+            <dl className="v3-auto-run__facts v3-type-caption" aria-label="Linha do tempo">
+              {timeline.map((row) => <FactRow key={row.label} label={row.label} value={row.value} />)}
+            </dl>
+          ) : null}
           <dl className="v3-auto-run__facts v3-type-caption">
             <dt>Id</dt><dd className="v3-type-mono-sm">{run.id}</dd>
             {run.project_ref ? <><dt>Pasta</dt><dd>{projectName?.(run.project_ref) || run.project_ref}</dd></> : null}
@@ -428,7 +441,23 @@ function withChangeNotice(runs, onChanged) {
     if (error?.status === 409) onChanged()
     throw error
   })
-  return { ...runs, cancel: telling(runs.cancel), retryNow: telling(runs.retryNow), switchAgent: telling(runs.switchAgent), ack: telling(runs.ack) }
+  return { ...runs, cancel: telling(runs.cancel), retryNow: telling(runs.retryNow), continueRun: telling(runs.continueRun), switchAgent: telling(runs.switchAgent), ack: telling(runs.ack) }
+}
+
+// The instants of a run that paused, in order, from what the run already carries (card 465). Empty for the others.
+function pauseTimeline(run) {
+  const pausedAt = run.paused_at ?? run.pause?.paused_at
+  if (!pausedAt && !run.resumed_at) return []
+  const moments = [
+    ['Na fila', run.queued_at],
+    ['Início', run.started_at],
+    ...(run.attempts ?? []).map((attempt, index) => [`Tentativa ${index + 1}`, attempt.started_at]),
+    [run.status === 'waiting_answers' ? 'Pausada desde' : 'Pausada em', pausedAt],
+    ['Retomada em', run.resumed_at],
+    ['Fim', run.ended_at],
+  ]
+  return moments.filter(([, at]) => typeof at === 'number').sort((a, b) => a[1] - b[1])
+    .map(([label, at]) => ({ label, value: dayAndHour(at) }))
 }
 
 const LATE_SHOWN_AFTER_SECONDS = 60

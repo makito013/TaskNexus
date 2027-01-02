@@ -112,6 +112,7 @@ function byQuestionsPhrase({ open, none }, columnLabel) {
 // What "Ao finalizar" does, in words ("avisar e mover o card para Teste"), or null for no step.
 export function onFinishPhrase(onFinish, columnLabel = (slug) => slug) {
   const steps = []
+  if (onFinish?.pause_on_questions) steps.push('pausar enquanto houver pergunta sem resposta')
   if (onFinish?.notify) steps.push('avisar')
   if (onFinish?.move_to_column) steps.push(`mover o card para ${columnLabel(onFinish.move_to_column)}`)
   if (onFinish?.move_by_questions) steps.push(byQuestionsPhrase(onFinish.move_by_questions, columnLabel))

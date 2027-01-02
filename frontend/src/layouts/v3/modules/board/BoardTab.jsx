@@ -680,6 +680,7 @@ export default function BoardTab({
             onAnswerQuestion={(questionId, text) => data.answerQuestion(cardDialog.id, questionId, text)}
             onDeleteQuestion={(questionId) => data.deleteQuestion(cardDialog.id, questionId)}
             onLoadRuns={cardDialog.mode === 'edit' ? () => data.loadCardRuns(cardDialog.id) : null}
+            onContinueRun={data.continueRun}
             onClose={closeCardDialog}
             returnFocusTo={cardDialog.mode === 'edit'
               ? returnToCard(cardDialog.id)

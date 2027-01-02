@@ -74,6 +74,7 @@ const SAVE_REFUSALS = {
   schedule_in_past: () => 'Esse instante já passou. Escolha uma data e hora no futuro.',
   on_finish_requires_card: () => 'Sem card, não dá para mover o card.',
   on_finish_move_conflict: () => 'Escolha um destino só ou um destino conforme as perguntas, não os dois.',
+  pause_open_destination_conflict: () => 'Com a pausa ligada não há destino para quando houver pergunta: o card fica onde está.',
   start_column_is_done: () => 'O card não pode ir para a coluna de concluídos ao iniciar. Escolha outra.',
   timezone_unavailable: () => 'O fuso do servidor não está disponível; a automação fica sem agendamento.',
   timezone_invalid: () => 'Esse fuso não existe. Use o formato Região/Cidade, como America/Sao_Paulo.',

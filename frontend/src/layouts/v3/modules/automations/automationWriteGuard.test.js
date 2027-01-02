@@ -13,11 +13,12 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 export const WRITERS = ['useAutomations.js', 'useRuns.js', 'useScheduleInfo.js']
-export const READERS = ['useCapabilities.js', 'useCardOptions.js', 'useCommandPreview.js', 'useReadyCommands.js', 'useBoardColumns.js', 'useAgentOptions.js', 'useSchedulePreview.js', 'useAttentionRuns.js']
+export const READERS = ['useCapabilities.js', 'useCardOptions.js', 'useCommandPreview.js', 'useReadyCommands.js', 'useBoardColumns.js', 'useAgentOptions.js', 'useSchedulePreview.js', 'useAttentionRuns.js', 'useHeldQuestions.js']
 // The time zone of the server is written by one hook only (PUT /api/automations/timezone).
 const TIMEZONE_WRITER = 'useScheduleInfo.js'
-// The board columns come from the generic client (GET /api/board/columns), and only the hook that reads them may import it.
-const BOARD_API_OWNER = 'useBoardColumns.js'
+// The board columns and the questions of a card come from the generic client, and only the hooks that read them may
+// import it.
+const BOARD_API_OWNERS = ['useBoardColumns.js', 'useHeldQuestions.js']
 const API_OWNERS = [...WRITERS, ...READERS]
 const STORAGE_OWNER = 'runsSeen.js'
 const STORAGE_OWNERS = [STORAGE_OWNER, 'editorDraft.js']
@@ -54,14 +55,14 @@ export function scanAutomationsSource(file, source) {
     if (endsWithModule(specifier, 'services/automationsApi') && !API_OWNERS.includes(name)) {
       problems.push('imports services/automationsApi, which only the hooks that own a call may use')
     }
-    if (endsWithModule(specifier, 'services/api') && name !== BOARD_API_OWNER) {
-      problems.push('imports services/api, which only useBoardColumns.js may use')
+    if (endsWithModule(specifier, 'services/api') && !BOARD_API_OWNERS.includes(name)) {
+      problems.push('imports services/api, which only useBoardColumns.js and useHeldQuestions.js may use')
     }
     const banned = FORBIDDEN_IMPORTS.find((entry) => endsWithModule(specifier, entry))
     if (banned) problems.push(`imports ${banned}`)
   }
 
-  if (READERS.includes(name) && /automationsApi\s*\.\s*(?:create|update|set|put|delete|run|cancel|retry|switch|ack|triage|untriage)\w*/.test(code)) {
+  if (READERS.includes(name) && /automationsApi\s*\.\s*(?:create|update|set|put|delete|run|cancel|retry|continue|switch|ack|triage|untriage)\w*/.test(code)) {
     problems.push('a reading hook calls a write')
   }
   if (name !== TIMEZONE_WRITER && /\bputTimezone\b/.test(code)) problems.push('writes the time zone outside useScheduleInfo.js')

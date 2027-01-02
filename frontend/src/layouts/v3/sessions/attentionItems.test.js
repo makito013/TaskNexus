@@ -252,3 +252,10 @@ describe('buildAttentionItems: cards', () => {
     expect(pendingOf(buildAttentionItems({ cards: [cardRow] }), []).requests).toEqual({ projects: 0, automations: 0 })
   })
 })
+
+describe('buildAttentionItems: a paused run (card 465)', () => {
+  it('never announces its chat as finished', () => {
+    const paused = run({ id: 'r1', status: 'waiting_answers' })
+    expect(types({ chats: [finishedChat({ automation_run_id: 'r1' })], runs: [paused] })).toEqual([])
+  })
+})

@@ -302,6 +302,24 @@ async def test_store_lists_the_cards_that_wait_for_an_answer(store):
     assert "Secret?" not in str(items)
 
 
+@pytest.mark.asyncio
+async def test_store_tells_the_state_of_the_questions_of_several_cards(store):
+    asked, silent, deleted = await _new_card(store), await _new_card(store), await _new_card(store)
+    sub = await store.create(titulo="S", projeto_id="", parent_id=asked)
+    for card_id in (sub, deleted):
+        await store.add_questions(card_id, ["Secret?"], "agente:a")
+    first, second = await store.add_questions(asked, ["Secret?", "B?"], "agente:a")
+    answered = await store.answer_question(asked, first["id"], "ok")
+    await store.soft_delete(deleted)
+    nobody = {"exists": False, "open": [], "answered": {}}
+
+    assert await store.questions_state([asked, silent, deleted, 999]) == {
+        asked: {"exists": True, "open": [second["id"]], "answered": {first["id"]: answered["answered_at"]}},
+        silent: {"exists": True, "open": [], "answered": {}}, deleted: nobody, 999: nobody,
+    }
+    assert await store.questions_state([]) == {}
+
+
 def test_open_questions_route(client):
     assert client.get("/api/cards/open-questions").json() == []
     card_id = _create_card(client)
@@ -317,3 +335,14 @@ def test_open_questions_route(client):
     assert set(item) == {"card_id", "parent_id", "titulo", "projeto_id", "count", "last_question_id", "since"}
     client.patch(f"/api/cards/{card_id}/questions/{item['last_question_id']}", json={"answer": "this"})
     assert client.get("/api/cards/open-questions").json() == []
+
+
+def test_the_questions_of_a_card_can_be_read_alone(client):
+    sid = _register_session(client)
+    card_id = _create_card(client)
+    _ask(client, sid, card_id, ["Which database?"])
+
+    [question] = client.get(f"/api/cards/{card_id}/questions").json()
+
+    assert (question["question"], question["answer"]) == ("Which database?", None)
+    assert client.get("/api/cards/999999/questions").status_code == 404

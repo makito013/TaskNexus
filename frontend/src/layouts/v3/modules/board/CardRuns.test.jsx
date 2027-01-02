@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CardRuns from './CardRuns.jsx'
+import { runText } from './CardSignals.jsx'
 import { reasonText, rowWarningText } from '../automations/runReasons.js'
 
 const run = (id, extra = {}) => ({
@@ -134,5 +135,36 @@ describe('CardRuns: a skipped run', () => {
     const item = await only({ failure_kind: 'chain_rate_limited', attempt_count: 0, started_at: null, repeat_count: 2 })
 
     expect(item.textContent).toContain('3 vezes')
+  })
+})
+
+describe('CardRuns: a paused run (card 465)', () => {
+  const paused = run('p', { status: 'waiting_answers', card_id: 465, ended_at: null, pause: { paused_at: 1765300100, resume_at: null, pending_count: 1 } })
+
+  it('says why the card waits, from the questions on screen', async () => {
+    render(<CardRuns onLoad={() => Promise.resolve({ runs: [paused], total: 1 })} questions={[{ id: 1, answer: null }, { id: 2, answer: null }]} onContinue={vi.fn()} />)
+    await screen.findByText(/2 perguntas sem resposta\. O card não se moveu/)
+    expect(screen.getByText('Esperando respostas')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Continuar agora/ })).toBeNull()
+  })
+
+  it('reads again when the answers change, without going back to loading, and continues', async () => {
+    const onLoad = vi.fn().mockResolvedValue({ runs: [paused], total: 1 })
+    const onContinue = vi.fn().mockResolvedValue({})
+    const { rerender } = render(<CardRuns onLoad={onLoad} questions={[{ id: 1, answer: null }]} onContinue={onContinue} />)
+    await screen.findByText(/1 pergunta sem resposta/)
+    rerender(<CardRuns onLoad={onLoad} questions={[{ id: 1, answer: 'sim' }]} onContinue={onContinue} />)
+    expect(screen.queryByText('Carregando as execuções…')).toBeNull()
+    await waitFor(() => expect(onLoad).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('button', { name: /Continuar agora/ }))
+    await waitFor(() => expect(onContinue).toHaveBeenCalledWith('p'))
+    await screen.findByText('Entrou na fila. Continua assim que houver vaga.')
+    await waitFor(() => expect(onLoad).toHaveBeenCalledTimes(3))
+  })
+})
+
+describe('the face of a paused card (card 465)', () => {
+  it('says that the run waits for answers', () => {
+    expect(runText({ status: 'waiting_answers' })).toBe('Esperando respostas')
   })
 })

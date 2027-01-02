@@ -17,7 +17,10 @@ from pydantic import ValidationError
 from ..card_events import TRIGGER_FIELDS
 from ..chat import commands as chat_commands
 from . import capabilities as caps_module
-from . import card_moves, catalog, context as run_context, dashboard_grid, instruction_checks, retry_policy, schedule_rules, templating
+from . import (
+    answer_wait, card_moves, catalog, context as run_context, dashboard_grid, instruction_checks, retry_policy,
+    schedule_rules, templating,
+)
 from .clock import AutomationClock, ZoneState
 from .errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
@@ -390,7 +393,12 @@ class AutomationService:
     async def delete_automation(self, automation_id: str) -> None:
         row = await self._require(automation_id)
         if (await self.store.active_run_counts()).get(row["id"], 0):
-            raise AutomationError("automation_has_active_run", "the automation has a run in progress")
+            paused = (await self.store.run_counts("waiting_answers")).get(row["id"], 0)
+            raise AutomationError(
+                "automation_has_active_run",
+                "a run of this automation waits for the answers of its card; answer or cancel it first" if paused
+                else "the automation has a run in progress",
+            )
         await self.store.delete_automation(row["id"])
 
     async def _require(self, automation_id: str) -> dict:
@@ -425,7 +433,7 @@ class AutomationService:
             )
         caps_module.check_snapshot_for_agent({
             "agent_kind": kind, "allowed_tools": tools, "permission_mode": data.permission_mode,
-            "command": data.command,
+            "command": data.command, "on_finish": on_finish,
         }, kind)
         confirmed_at = None
         if data.permission_mode == "approve_all":
@@ -644,7 +652,19 @@ class AutomationService:
                 "on_finish_move_conflict", "pick one destination or one that depends on the questions, not both",
                 field="on_finish.move_by_questions",
             )
-        cls._check_destinations({"on_finish": on_finish}, slugs, has_card)
+        config = {"on_finish": on_finish}
+        if answer_wait.pauses_on_questions(config):
+            if not has_card:
+                raise AutomationError(
+                    "on_finish_requires_card", "This trigger has no card to ask about.",
+                    field="on_finish.pause_on_questions",
+                )
+            if (on_finish.get("move_by_questions") or {}).get("open") is not None:
+                raise AutomationError(
+                    "pause_open_destination_conflict", "a run that pauses never ends with an open question",
+                    field="on_finish.move_by_questions.open",
+                )
+        cls._check_destinations(config, slugs, has_card)
 
     @staticmethod
     def _check_destinations(config: dict, slugs: set[str], has_card: bool) -> None:
@@ -839,6 +859,10 @@ class AutomationService:
         run = await self.runner.retry_now(run_id)
         return self._run_out(run, await self.store.attempts_of(run["id"]))
 
+    async def continue_run(self, run_id: str) -> dict:
+        run = await self.runner.continue_now(run_id)
+        return self._run_out(run, await self.store.attempts_of(run["id"]))
+
     async def switch_agent(self, run_id: str, raw: object) -> dict:
         body = parse(SwitchAgentInput, raw)
         run = await self.runner.switch_agent(run_id, body.agent_id)
@@ -901,6 +925,22 @@ class AutomationService:
             "triage": run["triage"], "triaged_at": run["triaged_at"],
             # Card 443: decided here so that no screen repeats the rules of `retry_policy`.
             **self._resume_progress(run, attempts),
+            **self._pause_progress(run),
+        }
+
+    @staticmethod
+    def _pause_progress(run: dict) -> dict:
+        """Card 465: the pause for answers, None when the run is not paused. `resume_at` is None while a question has no
+        answer. `resumes_next`: everything was answered, so it opens before the ordinary runs."""
+        state, answered = answer_wait.state_of(run), run["resume_priority_at"] is not None
+        return {
+            "pause": {
+                "paused_at": state.get("paused_at"), "resume_at": run["next_attempt_at"] if answered else None,
+                "pending_count": len(state.get("question_ids") or ()),
+            } if run["status"] == "waiting_answers" else None,
+            # `paused_at` outlives the pause, for the history of the run.
+            "paused_at": state.get("paused_at"), "resumed_at": state.get("resumed_at"),
+            "resumes_next": answered and run["status"] in ("queued", "waiting_retry", "waiting_answers"),
         }
 
     def _resume_progress(self, run: dict, attempts: list[dict]) -> dict:
@@ -968,6 +1008,8 @@ class AutomationService:
             "tries_used": retry_policy.tries_used(run["attempt_count"], attempts),
             "queued_at": run["queued_at"], "started_at": run["started_at"],
             "ended_at": run["ended_at"], "repeat_count": run["repeat_count"],
+            # Card 465: by class name, because callers may pass this function on its own.
+            **AutomationService._pause_progress(run),
         }
 
     @staticmethod

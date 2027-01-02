@@ -233,7 +233,7 @@ export default function AutomationRow({ automation, onDelete, columnLabel = (slu
         <p className="v3-msg v3-msg--warn v3-auto-row__note" role="alert">
           <DialogIcon name="alert" size={14} />
           <span>
-            {automation.active_runs > 0 ? 'Esta automação tem execução em andamento. Cancele-a ou espere terminar. ' : ''}
+            {automation.active_runs > 0 ? 'Esta automação tem execução em andamento ou esperando a sua resposta no card. Cancele-a ou espere terminar. ' : ''}
             {waiting > 0 ? `Há ${waiting} em espera: cancele a espera para excluir. ` : ''}
             <Button variant="text" size="sm" onClick={() => go(`/automations/runs?automation=${automation.id}`)}>Ver execuções</Button>
           </span>

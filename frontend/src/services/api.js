@@ -338,6 +338,13 @@ export const api = {
     return r.json()
   },
 
+  // The questions of one card, answered or not: [{ id, question, answer, ... }].
+  async fetchCardQuestions(cardId) {
+    const r = await fetch(`${BASE}/cards/${cardId}/questions`)
+    if (!r.ok) throw new Error('Falha ao buscar perguntas do card')
+    return r.json()
+  },
+
   // The automation runs of a card, newest first (card 415): { runs: [...], total }.
   async fetchCardRuns(cardId) {
     const r = await fetch(`${BASE}/cards/${cardId}/automation-runs`)

@@ -194,7 +194,7 @@ export default function GridWidget({ layout, board, names, link = null, titleRef
   const details = needsRuns && runs?.status === 'ready' ? new Map(runs.runs.map((run) => [run.id, run])) : null
   const gridRows = details ? rowsByKeyOf(withRunDetails(activity.rows, details)) : rowsByKey
   const waiting = needsRuns && runs ? {
-    actions: { retryNow: runs.retryNow, switchAgent: runs.switchAgent, cancel: runs.cancel, ack: runs.ack },
+    actions: { retryNow: runs.retryNow, continueRun: runs.continueRun, switchAgent: runs.switchAgent, cancel: runs.cancel, ack: runs.ack },
     notify: (text, kind) => toast.push({ text, kind }),
   } : null
 

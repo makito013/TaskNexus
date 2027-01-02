@@ -106,6 +106,10 @@ def create_automation_router(service: AutomationService, host=None, notify_regis
     async def retry_now(run_id: str):
         return await respond(lambda: service.retry_now(run_id), 202)
 
+    @router.post("/api/automations/runs/{run_id}/continue")
+    async def continue_run(run_id: str):
+        return await respond(lambda: service.continue_run(run_id), 202)
+
     @router.post("/api/automations/runs/{run_id}/switch-agent")
     async def switch_agent(run_id: str, request: Request):
         return await respond(lambda: _with_body(request, lambda raw: service.switch_agent(run_id, raw)))

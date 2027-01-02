@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import OnFinishCard from './OnFinishCard.jsx'
 import { BOARD_COLUMNS, CAPABILITIES } from './automationsFixtures.js'
-import { emptyForm } from './editorModel.js'
+import { FEATURES, emptyForm } from './editorModel.js'
 
 afterEach(() => cleanup())
 
@@ -125,5 +125,55 @@ describe('OnFinishCard without a card (time trigger)', () => {
     setupNoCard({ hasCard: true })
     expect(screen.getByLabelText('Ao terminar')).toBeTruthy()
     expect(screen.queryByText('Este gatilho não tem card, então não há card para mover.')).toBeNull()
+  })
+})
+
+describe('OnFinishCard, the pause on questions (card 465)', () => {
+  const SWITCH = { name: /Pausar enquanto houver pergunta sem resposta/ }
+  const draw = ({ pause = false, agentCaps = CAPABILITIES.capabilities.claude } = {}) => {
+    const base = emptyForm(capabilities)
+    const form = { ...base, onFinish: { ...base.onFinish, pause, finishMode: 'by_questions', openColumn: 'teste' } }
+    const onChange = vi.fn()
+    render(<OnFinishCard form={form} kind="claude" agentCaps={agentCaps} columns={{ status: 'ready', columns: BOARD_COLUMNS }} problem={() => undefined} onChange={onChange} />)
+    return onChange
+  }
+
+  const shipped = FEATURES.pauseOnQuestions
+  beforeEach(() => {
+    FEATURES.pauseOnQuestions = true
+  })
+  afterEach(() => {
+    FEATURES.pauseOnQuestions = shipped
+  })
+
+  it('keeps the question destination while off and turns the pause on', () => {
+    const onChange = draw()
+    expect(screen.getByLabelText('Se há pergunta sem resposta').value).toBe('teste')
+    fireEvent.click(screen.getByRole('checkbox', SWITCH))
+    expect(onChange).toHaveBeenCalledWith({ onFinish: expect.objectContaining({ pause: true, openColumn: 'teste' }) })
+  })
+
+  it('replaces the question destination with a fixed text while on', () => {
+    draw({ pause: true })
+    expect(screen.queryByLabelText('Se há pergunta sem resposta')).toBeNull()
+    expect(screen.getByText('o card fica onde está e a execução espera você responder')).toBeTruthy()
+    expect(screen.getByText('Sem prazo. A vaga é liberada, e ao responder ela vira a próxima da fila.')).toBeTruthy()
+    expect(screen.getByText('Para rodar um card por vez, use Execuções simultâneas = 1.')).toBeTruthy()
+  })
+
+  it('shows the switch disabled for an agent that cannot go on with the answers', () => {
+    draw({ pause: true, agentCaps: CAPABILITIES.capabilities.codex })
+    const box = screen.getByRole('checkbox', SWITCH)
+    expect([box.disabled, box.checked]).toEqual([true, false])
+    expect(screen.getByText('Indisponível para este agente.')).toBeTruthy()
+    expect(screen.getByLabelText('Se há pergunta sem resposta')).toBeTruthy()
+  })
+
+  it('shows nothing about the pause while the feature is off', () => {
+    FEATURES.pauseOnQuestions = false
+    draw({ pause: true })
+    expect(screen.queryByRole('checkbox', SWITCH)).toBeNull()
+    expect(screen.queryByText(/pausa|espera você/i)).toBeNull()
+    expect(screen.getByLabelText('Se há pergunta sem resposta')).toBeTruthy()
   })
 })

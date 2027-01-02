@@ -61,6 +61,7 @@ export default function CardDialog({
   onAnswerQuestion,
   onDeleteQuestion,
   onLoadRuns = null,
+  onContinueRun = null,
   onClose,
   returnFocusTo = null,
 }) {
@@ -291,7 +292,7 @@ export default function CardDialog({
               onView={onViewAttachment}
             />
             <CardQuestions questions={card.questions ?? []} onAnswer={onAnswerQuestion} onDelete={onDeleteQuestion} />
-            {onLoadRuns && <CardRuns onLoad={onLoadRuns} />}
+            {onLoadRuns && <CardRuns onLoad={onLoadRuns} questions={card.questions ?? []} onContinue={onContinueRun} />}
           </>
         )}
       </div>

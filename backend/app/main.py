@@ -3117,11 +3117,21 @@ async def list_cards_with_open_questions():
     return await card_store.list_open_questions()
 
 
+@app.get("/api/cards/{card_id}/questions", response_model=list[CardQuestion])
+async def list_card_questions(card_id: int):
+    """The questions of one card: a paused run shows the ones that hold it (card 465)."""
+    card = await card_store.get(card_id)
+    if card is None or card["deleted_at"] is not None:
+        raise HTTPException(status_code=404, detail=f"Card not found: {card_id}")
+    return await card_store.list_questions(card_id)
+
+
 @app.patch("/api/cards/{card_id}/questions/{question_id}", response_model=CardQuestion)
 async def answer_card_question(card_id: int, question_id: int, body: CardQuestionAnswerRequest):
     question = await card_store.answer_question(card_id, question_id, body.answer)
     if question is None:
         raise HTTPException(status_code=404, detail=f"Question not found: {question_id}")
+    automation_runner.wake()  # a run may be waiting for this answer
     return CardQuestion(**question)
 
 
@@ -3129,6 +3139,7 @@ async def answer_card_question(card_id: int, question_id: int, body: CardQuestio
 async def delete_card_question(card_id: int, question_id: int):
     if not await card_store.delete_question(card_id, question_id):
         raise HTTPException(status_code=404, detail=f"Question not found: {question_id}")
+    automation_runner.wake()  # a run may have been waiting for this question alone
     return {"status": "deleted", "card_id": card_id, "question_id": question_id}
 
 
@@ -4042,6 +4053,8 @@ automation_deps = RunnerDeps(
     notify_run=_automation_notify_run,
     list_due_cards=card_store.list_due_cards,
     count_open_questions=card_store.count_open_questions,
+    questions_state=card_store.questions_state,
+    list_questions=card_store.list_questions,
 )
 automation_chat_executor = ChatExecutor(chat_service=chat_service, get_agent=_automation_agent)
 def _automation_notify_argv(token: str) -> list[str]:

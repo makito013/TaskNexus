@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 from typing import Iterator
 
+from .answer_wait import pauses_on_questions
+
 logger = logging.getLogger(__name__)
 
 _MOVE_RESULTS = {"gone": "card_gone", "not_in_column": "not_in_column", "column_gone": "column_gone"}
@@ -72,7 +74,9 @@ def finish_destination(snapshot: dict, has_open_questions: bool) -> str | None:
 def has_new_steps(snapshot: dict) -> bool:
     """Whether the run uses what card 465 added. Without it, a run ends exactly as before: no move after a stop of the
     server or an error of the final step."""
-    return bool(start_column(snapshot) or failure_column(snapshot) or depends_on_questions(snapshot))
+    return bool(
+        start_column(snapshot) or failure_column(snapshot) or depends_on_questions(snapshot) or pauses_on_questions(snapshot)
+    )
 
 
 def expected_column(run: dict, card: dict | None) -> str | None:
@@ -84,6 +88,15 @@ def expected_column(run: dict, card: dict | None) -> str | None:
     if start and run["attempt_count"] and card is not None and card["status"] == start:
         return start
     return ((run.get("context") or {}).get("values") or {}).get("card.column")
+
+
+def resumed_column(run: dict, card: dict) -> str | None:
+    """The column to expect the card in after a pause, when somebody moved it meanwhile to where the automation takes
+    its cards from: the column of the trigger or the start one. None keeps the expected one, so a card taken anywhere
+    else is never pulled back."""
+    column = card["status"]
+    own = (((run.get("context") or {}).get("values") or {}).get("card.column"), start_column(run["automation_snapshot"]))
+    return column if column in own and column != expected_column(run, card) else None
 
 
 # -- the moves ---------------------------------------------------------------------------------------------------------

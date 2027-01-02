@@ -285,3 +285,20 @@ def test_the_end_of_the_last_attempt_that_ran_in_the_conversation():
     assert last_ended_at(attempts) == NOW - 500
     assert last_ended_at([_attempt(NOW - 100, kind="spawn_failed")]) == NOW - 100
     assert last_ended_at([_abandoned()]) is None
+
+
+# -- card 465: an attempt that paused for the answers of the card -----------------------------------------------------
+
+
+def test_a_pause_is_not_a_try():
+    paused = _attempt(status="succeeded")
+    assert tries_used(2, [paused, _attempt(status="running")]) == 1
+    assert tries_used(3, [paused, _abandoned(), paused, _attempt(kind="turn_failed")]) == 1
+    assert tries_used(1, [paused]) == 1  # the last one is the end of the run, not a pause
+
+
+def test_the_time_waiting_for_answers_is_not_time_waiting_for_the_chat():
+    attempts = [_attempt(NOW - 9 * DAY, status="succeeded"), _abandoned("conversation_busy", NOW)]
+    assert decide_postponement(attempts, NOW) == WaitDecision(failure_kind="chat_busy_expired")
+    assert decide_postponement(attempts, NOW, NOW - 60) == WaitDecision(next_attempt_at=NOW + 60)
+    assert decide_postponement(attempts, NOW + 8 * DAY, NOW) == WaitDecision(failure_kind="chat_busy_expired")

@@ -146,6 +146,7 @@ class ChatExecutor:
                 key = await self._service.resume_unattended(
                     spec.resume_session_key, model=spec.model, policy=policy, run_id=spec.run_id,
                     original_message=spec.prompt, last_ended_at=spec.resume_ended_at, observer=observer,
+                    resume_message=spec.resume_message,
                 )
             else:
                 key = await self._service.create_unattended(

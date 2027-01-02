@@ -39,7 +39,7 @@ describe('the tab of a run', () => {
   })
 
   it('the table covers every status and every tab', () => {
-    expect(new Set(viewCases.map((item) => item.status)).size).toBe(9)
+    expect(new Set(viewCases.map((item) => item.status)).size).toBe(10)
     expect(new Set(viewCases.map((item) => item.view))).toEqual(new Set(RUN_VIEWS.map((item) => item.id)))
   })
 
