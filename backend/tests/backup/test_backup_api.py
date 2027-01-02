@@ -333,3 +333,13 @@ def test_nothing_secret_is_logged_nor_answered(boot, backup, target, seeded_secr
     seen = "\n".join((caplog.text, output.out, output.err, staged.text, confirmed.text))
     for secret in (PASSWORD, seeded_secrets.agent_token, seeded_secrets.second_agent_token, "PRIVATE KEY"):
         assert secret not in seen
+
+
+def test_without_an_import_there_is_nothing_to_say(server):
+    client, service = server
+    assert client.get("/api/backup/last-import").json() == {"last_import": None}
+
+    summary = service._paths().data_dir / "runtime" / "last-import.json"
+    summary.parent.mkdir(exist_ok=True)
+    summary.write_text("unreadable", encoding="utf-8")
+    assert client.get("/api/backup/last-import").json() == {"last_import": None}

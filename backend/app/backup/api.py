@@ -25,6 +25,7 @@ from starlette.background import BackgroundTask
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
+from app.backup.apply import read_last_import
 from app.backup.errors import BackupError
 from app.backup.exporter import backup_filename, check_password, export_backup, exports_dir
 from app.backup.importer import confirm_import, discard_import, stage_import
@@ -291,6 +292,9 @@ class BackupService:
             "rewritten_paths": confirmed.rewritten_paths, "discarded_folders": list(confirmed.discarded_folders),
         }
 
+    async def last_import(self) -> dict[str, Any]:
+        return {"last_import": await asyncio.to_thread(read_last_import, self._paths())}
+
     async def discard(self, staging_id: str) -> None:
         async with self._one_import():
             await asyncio.to_thread(discard_import, staging_id, self._paths())
@@ -347,6 +351,11 @@ def create_backup_router(service: BackupService) -> APIRouter:
     async def stage(request: Request) -> dict:
         async with _http_errors():
             return await service.stage(request)
+
+    @router.get("/api/backup/last-import")
+    async def last_import() -> dict:
+        async with _http_errors():
+            return await service.last_import()
 
     @router.post("/api/backup/imports/{staging_id}/confirm", status_code=202)
     async def confirm(staging_id: str, body: ConfirmRequest) -> dict:

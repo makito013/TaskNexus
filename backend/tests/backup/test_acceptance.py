@@ -132,6 +132,7 @@ def test_an_empty_folder_boots_with_the_backup_and_exports_the_same(backup, targ
 
     with _boot(target, tmp_path) as (client, _main):
         agents = {agent["id"]: agent for agent in client.get("/api/agents").json()}
+        last_import = client.get("/api/backup/last-import").json()["last_import"]
         export_backup(target, PASSWORD, tmp_path / "again.tnxbak")
 
     with open_archive(backup) as first, open_archive(tmp_path / "again.tnxbak") as second:
@@ -139,6 +140,25 @@ def test_an_empty_folder_boots_with_the_backup_and_exports_the_same(backup, targ
         assert [entry.sha256 for entry in second.manifest.files] == [entry.sha256 for entry in first.manifest.files]
     found = (agents["claude-1"]["env"].get("ANTHROPIC_AUTH_TOKEN"), agents["gemini-1"]["env"].get("GEMINI_API_KEY"))
     assert found == ((AGENT_TOKEN, SECOND_AGENT_TOKEN) if tokens else (None, None))
+    # "Shell" never had variables, so there is nothing to configure again.
+    assert last_import["secrets_status"] == ("ok" if tokens else "wrong_password")
+    assert [agent["name"] for agent in last_import["agents_to_reconfigure"]] == ([] if tokens else ["Dev", "QA"])
+    assert last_import.keys() == {"imported_at", "secrets_status", "agents_to_reconfigure"}
+
+
+def test_an_agent_leaves_the_list_when_it_is_configured_or_deleted(backup, target, tmp_path):
+    confirm_import(stage_import(backup, "wrong password", target).staging_id, [], False, target)
+
+    with _boot(target, tmp_path) as (client, _main):
+        def listed():
+            return [agent["id"] for agent in client.get("/api/backup/last-import").json()["last_import"]["agents_to_reconfigure"]]
+
+        assert listed() == ["claude-1", "gemini-1"]
+        agent = next(agent for agent in client.get("/api/agents").json() if agent["id"] == "claude-1")
+        assert client.put("/api/agents/claude-1", json={**agent, "env": {"ANTHROPIC_AUTH_TOKEN": "new"}}).status_code == 200
+        assert listed() == ["gemini-1"]
+        assert client.delete("/api/agents/gemini-1").status_code < 300
+        assert listed() == []
 
 
 # -- CA04: a refusal changes nothing -------------------------------------------------------------------------------------

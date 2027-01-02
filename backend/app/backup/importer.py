@@ -18,7 +18,7 @@ import time
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Iterable
 
 from dotenv import dotenv_values
 
@@ -59,6 +59,7 @@ class StagedImport:
     source: dict[str, str]
     counts: dict[str, int]
     secrets_status: str  # "ok" | "wrong_password" | "absent"
+    agents_to_reconfigure: tuple[dict[str, str], ...]  # {id, name} of the agents whose variables were not imported
     path_groups: tuple[PathGroup, ...]
     will_replace_existing: bool
     missing_files: int  # the cards list them, but the source no longer had them
@@ -137,10 +138,12 @@ def _prepare(
     with _open_database(database) as conn:
         if payload is not None:
             _store_secrets(conn, payload)
+        to_reconfigure = agents_without_env(conn, manifest.agents_with_env) if payload is None else ()
         groups = tuple(group_by_prefix(collect_paths(conn)))
     staged = StagedImport(
         staging_id=staging_id, app_version=manifest.app_version, created_at=manifest.created_at,
-        source=asdict(manifest.source), counts=manifest.db.counts, secrets_status=secrets_status, path_groups=groups,
+        source=asdict(manifest.source), counts=manifest.db.counts, secrets_status=secrets_status,
+        agents_to_reconfigure=to_reconfigure, path_groups=groups,
         will_replace_existing=has_existing_data(paths.db), missing_files=len(manifest.missing_files),
         ended_runs=ended_runs, disabled_automations=disabled_automations, settings=settings,
     )
@@ -397,6 +400,15 @@ def _store_secrets(conn: sqlite3.Connection, payload: dict[str, Any]) -> None:
         )
 
 
+def agents_without_env(conn: sqlite3.Connection, agent_ids: Iterable[str]) -> tuple[dict[str, str], ...]:
+    """{id, name} of those agents that exist and have no variables."""
+    if not {"id", "nome", "env"} <= column_names(conn, "global_agents"):
+        return ()
+    wanted = set(agent_ids)
+    rows = conn.execute("SELECT id, nome, env FROM global_agents ORDER BY id").fetchall()
+    return tuple({"id": key, "name": name} for key, name, env in rows if key in wanted and env in (None, "", "{}"))
+
+
 def _is_variables(text: Any) -> bool:
     try:
         variables = json.loads(text)
@@ -449,11 +461,16 @@ def confirm_import(
         result = apply_mappings(conn, mappings)
         _forget_missing_projects_root(conn)
     kept = _free_name(paths.backups, time.strftime("pre-import-%Y%m%d-%H%M%S"))
-    write_json(paths.staging / READY, {
-        "staging_id": staging_id, "db_sha256": file_sha256(database), "pre_import_name": kept,
-        "discarded_folders": list(result.discarded_folders),
-        **{name: value for name, value in summary.items() if name not in ("staging_id", "will_replace_existing")},
-    })
+    try:
+        write_json(paths.staging / READY, {
+            "staging_id": staging_id, "db_sha256": file_sha256(database), "pre_import_name": kept,
+            "discarded_folders": list(result.discarded_folders),
+            **{name: value for name, value in summary.items() if name not in ("staging_id", "will_replace_existing")},
+        })
+    except BaseException:
+        # The folders are already rewritten, so a second try with others would silently do nothing: start over.
+        remove_tree(folder)
+        raise
     if ready is not None:  # an import confirmed before this one: `READY` now points here
         remove_tree(staging_dir(ready.get("staging_id"), paths))
     return ConfirmedImport(staging_id, paths.backups / kept, result.rewritten, result.discarded_folders)

@@ -100,6 +100,7 @@ def test_a_wrong_password_is_said_and_imports_the_rest(run, backup, target):
     result = run("import", backup, "--data-dir", target.data_dir, "--password-env", "OTHER", OTHER="not the password")
 
     assert "NÃO importados" in result.stdout
+    assert "Agentes a reconfigurar: Dev, QA" in result.stdout and "ative de novo em cada celular" in result.stdout
 
 
 def test_a_refused_mapping_leaves_nothing_behind(run, backup, target):

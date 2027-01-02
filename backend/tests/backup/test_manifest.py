@@ -23,6 +23,7 @@ def _manifest(**changes) -> Manifest:
         files=(FileEntry(path="files/board_uploads/1/imagem-ção.png", size=12, sha256=SHA),),
         missing_files=("files/board_uploads/2/gone.png",),
         project_roots=(ProjectRoot(project_key="Pessoal/site", path="C:\\Users\\ci\\proj"),),
+        agents_with_env=("claude-1",),
         secrets=KdfParams(2 ** 17, 8, 1, salt=b"s" * 16, nonce=b"n" * 12),
     )
     return replace(base, **changes)
@@ -52,6 +53,10 @@ def test_unknown_fields_are_ignored():
         raw["files"][0]["future"] = True
 
     assert Manifest.from_json(_edited(add_fields)) == _manifest()
+
+
+def test_a_backup_without_the_list_of_agents_is_accepted():
+    assert Manifest.from_json(_edited(lambda raw: raw.pop("agents_with_env"))) == _manifest(agents_with_env=())
 
 
 @pytest.mark.parametrize("path", [

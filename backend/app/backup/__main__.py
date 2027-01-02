@@ -243,6 +243,10 @@ def _say_staged(staged: StagedImport) -> None:
     _say(f"Backup do TaskNexus {staged.app_version}, feito em {staged.created_at} ({staged.source['os']})")
     _say_counts(staged.counts)
     _say(f"Segredos: {_SECRETS_LABELS[staged.secrets_status]}")
+    if staged.agents_to_reconfigure:
+        _say(f"Agentes a reconfigurar: {', '.join(agent['name'] for agent in staged.agents_to_reconfigure)}")
+    if staged.secrets_status != "ok":
+        _say("Notificações: depois de reiniciar o servidor, ative de novo em cada celular ou navegador.")
     if staged.missing_files:
         _say(f"Aviso: {staged.missing_files} arquivo(s) de card já não existiam na origem.")
     if staged.ended_runs:

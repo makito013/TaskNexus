@@ -148,6 +148,7 @@ def _fill(
             absent_tables=snapshot.absent_tables,
         ),
         files=tuple(files), missing_files=tuple(missing), project_roots=project_roots,
+        agents_with_env=tuple(sorted(secrets["agents"])),
     )
     # Always present, even with nothing to hide: an import can then tell a wrong password from a right one.
     blob, params = encrypt(secrets, password, aad=secrets_aad(manifest.to_json()))

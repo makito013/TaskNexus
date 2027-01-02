@@ -56,6 +56,7 @@ class Manifest:
     files: tuple[FileEntry, ...] = ()
     missing_files: tuple[str, ...] = ()  # referenced by a card but not on the disk of the source
     project_roots: tuple[ProjectRoot, ...] = ()
+    agents_with_env: tuple[str, ...] = ()  # ids only: who has to be configured again when `secrets.enc` does not open
     secrets: KdfParams | None = None  # None = the backup has no `secrets.enc`
     format_version: int = FORMAT_VERSION
 
@@ -75,6 +76,7 @@ class Manifest:
             "files": [{"path": entry.path, "size": entry.size, "sha256": entry.sha256} for entry in self.files],
             "missing_files": list(self.missing_files),
             "project_roots": [{"project_key": root.project_key, "path": root.path} for root in self.project_roots],
+            "agents_with_env": list(self.agents_with_env),
             "secrets": secrets,
         }
         return json.dumps(raw, ensure_ascii=False, indent=2).encode("utf-8")
@@ -110,6 +112,7 @@ class Manifest:
                 ProjectRoot(project_key=_text(item, "project_key"), path=_text(item, "path"))
                 for item in _objects(raw, "project_roots")
             ),
+            agents_with_env=_texts(raw, "agents_with_env") if "agents_with_env" in raw else (),
             secrets=_secrets(_object(raw, "secrets")),
         )
 

@@ -22,8 +22,8 @@ from typing import Any, Callable
 
 from app.backup.errors import BackupError
 from app.backup.importer import (
-    JOURNAL, READY, STAGED_ATTACHMENTS, STAGED_DB, STAGED_UPLOADS, file_sha256, read_json, remove_tree, require_own_folders,
-    staging_dir, write_json,
+    JOURNAL, READY, STAGED_ATTACHMENTS, STAGED_DB, STAGED_UPLOADS, agents_without_env, file_sha256, read_json, remove_tree,
+    require_own_folders, staging_dir, write_json,
 )
 from app.paths import AppPaths
 
@@ -105,6 +105,27 @@ def _check_prepared(folder: Path, ready: dict[str, Any], paths: AppPaths) -> Non
         raise OSError("the staging folder is on another volume than the database")
     if file_sha256(folder / STAGED_DB) != ready.get("db_sha256"):
         raise ValueError("the prepared database changed after it was confirmed")
+
+
+def read_last_import(paths: AppPaths) -> dict[str, Any] | None:
+    """What an import left for the user to do, or None when there was none. An agent leaves the list as soon as it has
+    variables again, or is deleted."""
+    try:
+        summary = read_json(last_import_file(paths))
+    except (OSError, ValueError):
+        logger.warning("the summary of the last import could not be read", exc_info=True)
+        return None
+    if summary is None:
+        return None
+    listed = summary.get("agents_to_reconfigure") or []
+    agents: tuple[dict[str, str], ...] = ()
+    if listed:
+        with closing(sqlite3.connect(f"{paths.db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            agents = agents_without_env(conn, [agent["id"] for agent in listed])
+    return {
+        "imported_at": summary["imported_at"], "secrets_status": summary["secrets_status"],
+        "agents_to_reconfigure": list(agents),
+    }
 
 
 # -- swapping --------------------------------------------------------------------------------------------------------

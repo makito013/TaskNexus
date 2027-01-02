@@ -60,6 +60,24 @@ def test_a_wrong_password_brings_everything_but_the_secrets(backup, target, pass
     assert query(_staged_db(staged, target), "SELECT COUNT(*) FROM cards")[0][0] == staged.counts["cards"]
     assert query(_staged_db(staged, target), "SELECT COUNT(*) FROM global_agents WHERE env IS NOT NULL") == [(0,)]
     assert query(_staged_db(staged, target), "SELECT COUNT(*) FROM vapid_keys") == [(0,)]
+    assert staged.agents_to_reconfigure == ({"id": "claude-1", "name": "Dev"}, {"id": "gemini-1", "name": "QA"})
+
+
+def test_a_confirmation_cut_by_the_disk_starts_over(backup, target, home, monkeypatch):
+    """The folders were already rewritten: a second try with the right ones would find nothing to rewrite."""
+    staged = stage_import(backup, PASSWORD, target)
+
+    def full(*_args):
+        raise OSError("no space left")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(importer, "write_json", full)
+        with pytest.raises(OSError):
+            confirm_import(staged.staging_id, [], False, target)
+
+    with pytest.raises(BackupError) as error:
+        confirm_import(staged.staging_id, [], False, target)
+    assert error.value.code == "staging_not_found" and not (target.staging / "READY").exists()
 
 
 def test_secrets_never_reach_a_loose_file(backup, target, seeded_secrets):
