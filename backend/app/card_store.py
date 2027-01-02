@@ -12,6 +12,7 @@ from typing import Callable, Literal
 
 import aiosqlite
 
+from .api_errors import CodedValueError
 from .board_columns import normalize_column_label, slugify_column_label
 from .board_positions import compute_insert_position, needs_rebalance
 from .card_events import (
@@ -58,7 +59,7 @@ def _orphan_column_label(status: str) -> str:
     return status.strip() or _EMPTY_ORPHAN_LABEL
 
 
-class ColumnDeleteError(ValueError):
+class ColumnDeleteError(CodedValueError):
     """Column deletion refused. Carries a machine-readable `reason` alongside
     the message because the frontend shows a DIFFERENT dialog for each of the
     three refusals (it is the done column / it is the last one / it still has
@@ -67,12 +68,12 @@ class ColumnDeleteError(ValueError):
     keep catching it."""
 
     def __init__(self, reason: str, message: str, cards: int = 0):
-        super().__init__(message)
+        super().__init__(message, reason, {"count": cards} if cards else None)
         self.reason = reason
         self.cards = cards
 
 
-class UnknownColumnError(ValueError):
+class UnknownColumnError(CodedValueError):
     """The destination column named by a write does not exist in
     `board_columns`.
 
@@ -92,6 +93,20 @@ class UnknownColumnError(ValueError):
 class DoneColumnMissingError(ValueError):
     """No column of the board carries the done mark. A subclass of ValueError
     because `require_done_slug` always raised one."""
+
+
+def unknown_column_error(status: str, columns: list[dict]) -> UnknownColumnError | None:
+    """The refusal of a `status` that is not one of `columns`, or None when it is. The one place that words it: the
+    agents find the valid slugs in this message."""
+    slugs = [column["slug"] for column in columns]
+    if status in slugs:
+        return None
+    valid = ", ".join(slugs)
+    return UnknownColumnError(
+        f"Coluna '{status}' não existe. Colunas válidas: {valid}.",
+        "coluna_inexistente",
+        {"column": status, "valid": valid},
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -714,13 +729,17 @@ class CardStore:
         if parent_id is not None:
             parent = await self.get(parent_id)
             if parent is None or parent["deleted_at"] is not None:
-                raise ValueError(
-                    f"Card pai {parent_id} não existe ou foi removido"
+                raise CodedValueError(
+                    f"Card pai {parent_id} não existe ou foi removido",
+                    "card_parent_not_found",
+                    {"card_id": parent_id},
                 )
             if parent["parent_id"] is not None:
-                raise ValueError(
+                raise CodedValueError(
                     f"Card {parent_id} já é um subcard — não é possível "
-                    "criar um subcard sob outro subcard (limite de 1 nível)"
+                    "criar um subcard sob outro subcard (limite de 1 nível)",
+                    "card_parent_is_subcard",
+                    {"card_id": parent_id},
                 )
             projeto_id = parent["projeto_id"]
         elif projeto_id:
@@ -728,8 +747,9 @@ class CardStore:
         elif cliente_id:
             projeto_id = cliente_id
         else:
-            raise ValueError(
-                "É necessário informar projeto_id ou cliente_id para criar um card"
+            raise CodedValueError(
+                "É necessário informar projeto_id ou cliente_id para criar um card",
+                "card_project_required",
             )
 
         # `"" -> None` on the way in: the "clear" sentinel only makes sense on
@@ -1006,11 +1026,12 @@ class CardStore:
         if new_projeto_id is not None:
             new_projeto_id = new_projeto_id.strip()
             if not new_projeto_id:
-                raise ValueError("projeto_id não pode ser vazio")
+                raise CodedValueError("projeto_id não pode ser vazio", "card_project_empty")
             if new_projeto_id != current["projeto_id"]:
                 if current["parent_id"] is not None:
-                    raise ValueError(
-                        "Subtarefas seguem o projeto do card pai; mova o card pai."
+                    raise CodedValueError(
+                        "Subtarefas seguem o projeto do card pai; mova o card pai.",
+                        "subcard_follows_parent",
                     )
                 projeto_changing = True
 
@@ -1070,13 +1091,9 @@ class CardStore:
         `main._validate_card_status` produces for the other card endpoints, so
         the two doors into "that column does not exist" read identically to
         whoever receives them."""
-        columns = await self.list_columns()
-        if any(c["slug"] == status for c in columns):
-            return
-        validos = ", ".join(c["slug"] for c in columns)
-        raise UnknownColumnError(
-            f"Coluna '{status}' não existe. Colunas válidas: {validos}."
-        )
+        error = unknown_column_error(status, await self.list_columns())
+        if error is not None:
+            raise error
 
     async def _anchor_position(
         self, anchor_id: int | None, status: str, role: str
@@ -1097,25 +1114,29 @@ class CardStore:
 
         anchor = await self.get(anchor_id)
         if anchor is None or anchor["deleted_at"] is not None:
-            raise ValueError(
-                f"O card {role} ({anchor_id}) não existe mais no board."
+            raise CodedValueError(
+                f"O card {role} ({anchor_id}) não existe mais no board.",
+                "card_position_stale",
             )
         if anchor["parent_id"] is not None:
-            raise ValueError(
+            raise CodedValueError(
                 f"O card {role} ({anchor_id}) é um subcard e não tem posição "
-                "no board."
+                "no board.",
+                "card_position_stale",
             )
         if anchor["status"] != status:
-            raise ValueError(
+            raise CodedValueError(
                 f"O card {role} ({anchor_id}) não está mais na coluna "
-                f"'{status}'."
+                f"'{status}'.",
+                "card_position_stale",
             )
         # Defensive: a top-level card with a NULL position predates the
         # backfill. Treating it as "no anchor" would silently move the card to
         # an edge the user did not aim at.
         if anchor["board_position"] is None:
-            raise ValueError(
-                f"O card {role} ({anchor_id}) ainda não tem posição no board."
+            raise CodedValueError(
+                f"O card {role} ({anchor_id}) ainda não tem posição no board.",
+                "card_position_stale",
             )
         return anchor["board_position"]
 
@@ -1260,8 +1281,9 @@ class CardStore:
             await self._require_existing_column(status)
 
             if after_id == card_id or before_id == card_id:
-                raise ValueError(
-                    "Um card não pode ser posicionado em relação a si mesmo."
+                raise CodedValueError(
+                    "Um card não pode ser posicionado em relação a si mesmo.",
+                    "card_position_stale",
                 )
 
             pos_after = await self._anchor_position(after_id, status, "de cima")
@@ -1271,9 +1293,10 @@ class CardStore:
                 and pos_before is not None
                 and pos_after >= pos_before
             ):
-                raise ValueError(
+                raise CodedValueError(
                     "Os cards vizinhos informados não estão mais nessa ordem "
-                    "na coluna."
+                    "na coluna.",
+                    "card_position_stale",
                 )
 
             now = time.time()
@@ -1424,7 +1447,7 @@ class CardStore:
         concluída é transferida explicitamente por set_done_column."""
         label = (label or "").strip()
         if not label:
-            raise ValueError("O nome da coluna não pode ser vazio")
+            raise CodedValueError("O nome da coluna não pode ser vazio", "column_name_empty")
 
         # Duplicidade de label, geração de slug e INSERT sob o mesmo lock:
         # separadas, duas criações simultâneas do mesmo nome passam as duas
@@ -1433,7 +1456,9 @@ class CardStore:
         # de PRIMARY KEY em vez do ValueError legível que a UI espera.
         async with self._tx_lock:
             if await self._label_taken_by_other(label, None):
-                raise ValueError(f"Já existe uma coluna chamada '{label}'")
+                raise CodedValueError(
+                    f"Já existe uma coluna chamada '{label}'", "column_name_in_use", {"label": label}
+                )
 
             taken = await self._existing_slugs()
             slug = slugify_column_label(label, taken)
@@ -1466,7 +1491,7 @@ class CardStore:
         a coluna não existe."""
         label = (label or "").strip()
         if not label:
-            raise ValueError("O nome da coluna não pode ser vazio")
+            raise CodedValueError("O nome da coluna não pode ser vazio", "column_name_empty")
 
         # Existência, checagem de duplicidade e UPDATE sob o mesmo lock: fora
         # dele, dois renomeios simultâneos para o mesmo nome passam os dois
@@ -1480,7 +1505,9 @@ class CardStore:
                     return None
 
             if await self._label_taken_by_other(label, slug):
-                raise ValueError(f"Já existe uma coluna chamada '{label}'")
+                raise CodedValueError(
+                    f"Já existe uma coluna chamada '{label}'", "column_name_in_use", {"label": label}
+                )
 
             await self._conn.execute(
                 "UPDATE board_columns SET label = ? WHERE slug = ?", (label, slug)
@@ -1502,9 +1529,10 @@ class CardStore:
         volta no meio da nova ordem de um jeito que ninguém pediu."""
         current = {c["slug"] for c in await self.list_columns()}
         if len(slugs) != len(set(slugs)) or set(slugs) != current:
-            raise ValueError(
+            raise CodedValueError(
                 "A nova ordem precisa conter exatamente as colunas existentes, "
-                "uma vez cada"
+                "uma vez cada",
+                "column_order_stale",
             )
 
         async with self._tx_lock:
@@ -1560,7 +1588,9 @@ class CardStore:
                     "SELECT slug FROM board_columns WHERE slug = ?", (slug,)
                 ) as cursor:
                     if await cursor.fetchone() is None:
-                        raise ValueError(f"Coluna '{slug}' não existe")
+                        raise CodedValueError(
+                            f"Coluna '{slug}' não existe", "board_column_not_found", {"slug": slug}
+                        )
 
                 await self._conn.execute(
                     "UPDATE board_columns SET is_done = 0 WHERE is_done = 1"
@@ -1734,8 +1764,10 @@ class CardStore:
             ) as cursor:
                 row = await cursor.fetchone()
             if row[0] >= 5:
-                raise ValueError(
-                    f"Card {card_id} já atingiu o limite de 5 imagens"
+                raise CodedValueError(
+                    f"Card {card_id} já atingiu o limite de 5 imagens",
+                    "card_image_limit",
+                    {"card_id": card_id, "max": 5},
                 )
 
             criado_em = time.time()
@@ -1792,9 +1824,11 @@ class CardStore:
             ) as cursor:
                 row = await cursor.fetchone()
             if row[0] >= self.MAX_ATTACHMENTS_PER_CARD:
-                raise ValueError(
+                raise CodedValueError(
                     f"Card {card_id} já atingiu o limite de "
-                    f"{self.MAX_ATTACHMENTS_PER_CARD} anexos"
+                    f"{self.MAX_ATTACHMENTS_PER_CARD} anexos",
+                    "card_attachment_limit",
+                    {"card_id": card_id, "max": self.MAX_ATTACHMENTS_PER_CARD},
                 )
             created_at = time.time()
             cursor = await self._conn.execute(

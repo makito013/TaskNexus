@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pydantic import ValidationError
 from dotenv import load_dotenv
-from app.api_errors import http_error_from, install_error_handlers
+from app.api_errors import CodedHTTPException, http_error_from, install_error_handlers
 from app.background_notice import is_keep_running, with_keep_running_instruction
 from app.conversation_store import ConversationStore
 from app.card_file_retention import BoardFilesError, CardFileRetention
@@ -56,7 +56,7 @@ from app.chat.service import AUTOMATION_RUN_ENV, ChatConfig, ChatService
 from app.chat.store import ChatStore
 from app.task_store import TaskStore
 from app.agent_store import GlobalAgentStore
-from app.card_store import CardStore, ColumnDeleteError, UnknownColumnError
+from app.card_store import CardStore, ColumnDeleteError, UnknownColumnError, unknown_column_error
 from app.settings_store import SettingsStore
 from app.viewer_store import ViewerStore
 from app.viewer_api import ViewerService, create_viewer_router
@@ -2523,7 +2523,7 @@ async def complete_task(session_key: str, task_id: int):
     outra."""
     ok = await task_store.mark_done(session_key, task_id)
     if not ok:
-        raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
+        raise CodedHTTPException(404, f"Task not found: {task_id}", "task_not_found")
     return {"status": "done", "session_key": session_key, "task_id": task_id}
 
 
@@ -2533,7 +2533,7 @@ async def reopen_task(session_key: str, task_id: int):
     sem querer). Mesmo padrão de 404/idempotência de mark_pending."""
     ok = await task_store.mark_pending(session_key, task_id)
     if not ok:
-        raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
+        raise CodedHTTPException(404, f"Task not found: {task_id}", "task_not_found")
     return {"status": "pending", "session_key": session_key, "task_id": task_id}
 
 
@@ -2726,21 +2726,20 @@ async def _validate_card_status(status: str | None) -> str | None:
     out in the error text on purpose — for the agent that message is the only
     discovery mechanism left, and inventing a whole "list columns" tool for it
     would be a bigger surface than the problem."""
-    if status is None:
-        return None
-    columns = await card_store.list_columns()
-    if any(c["slug"] == status for c in columns):
-        return None
-    validos = ", ".join(c["slug"] for c in columns)
-    return f"Coluna '{status}' não existe. Colunas válidas: {validos}."
+    error = await _unknown_card_status(status)
+    return None if error is None else str(error)
+
+
+async def _unknown_card_status(status: str | None) -> UnknownColumnError | None:
+    return None if status is None else unknown_column_error(status, await card_store.list_columns())
 
 
 async def _require_valid_card_status(status: str | None) -> None:
     """UI/REST half of the check above: 400, same mapping the card endpoints
     already use for a ValueError out of CardStore."""
-    erro = await _validate_card_status(status)
-    if erro is not None:
-        raise HTTPException(status_code=400, detail=erro)
+    error = await _unknown_card_status(status)
+    if error is not None:
+        raise http_error_from(error, 400)
 
 
 # Whether the last read of the runs of the board failed: the board is read every 5 s, so only the change is logged.
@@ -2793,7 +2792,7 @@ async def create_card(body: CardCreateRequest):
             cause=None,
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise http_error_from(e, 400)
     created = await card_store.get(card_id)
     return Card(**created)
 
@@ -2822,7 +2821,7 @@ async def create_subcard(card_id: int, body: SubcardCreateRequest):
             cause=None,
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise http_error_from(e, 400)
     created = await card_store.get(subcard_id)
     return Card(**created)
 
@@ -2840,9 +2839,9 @@ async def update_card(card_id: int, body: CardUpdateRequest):
             **body.model_dump(exclude_none=True),
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise http_error_from(e, 400)
     if updated is None:
-        raise HTTPException(status_code=404, detail=f"Card not found: {card_id}")
+        raise CodedHTTPException(404, f"Card not found: {card_id}", "card_not_found")
     return Card(**updated)
 
 
@@ -2918,17 +2917,16 @@ async def move_card(card_id: int, body: CardMoveRequest):
         # outra aba excluiu a coluna de destino no meio do arrasto) sem
         # generalizar para qualquer 400 futuro deste endpoint, e sem casar por
         # prosa, que quebraria na primeira mudança de redação.
-        raise HTTPException(
-            status_code=400,
-            detail={"reason": MOVE_UNKNOWN_COLUMN_REASON, "message": str(e)},
+        raise CodedHTTPException(
+            400, {"reason": MOVE_UNKNOWN_COLUMN_REASON, "message": str(e)}, e.code, e.params
         )
     except ValueError as e:
         # 409, não 400: o pedido está bem formado E a coluna existe — o que
         # colide é o estado atual do board (mesmo raciocínio de
         # create_board_column).
-        raise HTTPException(status_code=409, detail=str(e))
+        raise http_error_from(e, 409)
     if moved is None:
-        raise HTTPException(status_code=404, detail=f"Card not found: {card_id}")
+        raise CodedHTTPException(404, f"Card not found: {card_id}", "card_not_found")
     return Card(**moved)
 
 
@@ -2948,7 +2946,7 @@ async def card_automation_runs(card_id: int):
     the retention erased the chats of the runs."""
     card = await card_store.get(card_id)
     if card is None or card["deleted_at"] is not None:
-        raise HTTPException(status_code=404, detail=f"Card not found: {card_id}")
+        raise CodedHTTPException(404, f"Card not found: {card_id}", "card_not_found")
     return await automation_service.card_runs(card_id, limit=CARD_RUNS_SECTION_LIMIT)
 
 
@@ -2956,18 +2954,16 @@ async def card_automation_runs(card_id: int):
 async def upload_card_image(card_id: int, file: UploadFile = File(...)):
     card = await card_store.get(card_id)
     if card is None or card["deleted_at"] is not None:
-        raise HTTPException(status_code=404, detail=f"Card not found: {card_id}")
+        raise CodedHTTPException(404, f"Card not found: {card_id}", "card_not_found")
 
     try:
         data = await validate_upload_stream(file, max_bytes=5 * 1024 * 1024)
     except UploadTooLargeError:
-        raise HTTPException(status_code=413, detail="Upload excede o limite de 5MB")
+        raise CodedHTTPException(413, "Upload excede o limite de 5MB", "card_image_too_large", {"max_mb": 5})
 
     mime_type = sniff_image_type(data[:12])
     if mime_type is None:
-        raise HTTPException(
-            status_code=400, detail="Arquivo não reconhecido como imagem válida"
-        )
+        raise CodedHTTPException(400, "Arquivo não reconhecido como imagem válida", "card_image_invalid")
 
     ext = _EXTENSION_BY_MIME.get(mime_type, "bin")
     filename = f"{uuid.uuid4()}.{ext}"
@@ -2975,7 +2971,7 @@ async def upload_card_image(card_id: int, file: UploadFile = File(...)):
     try:
         image_id = await card_store.add_image(card_id, filename, mime_type, len(data))
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise http_error_from(e, 409)
 
     # Só grava em disco DEPOIS de confirmado no banco (ordem proposital —
     # mesmo raciocínio de ADR-6 citado em 05-ARQUITETO.md: se a escrita em
@@ -3002,7 +2998,7 @@ async def upload_card_image(card_id: int, file: UploadFile = File(...)):
 async def delete_card_image(card_id: int, image_id: int):
     filename = await card_store.delete_image(card_id, image_id)
     if filename is None:
-        raise HTTPException(status_code=404, detail=f"Image not found: {image_id}")
+        raise CodedHTTPException(404, f"Image not found: {image_id}", "card_image_not_found")
     try:
         os.remove(os.path.join(BOARD_UPLOADS_ROOT, str(card_id), filename))
     except (FileNotFoundError, OSError):
@@ -3021,11 +3017,11 @@ async def delete_card_image(card_id: int, image_id: int):
 async def upload_card_attachment(card_id: int, file: UploadFile = File(...)):
     card = await card_store.get(card_id)
     if card is None or card["deleted_at"] is not None:
-        raise HTTPException(status_code=404, detail=f"Card not found: {card_id}")
+        raise CodedHTTPException(404, f"Card not found: {card_id}", "card_not_found")
 
     filename = card_attachment_files.clean_filename(file.filename)
     if filename is None:
-        raise HTTPException(status_code=400, detail="Nome de arquivo não permitido")
+        raise CodedHTTPException(400, "Nome de arquivo não permitido", "card_attachment_name_refused")
 
     try:
         attachment = await _create_card_attachment(
@@ -3036,15 +3032,20 @@ async def upload_card_attachment(card_id: int, file: UploadFile = File(...)):
             ),
         )
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise http_error_from(e, 409)
     except UploadTooLargeError:
-        raise HTTPException(status_code=413, detail=_attachment_too_large_message())
+        raise CodedHTTPException(
+            413, _attachment_too_large_message(), "card_attachment_too_large", {"max_mb": _attachment_limit_mb()}
+        )
     return CardAttachment(**attachment)
 
 
+def _attachment_limit_mb() -> int:
+    return CARD_ATTACHMENT_MAX_BYTES // (1024 * 1024)
+
+
 def _attachment_too_large_message() -> str:
-    limit_mb = CARD_ATTACHMENT_MAX_BYTES // (1024 * 1024)
-    return f"Arquivo excede o limite de {limit_mb}MB"
+    return f"Arquivo excede o limite de {_attachment_limit_mb()}MB"
 
 
 async def _create_card_attachment(card_id: int, filename: str, write_file) -> dict:
@@ -3076,7 +3077,7 @@ async def _create_card_attachment(card_id: int, filename: str, write_file) -> di
 async def delete_card_attachment(card_id: int, attachment_id: int):
     deleted = await card_store.delete_attachment(card_id, attachment_id)
     if not deleted:
-        raise HTTPException(status_code=404, detail=f"Attachment not found: {attachment_id}")
+        raise CodedHTTPException(404, f"Attachment not found: {attachment_id}", "card_attachment_not_found")
     card_attachment_files.remove_attachment_dir(BOARD_ATTACHMENTS_ROOT, card_id, attachment_id)
     return {"status": "deleted", "card_id": card_id, "attachment_id": attachment_id}
 
@@ -3084,7 +3085,7 @@ async def delete_card_attachment(card_id: int, attachment_id: int):
 async def _card_attachment_or_404(attachment_id: int) -> tuple[dict, str]:
     attachment = await card_store.get_attachment(attachment_id)
     if attachment is None:
-        raise HTTPException(status_code=404, detail="Anexo não encontrado")
+        raise CodedHTTPException(404, "Anexo não encontrado", "card_attachment_not_found")
     root = card_attachment_files.attachment_dir(
         BOARD_ATTACHMENTS_ROOT, attachment["card_id"], attachment_id
     )
@@ -3124,7 +3125,7 @@ async def list_card_questions(card_id: int):
     """The questions of one card: a paused run shows the ones that hold it (card 465)."""
     card = await card_store.get(card_id)
     if card is None or card["deleted_at"] is not None:
-        raise HTTPException(status_code=404, detail=f"Card not found: {card_id}")
+        raise CodedHTTPException(404, f"Card not found: {card_id}", "card_not_found")
     return await card_store.list_questions(card_id)
 
 
@@ -3132,7 +3133,7 @@ async def list_card_questions(card_id: int):
 async def answer_card_question(card_id: int, question_id: int, body: CardQuestionAnswerRequest):
     question = await card_store.answer_question(card_id, question_id, body.answer)
     if question is None:
-        raise HTTPException(status_code=404, detail=f"Question not found: {question_id}")
+        raise CodedHTTPException(404, f"Question not found: {question_id}", "card_question_not_found")
     automation_runner.wake()  # a run may be waiting for this answer
     return CardQuestion(**question)
 
@@ -3140,7 +3141,7 @@ async def answer_card_question(card_id: int, question_id: int, body: CardQuestio
 @app.delete("/api/cards/{card_id}/questions/{question_id}")
 async def delete_card_question(card_id: int, question_id: int):
     if not await card_store.delete_question(card_id, question_id):
-        raise HTTPException(status_code=404, detail=f"Question not found: {question_id}")
+        raise CodedHTTPException(404, f"Question not found: {question_id}", "card_question_not_found")
     automation_runner.wake()  # a run may have been waiting for this question alone
     return {"status": "deleted", "card_id": card_id, "question_id": question_id}
 
@@ -3191,7 +3192,7 @@ async def create_board_column(body: BoardColumnCreateRequest):
     except ValueError as e:
         # 409, não 400: o pedido está bem formado, o que colide é o estado
         # atual do board (já existe uma coluna com esse nome).
-        raise HTTPException(status_code=409, detail=str(e))
+        raise http_error_from(e, 409)
     return BoardColumn(**created)
 
 
@@ -3201,9 +3202,11 @@ async def update_board_column(slug: str, body: BoardColumnUpdateRequest):
     try:
         updated = await card_store.update_column_label(slug, body.label)
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise http_error_from(e, 409)
     if updated is None:
-        raise HTTPException(status_code=404, detail=f"Coluna não encontrada: {slug}")
+        raise CodedHTTPException(
+            404, f"Coluna não encontrada: {slug}", "board_column_not_found", {"slug": slug}
+        )
     return BoardColumn(**updated)
 
 
@@ -3216,7 +3219,7 @@ async def reorder_board_columns(body: BoardColumnReorderRequest):
     try:
         columns = await card_store.reorder_columns(body.slugs)
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise http_error_from(e, 409)
     return [BoardColumn(**c) for c in columns]
 
 
@@ -3227,7 +3230,7 @@ async def set_board_done_column(slug: str):
     try:
         columns = await card_store.set_done_column(slug)
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise http_error_from(e, 404)
     return [BoardColumn(**c) for c in columns]
 
 
@@ -3240,12 +3243,13 @@ async def delete_board_column(slug: str):
     try:
         result = await card_store.delete_column(slug)
     except ColumnDeleteError as e:
-        raise HTTPException(
-            status_code=409,
-            detail={"reason": e.reason, "message": str(e), "cards": e.cards},
+        raise CodedHTTPException(
+            409, {"reason": e.reason, "message": str(e), "cards": e.cards}, e.code, e.params
         )
     if result is None:
-        raise HTTPException(status_code=404, detail=f"Coluna não encontrada: {slug}")
+        raise CodedHTTPException(
+            404, f"Coluna não encontrada: {slug}", "board_column_not_found", {"slug": slug}
+        )
     return {"status": "deleted", "slug": slug}
 
 

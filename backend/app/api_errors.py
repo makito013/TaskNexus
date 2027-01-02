@@ -34,6 +34,35 @@ ERROR_PARAMS: dict[str, tuple[str, ...]] = {
     "push_endpoint_unknown": ("field",),
     # Push
     "push_device_limit": ("max",),
+    # Cards. `card_not_found` is a code of the automations too: one text, no params. The codes in Portuguese are the
+    # `reason` the board already had.
+    "card_not_found": (),
+    "card_parent_not_found": ("card_id",),
+    "card_parent_is_subcard": ("card_id",),
+    "card_project_required": (),
+    "card_project_empty": (),
+    "subcard_follows_parent": (),
+    "coluna_inexistente": ("column", "valid"),
+    "card_position_stale": (),
+    "card_question_not_found": (),
+    "task_not_found": (),
+    # Columns of the board
+    "column_name_empty": (),
+    "column_name_in_use": ("label",),
+    "column_order_stale": (),
+    "board_column_not_found": ("slug",),
+    "coluna_concluida": (),
+    "ultima_coluna": (),
+    "coluna_com_cards": ("count",),
+    # Images and files of a card
+    "card_image_not_found": (),
+    "card_image_too_large": ("max_mb",),
+    "card_image_invalid": (),
+    "card_image_limit": ("card_id", "max"),
+    "card_attachment_not_found": (),
+    "card_attachment_too_large": ("max_mb",),
+    "card_attachment_limit": ("card_id", "max"),
+    "card_attachment_name_refused": (),
 }
 
 
