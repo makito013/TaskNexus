@@ -4,8 +4,11 @@ import Button from '../Button/Button.jsx'
 // the button does; `onSee`, `onIgnore`, `onAction` and `onSeeAll` are the ways to act.
 export default function AssistantBubble({ bubble, onClose, onSee, onIgnore, onAction, onSeeAll }) {
   const { kind, label, text, name, total } = bubble
-  const isItem = kind === 'request' || kind === 'problem' || kind === 'done'
-  const several = kind === 'group' || total > 1
+  // The bubble of the cards leads to one card only when it is about one.
+  const manyCards = kind === 'cards' && bubble.members.length > 1
+  const isItem = kind === 'request' || kind === 'problem' || kind === 'done' || (kind === 'cards' && !manyCards)
+  const gathered = kind === 'group' || manyCards
+  const several = gathered || total > 1
   // "Working" is only told: there is nothing to dismiss.
   const ignorable = kind !== 'brief'
 
@@ -28,7 +31,7 @@ export default function AssistantBubble({ bubble, onClose, onSee, onIgnore, onAc
             <Button key={action.label} variant="primary" onClick={() => onAction(action)}>{action.label}</Button>
           ))}
           {ignorable && <Button aria-label={name ? `Ignorar: ${name}` : undefined} onClick={onIgnore}>Ignorar</Button>}
-          {several && <Button variant={kind === 'group' ? 'primary' : 'text'} onClick={onSeeAll}>Ver todos</Button>}
+          {several && <Button variant={gathered ? 'primary' : 'text'} onClick={onSeeAll}>Ver todos</Button>}
         </div>
       )}
     </section>

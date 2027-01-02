@@ -71,7 +71,7 @@ export const CAPABILITIES = {
     { value: 'sonnet', display_name: 'Sonnet' },
     { value: 'haiku', display_name: 'Haiku' },
   ],
-  warning_codes: ['tools_denied', 'retries_exhausted', 'move_skipped', 'on_finish_failed', 'on_finish_interrupted', 'on_finish_tools_denied', 'notify_unavailable', 'agent_switched', 'slash_command_unknown', 'conversation_restarted'],
+  warning_codes: ['tools_denied', 'retries_exhausted', 'move_skipped', 'on_finish_failed', 'on_finish_interrupted', 'on_finish_tools_denied', 'notify_unavailable', 'agent_switched', 'slash_command_unknown', 'conversation_restarted', 'start_move_skipped'],
 }
 
 // The columns of the Board the editor and the dialogs read (GET /api/board/columns).

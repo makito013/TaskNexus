@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from ..card_events import TRIGGER_FIELDS
 from ..chat import commands as chat_commands
 from . import capabilities as caps_module
-from . import catalog, context as run_context, dashboard_grid, instruction_checks, retry_policy, schedule_rules, templating
+from . import card_moves, catalog, context as run_context, dashboard_grid, instruction_checks, retry_policy, schedule_rules, templating
 from .clock import AutomationClock, ZoneState
 from .errors import PROMOTING_WARNING_CODES, REASON_CODES, WARNING_CODES, AutomationError
 from .models import (
@@ -470,7 +470,9 @@ class AutomationService:
         instruction_checks.check_trigger_variables(
             data.command, data.trigger_type, stored_trigger, params, caps.template_mode,
         )
-        self._check_on_finish(data, on_finish, slugs, stored_trigger)
+        has_card = catalog.trigger_has_card(data.trigger_type, stored_trigger)
+        on_start = self._on_start(data, previous, columns, has_card)
+        self._check_on_finish(on_finish, slugs, has_card)
         low, high, _default = RETRY_MAX_LIMITS
         if not low <= retry_max <= high:
             raise AutomationError("retry_max_out_of_range", f"retry_max must be between {low} and {high}", field="retry_max")
@@ -480,7 +482,7 @@ class AutomationService:
             "folder_ref": folder_ref, "use_card_folder": data.use_card_folder, "card_filter": card_filter,
             "permission_mode": data.permission_mode, "allowed_tools": tools, "approve_all_confirmed_at": confirmed_at,
             "max_duration_seconds": max_duration, "idle_end_seconds": idle_end, "enabled": data.enabled,
-            "trigger_config": stored_trigger, "on_finish": on_finish, "retry_max": retry_max,
+            "trigger_config": stored_trigger, "on_start": on_start, "on_finish": on_finish, "retry_max": retry_max,
             "max_concurrent_runs": self._max_concurrent_runs(data, previous),
         }
 
@@ -619,15 +621,40 @@ class AutomationService:
             if spec["type"] == "project" and spec["value"] and not self.deps.project_exists(spec["value"]):
                 raise AutomationError("project_not_found", f"project not found: {spec['value'][:80]}", field=f"params.{spec['name']}")
 
+    @classmethod
+    def _on_start(cls, data: AutomationInput, previous: dict | None, columns: list[dict], has_card: bool) -> dict:
+        """The start step to store. A PUT that does not send the field keeps the stored one, unless the new trigger has
+        no card to move (the sender may not know the field, so it is not told about it)."""
+        if previous is not None and "on_start" not in data.model_fields_set:
+            return dict(previous["on_start"] or {}) if has_card else {}
+        on_start = data.on_start.model_dump(exclude_defaults=True)
+        by_slug = {str(column["slug"]): column for column in columns}
+        cls._check_destinations({"on_start": on_start}, set(by_slug), has_card)
+        if on_start and by_slug[on_start["move_to_column"]].get("is_done"):
+            raise AutomationError(
+                "start_column_is_done", "a card whose work begins cannot go to the done column",
+                field="on_start.move_to_column",
+            )
+        return on_start
+
+    @classmethod
+    def _check_on_finish(cls, on_finish: dict, slugs: set[str], has_card: bool) -> None:
+        if on_finish.get("move_to_column") is not None and on_finish.get("move_by_questions"):
+            raise AutomationError(
+                "on_finish_move_conflict", "pick one destination or one that depends on the questions, not both",
+                field="on_finish.move_by_questions",
+            )
+        cls._check_destinations({"on_finish": on_finish}, slugs, has_card)
+
     @staticmethod
-    def _check_on_finish(data: AutomationInput, on_finish: dict, slugs: set[str], trigger: dict) -> None:
-        """`on_finish` (stored now, run in phase D): the destination column exists. "Move the card" needs a card: a
-        time trigger has one only in `before_due` (decision T10)."""
-        column = on_finish.get("move_to_column")
-        if column is not None and data.trigger_type == "schedule" and trigger.get("kind") != "before_due":
-            raise AutomationError("on_finish_requires_card", "This trigger has no card to move.", field="on_finish.move_to_column")
-        if column is not None and column not in slugs:
-            raise AutomationError("column_not_found", f"column not found: {column[:80]}", field="on_finish.move_to_column")
+    def _check_destinations(config: dict, slugs: set[str], has_card: bool) -> None:
+        """Every destination column exists, and there is a card to move: a time trigger has one only in `before_due`
+        (decision T10)."""
+        for field, column in card_moves.configured_columns(config):
+            if not has_card:
+                raise AutomationError("on_finish_requires_card", "This trigger has no card to move.", field=field)
+            if column not in slugs:
+                raise AutomationError("column_not_found", f"column not found: {column[:80]}", field=field)
 
     @staticmethod
     def _in_range(value: int | None, limits: tuple[int, int, int], field: str, code: str) -> int:
@@ -674,9 +701,10 @@ class AutomationService:
         trigger_column = trigger.get("column")
         if row["trigger_type"] == "card_event" and trigger_column and trigger_column not in slugs:
             problems.append({"code": "column_not_found", "field": "trigger_config.column"})
-        move_to = (row["on_finish"] or {}).get("move_to_column")
-        if move_to and move_to not in slugs:
-            problems.append({"code": "column_not_found", "field": "on_finish.move_to_column"})
+        problems.extend(
+            {"code": "column_not_found", "field": field}
+            for field, column in card_moves.configured_columns(row) if column and column not in slugs
+        )
         # A saved model that left the catalog or was disabled (CA3.3). Unknown catalog (None): nothing is flagged.
         if models is not None and row.get("model") and row["model"] not in models:
             problems.append({"code": "model_not_allowed", "field": "model"})
@@ -702,7 +730,8 @@ class AutomationService:
             "approve_all_confirmed_at": row["approve_all_confirmed_at"], "model": row["model"],
             "max_duration_seconds": row["max_duration_seconds"], "idle_end_seconds": row["idle_end_seconds"],
             "enabled": row["enabled"], "active_runs": active_runs, "waiting_runs": waiting_runs,
-            "trigger_config": row["trigger_config"] or {}, "on_finish": row["on_finish"] or {},
+            "trigger_config": row["trigger_config"] or {}, "on_start": row["on_start"] or {},
+            "on_finish": row["on_finish"] or {},
             "retry_max": row["retry_max"], "max_concurrent_runs": row["max_concurrent_runs"],
             "fire_count": row["fire_count"], "last_fired_at": row["last_fired_at"],
             "dedup_discarded_count": row["dedup_discarded_count"],
@@ -866,6 +895,8 @@ class AutomationService:
             "next_attempt_at": run["next_attempt_at"], "chain_depth": run["chain_depth"],
             "parent_run_id": run["parent_run_id"], "warnings": run["warnings"], "attention_at": run["attention_at"],
             "main_outcome": run["main_outcome"], "on_finish_state": run["on_finish_state"],
+            # Card 465: the column the automation last left the card in, None when it has not moved it.
+            "card_column": run["card_column"],
             # Card 414: the user's decision; `triaged_at` is None when the migration filed the run.
             "triage": run["triage"], "triaged_at": run["triaged_at"],
             # Card 443: decided here so that no screen repeats the rules of `retry_policy`.

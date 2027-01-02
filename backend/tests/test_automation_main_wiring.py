@@ -24,12 +24,18 @@ def booted(tmp_path):
         runner, dispatcher = main_mod.automation_runner, main_mod.trigger_dispatcher
         original = {
             "reconcile": runner.reconcile_on_boot, "dispatcher.start": dispatcher.start,
+            "start_after_boot": runner.start_after_boot,
             "dispatcher.shutdown": dispatcher.shutdown, "runner.shutdown": runner.shutdown,
         }
 
         async def reconcile_on_boot():
             calls.append("reconcile")
             return await original["reconcile"]()
+
+        async def start_after_boot():
+            assert runner._pump_task is None  # no run opens before the dispatcher listens
+            calls.append("start_after_boot")
+            await original["start_after_boot"]()
 
         def start():
             calls.append("dispatcher.start")
@@ -44,6 +50,7 @@ def booted(tmp_path):
             await original["runner.shutdown"]()
 
         runner.reconcile_on_boot = reconcile_on_boot
+        runner.start_after_boot = start_after_boot
         dispatcher.start = start
         dispatcher.shutdown = dispatcher_shutdown
         runner.shutdown = runner_shutdown
@@ -62,9 +69,11 @@ def test_the_listener_of_the_dispatcher_is_on_the_app_card_store(booted):
 
 
 def test_the_dispatcher_starts_after_the_reconciliation_and_runs_while_the_app_serves(booted):
+    """The owed moves and the pump come last: an event that comes before the dispatcher listens is dropped."""
     _client, main_mod, calls = booted
 
-    assert calls == ["reconcile", "dispatcher.start"]
+    assert calls == ["reconcile", "dispatcher.start", "start_after_boot"]
+    assert main_mod.automation_runner._pump_task is not None
     task = main_mod.trigger_dispatcher._task
     assert task is not None and not task.done() and task.get_name() == "automation-triggers"
 

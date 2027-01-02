@@ -27,8 +27,9 @@ describe('runReasons', () => {
 
   it('reads the phase 2 codes of the backend list (the parser is not cut short by a comment)', () => {
     expect(backendReasonCodes()).toEqual(expect.arrayContaining(['card_gone', 'card_left_column', 'chain_depth_exceeded', 'chain_rate_limited', 'automation_rate_limited', 'queue_full']))
-    // 9 since lot 3.5: `slash_command_unknown` (contract C20); 10 with `conversation_restarted` (card 443)
-    expect(backendWarningCodes()).toHaveLength(10)
+    // 9 since lot 3.5: `slash_command_unknown` (contract C20); 10 with `conversation_restarted` (card 443); 11 with
+    // `start_move_skipped` (card 465)
+    expect(backendWarningCodes()).toHaveLength(11)
   })
 
   it('has a text for every warning code the backend can answer', () => {
@@ -200,6 +201,26 @@ describe('runReasons: a run skipped after it already tried', () => {
     expect(reason.text).toContain('antes de a execução abrir')
     expect(reason.hint).toContain('Nada foi feito')
     expect(reasonText(code)).toBe(reason.text)
+  })
+})
+
+describe('the warnings of the card moves (card 465)', () => {
+  it.each([
+    ['not_in_column', 'O card não foi movido ao iniciar: o card já tinha saído da coluna.'],
+    ['column_gone', 'O card não foi movido ao iniciar: a coluna de destino não existe mais.'],
+    ['step_failed', 'O card não foi movido ao iniciar: não foi possível mover o card.'],
+    ['unavailable', 'O card não foi movido ao iniciar: o Board não estava disponível.'],
+    ['a_reason_nobody_knows', 'O card não foi movido ao iniciar.'],
+  ])('says why the card was not moved when the work began: %s', (reason, text) => {
+    const [line] = warningLines({ warnings: [{ code: 'start_move_skipped', reason }] })
+    expect(line.text).toBe(text)
+  })
+
+  it('never says that the main work ended normally in a run that failed', () => {
+    const warnings = [{ code: 'on_finish_failed', step: 'move', reason: 'step_failed' }]
+    expect(warningLines({ status: 'failed', warnings })[0].hint).toBeNull()
+    expect(warningLines({ status: 'interrupted', warnings })[0].hint).toBeNull()
+    expect(warningLines({ status: 'succeeded', warnings })[0].hint).toMatch(/terminou normalmente/)
   })
 })
 

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { api } from '../../../../services/api.js'
 import { BOARD_VIEW_STORAGE_KEY } from '../../../../utils/boardView.js'
 import { NO_WORKSPACE_VALUE } from '../projects/registryIndex.js'
+import { ToastContext } from '../../components/Toast/toastContext.js'
 import BoardTab from './BoardTab.jsx'
 import { CARDS, COLUMNS, card, registry } from './boardFixtures.js'
 import { installDialogElementStub } from '../../../../test/dialogElementStub.js'
@@ -390,5 +391,90 @@ describe('BoardTab: height of the scroller', () => {
     setup()
     const scroller = await loaded()
     expect(scroller.style.height).toBe('320px')
+  })
+})
+
+describe('BoardTab: the card the address asks for', () => {
+  function request(id, { cards = CARDS, everyCard = cards, ...props } = {}) {
+    const toast = { push: vi.fn(), dismiss: vi.fn() }
+    const onCardRequestEnd = vi.fn()
+    const headingRef = { current: null }
+    vi.spyOn(api, 'fetchBoardColumns').mockResolvedValue(COLUMNS)
+    vi.spyOn(api, 'fetchCards').mockImplementation(async (projects) => (projects ? cards : everyCard))
+    const tree = (requestedCardId) => (
+      <ToastContext.Provider value={toast}>
+        <h1 tabIndex={-1} ref={headingRef}>Board</h1>
+        <BoardTab
+          registry={index}
+          workspaceKey=""
+          showArchived={false}
+          headingRef={headingRef}
+          {...props}
+          requestedCardId={requestedCardId}
+          onCardRequestEnd={onCardRequestEnd}
+        />
+      </ToastContext.Provider>
+    )
+    const view = render(tree(id))
+    return { toast, onCardRequestEnd, ask: (next) => view.rerender(tree(next)) }
+  }
+  const said = (toast) => toast.push.mock.calls.map(([notice]) => notice.text)
+  const dialog = () => screen.findByRole('dialog')
+
+  it('opens it, and ends the request when the dialog closes', async () => {
+    const { onCardRequestEnd, toast } = request(1)
+    expect(await dialog()).toBeTruthy()
+    expect(onCardRequestEnd).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }))
+    await waitFor(() => expect(onCardRequestEnd).toHaveBeenCalled())
+    expect(said(toast)).toEqual([])
+  })
+
+  it('opens a subcard', async () => {
+    const parent = card(1, 'Pessoal', { subcards: [card(21, 'Pessoal', { titulo: 'Only a subcard', parent_id: 1 })] })
+    request(21, { cards: [parent] })
+    expect((await dialog()).textContent).toContain('Only a subcard')
+  })
+
+  it('opens a card asked for while the board is already on screen', async () => {
+    const { ask } = request(null)
+    await loaded()
+    await waitFor(() => expect(within(column('A fazer')).queryByText('Nenhum card aqui.')).toBeNull())
+    ask(1)
+    expect(await dialog()).toBeTruthy()
+  })
+
+  it('a card outside the filter is named with its folder and is not opened', async () => {
+    const outside = card(99, 'NewCo/x', { titulo: 'Far away' })
+    const inside = card(1, 'Pessoal')
+    const { toast, onCardRequestEnd } = request(99, { cards: [inside], everyCard: [inside, outside], workspaceKey: 'Pessoal' })
+    await waitFor(() => expect(onCardRequestEnd).toHaveBeenCalledTimes(1))
+    expect(said(toast)).toHaveLength(1)
+    expect(said(toast)[0]).toMatch(/^O card “Far away” está fora do filtro atual\. Pasta: .+\.$/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('a card that was read but that the filter hides (archived project) is not opened either', async () => {
+    const { toast, onCardRequestEnd } = request(7)
+    await waitFor(() => expect(onCardRequestEnd).toHaveBeenCalled())
+    expect(said(toast)[0]).toContain('está fora do filtro atual')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('a card that does not exist gets a short notice', async () => {
+    const { toast, onCardRequestEnd } = request(12345)
+    await waitFor(() => expect(onCardRequestEnd).toHaveBeenCalled())
+    expect(said(toast)).toEqual(['Não encontrei esse card. Ele pode ter sido excluído.'])
+  })
+
+  it('a read that fails does not say that the card is gone', async () => {
+    const { toast, onCardRequestEnd, ask } = request(null)
+    await loaded()
+    await waitFor(() => expect(within(column('A fazer')).queryByText('Nenhum card aqui.')).toBeNull())
+    await act(async () => {})
+    api.fetchCards.mockRejectedValue(new Error('down'))
+    ask(12345)
+    await waitFor(() => expect(onCardRequestEnd).toHaveBeenCalled())
+    expect(said(toast)).toEqual(['Não consegui abrir o card. Tente de novo.'])
   })
 })

@@ -185,6 +185,7 @@ async def test_a_restart_during_the_attempt_does_not_bring_the_column_check_back
 
     rig.runner._stopping = False  # the same object stands for the runner of the next boot
     await rig.runner.reconcile_on_boot()
+    await rig.runner.start_after_boot()
     waiting = await rig.store.get_run(run["id"])
     assert waiting["status"] == "waiting_retry"
 
@@ -253,10 +254,11 @@ async def due_rig(tmp_path):
     await r.stop()
 
 
-async def failed_due_run(rig) -> tuple[int, dict]:
+async def failed_due_run(rig, **overrides) -> tuple[int, dict]:
     automation = await rig.schedule(
         {"kind": "before_due", "days_before": 1, "at": "09:00", "columns": ["a_fazer"]},
         agent="claude", command="Review {{card.title}}", use_card_folder=True, retry_max=3,
+        **overrides,
     )
     card = await rig.card(prazo=DUE)
     await rig.tick(NINE)
@@ -285,3 +287,12 @@ async def test_a_resumed_due_date_run_of_a_done_card_is_skipped(due_rig):
     skipped = await resume(due_rig, waiting)
 
     assert (skipped["status"], skipped["failure_kind"]) == ("skipped", "card_done")
+
+
+async def test_a_resumed_due_date_run_goes_on_where_its_start_step_left_the_card(due_rig):
+    """Card 465: the start column became the done one while the run waited."""
+    card, waiting = await failed_due_run(due_rig, on_start={"move_to_column": "em_andamento"})
+    assert (await due_rig.cards.get(card))["status"] == waiting["card_column"] == "em_andamento"
+    await due_rig.cards.set_done_column("em_andamento")
+
+    assert (await resume(due_rig, waiting))["status"] == "running"

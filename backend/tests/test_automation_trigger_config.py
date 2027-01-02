@@ -202,3 +202,103 @@ def test_previous_column_in_run_now_is_variable_missing(env):
 
     assert response.status_code == 422 and response.json()["code"] == "variable_missing"
     assert env.client.get("/api/automations/runs").json()["runs"] == []
+
+
+# -- the card moves (card 465) --------------------------------------------------------------------------------------
+
+START = {"move_to_column": "em_andamento"}
+BY_QUESTIONS = {"move_by_questions": {"open": "em_revisao", "none": "feito"}}
+SCHEDULE = {"trigger_type": "schedule", "trigger_config": {"kind": "interval", "every_minutes": 60}}
+
+
+def put(env, automation, **overrides):
+    return env.client.put(f"/api/automations/{automation['id']}", json={**EVENT, **overrides})
+
+
+def test_the_card_moves_round_trip(env):
+    on_finish = {**BY_QUESTIONS, "move_on_failure": "a_fazer"}
+    saved = create(env, **{**EVENT, "on_start": START, "on_finish": on_finish})
+
+    read = env.client.get(f"/api/automations/{saved['id']}").json()
+
+    assert read["on_start"] == START and read["on_finish"] == on_finish and read["problems"] == []
+
+
+def test_an_automation_without_a_start_step_says_so(env):
+    assert create(env, **EVENT)["on_start"] == {}
+
+
+def test_a_put_without_the_start_step_keeps_it_and_an_empty_one_clears_it(env):
+    saved = create(env, **{**EVENT, "on_start": START})
+
+    kept = put(env, saved, name="Renamed").json()
+    cleared = put(env, saved, on_start={}).json()
+
+    assert kept["name"] == "Renamed" and kept["on_start"] == START and cleared["on_start"] == {}
+
+
+def test_a_trigger_without_a_card_drops_the_start_step_it_was_not_told_about(env):
+    saved = create(env, **{**EVENT, "on_start": START})
+
+    response = put(env, saved, command="go", **SCHEDULE)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["on_start"] == {}
+
+
+def test_the_done_column_is_refused_only_as_a_start(env):
+    assert refusal(post(env, on_start={"move_to_column": "feito"})) == ("start_column_is_done", "on_start.move_to_column")
+    assert post(env, on_finish={"move_to_column": "feito", "move_on_failure": "feito"}).status_code == 201
+
+
+def test_a_destination_and_a_choice_by_the_questions_are_refused_together(env):
+    assert refusal(post(env, on_finish={"move_to_column": "feito", **BY_QUESTIONS})) == (
+        "on_finish_move_conflict", "on_finish.move_by_questions",
+    )
+    empty = post(env, on_finish={"move_to_column": "feito", "move_by_questions": {"open": None, "none": None}})
+    assert empty.status_code == 201 and empty.json()["on_finish"] == {"move_to_column": "feito"}
+
+
+@pytest.mark.parametrize("override,field", [
+    ({"on_finish": {"pause_on_questions": True}}, "on_finish.pause_on_questions"),
+    ({"on_start": {"notify": True}}, "on_start.notify"),
+])
+def test_a_step_that_does_not_exist_is_refused(env, override, field):
+    assert refusal(post(env, **override)) == ("validation_error", field)
+
+
+EVERY_DESTINATION = [
+    (lambda column: {"on_start": {"move_to_column": column}}, "on_start.move_to_column"),
+    (lambda column: {"on_finish": {"move_to_column": column}}, "on_finish.move_to_column"),
+    (lambda column: {"on_finish": {"move_by_questions": {"open": column}}}, "on_finish.move_by_questions.open"),
+    (lambda column: {"on_finish": {"move_by_questions": {"none": column}}}, "on_finish.move_by_questions.none"),
+    (lambda column: {"on_finish": {"move_on_failure": column}}, "on_finish.move_on_failure"),
+]
+
+
+@pytest.mark.parametrize("step,field", EVERY_DESTINATION)
+def test_every_destination_needs_a_column_and_a_card(env, step, field):
+    assert refusal(post(env, **step("nowhere"))) == ("column_not_found", field)
+    assert refusal(post(env, command="go", **SCHEDULE, **step("em_revisao"))) == ("on_finish_requires_card", field)
+
+
+@pytest.mark.parametrize("step,field", EVERY_DESTINATION)
+def test_a_deleted_destination_is_a_problem_of_the_saved_automation(env, step, field):
+    column = env.client.post("/api/board/columns", json={"label": "Temp"}).json()["slug"]
+    saved = create(env, **{**EVENT, **step(column)})
+    assert saved["problems"] == []
+
+    assert env.client.delete(f"/api/board/columns/{column}").status_code in (200, 204)
+
+    assert env.client.get(f"/api/automations/{saved['id']}").json()["problems"] == [
+        {"code": "column_not_found", "field": field},
+    ]
+
+
+def test_a_run_tells_the_column_it_left_its_card_in(env):
+    card = make_card(env)
+    saved = create(env, command="go", on_start=START, on_finish=BY_QUESTIONS)
+
+    final = wait_status(env, run(env, saved["id"], card_id=card).json()["id"], "succeeded")
+
+    assert final["card_column"] == "feito" and final["warnings"] == []

@@ -9,6 +9,7 @@ import { useWorkspaceRegistry } from '../modules/projects/useWorkspaceRegistry.j
 import { buildAttentionItems, compareAttentionItems, pendingOf } from './attentionItems.js'
 import { POLL_INTERVAL_MS } from './sessionsPoll.js'
 import { AttentionContext } from './useAttention.js'
+import { useCardQuestions } from './useCardQuestions.js'
 import { useProjectsSessions } from './useProjectsSessions.js'
 
 const NO_AGENTS = Object.freeze([])
@@ -69,6 +70,7 @@ const sourceStatus = (loaded, available) => (loaded ? (available ? 'ready' : 'fa
 export default function AttentionProvider({ openKey = null, children }) {
   const { chats, hiddenChats, ptyPersisted, ptyAvailable, liveAvailable, loaded } = useProjectsSessions()
   const { status: runsStatus, runs } = useAttentionRuns()
+  const { status: cardsStatus, cards } = useCardQuestions()
   const seen = useRunsSeen()
   const hidden = useTabHidden()
   const agents = useAgents()
@@ -82,7 +84,7 @@ export default function AttentionProvider({ openKey = null, children }) {
   const built = useMemo(() => {
     const projectRefs = new Set()
     const input = {
-      chats, hiddenChats, ptyPersisted, runs, seen, agents,
+      chats, hiddenChats, ptyPersisted, runs, cards, seen, agents,
       projectName: (projectRef) => {
         projectRefs.add(projectRef)
         return resolveProjectName(projectRef, index)
@@ -105,7 +107,7 @@ export default function AttentionProvider({ openKey = null, children }) {
       .sort(compareAttentionItems)
     const pendingSignature = JSON.stringify(pendingOf(everything, runs))
     return { signature: JSON.stringify(items), pendingSignature, openType, projectRefs: [...projectRefs] }
-  }, [chats, hiddenChats, ptyPersisted, runs, seen, agents, index, lookingAt, openKey])
+  }, [chats, hiddenChats, ptyPersisted, runs, cards, seen, agents, index, lookingAt, openKey])
 
   // A project created after the registry was read: one more read for each unknown key.
   const askedRef = useRef(new Set())
@@ -130,8 +132,8 @@ export default function AttentionProvider({ openKey = null, children }) {
   // last runs, which say nothing about now.
   const runsActive = runsStatus === 'ready' && runs.some((run) => run.status === 'running')
   const value = useMemo(
-    () => ({ items, pending, openType: built.openType, runsActive, sources: { chats: chatsStatus, terminals: terminalsStatus, runs: runsStatus } }),
-    [items, pending, built.openType, runsActive, chatsStatus, terminalsStatus, runsStatus],
+    () => ({ items, pending, openType: built.openType, runsActive, sources: { chats: chatsStatus, terminals: terminalsStatus, runs: runsStatus, cards: cardsStatus } }),
+    [items, pending, built.openType, runsActive, chatsStatus, terminalsStatus, runsStatus, cardsStatus],
   )
 
   return <AttentionContext.Provider value={value}>{children}</AttentionContext.Provider>

@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  DONE_WAIT_MS, NOTHING_READ, actOnReport, arrivalTexts, bubbleQueue, closeNotices, ignoreNotices, noticesOf,
-  pendingCount, petOwners, pickBubble, reportNotice, robotLabel, robotState, syncItems, syncReport, talkLines,
+  DONE_WAIT_MS, NOTHING_READ, actOnReport, arrivalTexts, bubbleQueue, closeNotices, ignoreNotices, noticesOf, pendingCount, petOwners, pickBubble, reportNotice, robotLabel, robotState, syncItems, syncReport, talkLines, cardNoticesOf, cardsBubble, cardsText,
 } from './assistantNotices.js'
 
 const READY = { chats: 'ready', terminals: 'ready', runs: 'ready' }
@@ -326,5 +325,44 @@ describe('the lines of the conversation', () => {
     expect(lines({ others: 1, sources: { ...READY, chats: 'failed' } })).toEqual({
       intro: null, heading: 'Tenho isto para contar:', warning: 'Não consegui conferir todos os avisos agora.',
     })
+  })
+})
+
+describe('cards with questions', () => {
+  const item = (id, lastQuestionId) => ({
+    id: `card:${id}`, type: 'request', product: 'board', name: `Card ${id}`, projectName: 'site', target: `/board?card=${id}`, lastQuestionId,
+  })
+  const cardsOf = (ignoredId, ...items) => cardNoticesOf(items, ignoredId)
+
+  it('are no chat notices', () => {
+    expect(noticesOf([item(1, 4)], null)).toEqual([])
+  })
+
+  it('say how many cards wait, not how many questions', () => {
+    expect(cardsText(1)).toBe('Tem um card que precisa da sua atenção.')
+    expect(cardsText(3)).toBe('Tem 3 cards precisando da sua atenção.')
+  })
+
+  it('make one bubble, which counts the ignored cards too and leads to the card only when it is one', () => {
+    const one = cardsBubble(cardsOf(0, item(1, 4)), { ignoredId: 0, closedId: 0 })
+    expect(one).toMatchObject({ key: 'cards', target: '/board?card=1', text: cardsText(1) })
+    const two = cardsBubble(cardsOf(4, item(1, 4), item(2, 9)), { ignoredId: 4, closedId: 0 })
+    expect(two.text).toBe(cardsText(2))
+    expect(two.target).toBeUndefined()
+  })
+
+  it('come back only for a question newer than the ignored or closed one', () => {
+    const cards = cardsOf(9, item(1, 4), item(2, 9))
+    expect(cardsBubble(cards, { ignoredId: 9, closedId: 0 })).toBeNull()
+    expect(cardsBubble(cards, { ignoredId: 0, closedId: 9 })).toBeNull()
+    expect(cardsBubble(cardsOf(9, item(1, 10)), { ignoredId: 9, closedId: 0 })).not.toBeNull()
+    expect(cardsBubble([], { ignoredId: 0, closedId: 0 })).toBeNull()
+  })
+
+  it('do not let the conversation say that nobody waits', () => {
+    const sources = { chats: 'ready', cards: 'ready' }
+    expect(talkLines({ requests: 0, others: 0, cards: 2, sources }).intro).toBeNull()
+    expect(talkLines({ requests: 1, others: 0, cards: 2, sources }).intro).toBe('Um chat está esperando você. Quer ir até lá?')
+    expect(talkLines({ requests: 0, others: 0, cards: 2, sources: { cards: 'failed' } }).warning).not.toBeNull()
   })
 })

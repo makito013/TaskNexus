@@ -1,10 +1,11 @@
 """The final step of a run, "Ao finalizar" (ADR-AUT-16, RF11-RF13, CA21-CA28).
 
 It runs after the main work is written (`main_outcome`), while the run is still `running` and holds its slot and its
-pair, in this order: the attempt is closed, then the card is moved (only if it is still in the column it had when the
-run fired), then the user is notified. A step that fails becomes a warning and never changes the main state nor starts
-a retry; a cancel during the step stops the move, and the run still ends with its main state. A `failed` run (retries
-used up included) only notifies. A snapshot of an older version may still hold a `custom` step: it is ignored.
+pair, in this order: the attempt is closed, then the card is moved (always to one column, or to one that depends on
+whether it has a question without an answer), then the user is notified. A step that fails becomes a warning and never
+changes the main state nor starts a retry; a cancel during the step stops the move, and the run still ends with its main
+state. A `failed` run (retries used up included) has no final step: the runner moves its card to `move_on_failure` and
+calls `notify_only`. A snapshot of an older version may still hold a `custom` step: it is ignored.
 
 Warnings use the codes the screen reads: `on_finish_failed {step, reason}` (step `move` or `notify`),
 `move_skipped {reason}` (`card_gone`, `not_in_column`, `column_gone`, `user_cancelled`, `no_card`, `unavailable`) and
@@ -16,26 +17,23 @@ import logging
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
+from .card_moves import CardMoves, depends_on_questions, failed_step, move_skipped
+
 logger = logging.getLogger(__name__)
 
 SUCCESS_STATUSES = ("succeeded", "succeeded_with_warnings")
-_MOVE_RESULTS = {"gone": "card_gone", "not_in_column": "not_in_column", "column_gone": "column_gone"}
 
 
 def configured_steps(snapshot: dict) -> dict:
-    """The `on_finish` of a run's snapshot with only the steps that are on (a snapshot of phase 1 has none)."""
+    """The `on_finish` of a run's snapshot with only the steps of a success that are on (a snapshot of phase 1 has none).
+    `move_on_failure` is not one of them: alone, it gives a successful run no final step."""
     config = snapshot.get("on_finish") or {}
     if not isinstance(config, dict):
         return {}
-    return {name: config[name] for name in ("notify", "move_to_column") if config.get(name)}
-
-
-def failed_step(step: str, reason: str) -> dict:
-    return {"code": "on_finish_failed", "step": step, "reason": reason}
-
-
-def move_skipped(reason: str) -> dict:
-    return {"code": "move_skipped", "reason": reason}
+    steps = {name: config[name] for name in ("notify", "move_to_column") if config.get(name)}
+    if depends_on_questions(snapshot):
+        steps["move_by_questions"] = config["move_by_questions"]
+    return steps
 
 
 @dataclass
@@ -54,8 +52,9 @@ class FinalStepResult:
 
 
 class OnFinishStep:
-    def __init__(self, *, deps, clock: Callable[[], float]):
+    def __init__(self, *, deps, moves: CardMoves, clock: Callable[[], float]):
         self.deps = deps
+        self._moves = moves
         self._clock = clock
 
     async def run(self, run: dict, main_outcome: str, io: FinalStepIO) -> FinalStepResult:
@@ -63,25 +62,24 @@ class OnFinishStep:
         warning); the caller writes the final state with what it returns."""
         steps = configured_steps(run["automation_snapshot"])
         result = FinalStepResult()
-        cancelled = False
         await self._close(run["id"], io)
-        if "move_to_column" in steps:
-            cancelled = await self._cancel_asked(run["id"], io)
-            if cancelled:
-                result.warnings.append(move_skipped("user_cancelled"))
+        cancelled = move_skipped("user_cancelled")
+        if "move_to_column" in steps or "move_by_questions" in steps:
+            if await self._cancel_asked(run["id"], io):
+                result.warnings.append(cancelled)
             else:
-                result.warnings.extend(await self._move(run, steps["move_to_column"]))
+                result.warnings.extend(await self._moves.on_success(run))
         if "notify" in steps:
             # The run ends with its main state even after a cancel of the final step: the notice reports that state.
             await self._notify(run, main_outcome, result)
         if any(warning["code"] == "on_finish_failed" for warning in result.warnings):
             result.state = "failed"
-        elif cancelled:
+        elif cancelled in result.warnings:
             result.state = "skipped"
         return result
 
     async def notify_only(self, run: dict, status: str) -> FinalStepResult:
-        """A run that ended `failed` (its retries used up included): only the notice, when it is configured."""
+        """The notice of a run that ended `failed` (its retries used up included), when it is configured."""
         result = FinalStepResult()
         if "notify" in configured_steps(run["automation_snapshot"]):
             await self._notify(run, status, result)
@@ -100,35 +98,6 @@ class OnFinishStep:
             await io.close()
         except Exception:  # noqa: BLE001 - the runner's close logs its own failures; the step goes on
             logger.exception("automation run %s: closing the attempt before the final step failed", run_id)
-
-    # -- move the card ---------------------------------------------------------------------------------------------
-
-    async def _move(self, run: dict, column: str) -> list[dict]:
-        """`move_if_status` with the column the card had when the run fired: a card the agent (or anyone) already
-        moved, a deleted card or a deleted destination is skipped with a warning (CA22). The event of this move
-        carries the run as its cause, so it never fires the same automation on the same card again (CA27)."""
-        run_id = run["id"]
-        if self.deps.move_card_if_in is None:
-            return [move_skipped("unavailable")]
-        expected = ((run.get("context") or {}).get("values") or {}).get("card.column")
-        if run["card_id"] is None or not expected:
-            return [move_skipped("no_card")]
-        try:
-            columns = await self.deps.list_columns()
-            if column not in {item["slug"] for item in columns}:
-                return [move_skipped("column_gone")]
-            outcome = await self.deps.move_card_if_in(
-                run["card_id"], expected_status=expected, status=column,
-                ultima_atualizacao_por=f"automation:{run_id}", cause=run_id,
-            )
-        except Exception:  # noqa: BLE001
-            logger.exception("automation run %s: moving the card failed", run_id)
-            return [failed_step("move", "step_failed")]
-        if outcome == "moved":
-            logger.info("automation run %s moved card %s", run_id, run["card_id"])
-            return []
-        logger.info("automation run %s: the move of card %s was skipped (%s)", run_id, run["card_id"], outcome)
-        return [move_skipped(_MOVE_RESULTS.get(outcome, "step_failed"))]
 
     # -- notify ------------------------------------------------------------------------------------------------------
 

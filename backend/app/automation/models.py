@@ -77,13 +77,39 @@ class TriggerConfig(BaseModel):
     field: str | None = Field(default=None, max_length=40)
 
 
+class OnStartInput(BaseModel):
+    """`automations.on_start`: where the card goes once the work has begun. `{}` is no step."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    move_to_column: str | None = Field(default=None, max_length=80)
+
+
+class MoveByQuestionsInput(BaseModel):
+    """Where the card of a successful run goes: `open` when it has a question without an answer, `none` when it has
+    none. A destination left out does not move the card."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    open: str | None = Field(default=None, max_length=80)
+    none: str | None = Field(default=None, max_length=80)
+
+
 class OnFinishInput(BaseModel):
-    """`automations.on_finish` (contract C12): stored and validated in phase B, run in phase D. `{}` is no step."""
+    """`automations.on_finish` (contract C12). `{}` is no step. `move_to_column` ("always the same column") and
+    `move_by_questions` exclude each other; `move_on_failure` goes with either."""
 
     model_config = ConfigDict(extra="forbid")
 
     notify: bool = False
     move_to_column: str | None = Field(default=None, max_length=80)
+    move_by_questions: MoveByQuestionsInput | None = None
+    move_on_failure: str | None = Field(default=None, max_length=80)
+
+    @field_validator("move_by_questions")
+    @classmethod
+    def _without_destinations_is_absent(cls, value: MoveByQuestionsInput | None) -> MoveByQuestionsInput | None:
+        return None if value is None or (value.open is None and value.none is None) else value
 
 
 def _lstrip_command(value: str) -> str:
@@ -133,6 +159,8 @@ class AutomationInput(BaseModel):
     # the service parses it by `trigger_type` (decision T8), so every refusal carries the code of its trigger
     # (`schedule_invalid` for a schedule that is not an object, not a generic `validation_error`).
     trigger_config: Any = None
+    # On a PUT, left out keeps what is stored; `{}` clears it.
+    on_start: OnStartInput = Field(default_factory=OnStartInput)
     on_finish: OnFinishInput = Field(default_factory=OnFinishInput)
     retry_max: int = RETRY_MAX_LIMITS[2]  # the range is checked by the service (`retry_max_out_of_range`)
     # None = no limit of its own. The range (1..the global limit) is checked by the service.

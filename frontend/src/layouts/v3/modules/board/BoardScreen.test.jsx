@@ -298,3 +298,21 @@ describe('BoardScreen: who waits for you (card 413)', () => {
     expect(await waitingNames(new Set([KEY]))).not.toMatch(/espera/)
   })
 })
+
+describe('BoardScreen: /board?card=<id>', () => {
+  it('opens the card and clears the address when it closes', async () => {
+    registryAnswers()
+    const replace = vi.fn()
+    render(<BoardScreen search="?card=1" replace={replace} />)
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 5000 })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/board', window.history.state))
+  })
+
+  it.each(['', '?card=', '?card=abc', '?card=-1', '?other=1'])('asks for no card with %j', async (search) => {
+    registryAnswers()
+    render(<BoardScreen search={search} />)
+    await ready()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})

@@ -53,6 +53,8 @@ describe('WaitingWidget', () => {
       request('d', { agentName: null }),
       request('e', { type: 'problem' }),
       request('f', { type: 'done' }),
+      // A card with questions is told by the assistant, not by this widget.
+      request('card:7', { product: 'board', name: 'Card' }),
     ] })
     expect(rows()).toEqual([
       ['Chat a', 'Claude · Projetos · site · há 5 min'],

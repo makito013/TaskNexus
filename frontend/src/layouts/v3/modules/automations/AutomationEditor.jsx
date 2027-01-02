@@ -7,7 +7,7 @@ import { useAutomationsData } from './AutomationsContext.jsx'
 import ApproveAllConfirm from './ApproveAllConfirm.jsx'
 import CapabilityNotice from './CapabilityNotice.jsx'
 import CommandField from './CommandField.jsx'
-import OnFinishCard from './OnFinishCard.jsx'
+import OnFinishCard, { CardFlowSummary } from './OnFinishCard.jsx'
 import RetryField from './RetryField.jsx'
 import ConcurrencyField from './ConcurrencyField.jsx'
 import ScheduleCard from './ScheduleCard.jsx'
@@ -101,7 +101,11 @@ const focusById = (id) => document.getElementById(id)?.focus()
 const OPEN_PROBLEMS = {
   'trigger_config.column': 'A coluna do gatilho foi apagada. A automação não dispara até você escolher outra.',
   'trigger_config.columns': 'Uma coluna do filtro foi apagada. A automação não dispara até você ajustar o filtro.',
-  'on_finish.move_to_column': 'A coluna do “Mover o card para” foi apagada. Escolha outra.',
+  'on_start.move_to_column': 'A coluna do “Ao iniciar” foi apagada. Escolha outra.',
+  'on_finish.move_to_column': 'A coluna de destino ao terminar foi apagada. Escolha outra.',
+  'on_finish.move_by_questions.open': 'A coluna de quando há pergunta foi apagada. Escolha outra.',
+  'on_finish.move_by_questions.none': 'A coluna de quando não há pergunta foi apagada. Escolha outra.',
+  'on_finish.move_on_failure': 'A coluna do “Se falhar” foi apagada. Escolha outra.',
 }
 
 // What the server says is wrong with a saved time automation, by code (the field `trigger_config` alone is ambiguous).
@@ -551,6 +555,8 @@ function EditorBody({ existing, source = null, capabilities }) {
         onTrigger={pickTrigger}
         onFocusField={focusById}
       />
+
+      <CardFlowSummary form={form} kind={kind} columns={columns} />
 
       {openProblems.length > 0 ? (
         <ul className="v3-auto-problems" role="status" aria-label="Precisa de ajuste">

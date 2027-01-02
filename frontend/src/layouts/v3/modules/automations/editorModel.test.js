@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
   applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, toInput, triggerHasCard, triggerMeta, validateForm,
-  slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice, modelUnavailable, modelsOf, cloneForm, cloneName, isCloneOpenField,
+  slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice, modelUnavailable, modelsOf, cloneForm, cloneName, isCloneOpenField, flowWarnings,
 } from './editorModel.js'
+import { onFinishPhrase, summarySentence } from './automationModel.js'
 import { CAPABILITIES, automation, eventAutomation, scheduleAutomation } from './automationsFixtures.js'
 
 const caps = {
@@ -171,7 +172,8 @@ describe('editorModel', () => {
     delete phase1.on_finish
     const form = formFromAutomation(phase1)
     expect(form).toMatchObject({ retryMax: '0', triggerEvent: 'manual', triggerColumn: '' })
-    expect(form.onFinish).toEqual({ notify: false, moveEnabled: false, moveColumn: '' })
+    expect(form.onFinish).toEqual({ notify: false, finishMode: 'always', alwaysColumn: '', openColumn: null, noneColumn: '', failureColumn: '' })
+    expect(form.startColumn).toBe('')
     expect(formFromAutomation(eventAutomation())).toMatchObject({ retryMax: '1', triggerEvent: 'entered_column', triggerColumn: 'review', enabled: false })
   })
 
@@ -180,7 +182,7 @@ describe('editorModel', () => {
       ...applyTrigger(filled({ command: 'x {{param.target}}', params: [{ name: 'target', type: 'column', label: 'Destino', value: 'teste' }] }), 'entered_column', { isNew: true }),
       triggerColumn: 'review',
       retryMax: '2',
-      onFinish: { notify: true, moveEnabled: true, moveColumn: 'teste' },
+      onFinish: { ...emptyForm(caps).onFinish, notify: true, alwaysColumn: 'teste' },
     }
     expect(toInput(form, caps)).toMatchObject({
       trigger_type: 'card_event',
@@ -199,9 +201,8 @@ describe('editorModel', () => {
     expect(toInput(cloneForm(automation({ on_finish: { custom: 'old' } }), caps), caps).on_finish).toEqual({})
   })
 
-  it('asks for the column of the move step', () => {
-    const form = filled({ onFinish: { notify: false, moveEnabled: true, moveColumn: '' } })
-    expect(validateForm(form, caps).map((problem) => problem.field)).toEqual(['on_finish.move_to_column'])
+  it('asks for nothing when no card move was chosen', () => {
+    expect(validateForm(filled(), caps, { columns: [] })).toEqual([])
   })
 
   it('finds the control of a dotted field of the server', () => {
@@ -257,7 +258,7 @@ describe('a time trigger without a card (RF15)', () => {
   })
 
   describe('toInput', () => {
-    const finishWithMove = { notify: true, moveEnabled: true, moveColumn: 'review', customEnabled: false, custom: '' }
+    const finishWithMove = { notify: true, finishMode: 'always', alwaysColumn: 'review', openColumn: null, noneColumn: '', failureColumn: '' }
 
     it.each(NO_CARD_KINDS)('drops move_to_column from on_finish for %s but keeps the other steps', (kind) => {
       const input = toInput(scheduled(kind, { onFinish: finishWithMove }), caps)
@@ -284,9 +285,9 @@ describe('a time trigger without a card (RF15)', () => {
     })
   })
 
-  it('does not ask for the move column when the trigger has no card', () => {
-    const form = scheduled('daily', { onFinish: { notify: false, moveEnabled: true, moveColumn: '' } })
-    expect(validateForm(form, caps).map((problem) => problem.field)).not.toContain('on_finish.move_to_column')
+  it('does not check the move columns when the trigger has no card', () => {
+    const form = scheduled('daily', { startColumn: 'gone', onFinish: { ...emptyForm(caps).onFinish, alwaysColumn: 'gone' } })
+    expect(validateForm(form, caps, { columns: [] }).filter((problem) => /^on_(start|finish)/.test(problem.field))).toEqual([])
   })
 })
 
@@ -494,9 +495,123 @@ describe('cloning an automation (card 410)', () => {
   })
 
   it('tells which problems are inherited from the source and shown when the copy opens', () => {
-    for (const field of ['agent_id', 'trigger_config.column', 'trigger_config.columns', 'on_finish.move_to_column', 'max_duration_seconds', 'idle_end_seconds', 'params.target']) {
+    for (const field of ['agent_id', 'trigger_config.column', 'trigger_config.columns', 'on_start.move_to_column', 'on_finish.move_to_column',
+      'on_finish.move_by_questions.open', 'on_finish.move_by_questions.none', 'on_finish.move_on_failure', 'max_duration_seconds', 'idle_end_seconds', 'params.target']) {
       expect(isCloneOpenField(field)).toBe(true)
     }
     for (const field of ['name', 'command', 'allowed_tools', 'approve_all_confirmed', 'model']) expect(isCloneOpenField(field)).toBe(false)
+  })
+})
+
+describe('card moves of the editor (card 465)', () => {
+  const byQuestions = (extra = {}) => ({ ...emptyForm(caps).onFinish, finishMode: 'by_questions', ...extra })
+  const board = [{ slug: 'fazendo', label: 'Fazendo' }, { slug: 'feito', label: 'Feito', isDone: true }]
+
+  it('reads the start step and the destinations that depend on the questions, and sends them back', () => {
+    const saved = eventAutomation({
+      on_start: { move_to_column: 'review' },
+      on_finish: { notify: true, move_by_questions: { open: 'a_fazer' }, move_on_failure: 'teste' },
+      max_concurrent_runs: 2,
+    })
+    const form = formFromAutomation(saved, caps)
+    expect(form).toMatchObject({ startColumn: 'review', onFinish: { finishMode: 'by_questions', openColumn: 'a_fazer', noneColumn: '', failureColumn: 'teste' } })
+    expect(toInput(form, caps)).toMatchObject({ on_start: saved.on_start, on_finish: saved.on_finish, max_concurrent_runs: 2 })
+  })
+
+  it('sends {} to clear the start step, also when the trigger lost its card', () => {
+    expect(toInput(filled(), caps).on_start).toEqual({})
+    const noCard = { ...applyTrigger(filled({ startColumn: 'review' }), 'daily', { capabilities: caps }) }
+    expect(toInput(noCard, caps).on_start).toEqual({})
+    expect(noCard.startColumn).toBe('review')
+  })
+
+  it('sends only the destinations of the selected mode and keeps the others in the form', () => {
+    const onFinish = byQuestions({ alwaysColumn: 'teste', openColumn: 'a_fazer', noneColumn: 'review' })
+    expect(toInput(filled({ onFinish }), caps).on_finish).toEqual({ move_by_questions: { open: 'a_fazer', none: 'review' } })
+    expect(toInput(filled({ onFinish: { ...onFinish, finishMode: 'always' } }), caps).on_finish).toEqual({ move_to_column: 'teste' })
+  })
+
+  it('leaves move_by_questions out when no destination moves', () => {
+    expect(toInput(filled({ onFinish: byQuestions({ openColumn: '' }) }), caps).on_finish).toEqual({})
+    expect(toInput(filled({ onFinish: byQuestions() }), caps).on_finish).toEqual({})
+  })
+
+  it('names the field of each column that is gone, and ignores the ones of the other mode', () => {
+    const form = filled({ startColumn: 'x', onFinish: byQuestions({ alwaysColumn: 'hidden', openColumn: 'x', noneColumn: 'y', failureColumn: 'z' }) })
+    expect(validateForm(form, caps, { columns: board }).map((problem) => problem.field)).toEqual([
+      'on_start.move_to_column', 'on_finish.move_by_questions.open', 'on_finish.move_by_questions.none', 'on_finish.move_on_failure',
+    ])
+  })
+
+  it('refuses the done column at the start only', () => {
+    const form = filled({ startColumn: 'feito', onFinish: { ...emptyForm(caps).onFinish, alwaysColumn: 'feito' } })
+    const problems = validateForm(form, caps, { columns: board })
+    expect(problems.map((problem) => problem.field)).toEqual(['on_start.move_to_column'])
+    expect(problems[0].message).toMatch(/concluídos/)
+  })
+
+  it('gives every new field its own control', () => {
+    expect(['on_start.move_to_column', 'on_finish.move_by_questions', 'on_finish.move_by_questions.open', 'on_finish.move_by_questions.none', 'on_finish.move_on_failure'].map(fieldIdFor))
+      .toEqual(['v3-auto-f-onstart-move', 'v3-auto-f-onfinish-mode', 'v3-auto-f-onfinish-open', 'v3-auto-f-onfinish-none', 'v3-auto-f-onfinish-failure'])
+  })
+
+  describe('flowWarnings', () => {
+    const codes = (form, kind = 'claude') => flowWarnings(form, { kind }).map((warning) => warning.code)
+
+    it('is empty without a move or a condition', () => {
+      expect(codes(filled())).toEqual([])
+    })
+
+    it('asks for the destination of a question until one is chosen, "stay" included', () => {
+      expect(codes(filled({ onFinish: byQuestions() }))).toContain('open_destination_missing')
+      expect(codes(filled({ onFinish: byQuestions({ openColumn: '' }) }))).not.toContain('open_destination_missing')
+    })
+
+    it('says when the agent cannot create questions', () => {
+      const onFinish = byQuestions({ openColumn: 'teste' })
+      expect(codes(filled({ onFinish }))).toContain('ask_not_allowed')
+      expect(codes(filled({ onFinish, allowedTools: ['mcp__escritorio-cards__perguntar_card'] }))).not.toContain('ask_not_allowed')
+      expect(codes(filled({ onFinish, permissionMode: 'approve_all' }))).not.toContain('ask_not_allowed')
+      expect(codes(filled({ onFinish }), 'codex')).toContain('agent_cannot_ask')
+    })
+
+    it('points at the destination that is the column of the trigger', () => {
+      const trigger = { ...applyTrigger(filled(), 'entered_column', { capabilities: caps }), triggerColumn: 'review' }
+      const form = { ...trigger, startColumn: 'review', onFinish: { ...trigger.onFinish, failureColumn: 'review' } }
+      expect(flowWarnings(form).filter((warning) => warning.code.endsWith('_is_trigger'))).toEqual([
+        { code: 'start_is_trigger', field: 'on_start.move_to_column', params: {} },
+        { code: 'destination_is_trigger', field: 'on_finish.move_on_failure', params: { event: 'entered_column' } },
+      ])
+    })
+
+    it('warns about a destination on the column a card left, but not about the start', () => {
+      const trigger = { ...applyTrigger(filled(), 'left_column', { capabilities: caps }), triggerColumn: 'review' }
+      const form = { ...trigger, startColumn: 'review', onFinish: { ...trigger.onFinish, alwaysColumn: 'review' } }
+      expect(codes(form).filter((code) => code.endsWith('_is_trigger'))).toEqual(['destination_is_trigger'])
+    })
+
+    it('says, for any move, that the command need not ask for it and that other automations may react', () => {
+      expect(codes(filled({ startColumn: 'teste' }))).toEqual(['command_need_not_move', 'other_automations'])
+    })
+
+    it('only says the moves are dropped when the trigger has no card', () => {
+      const form = applyTrigger(filled({ startColumn: 'teste' }), 'daily', { capabilities: caps })
+      expect(codes(form)).toEqual(['moves_need_card'])
+    })
+  })
+
+  describe('in words', () => {
+    const label = (slug) => slug.toUpperCase()
+
+    it('says the condition and the failure', () => {
+      expect(onFinishPhrase({ move_by_questions: { open: 'a', none: 'b' }, move_on_failure: 'c' }, label))
+        .toBe('mover o card para A se houver pergunta sem resposta ou para B se não houver e mover o card para C se falhar')
+      expect(onFinishPhrase({ move_by_questions: { none: 'b' } }, label)).toBe('mover o card para B se não houver pergunta sem resposta')
+    })
+
+    it('says the start in the sentence of the list', () => {
+      expect(summarySentence(automation({ on_start: { move_to_column: 'a' } }), label)).toMatch(/\{\{card\.id\}\}\. Ao começar, a automação move o card para A$/)
+      expect(summarySentence(automation(), label)).toMatch(/\{\{card\.id\}\}$/)
+    })
   })
 })

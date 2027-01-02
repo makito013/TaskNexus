@@ -9,11 +9,11 @@ const GROUPS = [
   { id: 'shell', label: 'Shell' },
   { id: 'web', label: 'Web' },
   { id: 'subagents', label: 'Subagentes' },
-  // Lot 3.5 F4 (Designer F4.1): last, only `mover_card`; a saved extra of that name shows here, checked.
+  // Lot 3.5 F4 (Designer F4.1): last, the card tools (move and ask); a saved extra of those names shows here, checked.
   {
     id: 'board',
     label: 'Board',
-    caption: 'Libere para escrever no comando “no final, mova o card para…”. O movimento leva a marca desta execução.',
+    caption: 'Para mover o card, prefira “Ao iniciar” e “Ao finalizar”. O que o agente fizer no card leva a marca desta execução.',
   },
 ]
 const MCP_TOOL = /^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$/

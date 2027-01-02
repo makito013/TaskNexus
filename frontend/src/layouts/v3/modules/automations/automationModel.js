@@ -102,11 +102,20 @@ export function describeTrigger(detail, columnLabel = (slug) => slug) {
   return null
 }
 
+// The two destinations that depend on the questions of the card, in words.
+function byQuestionsPhrase({ open, none }, columnLabel) {
+  const withQuestion = open ? `para ${columnLabel(open)} se houver pergunta sem resposta` : null
+  const withoutQuestion = none ? `para ${columnLabel(none)} se não houver${open ? '' : ' pergunta sem resposta'}` : null
+  return `mover o card ${[withQuestion, withoutQuestion].filter(Boolean).join(' ou ')}`
+}
+
 // What "Ao finalizar" does, in words ("avisar e mover o card para Teste"), or null for no step.
 export function onFinishPhrase(onFinish, columnLabel = (slug) => slug) {
   const steps = []
   if (onFinish?.notify) steps.push('avisar')
   if (onFinish?.move_to_column) steps.push(`mover o card para ${columnLabel(onFinish.move_to_column)}`)
+  if (onFinish?.move_by_questions) steps.push(byQuestionsPhrase(onFinish.move_by_questions, columnLabel))
+  if (onFinish?.move_on_failure) steps.push(`mover o card para ${columnLabel(onFinish.move_on_failure)} se falhar`)
   if (steps.length === 0) return null
   return steps.length === 1 ? steps[0] : `${steps.slice(0, -1).join(', ')} e ${steps.at(-1)}`
 }
@@ -117,11 +126,14 @@ export function summarySentence(automation, columnLabel = (slug) => slug) {
   const who = agentLabel(automation.agent_kind)
   const verb = automation.agent_kind === 'terminal' ? 'roda' : 'executa'
   const finish = onFinishPhrase(automation.on_finish, columnLabel)
+  const startColumn = automation.on_start?.move_to_column
+  // Its own sentence, after the rest: the automation moves the card, not the agent.
+  const start = startColumn ? `. Ao começar, a automação move o card para ${columnLabel(startColumn)}` : ''
   // A time trigger is the whole opening oration ("Todo dia às 09:00, no Board, …"); only the event ones start with "Quando".
   const opening = automation.trigger_type === 'schedule'
     ? (schedulePhrase(automation.trigger_config) ?? 'Horário incompleto')
     : `Quando ${triggerPhrase(automation, columnLabel)}`
-  return `${opening}, no Board, o ${who} ${verb} ${automation.command}${finish ? ` e, ao terminar, ${finish}` : ''}`
+  return `${opening}, no Board, o ${who} ${verb} ${automation.command}${finish ? ` e, ao terminar, ${finish}` : ''}${start}`
 }
 
 const MINUTE = 60

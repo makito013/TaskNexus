@@ -10,10 +10,11 @@ import { dashboardText } from './dashboardText.js'
 
 const ORIGIN_LABEL = { automations: 'Automações', projects: 'Projetos' }
 
-// Who waits for an answer, on any product: the requests of the one list of the shell (useAttention), oldest first.
+// Who waits for an answer: the requests of the chats in the one list of the shell (useAttention), oldest first. The
+// cards with questions (product `board`) are told by the assistant only.
 export function useWaitingRequests() {
   const { items } = useAttention()
-  return useMemo(() => items.filter((item) => item.type === 'request'), [items])
+  return useMemo(() => items.filter((item) => item.type === 'request' && item.product !== 'board'), [items])
 }
 
 export function WaitingCount() {

@@ -250,3 +250,70 @@ async def test_store_clear_finished_removes_questions(store):
     await store.add_questions(card_id, ["P?"], "agente:a")
     await store.executar_limpar_concluidos("proj-a")
     assert await store.list_questions(card_id) == []
+
+
+@pytest.mark.asyncio
+async def test_store_only_open_questions_count_for_the_limit(store):
+    limit = CardStore.MAX_QUESTIONS_PER_CARD
+    card_id = await _new_card(store)
+    for question in await store.add_questions(card_id, ["p"] * limit, "agente:a"):
+        await store.answer_question(card_id, question["id"], "ok")
+
+    await store.add_questions(card_id, ["p"] * limit, "agente:a")
+
+    with pytest.raises(ValueError):
+        await store.add_questions(card_id, ["one more"], "agente:a")
+    assert len(await store.list_questions(card_id)) == 2 * limit
+
+
+@pytest.mark.asyncio
+async def test_store_counts_the_open_questions_of_the_card_alone(store):
+    card_id = await _new_card(store)
+    sub = await store.create(titulo="S", projeto_id="", parent_id=card_id)
+    await store.add_questions(sub, ["Sub?"], "agente:a")
+    assert await store.count_open_questions(card_id) == 0
+    first, _second, third = await store.add_questions(card_id, ["A?", "B?", "C?"], "agente:a")
+
+    await store.answer_question(card_id, first["id"], "yes")
+    assert await store.count_open_questions(card_id) == 2
+    await store.answer_question(card_id, first["id"], "")  # cleared: it waits again
+    assert await store.count_open_questions(card_id) == 3
+    await store.delete_question(card_id, third["id"])
+    assert await store.count_open_questions(card_id) == 2
+
+
+@pytest.mark.asyncio
+async def test_store_lists_the_cards_that_wait_for_an_answer(store):
+    first = await _new_card(store)
+    done = await _new_card(store, status="feito")
+    sub = await store.create(titulo="S", projeto_id="", parent_id=first)
+    answered, deleted = await _new_card(store), await _new_card(store)
+    for card_id in (first, done, sub, answered, deleted):
+        await store.add_questions(card_id, ["Secret?"], "agente:a")
+    last = (await store.add_questions(first, ["Again?"], "agente:a"))[-1]
+    await store.answer_question(answered, (await store.list_questions(answered))[0]["id"], "ok")
+    await store.soft_delete(deleted)
+
+    items = {item["card_id"]: item for item in await store.list_open_questions()}
+
+    assert set(items) == {first, done, sub}
+    assert items[first]["count"] == 2 and items[first]["last_question_id"] == last["id"]
+    assert items[sub]["parent_id"] == first and items[first]["parent_id"] is None
+    assert "Secret?" not in str(items)
+
+
+def test_open_questions_route(client):
+    assert client.get("/api/cards/open-questions").json() == []
+    card_id = _create_card(client)
+    sid = _register_session(client)
+    asked = client.post("/api/hooks/cards/questions", json={
+        "claude_session_id": sid, "card_id": card_id, "perguntas": ["Which one?"]})
+    assert asked.status_code == 200, asked.text
+
+    response = client.get("/api/cards/open-questions")
+
+    [item] = response.json()
+    assert response.status_code == 200 and (item["card_id"], item["count"]) == (card_id, 1)
+    assert set(item) == {"card_id", "parent_id", "titulo", "projeto_id", "count", "last_question_id", "since"}
+    client.patch(f"/api/cards/{card_id}/questions/{item['last_question_id']}", json={"answer": "this"})
+    assert client.get("/api/cards/open-questions").json() == []

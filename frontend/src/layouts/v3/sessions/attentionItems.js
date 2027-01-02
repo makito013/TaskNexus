@@ -1,7 +1,7 @@
 // What waits for the person across the products, as ONE list. Pure, no React, no I/O: the inputs are the raw rows of
-// the chats, the terminal sessions and the automation runs. It is STATE (what is pending now), not the transitions that
+// the chats, the terminal sessions, the automation runs and the cards with questions. It is STATE (what is pending now), not the transitions that
 // make a sound (utils/chatNotifications.js).
-import { AUTOMATIONS_PATH } from '../modules.js'
+import { AUTOMATIONS_PATH, boardCardPath } from '../modules.js'
 import { FAILURE_STATUSES, isActive, needsAttention } from '../modules/automations/runStates.js'
 import { isAckedFailure, isUnseenFailure } from '../modules/automations/runsSeen.js'
 import { DEFAULT_TITLE } from '../modules/chat/chatLabels.js'
@@ -76,7 +76,8 @@ export function pendingOf(items, runs) {
   const requests = { projects: 0, automations: 0 }
   const problems = []
   for (const item of items) {
-    if (item.type === 'request') requests[item.product] += 1
+    // The rail counts no request of the board: the assistant is what tells the cards.
+    if (item.type === 'request' && Object.hasOwn(requests, item.product)) requests[item.product] += 1
     if (item.type !== 'problem') continue
     const run = runsByItemId.get(item.id)
     // A repeated failure only moves `ended_at`, and an `attention_at` written later is not a new failure.
@@ -86,7 +87,7 @@ export function pendingOf(items, runs) {
 }
 
 export function buildAttentionItems({
-  chats = [], hiddenChats = [], ptyPersisted = {}, runs = [], seen = { at: 0, byId: {} }, openKey = null, agents = [], projectName = () => '',
+  chats = [], hiddenChats = [], ptyPersisted = {}, runs = [], cards = [], seen = { at: 0, byId: {} }, openKey = null, agents = [], projectName = () => '',
 }) {
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.nome]))
   const agentNameOf = (agentId) => (agentId ? agentNames.get(agentId) || agentId : null)
@@ -122,7 +123,20 @@ export function buildAttentionItems({
     target: `${AUTOMATIONS_PATH}/runs?run=${encodeURIComponent(run.id)}`,
   })
 
-  const standalone = []
+  // `lastQuestionId` is what tells a new question from one the person already ignored.
+  const cardItem = (card) => ({
+    id: `card:${card.card_id}`,
+    type: 'request',
+    product: 'board',
+    agentName: null,
+    name: card.titulo,
+    projectName: nameOfProject(card.projeto_id),
+    since: card.since,
+    target: boardCardPath(card.card_id),
+    lastQuestionId: card.last_question_id,
+  })
+
+  const standalone = cards.map(cardItem)
   const byRun = new Map()
   const keepBest = (runId, item) => {
     const current = byRun.get(runId)

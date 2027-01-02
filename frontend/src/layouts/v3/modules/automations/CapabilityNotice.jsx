@@ -19,8 +19,8 @@ export default function CapabilityNotice({ kind, agent }) {
             caminho do codex.js.
           </p>
           <p>
-            No codex, as ferramentas de card do Escritório não funcionam dentro da automação. Para mover o card, use “Mover o
-            card para” em Ao finalizar.
+            No codex, as ferramentas de card do Escritório não funcionam dentro da automação. Para mover o card, use os
+            movimentos de “Ao iniciar” e “Ao finalizar”.
           </p>
         </div>
       </div>
@@ -46,8 +46,8 @@ export default function CapabilityNotice({ kind, agent }) {
         <div>
           <p>{ONE_SHOT_NOTICE}</p>
           <p>
-            Cada execução deixa uma conversa no histórico do próprio Antigravity. Para mover o card, use “Mover o card
-            para” em Ao finalizar.
+            Cada execução deixa uma conversa no histórico do próprio Antigravity. Para mover o card, use os movimentos de
+            “Ao iniciar” e “Ao finalizar”.
           </p>
         </div>
       </div>

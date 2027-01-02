@@ -86,6 +86,7 @@ beforeEach(() => {
   spoken = []
   vi.stubGlobal('WebSocket', FakeWebSocket)
   vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
+  vi.spyOn(api, 'fetchOpenQuestions').mockResolvedValue([])
   vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
   vi.spyOn(api, 'fetchActiveSessions').mockResolvedValue({})
   vi.spyOn(api, 'fetchNotificationSettings').mockResolvedValue({})

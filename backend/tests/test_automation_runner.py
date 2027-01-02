@@ -542,6 +542,7 @@ async def test_boot_marks_a_running_run_interrupted_cleans_its_chat_and_keeps_th
     fresh = AutomationRunner(store=rig.store, registry=rig.registry, deps=make_deps(), max_concurrent=0)
 
     result = await fresh.reconcile_on_boot()
+    await fresh.start_after_boot()
 
     # Phase 2 (ADR-AUT-17): the boot reports what it reconciled and what it left for the pump; a snapshot without
     # `retry_max` (phase 1) still ends interrupted.
@@ -565,6 +566,7 @@ async def test_a_run_that_was_interrupted_is_never_started_again(rig):
 
     fresh = AutomationRunner(store=rig.store, registry=rig.registry, deps=make_deps(), max_concurrent=3)
     await fresh.reconcile_on_boot()
+    await fresh.start_after_boot()
     await asyncio.sleep(0.2)
 
     assert await status_of(rig, run["id"]) == "interrupted" and len(rig.executor.handles) == 1

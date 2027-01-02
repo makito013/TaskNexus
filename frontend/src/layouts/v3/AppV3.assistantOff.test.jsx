@@ -86,6 +86,7 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', FakeWebSocket)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
+  vi.spyOn(api, 'fetchOpenQuestions').mockResolvedValue([])
   vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
   vi.spyOn(api, 'fetchActiveSessions').mockResolvedValue({})
   vi.spyOn(api, 'fetchNotificationSettings').mockResolvedValue({})
@@ -406,5 +407,25 @@ describe('the robot of the settings', () => {
     expect(spoken).toContain('Assistente na posição padrão.')
     expect(document.activeElement).toBe(resetButton())
     expect(resetButton().getAttribute('aria-disabled')).toBe('true')
+  })
+})
+
+describe('a card with questions while the assistant is off', () => {
+  it('is counted and listed by "Avisos", and gets no bubble when the assistant is turned on', async () => {
+    api.fetchOpenQuestions.mockResolvedValue([
+      { card_id: 5, parent_id: null, titulo: 'Fix login', projeto_id: 'acme/site', count: 1, last_question_id: 8, since: 1 },
+    ])
+    startOff()
+    await open('/settings')
+    expect(avisos().getAttribute('aria-label')).toBe('Avisos, 1 novos')
+    expect(bubble()).toBeNull()
+    await press(avisos())
+    expect(within(list()).getByText('Tem um card que precisa da sua atenção.')).toBeTruthy()
+    expect(within(list()).getByRole('button', { name: 'Ir para lá: Fix login, site' })).toBeTruthy()
+    await press(avisos())
+    await press(showSwitch())
+    await pass(800)
+    expect(robot()).toBeTruthy()
+    expect(bubble()).toBeNull()
   })
 })

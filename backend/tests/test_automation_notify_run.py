@@ -90,7 +90,7 @@ async def test_a_notice_that_answers_unavailable_still_warns():
     async def unavailable(run, status):
         return "unavailable"
 
-    step = OnFinishStep(deps=SimpleNamespace(notify_run=unavailable), clock=lambda: 5.0)
+    step = OnFinishStep(deps=SimpleNamespace(notify_run=unavailable), moves=None, clock=lambda: 5.0)
     result = await step.notify_only({"id": "r", "automation_snapshot": {"on_finish": {"notify": True}}}, "failed")
 
     assert result.warnings == [{"code": "notify_unavailable"}] and result.attention_at is None
@@ -101,7 +101,7 @@ async def test_a_notice_that_raises_is_a_failed_step_never_an_error():
     async def broken(run, status):
         raise RuntimeError("push service down")
 
-    step = OnFinishStep(deps=SimpleNamespace(notify_run=broken), clock=lambda: 5.0)
+    step = OnFinishStep(deps=SimpleNamespace(notify_run=broken), moves=None, clock=lambda: 5.0)
     result = await step.notify_only({"id": "r", "automation_snapshot": {"on_finish": {"notify": True}}}, "failed")
 
     assert result.warnings == [{"code": "on_finish_failed", "step": "notify", "reason": "step_failed"}]

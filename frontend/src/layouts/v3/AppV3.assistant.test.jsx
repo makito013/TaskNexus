@@ -68,6 +68,7 @@ beforeEach(() => {
   chats = []
   vi.stubGlobal('WebSocket', FakeWebSocket)
   vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
+  vi.spyOn(api, 'fetchOpenQuestions').mockResolvedValue([])
   vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
   vi.spyOn(api, 'fetchActiveSessions').mockResolvedValue({})
   vi.spyOn(api, 'fetchNotificationSettings').mockResolvedValue({})
@@ -224,5 +225,30 @@ describe('the actions the bar at the top used to have', () => {
     await press(robot())
     expect(within(talk()).getByText('Fico de olho no que você escolher acompanhar.')).toBeTruthy()
     expect(within(talk()).getByText('Ninguém está esperando você agora.')).toBeTruthy()
+  })
+})
+
+describe('a card with questions in the v3 shell', () => {
+  const waiting = {
+    card_id: 5, parent_id: null, titulo: 'Fix login', projeto_id: 'acme/site', count: 1, last_question_id: 8, since: 1,
+  }
+  const card = {
+    id: 5, parent_id: null, titulo: 'Fix login', descricao: '', projeto_id: 'acme/site', status: 'a_fazer', position: 0,
+    prioridade: null, tipo: null, prazo: null, imagens: [], anexos: [], questions: [], subcards: [], subcards_resumo: null,
+  }
+
+  it('"Ver" opens the card on the board, and closing it clears the address', async () => {
+    api.fetchOpenQuestions.mockResolvedValue([waiting])
+    api.fetchCards.mockResolvedValue([card])
+    await open('/tasks')
+    await press(within(bubble()).getByRole('button', { name: 'Ver: Fix login, site' }))
+    await settle()
+    await settle()
+    expect(window.location.pathname + window.location.search).toBe('/board?card=5')
+    const dialog = document.querySelector('dialog')
+    await press(within(dialog).getByRole('button', { name: 'Cancelar' }))
+    await settle()
+    expect(window.location.pathname + window.location.search).toBe('/board')
+    expect(document.querySelector('dialog')).toBeNull()
   })
 })

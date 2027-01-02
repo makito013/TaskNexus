@@ -14,11 +14,13 @@ afterEach(() => cleanup())
 // Lot 3.5 F4 (Designer F4.1-F4.3): `mover_card` in the "Board" group, the note of "Ao finalizar" and the attribution
 // text of the trigger card.
 const MOVE = 'mcp__escritorio-cards__mover_card'
+const ASK = 'mcp__escritorio-cards__perguntar_card'
 const TOOLS = [
   { name: 'Read', group: 'read', label: 'Ler arquivos dentro das pastas do projeto', approve_all_default: true },
   { name: 'Bash', group: 'shell', label: 'Rodar comandos no Bash', approve_all_default: true },
   { name: 'Agent', group: 'subagents', label: 'Abrir subagentes', approve_all_default: false },
   { name: MOVE, group: 'board', label: 'Mover um card de coluna no Board', approve_all_default: true },
+  { name: ASK, group: 'board', label: 'Criar perguntas num card para você responder', approve_all_default: true },
 ]
 
 function renderList(form) {
@@ -34,8 +36,8 @@ describe('ToolPermissionList, Board group', () => {
     const groups = screen.getAllByRole('region').map((group) => group.getAttribute('aria-label'))
     expect(groups.at(-1)).toBe('Board')
     const board = screen.getByRole('region', { name: 'Board' })
-    expect(within(board).getByText(/Libere para escrever no comando “no final, mova o card para…”/)).toBeTruthy()
-    expect(within(board).getByText(/O movimento leva a marca desta execução\./)).toBeTruthy()
+    expect(within(board).getByText(/Para mover o card, prefira “Ao iniciar” e “Ao finalizar”\./)).toBeTruthy()
+    expect(within(board).getByText(/leva a marca desta execução\./)).toBeTruthy()
     const box = within(board).getByRole('checkbox', { name: new RegExp(MOVE) })
     expect(box.checked).toBe(false)
     expect(within(board).getByText('Mover um card de coluna no Board')).toBeTruthy()
@@ -45,6 +47,14 @@ describe('ToolPermissionList, Board group', () => {
     const onChange = renderList({ allowedTools: ['Read'] })
     fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(MOVE) }))
     expect(onChange).toHaveBeenCalledWith({ allowedTools: ['Read', MOVE] })
+  })
+
+  it('offers perguntar_card unchecked, and checking it grants nothing else', () => {
+    const onChange = renderList({ allowedTools: ['Read', MOVE] })
+    const box = screen.getByRole('checkbox', { name: new RegExp(ASK) })
+    expect(box.checked).toBe(false)
+    fireEvent.click(box)
+    expect(onChange).toHaveBeenCalledWith({ allowedTools: ['Read', MOVE, ASK] })
   })
 
   it('shows a saved mover_card checked in the Board group, never under "Conectores liberados"', () => {
@@ -71,7 +81,7 @@ describe('ToolPermissionList, Board group', () => {
 
 function renderOnFinish({ kind = 'claude', form = {} } = {}) {
   const base = emptyForm(CAPABILITIES)
-  const merged = { ...base, ...form, onFinish: { ...base.onFinish, moveEnabled: true, moveColumn: 'teste', ...(form.onFinish ?? {}) } }
+  const merged = { ...base, ...form, onFinish: { ...base.onFinish, alwaysColumn: 'teste', ...(form.onFinish ?? {}) } }
   render(
     <OnFinishCard
       form={merged}
@@ -85,15 +95,13 @@ function renderOnFinish({ kind = 'claude', form = {} } = {}) {
   )
 }
 
-// F4 reservation 1 (L1-1): the step is skipped only when the card left the column it was in when the run opened (a move
-// into that same column, or out and back, does not skip it), so the texts name that column instead of "any move".
-const NOTE = /^O agente também pode mover o card\. Se ele tirar o card da coluna em que estava quando a execução abriu, este passo é pulado e a execução registra “Mover pulado”\.$/
-const MOVE_HELP = 'Só move se o card ainda estiver na coluna em que estava quando a execução abriu. Se o card saiu dessa coluna, o passo é pulado sem erro.'
+// F4 reservation 1 (L1-1): a move is skipped only when the card left the column the automation expects it in (a move
+// into that same column, or out and back, does not skip it), so the text names that column instead of "any move".
+const NOTE = /^O agente também pode mover o card\. Se ele tirar o card da coluna onde a automação o espera, o movimento seguinte é pulado e a execução registra “Mover pulado”\.$/
 
 describe('OnFinishCard, note when the agent may move the card', () => {
-  it('says the step is skipped only when the card left the column of the start, never for any move', () => {
+  it('says the move is skipped only when the card left the expected column, never for any move', () => {
     renderOnFinish({ form: { permissionMode: 'approve_all', allowedTools: [] } })
-    expect(screen.getByText(MOVE_HELP)).toBeTruthy()
     const note = screen.getByText(NOTE)
     expect(note.textContent).not.toMatch(/Se ele mover antes/)
     expect(screen.queryByText(/Se o agente já moveu o card/)).toBeNull()
@@ -113,7 +121,7 @@ describe('OnFinishCard, note when the agent may move the card', () => {
     renderOnFinish({ form: { permissionMode: 'tool_list', allowedTools: ['Read'] } })
     expect(screen.queryByText(NOTE)).toBeNull()
     cleanup()
-    renderOnFinish({ form: { permissionMode: 'approve_all', onFinish: { moveEnabled: false, moveColumn: '' } } })
+    renderOnFinish({ form: { permissionMode: 'approve_all', onFinish: { alwaysColumn: '' } } })
     expect(screen.queryByText(NOTE)).toBeNull()
     cleanup()
     renderOnFinish({ kind: 'codex', form: { permissionMode: 'tool_list', allowedTools: [MOVE] } })
@@ -123,12 +131,12 @@ describe('OnFinishCard, note when the agent may move the card', () => {
 })
 
 describe('TriggerCard, attribution text', () => {
-  it('says only Claude in the chat and "Mover card" are recognised, and the hourly limit protects the rest', () => {
+  it('says only Claude in the chat and the automation itself are recognised, and the hourly limit protects the rest', () => {
     render(<TriggerCard capabilities={CAPABILITIES} enabled onEnabledChange={vi.fn()} projectName="TaskNexus" />)
     const note = screen.getByRole('note')
     expect(note.textContent).toBe(
-      'Só dá para saber que um card foi movido por uma automação quando foi o Claude (dentro do chat) ou o “Mover card” do '
-      + 'ao finalizar. Se um agente de terminal (como o codex), o terminal ou um script mover cards, o limite de 3 por hora '
+      'Só dá para saber que um card foi movido por uma automação quando foi o Claude (dentro do chat) ou a própria automação, ao '
+      + 'iniciar e ao finalizar. Se um agente de terminal (como o codex), o terminal ou um script mover cards, o limite de 3 por hora '
       + 'é a única proteção.',
     )
   })

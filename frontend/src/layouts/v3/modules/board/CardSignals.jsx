@@ -28,7 +28,7 @@ export function isLoudRun(run, cardStatus, doneSlug) {
 }
 
 export function questionsText(count) {
-  return count === 1 ? '1 pergunta' : `${count} perguntas`
+  return count === 1 ? '1 pergunta sem resposta' : `${count} perguntas sem resposta`
 }
 
 // The first line of a card face: unanswered questions, then the card's own run. Hidden from screen readers, which get

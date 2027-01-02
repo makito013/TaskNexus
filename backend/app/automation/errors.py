@@ -47,6 +47,8 @@ WARNING_CODES = (
     "slash_command_unknown",
     # Card 443: a retry that could not go on in its conversation opened a new one (`reason` says why).
     "conversation_restarted",
+    # Card 465: the card was not moved when the work began (`reason` says why).
+    "start_move_skipped",
 )
 # Contract C20 (ADR-AUT-32): the warnings that turn a succeeded run into "succeeded with warnings". The others (a skipped
 # move, a switched agent) are told but never change the state. `runner.promote` is the one reader.

@@ -1950,26 +1950,57 @@ class CardStore:
 
     # -- questions (agent asks, user answers) --------------------------------
 
+    # Only the questions still without an answer count: a card that went through
+    # many rounds must never refuse a new question and look settled.
     MAX_QUESTIONS_PER_CARD = 30
+
+    async def count_open_questions(self, card_id: int) -> int:
+        """Questions of this card itself (not of its subcards) without an answer."""
+        async with self._conn.execute(
+            "SELECT COUNT(*) FROM card_questions WHERE card_id = ? AND answer IS NULL",
+            (card_id,),
+        ) as cursor:
+            (count,) = await cursor.fetchone()
+        return count
+
+    async def list_open_questions(self) -> list[dict]:
+        """One item per live card (subcards and finished cards included) with a
+        question without an answer, the longest waiting first. Never the text of
+        a question."""
+        async with self._conn.execute(
+            """
+            SELECT cards.id, cards.parent_id, cards.titulo, cards.projeto_id,
+                   COUNT(*), MAX(q.id), MIN(q.created_at) AS since
+            FROM card_questions AS q JOIN cards ON cards.id = q.card_id
+            WHERE q.answer IS NULL AND cards.deleted_at IS NULL
+            GROUP BY cards.id
+            ORDER BY since, cards.id
+            """
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "card_id": row[0], "parent_id": row[1], "titulo": row[2], "projeto_id": row[3],
+                "count": row[4], "last_question_id": row[5], "since": row[6],
+            }
+            for row in rows
+        ]
 
     async def add_questions(
         self, card_id: int, questions: list[str], asked_by: str
     ) -> list[dict]:
         """Inserts one row per question (already stripped and non-empty — the
         caller validates) and bumps the card's atualizado_em. Raises ValueError
-        when the card would go past MAX_QUESTIONS_PER_CARD; the count and the
-        INSERTs share the lock, so two concurrent calls cannot both squeeze in."""
+        when the card would go past MAX_QUESTIONS_PER_CARD; the count and
+        the INSERTs share the lock, so two concurrent calls cannot both squeeze
+        in."""
         now = time.time()
         async with self._tx_lock:
-            async with self._conn.execute(
-                "SELECT COUNT(*) FROM card_questions WHERE card_id = ?",
-                (card_id,),
-            ) as cursor:
-                (existing,) = await cursor.fetchone()
-            if existing + len(questions) > self.MAX_QUESTIONS_PER_CARD:
+            still_open = await self.count_open_questions(card_id)
+            if still_open + len(questions) > self.MAX_QUESTIONS_PER_CARD:
                 raise ValueError(
-                    f"O card {card_id} já tem {existing} pergunta(s); o limite é "
-                    f"{self.MAX_QUESTIONS_PER_CARD} por card."
+                    f"O card {card_id} já tem {still_open} pergunta(s) sem resposta; "
+                    f"o limite é {self.MAX_QUESTIONS_PER_CARD} sem resposta por card."
                 )
             await self._conn.execute("BEGIN")
             try:

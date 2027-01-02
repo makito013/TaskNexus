@@ -45,16 +45,19 @@ def test_agent_and_skill_are_offered_but_not_approved_by_default_and_task_stop_i
     assert "AskUserQuestion" not in tools
 
 
-def test_catalog_board_group_has_only_mover_card():
-    """Lot 3.5 F4 (ADR-AUT-34): the board group offers only the move, last in the catalog; "approve everything"
-    already lets it through (it is a product tool, not an opt-in one)."""
+def test_catalog_board_group_offers_the_move_and_the_question():
+    """Lot 3.5 F4 (ADR-AUT-34) and card 465: the board group, last in the catalog, offers the move and the question;
+    "approve everything" already lets them through (they are product tools, not opt-in ones)."""
     tools = catalog.tools()
     board = [t for t in tools if t["group"] == "board"]
     assert board == [{"name": "mcp__escritorio-cards__mover_card", "group": "board",
-                      "label": "Mover um card de coluna no Board", "approve_all_default": True}]
+                      "label": "Mover um card de coluna no Board", "approve_all_default": True},
+                     {"name": "mcp__escritorio-cards__perguntar_card", "group": "board",
+                      "label": "Criar perguntas num card para você responder", "approve_all_default": True}]
     assert tools[-1]["group"] == "board"
     assert not any(t["name"].startswith("mcp__escritorio-cards__") and t["group"] != "board" for t in tools)
-    assert catalog.validate_allowed_tools(["mcp__escritorio-cards__mover_card"]) == ["mcp__escritorio-cards__mover_card"]
+    names = [t["name"] for t in board]
+    assert catalog.validate_allowed_tools(names) == names
 
 
 def test_a_dispatch_command_passes_whatever_its_case():

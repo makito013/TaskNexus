@@ -726,7 +726,7 @@ describe('BoardV2 - CardFormModal integration via the clickable card title', () 
     })]);
     render(<BoardV2 projects={projects} selectedClienteId="projA" />);
 
-    expect(screen.getByTestId('card-questions-pending-1').textContent).toBe('1 pergunta');
+    expect(screen.getByTestId('card-questions-pending-1').textContent).toBe('1 pergunta sem resposta');
 
     fireEvent.click(screen.getByText('Card 1'));
     expect(screen.getByText(/Perguntas do agente \(1 sem resposta\)/)).toBeTruthy();

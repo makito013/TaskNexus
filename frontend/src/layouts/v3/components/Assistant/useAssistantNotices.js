@@ -4,9 +4,10 @@ import { useAttention } from '../../sessions/useAttention.js'
 import { REPORT_SETTLE_MS, reportKey } from '../StatusAnnouncer/ScreenReportAnnouncer.jsx'
 import { useAnnounce } from '../StatusAnnouncer/StatusAnnouncer.jsx'
 import {
-  BUBBLE_MS, LEFT_CHAT_GRACE_MS, NOTHING_READ, actOnReport, arrivalTexts, bubbleQueue, closeNotices, ignoreNotices, isIgnored, isPending, noticesOf, pendingCount,
-  petOwners, pickBubble, reportNotice, syncItems, syncReport, talkLines,
+  BUBBLE_MS, LEFT_CHAT_GRACE_MS, NOTHING_READ, actOnReport, arrivalTexts, bubbleQueue, cardNoticesOf, cardsBubble, cardsText, closeNotices, ignoreNotices,
+  isIgnored, isPending, newestQuestionId, noticesOf, pendingCount, petOwners, pickBubble, reportNotice, syncItems, syncReport, talkLines,
 } from './assistantNotices.js'
+import { readIgnoredQuestionId, writeIgnoredQuestionId } from './assistantPrefs.js'
 
 // The chats and the runs come from different reads: telling before both answered would tell one thing twice.
 export const FIRST_READ_LIMIT_MS = 5000
@@ -34,6 +35,7 @@ function useSourcesAnswered(sources) {
 }
 
 const NOTHING_HELD = Object.freeze([])
+const isCardTarget = (notice) => notice.kind === 'card' || notice.kind === 'cards'
 
 // The keys of the chats left a moment ago that may only be a stale read: "finished", which opening the chat clears, and
 // the request, when the chat said that it was not waiting any more.
@@ -56,6 +58,42 @@ function useJustLeft(openKey, waiting) {
   }, [held])
 
   return held
+}
+
+// The cards with questions: what was ignored (kept on the device) and closed (while the page lives), each as the newest
+// question id it covered, and the one sentence said when a newer question shows up.
+function useCardNotices({ items, answered, talkOpen, announce }) {
+  const [marks, setMarks] = useState(() => ({ ignoredId: readIgnoredQuestionId(), closedId: 0 }))
+  const marksRef = useRef(marks)
+  const raise = useCallback((name, id) => {
+    if (id <= marksRef.current[name]) return
+    marksRef.current = { ...marksRef.current, [name]: id }
+    setMarks(marksRef.current)
+  }, [])
+  const toldRef = useRef(0)
+  const cards = cardNoticesOf(items, marks.ignoredId)
+  const newest = newestQuestionId(cards)
+  const count = cards.length
+
+  useEffect(() => {
+    if (!answered) return
+    if (newest > Math.max(toldRef.current, marksRef.current.ignoredId)) {
+      toldRef.current = newest
+      announce(cardsText(count))
+    }
+    // Said with the conversation open or the robot off: it needs no bubble later.
+    if (talkOpen) raise('closedId', newest)
+  }, [answered, newest, count, talkOpen, announce, raise])
+
+  return {
+    cards,
+    bubble: cardsBubble(cards, marks),
+    close: () => raise('closedId', newest),
+    ignore: () => {
+      writeIgnoredQuestionId(newest)
+      raise('ignoredId', newest)
+    },
+  }
 }
 
 // The notices of the assistant: the items of the AttentionProvider and the report of the open screen, what the person
@@ -89,6 +127,9 @@ export function useAssistantNotices({ report, openKey, talkOpen, heldKey, hovere
     marksRef.current = next
     setMarks(next)
   }, [])
+
+  const ofCards = useCardNotices({ items, answered, talkOpen, announce })
+  const { cards } = ofCards
 
   const readRef = useRef(NOTHING_READ)
   const timeLeftRef = useRef(new Map())
@@ -126,7 +167,7 @@ export function useAssistantNotices({ report, openKey, talkOpen, heldKey, hovere
   const ofScreen = reportNotice(report)
   // The bubble already on the screen follows its report at once, so that a new count does not make it blink.
   const screenNotice = ofScreen && (settled || ofScreen.key === shownKeyRef.current) ? ofScreen : null
-  const queue = bubbleQueue({ notices, marks, report: screenNotice, shownKey: shownKeyRef.current, now: Date.now() })
+  const queue = bubbleQueue({ notices, marks, cards: ofCards.bubble, report: screenNotice, shownKey: shownKeyRef.current, now: Date.now() })
   const bubble = talkOpen ? null : pickBubble({
     queue,
     waiting: notices.filter((notice) => notice.kind === 'request').length,
@@ -168,11 +209,18 @@ export function useAssistantNotices({ report, openKey, talkOpen, heldKey, hovere
 
   const requests = notices.filter((notice) => notice.kind === 'request')
   const others = notices.filter((notice) => notice.kind !== 'request' && !isIgnored(marks, notice))
-  const close = (targets) => update(closeNotices(marksRef.current, targets))
+  // The cards are closed and ignored all together; the other notices, one by one.
+  const settleTargets = (targets, settleCards, settle) => {
+    if (targets.some(isCardTarget)) settleCards()
+    const rest = targets.filter((notice) => !isCardTarget(notice))
+    if (rest.length > 0) update(settle(marksRef.current, rest))
+  }
+  const close = (targets) => settleTargets(targets, ofCards.close, closeNotices)
 
   const openChatWaits = waiting === true
   const owners = petOwners({
     notices,
+    cards,
     marks,
     queue,
     bubble,
@@ -187,6 +235,7 @@ export function useAssistantNotices({ report, openKey, talkOpen, heldKey, hovere
   const noticeKey = [
     ...owners.filter(({ kind }) => kind !== 'talking').map(({ moduleId, kind }) => `${moduleId}:${kind}`),
     ...notices.filter((notice) => isPending(notice) && !isIgnored(marks, notice)).map((notice) => notice.key),
+    ...cards.filter((card) => !card.ignored).map((card) => card.key),
     ...queue.filter((notice) => notice.kind === 'done' || notice.kind === 'sticky').map((notice) => notice.key),
   ].join(' ')
 
@@ -198,17 +247,19 @@ export function useAssistantNotices({ report, openKey, talkOpen, heldKey, hovere
     // The conversation lists an ignored request (it still waits), but not an ignored problem or end.
     requests: requests.map((notice) => ({ ...notice, ignored: isIgnored(marks, notice) })),
     others,
+    cards,
     lines: talkLines({
       requests: requests.length,
       others: others.length,
+      cards: cards.length,
       sources,
       openChatWaits: Boolean(report?.waiting),
     }),
-    count: pendingCount(notices, marks),
+    count: pendingCount(notices, marks) + cards.filter((card) => !card.ignored).length,
     close,
     // Everything that has or would have a bubble now.
-    closeAll: () => close(ofScreen ? [...notices, ofScreen] : notices),
-    ignore: (targets) => update(ignoreNotices(marksRef.current, targets)),
+    closeAll: () => close(ofScreen ? [...notices, ...cards, ofScreen] : [...notices, ...cards]),
+    ignore: (targets) => settleTargets(targets, ofCards.ignore, ignoreNotices),
     actOnScreen: () => {
       if (ofScreen) update(actOnReport(marksRef.current, ofScreen))
     },

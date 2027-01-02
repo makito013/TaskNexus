@@ -104,6 +104,7 @@ beforeEach(() => {
   runs = [failed()]
   vi.stubGlobal('WebSocket', FakeWebSocket)
   vi.spyOn(api, 'fetchAgents').mockResolvedValue([{ id: 'claude', nome: 'Claude', ia: 'claude' }])
+  vi.spyOn(api, 'fetchOpenQuestions').mockResolvedValue([])
   vi.spyOn(api, 'fetchPersistedSessions').mockResolvedValue({})
   vi.spyOn(api, 'fetchActiveSessions').mockResolvedValue({})
   vi.spyOn(api, 'fetchNotificationSettings').mockResolvedValue({})
@@ -224,7 +225,7 @@ describe('the one list of notices in the v3 shell', () => {
     automationsApi.fetchRuns.mockRejectedValue(new Error('down'))
     await nextTick()
     expect(ids()).toEqual([`chat:${KEY}`, 'run:r1'])
-    expect(probe.attention.sources).toEqual({ chats: 'ready', terminals: 'ready', runs: 'failed' })
+    expect(probe.attention.sources).toEqual({ chats: 'ready', terminals: 'ready', runs: 'failed', cards: 'ready' })
   })
 
   it('keeps the runs while the chats cannot be read', async () => {

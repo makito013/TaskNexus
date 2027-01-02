@@ -109,6 +109,14 @@ export const MODULES = [
 export const DEFAULT_MODULE_ID = 'tasks'
 
 export const BOARD_PATH = '/board'
+// The address that opens one card (or subcard) of the board.
+export const boardCardPath = (cardId) => `${BOARD_PATH}?card=${encodeURIComponent(cardId)}`
+
+// The card id that the query of a board address asks for, or null.
+export function boardCardIdOf(search) {
+  const id = new URLSearchParams(search).get('card')
+  return /^[1-9]\d{0,15}$/.test(id ?? '') ? Number(id) : null
+}
 // There is one board today. The segment after "/board/" is reserved for the board id.
 export const DEFAULT_BOARD_ID = 'default'
 // The module of the files the agents generate. The segment after "/artifacts/" is reserved: there is no sub-route.

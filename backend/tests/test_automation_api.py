@@ -120,6 +120,7 @@ def test_capabilities_lists_triggers_and_limits(env):
         "on_finish_tools_denied", "notify_unavailable", "agent_switched",
         "slash_command_unknown",  # lot 3.5 (contract C20)
         "conversation_restarted",  # card 443
+        "start_move_skipped",  # card 465
     ]
     assert {"name": "card.previous_column", "label": "Coluna anterior do card", "source": "card", "kind": "controlled",
             "env": "TN_CARD_PREVIOUS_COLUMN"} in body["variables"]

@@ -54,7 +54,7 @@ async def rig(tmp_path):
     await rig.start()
     rig.notices = Notices()
     rig.runner.deps = dataclasses.replace(
-        rig.deps, move_card_if_in=rig.cards.move_if_status, notify_run=rig.notices,
+        rig.deps, notify_run=rig.notices,
     )
     rig.agy = KindExecutor("gemini")
     rig.runner.registry.register(rig.agy)
@@ -539,6 +539,7 @@ async def test_admission_failed_row_and_boot_interrupted_send_no_push(rig):
     await until(lambda: rig.executor.handles)
     await rig.runner.shutdown()
     await rig.runner.reconcile_on_boot()
+    await rig.runner.start_after_boot()
     row = await final(rig, run["id"])
 
     assert row["status"] == "interrupted" and rig.notices.calls == []
