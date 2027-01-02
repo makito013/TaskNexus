@@ -8,6 +8,7 @@ the card text or any output (RNF05).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -19,14 +20,16 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal
 
 from ..chat import naming
 from ..chat.errors import public_detail
+from ..chat.runtime import MAX_SEND_CHARS
 from ..process_tree import ProcessIdentity, kill_tree_if_same
+from . import answer_wait
 from . import catalog
 from . import context as run_context
 from . import retry_policy
 from . import schedule_rules
 from . import templating
 from .capabilities import agent_kind_of, check_snapshot_for_agent
-from .card_moves import CardMoves, has_new_steps
+from .card_moves import CardMoves, failed_step, has_new_steps, resumed_column
 from .errors import PROMOTING_WARNING_CODES, AutomationError
 from .events import EventBus
 from .executors.base import (
@@ -49,6 +52,9 @@ CAPACITY_RETRY_SECONDS = 5.0
 # How long closing an attempt (ending the chat's policy, killing the tree) may take before the run moves on: a failed
 # attempt is closed before its run waits for a retry, so a close that hangs must not keep the run `running` for good.
 CLOSE_TIMEOUT_SECONDS = 30.0
+# The waits before reading the questions of a card again at the end of a turn (card 465): a passing failure must not cost
+# the run its pause.
+QUESTIONS_READ_DELAYS = (1.0, 2.0)
 # A cancel that keeps missing the state it read (a settle moved the run to `waiting_retry` between the two writes) looks
 # again this many times; the run is then terminal or it took one of the writes.
 _CANCEL_ROUNDS = 3
@@ -138,6 +144,10 @@ class RunnerDeps:
     # How many questions of a card have no answer (`CardStore.count_open_questions`), for the destination that depends
     # on them. Without it that move is skipped with a warning.
     count_open_questions: Callable[[int], Awaitable[int]] | None = None
+    # The pause for answers (card 465): `CardStore.questions_state` and `CardStore.list_questions`. Only the second one
+    # brings text, and only to build the message of a resume.
+    questions_state: Callable[[list[int]], Awaitable[dict[int, dict]]] | None = None
+    list_questions: Callable[[int], Awaitable[list[dict]]] | None = None
 
 
 @dataclass(frozen=True)
@@ -226,7 +236,7 @@ class AutomationRunner:
         now_local: Callable[[], datetime] = datetime.now,
         clock_monotonic: Callable[[], float] = time.monotonic,
         schedule: Callable[[float, Callable[[], None]], Any] | None = None,
-        time_triggers: "TimeTriggers | None" = None,
+        time_triggers: "TimeTriggers | None" = None, wall_clock: Callable[[], float] = time.time,
     ):
         self.store = store
         # Phase 3: the time triggers, evaluated by the pump before each pass of the queue (ADR-AUT-20). Set by the app
@@ -237,6 +247,7 @@ class AutomationRunner:
         self.events = events or EventBus()
         self.max_concurrent = max_concurrent
         self._clock = clock
+        self._wall_clock = wall_clock  # the clock the card store dates an answer with
         self._now_local = now_local
         self._clock_monotonic = clock_monotonic
         # `loop.call_later` by default; a test injects its own to see the delay without waiting for it.
@@ -262,7 +273,8 @@ class AutomationRunner:
     async def reconcile_on_boot(self) -> dict:
         """ADR-AUT-17: no attempt survives a restart. The live attempt of every `running` run becomes `interrupted`
         (it counts as a try), its chat leaves the policy and its process tree dies when it is still the same process.
-        The run then goes, in this order (contingency C51): its main state plus `on_finish_interrupted` when the main
+        The run then goes, in this order (contingency C51, after which a run that succeeded and did not pause yet, or
+        was about to resume, goes back to that): its main state plus `on_finish_interrupted` when the main
         work was already written (`main_outcome`, phase D; never retried, never `cancelled`); cancelled when a cancel
         was asked; back to where it was, with no try used, when its last attempt could not go on in the conversation
         (card 443); `waiting_retry` when it waits for a usage limit or its snapshot still has a retry for that failure;
@@ -336,6 +348,8 @@ class AutomationRunner:
         if last is not None and last["error_kind"] in retry_policy.NO_TRY_KINDS and not run["cancel_requested_at"]:
             await self._go_on_without_a_try(run, last["error_kind"])
             return
+        if not run["cancel_requested_at"] and await self._reconcile_pause(run, attempts):
+            return
         # The restart is the failure, unless the last attempt had already ended on its own before the run was settled
         # (a stop between the two writes): then its own code decides, so a refusal is never retried by a restart.
         if live or last is None or last["status"] == "abandoned":
@@ -357,6 +371,24 @@ class AutomationRunner:
         if ended and outcome == "interrupted":
             self._owe_failure_move(run, attempts)
         logger.info("automation run %s after the restart: %s", run["id"], outcome)
+
+    async def _reconcile_pause(self, run: dict, attempts: list[dict]) -> bool:
+        """The server stopped around a pause (CA12). When the last attempt that reached the agent is the one that
+        paused, the run was opening its resume and delivered nothing: it goes back to its place in the queue and gets
+        its try back. When it is a newer success, the pause was still to be decided."""
+        reached = [attempt for attempt in attempts if attempt["status"] != "abandoned"]
+        if not reached or reached[-1]["status"] not in SUCCESS_STATUSES:
+            return False
+        last = reached[-1]
+        if last["attempt_no"] == answer_wait.state_of(run).get("attempt_no"):
+            await self.store.update_run(
+                run["id"], only_if=("running",), status="queued", attempt_count=max(_count(run["attempt_count"]) - 1, 0),
+            )
+            logger.info("automation run %s after the restart: back to the queue to resume", run["id"])
+            return True
+        return await self._pause_for_answers(
+            run, last, last["permission_denials"] or (), lambda: self._reconcile_attempt(last),
+        ) == "paused"
 
     def _owe_failure_move(self, run: dict, attempts: list[dict]) -> None:
         """An `interrupted` run sends its card to `move_on_failure`, unless its work had succeeded or was cancelled."""
@@ -686,8 +718,8 @@ class AutomationRunner:
     # -- cancel -----------------------------------------------------------------------------------------------
 
     async def cancel(self, run_id: str) -> dict:
-        """A run that is not running (queued, waiting for a retry) ends `cancelled` in one write that also wins over
-        the promotion of the pump (contingency C46: a cancel always wins). A running one is asked to stop: the attempt
+        """A run that is not running (queued, waiting for a retry or for answers) ends `cancelled` in one write that
+        also wins over the promotion of the pump (contingency C46: a cancel always wins). A running one is asked to stop: the attempt
         ends `cancelled` when its executor confirms (or after 15 s)."""
         run = await self._require_run(run_id)
         if run["status"] not in ACTIVE_RUN_STATUSES:
@@ -695,8 +727,8 @@ class AutomationRunner:
         for _ in range(_CANCEL_ROUNDS):
             now = self._clock()
             if await self.store.update_run(
-                run_id, only_if=("queued", "waiting_retry"), status="cancelled", failure_kind="user_cancelled",
-                ended_at=now, cancel_requested_at=now,
+                run_id, only_if=("queued", "waiting_retry", "waiting_answers"), status="cancelled",
+                failure_kind="user_cancelled", ended_at=now, cancel_requested_at=now,
             ):
                 self._waiting_for_chat.discard(run_id)
                 self.events.publish("run.finished", {"run_id": run_id, "status": "cancelled"})
@@ -748,6 +780,26 @@ class AutomationRunner:
             raise AutomationError("run_not_waiting", "the run is not waiting for a retry")
         self._waiting_for_chat.discard(run_id)
         logger.info("automation run %s: retry now", run_id)
+        self.events.publish("run.queued", {"run_id": run_id})
+        self.wake()
+        return await self.store.get_run(run_id)
+
+    async def continue_now(self, run_id: str) -> dict:
+        """A paused run whose questions all have an answer goes on without the 90 seconds, in the place its answers gave
+        it. It races the pump for one write, so there is one resume."""
+        run = await self._require_run(run_id)
+        questions = None
+        if run["status"] == "waiting_answers":
+            questions = (await self.deps.questions_state([run["card_id"]]))[run["card_id"]]
+            if questions["open"]:
+                raise AutomationError("questions_pending", "the card still has a question without an answer")
+        if questions is None or not questions["exists"] or not await self.store.update_run(
+            run_id, only_if=("waiting_answers",),
+            **answer_wait.review(run, questions, now=self._clock(), wall=self._wall_clock(), skip_settling=True),
+        ):
+            self.wake()
+            raise AutomationError("run_not_paused", "the run is not waiting for answers")
+        logger.info("automation run %s: continue now", run_id)
         self.events.publish("run.queued", {"run_id": run_id})
         self.wake()
         return await self.store.get_run(run_id)
@@ -868,11 +920,14 @@ class AutomationRunner:
         # The waits that ended go back to the queue first, whatever the free slots: they then take their turn by the
         # time they became due (ADR-AUT-15).
         await self.store.promote_due_retries(self._clock())
-        while not self._stopping and len(self._queues) < self.max_concurrent:
-            if self._clock_monotonic() < self._hold_until:
+        while not self._stopping:
+            # Before each choice, even with no free slot: an answer given while a run was ending already holds its place.
+            reserved = await self._review_paused()
+            free_slots = self.max_concurrent - len(self._queues)
+            if self._stopping or free_slots <= 0 or self._clock_monotonic() < self._hold_until:
                 return
             live_runs = Counter(queue.automation_id for queue in self._queues.values())
-            run = await self.store.next_queued(self._clock(), live_runs)
+            run = await self.store.next_queued(self._clock(), live_runs, reserved, free_slots)
             if run is None:
                 return
             if run["cancel_requested_at"]:  # a cancel that raced a requeue: never open it again
@@ -895,6 +950,55 @@ class AutomationRunner:
                 return  # waits for a slot; no try is used up
             await self._claim(run, executor)
 
+    async def _review_paused(self) -> Counter:
+        """Look at the questions of every paused run (card 465): one with a question without an answer waits, an answered
+        one settles and then goes to the queue, one whose card is gone ends. Returns how many slots each automation
+        keeps for its answered runs. A run that cannot be reviewed stays as it is and never holds the others."""
+        reserved: Counter = Counter()
+        try:
+            paused = await self.store.paused_runs()
+        except Exception:  # noqa: BLE001
+            logger.exception("automation runner: the paused runs could not be read")
+            return reserved
+        if not paused:
+            return reserved
+        states: dict[int, dict] = {}
+        with contextlib.suppress(Exception):  # then each run asks for its own card below, where a failure is told
+            states = await self.deps.questions_state([run["card_id"] for run in paused])
+        for run in paused:
+            left: dict | None = run
+            try:
+                left = await self._review_paused_run(run, states.get(run["card_id"]))
+            except Exception:  # noqa: BLE001
+                logger.exception("automation run %s: the questions it waits for could not be reviewed", run["id"])
+            if left is not None and answer_wait.reserves_slot(left, self._clock()):
+                reserved[run["automation_id"]] += 1
+        return reserved
+
+    async def _review_paused_run(self, run: dict, questions: dict | None) -> dict | None:
+        """The run as this review leaves it, None when it no longer waits."""
+        run_id, card_id = run["id"], run["card_id"]
+        if questions is None:
+            questions = (await self.deps.questions_state([card_id]))[card_id]
+        if not questions["exists"]:
+            if await self.store.update_run(
+                run_id, only_if=("waiting_answers",), status="skipped", failure_kind="card_gone", ended_at=self._clock(),
+            ):
+                logger.info("automation run %s ended while it was paused: card_gone", run_id)
+                self.events.publish("run.finished", {"run_id": run_id, "status": "skipped"})
+            return None
+        fields = answer_wait.review(run, questions, now=self._clock(), wall=self._wall_clock())
+        if not fields:
+            return run
+        if not await self.store.update_run(run_id, only_if=("waiting_answers",), **fields):
+            return None  # cancelled or continued meanwhile
+        if fields.get("status") == "queued":
+            logger.info("automation run %s: every question was answered, back to the queue", run_id)
+            self.events.publish("run.queued", {"run_id": run_id})
+            return None
+        self.events.publish("run.updated", {"run_id": run_id})
+        return {**run, **fields}
+
     async def _claim(self, run: dict, executor) -> None:
         run_id = run["id"]
         queue = _AttemptQueue(run["automation_id"])
@@ -912,9 +1016,24 @@ class AutomationRunner:
     async def _open_attempt(self, run: dict, executor, queue: asyncio.Queue) -> None:
         run_id = run["id"]
         self._waiting_for_chat.discard(run_id)
-        reason = await self._revalidate(run)
+        resumes, resumption, claim = answer_wait.was_paused(run), None, {}
+        try:
+            reason = await self._revalidate(run)
+            if reason is None and resumes:
+                resumption, claim = await self._prepare_resume(run)
+        except Exception:  # noqa: BLE001
+            if not resumes:
+                raise
+            logger.exception("automation run %s: its resume could not be prepared", run_id)
+            await self._retry_resume_later(run)
+            return
         if reason is not None:
             await self._skip_on_open(run_id, reason)
+            return
+        if resumes and resumption is None:  # a question has no answer again
+            if await self.store.update_run(run_id, only_if=("queued",), status="waiting_answers", **claim):
+                self.events.publish("run.waiting", {"run_id": run_id, "next_attempt_at": None, "waiting_for_chat": False})
+            self._release_slot(run_id)
             return
         snapshot = run["automation_snapshot"]
         attempts = await self.store.attempts_of(run_id)
@@ -924,10 +1043,20 @@ class AutomationRunner:
             self._release_slot(run_id)
             return
         started = self._clock()
-        if not await self.store.update_run(
-            run_id, only_if=("queued",), status="running", started_at=run["started_at"] or started,
-            attempt_count=run["attempt_count"] + 1,
-        ):
+        if not _count(run["attempt_count"]) and self._pauses(run):
+            claim = {"wait_state": {"since": self._wall_clock()}}
+        try:
+            claimed = await self.store.update_run(
+                run_id, only_if=("queued",), status="running", started_at=run["started_at"] or started,
+                attempt_count=run["attempt_count"] + 1, **claim,
+            )
+        except Exception:  # noqa: BLE001 - what the agent receives is recorded before it receives it, or it does not
+            if not resumes:
+                raise
+            logger.exception("automation run %s: its resume could not be recorded", run_id)
+            await self._retry_resume_later(run)
+            return
+        if not claimed:
             self._release_slot(run_id)  # cancelled while it waited
             return
         # An abandoned try keeps its number: the next one is numbered after every attempt the run has, not after the
@@ -936,7 +1065,40 @@ class AutomationRunner:
         attempt = await self.store.insert_attempt(run_id, number, snapshot["agent_id"], snapshot["agent_kind"])
         self.events.publish("run.started", {"run_id": run_id})
         resume = (chat_key, retry_policy.last_ended_at(attempts)) if chat_key is not None else None
-        self._tasks[run_id] = asyncio.ensure_future(self._run_attempt(run, attempt, executor, queue, resume))
+        self._tasks[run_id] = asyncio.ensure_future(self._run_attempt(run, attempt, executor, queue, resume, resumption))
+
+    async def _prepare_resume(self, run: dict) -> tuple[answer_wait.Resumption | None, dict]:
+        """What an attempt after a pause takes to the agent and the columns its claim writes with it. Read now, so an
+        answer edited while the run waited for a slot goes as it is. No resumption when a question has no answer again
+        (the columns then send the run back to wait): checked only while the answers still owe the run its place, a
+        retry after that goes on and looks at the end."""
+        rows = await self.deps.list_questions(run["card_id"])
+        questions = answer_wait.questions_of(rows)
+        if questions["open"] and run["resume_priority_at"] is not None:
+            return None, answer_wait.review(run, questions, now=self._clock(), wall=self._wall_clock())
+        state = answer_wait.state_of(run)
+        resumption = answer_wait.resumption(state, rows)
+        claim = {"wait_state": {**state, "sent": resumption.sent}}
+        column = resumed_column(run, await self.deps.get_card(run["card_id"]))
+        if column is not None:
+            claim["card_column"] = column
+        return resumption, claim
+
+    async def _retry_resume_later(self, run: dict) -> None:
+        """An error stopped a resume before anything was sent: look again in a minute. It keeps its place but no slot,
+        so an error that repeats never holds the queue."""
+        status = "waiting_answers" if run["resume_priority_at"] is not None else "waiting_retry"
+        await self.store.update_run(
+            run["id"], only_if=("queued",), status=status,
+            next_attempt_at=self._clock() + answer_wait.ERROR_RETRY_SECONDS,
+        )
+        self._release_slot(run["id"])
+
+    def _pauses(self, run: dict) -> bool:
+        return (
+            run["card_id"] is not None and self.store.answer_pause_ready
+            and answer_wait.pauses_on_questions(run["automation_snapshot"])
+        )
 
     async def _conversation_busy(self, run_id: str, executor, chat_key: str) -> bool:
         """Contingency C6: a question that fails is a "no", because the resume looks again before it sends anything; an
@@ -1050,12 +1212,14 @@ class AutomationRunner:
 
     async def _run_attempt(
         self, run: dict, attempt: dict, executor, queue: asyncio.Queue, resume: tuple[str, float] | None = None,
+        resumption: answer_wait.Resumption | None = None,
     ) -> None:
-        """`resume`: the conversation the attempt goes on in and the end of the last attempt that ran in it."""
+        """`resume`: the conversation the attempt goes on in and the end of the last attempt that ran in it.
+        `resumption`: the answers it takes to the agent, in every attempt after a pause."""
         run_id = run["id"]
         settlement = _Settlement()
         try:
-            outcome, handle = await self._execute(run, attempt, executor, queue, resume)
+            outcome, handle = await self._execute(run, attempt, executor, queue, resume, resumption)
             if outcome is not None:
                 await self._settle_attempt(run, attempt, outcome, handle, settlement)
         except asyncio.CancelledError:
@@ -1074,11 +1238,12 @@ class AutomationRunner:
 
     async def _execute(
         self, run: dict, attempt: dict, executor, queue: asyncio.Queue, resume: tuple[str, float] | None,
+        resumption: answer_wait.Resumption | None,
     ) -> tuple[_Outcome | None, Any]:
         """Start the attempt and wait for its end: `(outcome, handle)`. No outcome when the run went back to the
         queue; no handle when the attempt never opened."""
         try:
-            handle = await self._start(run, attempt, executor, queue, resume)
+            handle = await self._start(run, attempt, executor, queue, resume, resumption)
         except _RequeueRun:
             if await self._cancel_was_asked(run["id"], queue):
                 # The user cancelled while the start was running: the run ends cancelled, it is not queued again.
@@ -1100,14 +1265,24 @@ class AutomationRunner:
         except BaseException:
             await self._close_handle(run["id"], handle)  # the chat is open: do not leave it holding the slot
             raise
-        # Only now: an attempt that found no slot or was refused leaves the card where it was.
-        await self._card_moves().on_start(run)
+        if resumption is None:
+            # Only now: an attempt that found no slot or was refused leaves the card where it was.
+            await self._card_moves().on_start(run)
+        else:  # the card stays where the pause left it, and the run had its turn
+            await self._give_up_priority(run["id"])
         outcome = await self._await_outcome(handle, queue, run["automation_snapshot"]["max_duration_seconds"])
         outcome.attempt_fields = _final_fields(handle)
         return outcome, handle
 
+    async def _give_up_priority(self, run_id: str) -> None:
+        try:
+            await self.store.update_run(run_id, resume_priority_at=None)
+        except Exception:  # noqa: BLE001 - the agent has the answers: at worst a retry of this run goes first
+            logger.exception("automation run %s: could not clear its place in the queue", run_id)
+
     async def _start(
         self, run: dict, attempt: dict, executor, queue: asyncio.Queue, resume: tuple[str, float] | None,
+        resumption: answer_wait.Resumption | None,
     ):
         snapshot = run["automation_snapshot"]
         automation = {**snapshot, "id": run["automation_id"]}
@@ -1122,6 +1297,10 @@ class AutomationRunner:
             # Before the chat gets its policy back: a server that stops midway ends the chat by this key at the boot
             # (`reconcile`), as it does for an attempt that was already running.
             await self.store.update_attempt(attempt["id"], chat_session_key=chat_key)
+        if resumption is not None:
+            # After the render: an answer is never read as a template.
+            message = resumption.resume_message(MAX_SEND_CHARS) if resume is not None else None
+            spec = replace(spec, prompt=resumption.prompt(spec.prompt, MAX_SEND_CHARS), resume_message=message)
 
         async def open_attempt():
             # Contract C20: what the preflight lets through with a warning is written on the run before the attempt
@@ -1212,7 +1391,8 @@ class AutomationRunner:
 
     async def _settle_attempt(self, run: dict, attempt: dict, outcome: _Outcome, handle,
                               settlement: _Settlement | None = None) -> None:
-        """The end of an attempt (ADR-AUT-15, contract C13). The attempt gets its final state first. A success with
+        """The end of an attempt (ADR-AUT-15, contract C13). The attempt gets its final state first. A success of a run
+        that pauses on questions waits for the answers when there is one to wait for or to deliver (card 465). One with
         an "Ao finalizar" runs its final step before the run ends (ADR-AUT-16); a success without one, or a cancel,
         ends the run as in phase 1. A failure closes the attempt (the chat leaves the policy, the tree dies)
         BEFORE the run waits, so a "retry now" never opens attempt 2 with attempt 1 still alive; then the run waits
@@ -1226,9 +1406,15 @@ class AutomationRunner:
         settlement.outcome, settlement.handle = outcome, handle
         await self._write_attempt(attempt, outcome)
         settlement.written = True
-        if outcome.run_status in SUCCESS_STATUSES and configured_steps(run["automation_snapshot"]):
-            await self._run_final_step(run, outcome, settlement)
-            return
+        if outcome.run_status in SUCCESS_STATUSES:
+            pause = await self._pause_for_answers(
+                run, attempt, outcome.denials, lambda: self._close_settled(run["id"], settlement),
+            )
+            if pause == "paused":
+                return
+            if pause == "unread" or configured_steps(run["automation_snapshot"]):
+                await self._run_final_step(run, outcome, settlement, questions_unread=pause == "unread")
+                return
         if outcome.run_status != "failed":
             await self._end_run(run["id"], outcome)
             await self._close_settled(run["id"], settlement)
@@ -1253,6 +1439,54 @@ class AutomationRunner:
         tries = retry_policy.tries_used(_count(current["attempt_count"]), attempts)
         exhausted = [{"code": "retries_exhausted", "attempts": tries}] if decision.retries_exhausted else []
         await self._fail_run(current, replace(outcome, kind=decision.failure_kind), exhausted)
+
+    async def _pause_for_answers(
+        self, run: dict, attempt: dict, denials, close: Callable[[], Awaitable[None]],
+    ) -> Literal["paused", "unread"] | None:
+        """Card 465: the work of this `running` run succeeded. "paused" when it now waits for the answers of its card (or
+        somebody else ended it meanwhile), "unread" when nobody could tell whether the card has questions, None when the
+        run ends. The attempt is closed before the run waits, so a resume never meets it alive; the card does not move."""
+        run_id = run["id"]
+        if not self._pauses(run):
+            return None
+        current = await self.store.get_run(run_id)
+        if current is None or current["status"] != "running" or current["cancel_requested_at"]:
+            return None
+        state = answer_wait.with_delivery(answer_wait.state_of(current))
+        try:
+            questions = await self._read_questions(run["card_id"])
+        except Exception:  # noqa: BLE001
+            logger.exception("automation run %s: could not read the questions of its card", run_id)
+            return "unread"
+        if not questions["exists"] or not answer_wait.should_pause(state, questions):
+            return None
+        await close()
+        warnings = list(current["warnings"] or [])
+        denied = {"code": "tools_denied", "tools": list(denials)}
+        if denials and denied not in warnings:
+            warnings.append(denied)
+        now = self._clock()
+        if not await self.store.update_run(
+            run_id, only_if=("running",), status="waiting_answers", next_attempt_at=None, resume_priority_at=None,
+            wait_state=answer_wait.paused(state, questions, attempt_no=attempt["attempt_no"], now=now), warnings=warnings,
+        ):
+            logger.warning("automation run %s was no longer running when it would pause", run_id)
+            return "paused"
+        logger.info("automation run %s paused: its card has questions", run_id)
+        self.events.publish("run.waiting", {"run_id": run_id, "next_attempt_at": None, "waiting_for_chat": False})
+        await self._serve_late_cancel(run_id, "waiting_answers")
+        return "paused"
+
+    async def _read_questions(self, card_id: int) -> dict:
+        for delay in QUESTIONS_READ_DELAYS:
+            try:
+                return (await self.deps.questions_state([card_id]))[card_id]
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "automation runner: reading the questions of card %s failed (%s)", card_id, type(exc).__name__,
+                )
+            await asyncio.sleep(delay)
+        return (await self.deps.questions_state([card_id]))[card_id]
 
     async def _fail_run(self, run: dict, outcome: _Outcome, warnings: list[dict] | tuple = (),
                         only_if: tuple[str, ...] = ("running",), **fields) -> None:
@@ -1291,7 +1525,9 @@ class AutomationRunner:
 
     async def _postpone(self, run: dict, attempts: list[dict], *, only_if: tuple[str, ...], **fields) -> None:
         """Somebody is working in the conversation of the run: look again in a minute, until the deadline."""
-        decision = retry_policy.decide_postponement(attempts, self._clock())
+        decision = retry_policy.decide_postponement(
+            attempts, self._clock(), resumed_at=answer_wait.state_of(run).get("resumed_at"),
+        )
         if decision.waits:
             await self._wait_for_retry(
                 run, retry_policy.CONVERSATION_BUSY, decision.next_attempt_at, only_if=only_if, for_chat=True, **fields,
@@ -1306,7 +1542,9 @@ class AutomationRunner:
     def _card_moves(self) -> CardMoves:
         return CardMoves(deps=self.deps, store=self.store)
 
-    async def _run_final_step(self, run: dict, outcome: _Outcome, settlement: _Settlement) -> None:
+    async def _run_final_step(
+        self, run: dict, outcome: _Outcome, settlement: _Settlement, *, questions_unread: bool = False,
+    ) -> None:
         """ADR-AUT-16. (1) The main work is written: `main_outcome`, `on_finish_state='running'`, and the run stays
         `running` (its slot and its pair stay held, so its own move never fires it again); (2) the close, the move and
         the notice; (3) the final write: the main state with every warning, never a retry."""
@@ -1333,7 +1571,7 @@ class AutomationRunner:
             close=lambda: self._close_settled(run_id, settlement),
             cancel_asked=lambda: self._cancel_requested(run_id),
         )
-        result = await self._on_finish().run(current, main, io)
+        result = await self._on_finish().run(current, main, io, questions_unread=questions_unread)
         await self._close_settled(run_id, settlement)
         fields = {"attention_at": result.attention_at} if result.attention_at is not None else {}
         final_warnings = [*warnings, *result.warnings]
@@ -1391,11 +1629,20 @@ class AutomationRunner:
                         await self._wait_for_retry(current, outcome.kind, decision.next_attempt_at)
                         return
                     outcome = replace(outcome, kind=decision.failure_kind)
+            pause = None
+            if outcome.run_status in SUCCESS_STATUSES and not settlement.final_step:
+                pause = await self._pause_for_answers(
+                    run, attempt, outcome.denials, lambda: self._close_settled(run_id, settlement),
+                )
+                if pause == "paused":
+                    return
             base = (current.get("main_outcome") or outcome.run_status) if settlement.final_step else outcome.run_status
             status = promote(base, current.get("warnings"))
             skipped = []
             if outcome.run_status == "failed":
                 skipped = await self._card_moves().on_failure(current, only_if=("running",))
+            elif pause == "unread":
+                skipped = [failed_step("move", "step_failed")]
             elif (
                 outcome.run_status in SUCCESS_STATUSES and has_new_steps(current["automation_snapshot"])
                 and current["status"] == "running" and not current["cancel_requested_at"]
@@ -1435,18 +1682,21 @@ class AutomationRunner:
             return
         logger.info("automation run %s waits for its next attempt (%s)", run_id, kind)
         self.events.publish("run.waiting", {"run_id": run_id, "next_attempt_at": due, "waiting_for_chat": for_chat})
-        # A cancel that landed between the read above and this write only marked `cancel_requested_at` on a running
-        # run: it is served here, before the run sits waiting (contingency C45).
+        if not await self._serve_late_cancel(run_id, "waiting_retry"):
+            await self._arm_wake()
+
+    async def _serve_late_cancel(self, run_id: str, status: str) -> bool:
+        """A cancel that landed between the read of a running run and the write that left it in `status` only marked
+        `cancel_requested_at`: it is served here, before the run sits waiting (contingency C45)."""
         current = await self.store.get_run(run_id)
-        if current is not None and current["cancel_requested_at"]:
-            now = self._clock()
-            if await self.store.update_run(
-                run_id, only_if=("waiting_retry",), status="cancelled", failure_kind="user_cancelled", ended_at=now,
-            ):
-                self._waiting_for_chat.discard(run_id)
-                self.events.publish("run.finished", {"run_id": run_id, "status": "cancelled"})
-            return
-        await self._arm_wake()
+        if current is None or not current["cancel_requested_at"]:
+            return False
+        if await self.store.update_run(
+            run_id, only_if=(status,), status="cancelled", failure_kind="user_cancelled", ended_at=self._clock(),
+        ):
+            self._waiting_for_chat.discard(run_id)
+            self.events.publish("run.finished", {"run_id": run_id, "status": "cancelled"})
+        return True
 
     async def _end_run(self, run_id: str, outcome: _Outcome, current: dict | None = None,
                        extra_warnings: list[dict] | tuple = (), only_if: tuple[str, ...] = ("running",),

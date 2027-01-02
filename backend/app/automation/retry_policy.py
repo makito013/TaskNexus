@@ -101,9 +101,15 @@ def waits_for_limit(attempts: list[dict]) -> bool:
     return bool(counted) and is_limit_wait(counted[-1])
 
 
+def _pauses(attempts: list[dict]) -> int:
+    """The successes followed by another attempt: only a pause for answers (card 465) goes on after one."""
+    return sum(1 for attempt in _counted(attempts)[:-1] if attempt["status"] in ("succeeded", "succeeded_with_warnings"))
+
+
 def tries_used(attempt_count: int, attempts: list[dict]) -> int:
-    """The tries spent by a run: `attempt_count` (which never goes down) without the waits for a limit."""
-    return max(attempt_count - limit_waits(attempts), 0)
+    """The tries spent by a run: `attempt_count` (which never goes down) without the waits for a limit and the attempts
+    that paused for answers."""
+    return max(attempt_count - limit_waits(attempts) - _pauses(attempts), 0)
 
 
 def wait_deadline(attempts: list[dict]) -> float | None:
@@ -143,9 +149,12 @@ def decide_failure(
     return WaitDecision(failure_kind=kind, retries_exhausted=retryable and retry_max > 0)
 
 
-def decide_postponement(attempts: list[dict], now: float) -> WaitDecision:
-    """The conversation to resume is busy: look again in a minute, without using a try, until the deadline."""
+def decide_postponement(attempts: list[dict], now: float, resumed_at: float | None = None) -> WaitDecision:
+    """The conversation to resume is busy: look again in a minute, without using a try, until the deadline. The time a
+    run waited for answers does not count: the deadline starts at `resumed_at`, when that came later."""
     deadline = wait_deadline(attempts)
+    if deadline is not None and resumed_at is not None:
+        deadline = max(deadline, resumed_at + WAIT_MAX_SECONDS)
     if deadline is not None and now >= deadline:
         return WaitDecision(failure_kind="chat_busy_expired")
     return WaitDecision(next_attempt_at=now + POSTPONE_SECONDS)

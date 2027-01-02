@@ -52,7 +52,7 @@ async def restart(rig, max_concurrent=3) -> dict:
     await rig.runner.shutdown()
     rig.fresh = AutomationRunner(
         store=rig.store, registry=rig.runner.registry, deps=rig.deps, max_concurrent=max_concurrent, clock=rig.clock,
-        schedule=rig._schedule,
+        schedule=rig._schedule, wall_clock=rig.clock,
     )
     rig.dispatcher.runner = rig.fresh
     counts = await rig.fresh.reconcile_on_boot()

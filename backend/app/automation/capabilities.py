@@ -2,6 +2,7 @@
 it from `GET /capabilities` and the server validates against the very same table (ADR-AUT-02)."""
 from __future__ import annotations
 
+from .answer_wait import pauses_on_questions
 from .errors import AutomationError
 from .executors.base import IA_ALIASES, ExecutorCapabilities, agent_kind_of
 
@@ -25,7 +26,7 @@ CAPABILITIES = {
     "claude": ExecutorCapabilities(
         agent_kind="claude", panel="chat", tool_allowlist=True, approve_all=True, slash_commands=True,
         template_mode="inline_data", structured_rate_limit=True,
-        never_waits_for_approval="guaranteed", max_duration_required=False, idle_end=False,
+        never_waits_for_approval="guaranteed", max_duration_required=False, idle_end=False, answer_pause=True,
     ),
     "codex": ExecutorCapabilities(
         agent_kind="codex", panel="terminal", tool_allowlist=False, approve_all=False, slash_commands=False,
@@ -78,6 +79,10 @@ def check_snapshot_for_agent(snapshot: dict, agent_kind: str) -> None:
         raise AutomationError("capability_unsupported", "this agent does not support 'approve all'", field="permission_mode")
     if caps.approve_all_required and snapshot.get("permission_mode") != "approve_all":
         raise AutomationError("capability_unsupported", "this agent only runs with 'approve all'", field="permission_mode")
+    if pauses_on_questions(snapshot) and not caps.answer_pause:
+        raise AutomationError(
+            "capability_unsupported", "this agent cannot pause and go on with the answers", field="on_finish.pause_on_questions",
+        )
     command = str(snapshot.get("command") or "").lstrip()
     if command.startswith("/") and origin_caps.slash_commands and not caps.slash_commands:
         raise AutomationError("capability_unsupported", "this agent does not run slash commands", field="command")
