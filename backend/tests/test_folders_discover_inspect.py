@@ -171,6 +171,7 @@ def test_inspect_answers_each_path_in_order_without_one_failure_dropping_the_res
         "code": "unc_or_device",
         "message": "Caminhos de rede (\\\\servidor) e de dispositivo (\\\\?\\) não são aceitos. "
                    "Use uma pasta local.",
+        "params": {},
     }]
     assert results[1]["used_by"] == [] and results[1]["nested_in"] == []
 

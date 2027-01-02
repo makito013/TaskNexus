@@ -6,9 +6,9 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from app import api_errors
+from app import api_errors, folder_validation
 from app.api_errors import (
-    ERROR_PARAMS, CodedHTTPException, CodedLookupError, CodedOSError, CodedValueError, code_fields, http_error_from,
+    ERROR_PARAMS, FOLDER_PROBLEM_PARAMS, CodedHTTPException, CodedLookupError, CodedOSError, CodedValueError, code_fields, http_error_from,
     install_error_handlers,
 )
 from app.models import (
@@ -35,6 +35,7 @@ def _coded_calls():
         "CodedValueError": 1, "CodedOSError": 1, "CodedLookupError": 1, "CodedHTTPException": 2,
         "UnknownColumnError": 1, "InvalidPathError": 1, "OutsideProjectError": 1, "ProtectedFileError": 1,
         "SessionProvisioningError": 1, "ViewerOpenError": 2, "ArtifactError": 2, "TooManySubscriptionsError": 1,
+        "RegistryNotFoundError": 1, "_workspace_adopt_conflict": 0,
     }
     for path in sorted(APP_DIR.rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -80,6 +81,24 @@ def _keys_of_the_list(tree: ast.Module) -> set[int]:
         if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", None) == "ERROR_PARAMS":
             return {id(key) for key in node.value.keys}
     return set()
+
+
+def test_every_folder_problem_is_in_its_list_with_its_params():
+    store = ast.parse((APP_DIR / "workspace_store.py").read_text(encoding="utf-8"))
+    from_store = [
+        {key.value: value for key, value in zip(node.keys, node.values) if isinstance(key, ast.Constant)}
+        for node in ast.walk(store) if isinstance(node, ast.Dict)
+    ]
+    problems = {
+        entry["code"].value: tuple(key.value for key in entry["params"].keys) if "params" in entry else ()
+        for entry in from_store if {"code", "message"} <= set(entry)
+    }
+    assert problems
+    for code in folder_validation.MESSAGES:
+        params = tuple(folder_validation.PARAMS.get(code, {}))
+        assert problems.get(code, params) == params
+        problems[code] = params
+    assert problems == FOLDER_PROBLEM_PARAMS
 
 
 # -- the errors -----------------------------------------------------------------------------------------------------

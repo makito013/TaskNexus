@@ -63,6 +63,43 @@ ERROR_PARAMS: dict[str, tuple[str, ...]] = {
     "card_attachment_too_large": ("max_mb",),
     "card_attachment_limit": ("card_id", "max"),
     "card_attachment_name_refused": (),
+    # Registry of projects and folders. `adopt_conflict` is the one of a folder; the ones of a project keep it in
+    # `detail.code` and tell themselves apart at the top of the body.
+    "workspace_not_found": (),
+    "workspace_project_not_found": (),
+    "workspace_archived": (),
+    "primary_locked": (),
+    "adopt_conflict": (),
+    "adopt_workspace_archived": (),
+    "adopt_workspace_exists": (),
+    "adopt_workspace_unknown": (),
+}
+
+# The same for `problems[]`, what the registry says about each folder typed: a list of its own, because these codes are
+# short words ("empty", "not_found") that other areas could use for something else.
+FOLDER_PROBLEM_PARAMS: dict[str, tuple[str, ...]] = {
+    "empty": (),
+    "not_a_string": (),
+    "nul_char": (),
+    "too_long": ("max",),
+    "not_absolute": (),
+    "unc_or_device": (),
+    "drive_root": (),
+    "projects_root_or_ancestor": (),
+    "system_folder": (),
+    "home_root": (),
+    "sensitive_folder": (),
+    "not_found": (),
+    "not_a_directory": (),
+    "duplicate_in_project": (),
+    "too_many_folders": ("max", "additional"),
+    "invalid_name": ("max",),
+    "no_folders": (),
+    "multiple_primary": (),
+    "empty_name": (),
+    "invalid_folder": (),
+    "invalid_key": (),
+    "workspace_mismatch": (),
 }
 
 

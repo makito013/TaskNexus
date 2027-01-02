@@ -34,6 +34,7 @@ from typing import Any, Literal, Mapping, TypedDict
 import aiosqlite
 
 from app.agent_discovery import cliente_id_from_projeto_id
+from app.api_errors import CodedLookupError
 from app.models import Project
 from app.workspace_keys import (
     has_reserved_segment,
@@ -119,7 +120,7 @@ class RegistryConflictError(Exception):
         super().__init__(code)
 
 
-class RegistryNotFoundError(LookupError):
+class RegistryNotFoundError(CodedLookupError):
     """A referenced workspace or project does not exist (maps to 404)."""
 
 
@@ -281,6 +282,7 @@ def _normalize_folders(folders: list[FolderSpec]) -> list[dict]:
                     f"São no máximo {MAX_FOLDERS_PER_PROJECT}: "
                     f"a principal e {MAX_FOLDERS_PER_PROJECT - 1} adicionais."
                 ),
+                "params": {"max": MAX_FOLDERS_PER_PROJECT, "additional": MAX_FOLDERS_PER_PROJECT - 1},
             }]
         )
     flagged = [i for i, f in enumerate(folders) if f.get("is_primary")]
@@ -543,7 +545,7 @@ class WorkspaceStore:
         async with self._tx_lock:
             current = self._snapshot.workspace_by_id.get(workspace_id)
             if current is None:
-                raise RegistryNotFoundError(f"workspace {workspace_id} not found")
+                raise RegistryNotFoundError(f"workspace {workspace_id} not found", "workspace_not_found")
             now = time.time()
             archived_at = current.archived_at
             if archived is True and archived_at is None:
@@ -578,7 +580,7 @@ class WorkspaceStore:
         async with self._tx_lock:
             workspace = self._snapshot.workspace_by_id.get(workspace_id)
             if workspace is None:
-                raise RegistryNotFoundError(f"workspace {workspace_id} not found")
+                raise RegistryNotFoundError(f"workspace {workspace_id} not found", "workspace_not_found")
             if workspace.archived:
                 raise RegistryConflictError("workspace_archived", {"workspace_id": workspace_id})
             if adopt_key is not None:
@@ -645,7 +647,7 @@ class WorkspaceStore:
         async with self._tx_lock:
             current = self._snapshot.project_by_id.get(project_id)
             if current is None:
-                raise RegistryNotFoundError(f"project {project_id} not found")
+                raise RegistryNotFoundError(f"project {project_id} not found", "workspace_project_not_found")
             now = time.time()
             archived_at = current.archived_at
             if archived is True and archived_at is None:

@@ -989,6 +989,7 @@ class DiscoverResponse(BaseModel):
 class InspectProblem(BaseModel):
     code: str
     message: str
+    params: dict[str, int] = {}
 
 
 class InspectResult(BaseModel):

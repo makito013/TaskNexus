@@ -22,6 +22,7 @@ from typing import Callable
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app.api_errors import CodedHTTPException, http_error_from
 from app.folder_validation import (
     MAX_FOLDERS_PER_PROJECT,
     FolderPolicy,
@@ -97,7 +98,7 @@ def _http_400(problems: list[dict]) -> HTTPException:
 
 
 def _problem_dict(item: FolderProblem, path: str | None = None) -> dict:
-    return {"path": path, "code": item.code, "message": item.message}
+    return {"path": path, "code": item.code, "message": item.message, "params": item.params}
 
 
 def _http_409(code: str, message: str | None = None, **extra) -> HTTPException:
@@ -106,11 +107,31 @@ def _http_409(code: str, message: str | None = None, **extra) -> HTTPException:
     return HTTPException(status_code=409, detail=detail)
 
 
+def _workspace_adopt_conflict(screen_code: str, message: str, **extra) -> HTTPException:
+    """A client key that cannot be adopted as a project. `detail.code` is `adopt_conflict` in the three cases, which read
+    differently: `screen_code`, at the top of the body, tells them apart for the translation."""
+    return CodedHTTPException(409, {"code": "adopt_conflict", "message": message, **extra}, screen_code)
+
+
+def _taken_workspace(archived: bool, workspace_id: int | None) -> HTTPException:
+    if archived:
+        return _workspace_adopt_conflict(
+            "adopt_workspace_archived", _WORKSPACE_ADOPT_ARCHIVED, archived=True, workspace_id=workspace_id
+        )
+    return _workspace_adopt_conflict(
+        "adopt_workspace_exists", _WORKSPACE_ADOPT_EXISTS, archived=False, workspace_id=workspace_id
+    )
+
+
+def _workspace_not_found(workspace_id: int) -> HTTPException:
+    return CodedHTTPException(404, f"workspace {workspace_id} not found", "workspace_not_found")
+
+
 def _from_store_error(exc: Exception) -> HTTPException:
     if isinstance(exc, RegistryValidationError):
         return _http_400([
             {"path": p.get("path"), "code": p.get("code", "invalid"),
-             "message": p.get("message", "Dados inválidos.")}
+             "message": p.get("message", "Dados inválidos."), "params": p.get("params", {})}
             for p in exc.problems
         ])
     if isinstance(exc, RegistryConflictError):
@@ -119,7 +140,7 @@ def _from_store_error(exc: Exception) -> HTTPException:
             extra["archived_project_id"] = extra.pop("project_id")
         return _http_409(exc.code, **extra)
     if isinstance(exc, RegistryNotFoundError):
-        return HTTPException(status_code=404, detail=str(exc))
+        return http_error_from(exc, 404)
     raise exc
 
 
@@ -366,19 +387,15 @@ class WorkspaceService:
             if has_reserved_segment(adopt_key) or "/" in adopt_key or not adopt_key:
                 raise _http_400([{
                     "path": None, "code": "invalid_key",
-                    "message": "A chave adotada precisa ser a de um cliente legado.",
+                    "message": "A chave adotada precisa ser a de um cliente legado.", "params": {},
                 }])
             if adopt_key in self.store.snapshot.workspace_by_key:
                 existing = self.store.snapshot.workspace_by_key[adopt_key]
-                raise _http_409(
-                    "adopt_conflict",
-                    _WORKSPACE_ADOPT_ARCHIVED if existing.archived else _WORKSPACE_ADOPT_EXISTS,
-                    archived=existing.archived, workspace_id=existing.id,
-                )
+                raise _taken_workspace(existing.archived, existing.id)
             scanned = await self._gated(self._scan_blocking)
             if not any(p.elegivel and workspace_key_of(p.id) == adopt_key for p in scanned):
-                raise _http_409(
-                    "adopt_conflict", _WORKSPACE_ADOPT_UNKNOWN, reason="not_in_scan"
+                raise _workspace_adopt_conflict(
+                    "adopt_workspace_unknown", _WORKSPACE_ADOPT_UNKNOWN, reason="not_in_scan"
                 )
         try:
             row = await self.store.create_workspace(name, adopt_key=adopt_key)
@@ -387,12 +404,7 @@ class WorkspaceService:
             # the same client key lands here after the snapshot check above
             # passed. Answer with the workspace wording, never the project one.
             if exc.code == "adopt_conflict":
-                archived = bool(exc.detail.get("archived"))
-                raise _http_409(
-                    "adopt_conflict",
-                    _WORKSPACE_ADOPT_ARCHIVED if archived else _WORKSPACE_ADOPT_EXISTS,
-                    archived=archived, workspace_id=exc.detail.get("workspace_id"),
-                )
+                raise _taken_workspace(bool(exc.detail.get("archived")), exc.detail.get("workspace_id"))
             raise _from_store_error(exc)
         except RegistryValidationError as exc:
             raise _from_store_error(exc)
@@ -400,7 +412,7 @@ class WorkspaceService:
 
     async def update_workspace(self, workspace_id: int, body: WorkspaceUpdateRequest) -> dict:
         if workspace_id not in self.store.snapshot.workspace_by_id:
-            raise HTTPException(status_code=404, detail=f"workspace {workspace_id} not found")
+            raise _workspace_not_found(workspace_id)
         problems: list[dict] = []
         name = _prepare_name(body.name, problems) if body.name is not None else None
         if problems:
@@ -441,7 +453,7 @@ class WorkspaceService:
         snapshot = self.store.snapshot
         workspace = snapshot.workspace_by_id.get(workspace_id)
         if workspace is None:
-            raise HTTPException(status_code=404, detail=f"workspace {workspace_id} not found")
+            raise _workspace_not_found(workspace_id)
         if workspace.archived:
             raise _http_409("workspace_archived", workspace_id=workspace_id)
 
@@ -515,7 +527,7 @@ class WorkspaceService:
         snapshot = self.store.snapshot
         current = snapshot.project_by_id.get(project_id)
         if current is None:
-            raise HTTPException(status_code=404, detail=f"project {project_id} not found")
+            raise CodedHTTPException(404, f"project {project_id} not found", "workspace_project_not_found")
 
         prepared = await asyncio.to_thread(
             self._prepare_project_input_blocking, body.name, body.folders
@@ -616,7 +628,9 @@ class WorkspaceService:
             if isinstance(outcome, FolderValidationError):
                 results.append(InspectResult(
                     input=raw, ok=False,
-                    problems=[{"code": p.code, "message": p.message} for p in outcome.problems],
+                    problems=[
+                        {"code": p.code, "message": p.message, "params": p.params} for p in outcome.problems
+                    ],
                 ))
                 continue
             canonical = outcome.canonical_path

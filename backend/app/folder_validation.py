@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping
 
 MAX_FOLDERS_PER_PROJECT = 10
@@ -52,6 +52,12 @@ MESSAGES: dict[str, str] = {
     "no_folders": "Adicione a pasta principal.",
     "multiple_primary": "Marque só uma pasta como principal.",
 }
+# The numbers inside the messages above, for the screen that writes them in another language.
+PARAMS: dict[str, dict[str, int]] = {
+    "too_long": {"max": MAX_PATH_LENGTH},
+    "too_many_folders": {"max": MAX_FOLDERS_PER_PROJECT, "additional": MAX_FOLDERS_PER_PROJECT - 1},
+    "invalid_name": {"max": MAX_NAME_LENGTH},
+}
 
 # Named credential folders under the profile. Since S-2r EVERY dot-folder
 # directly under the home is refused by `_is_home_dot_folder` (a profile dot-folder
@@ -78,6 +84,7 @@ def is_or_inside(canonical: str, base_canonical: str) -> bool:
 class FolderProblem:
     code: str
     message: str
+    params: dict[str, int] = field(default_factory=dict)
 
 
 class FolderValidationError(ValueError):
@@ -87,7 +94,7 @@ class FolderValidationError(ValueError):
 
 
 def problem(code: str) -> FolderProblem:
-    return FolderProblem(code, MESSAGES[code])
+    return FolderProblem(code, MESSAGES[code], PARAMS.get(code, {}))
 
 
 @dataclass(frozen=True)

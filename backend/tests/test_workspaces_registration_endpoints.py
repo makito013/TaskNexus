@@ -118,6 +118,7 @@ def test_adopting_a_legacy_client_key_for_a_workspace(env):
     again = client.post("/api/workspaces", json={"name": "NewCo", "adopt_legacy_key": "NewCo"})
     assert again.status_code == 409
     assert again.json()["detail"]["code"] == "adopt_conflict"
+    assert again.json()["code"] == "adopt_workspace_exists"
 
 
 def test_adoption_of_a_workspace_that_exists_archived_says_so(env):
@@ -126,6 +127,7 @@ def test_adoption_of_a_workspace_that_exists_archived_says_so(env):
     assert client.patch(f"/api/workspaces/{pessoal}", json={"archived": True}).status_code == 200
     response = client.post("/api/workspaces", json={"name": "P", "adopt_legacy_key": "Pessoal"})
     assert response.status_code == 409
+    assert response.json()["code"] == "adopt_workspace_archived"
     detail = response.json()["detail"]
     assert (detail["code"], detail["archived"], detail["workspace_id"]) == (
         "adopt_conflict", True, pessoal,
@@ -146,6 +148,7 @@ def test_adopting_a_client_the_scan_does_not_know_is_a_409(env):
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "adopt_conflict"
     assert response.json()["detail"]["reason"] == "not_in_scan"
+    assert response.json()["code"] == "adopt_workspace_unknown"
     # a parent folder without any eligible project is not a client either
     response = client.post("/api/workspaces", json={"name": "X", "adopt_legacy_key": "Vazio"})
     assert response.status_code == 409
@@ -223,6 +226,19 @@ def test_two_primaries_zero_or_eleven_folders_are_400(env):
     assert response.json()["detail"]["problems"][0]["message"] == (
         "São no máximo 10: a principal e 9 adicionais."
     )
+    assert response.json()["detail"]["problems"][0]["params"] == {"max": 10, "additional": 9}
+
+
+def test_what_is_not_in_the_registry_is_a_404_with_its_code(env):
+    client, _, _ = env
+    for response, detail, code in [
+        (client.patch("/api/workspaces/9999", json={"name": "X"}), "workspace 9999 not found", "workspace_not_found"),
+        (_post_project(client, 9999, "p", []), "workspace 9999 not found", "workspace_not_found"),
+        (client.patch("/api/workspace-projects/9999", json={"name": "X"}), "project 9999 not found",
+         "workspace_project_not_found"),
+    ]:
+        assert response.status_code == 404
+        assert response.json() == {"detail": detail, "code": code, "params": {}}
 
 
 def test_ten_folders_are_accepted(env):
