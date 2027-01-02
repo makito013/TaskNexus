@@ -1,8 +1,9 @@
 """Where the app keeps its data, for code that runs outside of `app.main` (backup CLI, import on boot).
 
 Only the clone is resolved here, with the same defaults `app.main` uses at import; `tests/backup/test_paths_parity.py`
-fails when the two drift apart. Like `app.main`, this reads the environment as it is: a command that does not import
-`app.main` must call `load_dotenv(paths.config_env)` and resolve the paths again before it trusts them.
+fails when the two drift apart. This reads the environment as it is: a command that does not import `app.main` must call
+`load_dotenv()` first, without arguments, as `app.main` does, or it could resolve another database. `config_env` only
+says which file a backup may export.
 """
 from __future__ import annotations
 
