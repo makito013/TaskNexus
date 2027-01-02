@@ -31,6 +31,8 @@ class ExecutorCapabilities:
     idle_end: bool
     # Lot 3.5 (contract C23.2): the kind only runs with "Aprovar tudo" confirmed (the agy always gets full permission).
     approve_all_required: bool = False
+    # Card 465: the kind goes on in the same conversation once the questions of the card are answered.
+    answer_pause: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,9 @@ class AttemptSpec:
     # ran in it. None opens a new one. `prompt` is the original command either way.
     resume_session_key: str | None = None
     resume_ended_at: float | None = None
+    # Card 465: what the resumed conversation receives instead of the text of an interruption. `prompt` then carries the
+    # same answers after the command, for a conversation that has to start over. Never in a log.
+    resume_message: str | None = field(default=None, repr=False)
 
 
 # A warning of an attempt that does not stop it (contract C20): `{"code": <one of WARNING_CODES>, ...}`, never text of a
