@@ -157,8 +157,9 @@ def test_a_process_killed_in_any_step_is_settled_by_the_next_boot(pending, monke
         capture_output=True, text=True, timeout=60,
     )
     assert killed.returncode == 77, killed.stderr
-    # The database in use is never missing, whatever the moment.
-    assert query(paths.db, "SELECT COUNT(*) FROM cards")[0][0] in (1, 2)
+    # The database in use is never missing, and it is the old one until the very last move.
+    replaced = (step, when) == (MOVES - 1, "after")
+    assert query(paths.db, "SELECT COUNT(*) FROM cards") == [(2 if replaced else 1,)]
     # Importing `app.main` happens before the import is settled, and creates this folder.
     paths.board_uploads.mkdir(exist_ok=True)
     if not same_volume:
