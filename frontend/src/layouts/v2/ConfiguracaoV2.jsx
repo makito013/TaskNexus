@@ -30,6 +30,7 @@ import { useState } from 'react';
 import { useAgentSettings } from '../../hooks/useAgentSettings.js';
 import { AgentForm } from '../../components/AgentForm.jsx';
 import { ProjectsRootSetting } from '../../components/ProjectsRootSetting.jsx';
+import { BackupSettings } from '../../components/BackupSettings.jsx';
 import { NotificationSettings } from '../../components/NotificationSettings.jsx';
 
 const styles = {
@@ -338,6 +339,7 @@ export function ConfiguracaoV2({ onAgentsChanged }) {
         {/* Same "installation settings" band as the folder picker: not an
             agent field at all, applies to the whole app. */}
         <NotificationSettings />
+        <BackupSettings />
       </div>
     </div>
   );
