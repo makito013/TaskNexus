@@ -12,19 +12,16 @@ from app.backup import __main__ as cli
 from app.backup.importer import stage_import
 from tests.backup.conftest import CLONE_ROOT, PASSWORD, query
 from tests.backup.forge import change_manifest, unpack
-from tests.registry_helpers import fake_profile_env
 
 BACKEND = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def run(tmp_path):
+def run(tmp_path, home):
     """The real command, in a profile and with paths of its own: no default may reach the data of this machine."""
-    home = tmp_path / "home"
-    home.mkdir()
     elsewhere = tmp_path / "elsewhere"
     env = {
-        **os.environ, **fake_profile_env(home), "PYTHONIOENCODING": "utf-8", "BACKUP_PASSWORD": PASSWORD,
+        **os.environ, "PYTHONIOENCODING": "utf-8", "BACKUP_PASSWORD": PASSWORD,
         "SESSIONS_DB": str(elsewhere / "sessions.db"), "BOARD_UPLOADS_ROOT": str(elsewhere / "board_uploads"),
         "BOARD_ATTACHMENTS_ROOT": str(elsewhere / "board_attachments"),
     }

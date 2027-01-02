@@ -202,6 +202,8 @@ class _Mapper:
             return None
         for mapping, source, target in self._mappings:
             if path.style == source.style and path.key[:len(source.key)] == source.key:
+                if (source.style, source.key) == (target.style, target.key):
+                    return mapping, text  # "leave it": it still shields the folder from a shorter prefix
                 rest = path.parts[len(source.parts):]
                 return mapping, str(replace(target, parts=(*target.parts, *rest)))
         return None
@@ -220,7 +222,7 @@ def apply_mappings(conn: sqlite3.Connection, mappings: list[PathMapping]) -> Rem
     problems += _check_folders(mapper, folders)
     if problems:
         raise BackupError(
-            "invalid_mapping", "Uma das pastas de destino não pode ser usada: " + problems[0]["message"],
+            "invalid_mapping", "Uma das pastas não pode ser usada: " + problems[0]["message"],
             {"mappings": problems},
         )
     rewritten, discarded = _write_folders(conn, mapper, folders)
@@ -256,7 +258,7 @@ def _check_mappings(mappings: list[PathMapping]):
             target = parse_path(mapping.to_prefix)
         if code is not None:
             problems.append(_problem(mapping, code))
-        elif (target.style, target.key) != (source.style, source.key):
+        else:
             checked.append((mapping, source, target))
     return checked, problems
 
@@ -317,20 +319,25 @@ def _policy() -> FolderPolicy:
 
 
 def _check_folders(mapper: _Mapper, folders: list[_Folder]) -> list[dict[str, str]]:
-    """The folder of a project is served over HTTP, so what a mapping makes of it follows the rules of the app. The
-    mapping itself may point at a home: only what lands on a project matters. A folder that does not exist yet is
-    accepted, and the project shows it as not found."""
+    """The folder of a project is served over HTTP, so every one that comes in follows the rules of the app, whether a
+    mapping reached it or not: the backup could have been forged. A mapping itself may point at a home, because only
+    what lands on a project matters. A folder that does not exist here is accepted, and the project shows it as not
+    found."""
     policy = _policy()
     problems: dict[PathMapping, dict[str, str]] = {}
     for folder in folders:
         found = mapper.find(folder.path)
-        if found is None or found[0] in problems:
+        # No destination in the problem means the user gave no mapping for it, and has to.
+        mapping, path = found or (PathMapping(folder.path, ""), folder.path)
+        if mapping in problems:
             continue
-        mapping, path = found
         try:
+            # A network path is refused by its text alone, before anything would contact it.
             validate_folder_path(path, policy)
         except FolderValidationError as exc:
             code = exc.problems[0].code
+            if found is None and (code == "not_a_directory" or (code == "not_absolute" and not os.path.exists(path))):
+                continue  # of another system: nothing here answers by that name
             if code != "not_found":
                 code = "home_root" if code == "projects_root_or_ancestor" else code
                 problems[mapping] = _problem(mapping, code)

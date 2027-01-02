@@ -11,17 +11,6 @@ from app.backup.remap import PathMapping, apply_mappings, collect_paths, group_b
 from app.folder_validation import canonical_folder_path
 from app.workspaces_api import _canonical
 from tests.backup.conftest import CLONE_ROOT, insert
-from tests.registry_helpers import fake_profile_env
-
-
-@pytest.fixture
-def home(tmp_path, monkeypatch):
-    """The temporary folder is inside the real profile, which the rules for project folders refuse."""
-    folder = tmp_path / "home"
-    folder.mkdir()
-    for name, value in fake_profile_env(folder).items():
-        monkeypatch.setenv(name, value)
-    return folder
 
 
 @pytest.fixture
@@ -224,6 +213,64 @@ def test_all_the_bad_mappings_are_reported_together(conn, home):
 def test_the_canonical_form_is_the_one_the_app_writes(tmp_path):
     for path in (tmp_path, tmp_path / "Not There", tmp_path / "a" / ".." / "B"):
         assert canonical_folder_path(str(path)) == _canonical(str(path))
+
+
+def _store_folder(conn, path: str) -> None:
+    conn.execute("UPDATE project_folders SET path = ? WHERE project_id = ?", (path, _seeded_project(conn)))
+
+
+@pytest.mark.parametrize("path, code", [
+    ("C:\\" if os.name == "nt" else "/", "drive_root"), ("\\\\srv\\share\\x", "unc_or_device"),
+    ("//srv/share", "unc_or_device"), ("{home}", "home_root"), ("{home}/.ssh", "sensitive_folder"), ("", "empty"),
+    (".", "not_absolute"),
+])
+def test_a_project_folder_nobody_mapped_follows_the_rules_too(conn, home, monkeypatch, path, code):
+    """A forged backup could bring a project that serves the whole disk, or that contacts another server."""
+    path = path.replace("{home}", str(home))
+    _store_folder(conn, path)
+    real = os.path.realpath
+    monkeypatch.setattr(os.path, "realpath", lambda text, **kwargs: real(text, **kwargs) if "srv" not in str(text)
+                        else pytest.fail(f"looked at {text}"))
+
+    (problem,) = _refused(conn)
+
+    assert (problem["from_prefix"], problem["to_prefix"], problem["code"]) == (path, "", code)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only there a path without a drive is one of the current drive")
+def test_the_root_of_another_system_is_not_taken_as_the_root_of_this_disk(conn):
+    _store_folder(conn, "/")
+
+    assert _refused(conn)[0]["code"] == "not_absolute"
+
+
+@pytest.mark.parametrize("path", ["/home/ana/not here", "C:\\not here\\x", "D:\\not here\\x"])
+def test_a_project_folder_of_another_computer_is_kept_as_it_is(conn, path):
+    _store_folder(conn, path)
+
+    assert apply_mappings(conn, []).rewritten == 0
+    assert _seeded_folder(conn)[0] == path
+
+
+def test_a_refused_project_folder_can_be_mapped(conn, home):
+    _store_folder(conn, "\\\\srv\\share\\x")
+
+    apply_mappings(conn, [PathMapping("\\\\srv\\share", str(home / "proj"))])
+
+    assert _seeded_folder(conn)[0] == str(home / "proj" / "x")
+
+
+def test_mapping_a_folder_to_itself_shields_it_from_a_shorter_mapping(conn, home):
+    for number, name in enumerate(("keep", "move")):
+        insert(conn, "chat_sessions", session_key=f"nested-{number}", project_ref="x", agent_id="x",
+               cwd=str(home / "work" / name), created_at=0, updated_at=0)
+
+    keep = str(home / "work" / "keep")
+    apply_mappings(conn, [PathMapping(str(home / "work"), str(home / "new")), PathMapping(keep, keep)])
+
+    assert conn.execute(
+        "SELECT cwd FROM chat_sessions WHERE session_key LIKE 'nested-%' ORDER BY session_key",
+    ).fetchall() == [(keep,), (str(home / "new" / "move"),)]
 
 
 # -- groups ----------------------------------------------------------------------------------------------------------

@@ -14,7 +14,7 @@ import pytest
 from app.backup.exporter import export_backup
 from app.paths import AppPaths
 from app.vapid_keys import generate_vapid_keypair
-from tests.registry_helpers import make_client, make_tree
+from tests.registry_helpers import fake_profile_env, make_client, make_tree
 
 AGENT_TOKEN = "sk-ant-seeded-token-5f0c1d"
 SECOND_AGENT_TOKEN = "gemini-seeded-token-91ab77"
@@ -100,6 +100,16 @@ def _seed(conn: sqlite3.Connection) -> None:
     if conn.execute("SELECT COUNT(*) FROM vapid_keys").fetchone()[0] == 0:
         pair = generate_vapid_keypair()
         insert(conn, "vapid_keys", id=1, private_pem=pair["private_pem"], public_key=pair["public_key"], created_at=now)
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch) -> Path:
+    """A profile of its own: the temporary folder is inside the real one, which the rules for project folders refuse."""
+    folder = tmp_path / "home"
+    folder.mkdir()
+    for name, value in fake_profile_env(folder).items():
+        monkeypatch.setenv(name, value)
+    return folder
 
 
 @pytest.fixture(scope="session")

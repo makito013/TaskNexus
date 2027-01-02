@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     except BackupError as exc:
         _fail(exc.message)
         for problem in (exc.detail or {}).get("mappings", ()):
-            _fail(f"  {problem['from_prefix']} -> {problem['to_prefix']}: {problem['message']}")
+            target = f" -> {problem['to_prefix']}" if problem["to_prefix"] else " (use --map DE=PARA)"
+            _fail(f"  {problem['from_prefix']}{target}: {problem['message']}")
         return IO_ERROR if exc.code == "insufficient_space" else REFUSED
     except (OSError, sqlite3.Error) as exc:
         _fail(f"Falha ao ler ou gravar: {exc}")
