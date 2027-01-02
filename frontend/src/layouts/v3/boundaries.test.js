@@ -12,7 +12,7 @@ const RUNTIME_DEPENDENCIES = Object.keys(PACKAGE_JSON.dependencies)
 // Test files inside layouts/v3 may also use the test toolchain.
 const TEST_ONLY_PACKAGES = ['vitest', '@testing-library/react', '@testing-library/dom']
 // Directories of src/ that layouts/v3 may reach into (besides itself).
-const ALLOWED_SRC_DIRS = ['services', 'hooks', 'utils', 'terminal']
+const ALLOWED_SRC_DIRS = ['services', 'hooks', 'utils', 'terminal', 'i18n']
 // Test files (never production code) may also use the shared test helpers in
 // src/test and the token generator script in frontend/scripts.
 const TEST_ONLY_SRC_ENTRIES = ['test', '../scripts']
@@ -95,7 +95,7 @@ export function violationsForV3File(file, source) {
 // terminal view (sanctioned ADR-08 amendment). It has its own, stricter rule:
 // everything V2-specific is injected, never imported.
 const TERMINAL_DIR = 'terminal'
-const TERMINAL_ALLOWED_SRC_DIRS = [TERMINAL_DIR, 'utils']
+const TERMINAL_ALLOWED_SRC_DIRS = [TERMINAL_DIR, 'utils', 'i18n']
 const TERMINAL_FORBIDDEN_SRC_ENTRIES = ['components', 'features', 'layouts', 'views', 'services', 'hooks']
 
 function isInsideTerminal(srcRelative) {
@@ -163,7 +163,7 @@ describe('layouts/v3 boundaries', () => {
     expect(importers).toEqual(['main.jsx'])
   })
 
-  it('files inside layouts/v3 import only react, listed dependencies, layouts/v3, services, hooks and utils', () => {
+  it('files inside layouts/v3 import only react, listed dependencies, layouts/v3, services, hooks, utils and i18n', () => {
     const offenders = []
     for (const file of V3_FILES) {
       for (const problem of violationsForV3File(file, readFileSync(file, 'utf8'))) {
@@ -223,7 +223,7 @@ describe('src/terminal boundaries', () => {
     expect(TERMINAL_FILES.length).toBeGreaterThan(0)
   })
 
-  it('files inside src/terminal import only react, listed dependencies, terminal and utils', () => {
+  it('files inside src/terminal import only react, listed dependencies, terminal, utils and i18n', () => {
     const offenders = []
     for (const file of TERMINAL_FILES) {
       for (const problem of violationsForTerminalFile(file, readFileSync(file, 'utf8'))) {
@@ -269,6 +269,44 @@ describe('src/terminal boundaries', () => {
     expect(violationsForTerminalFile(productionFile, source)).toEqual([
       '../test/fakeVisualViewport.js is outside the allowed directories',
       'vitest is not a listed dependency',
+    ])
+  })
+})
+
+// src/i18n is a leaf: every area may import it, so it imports nothing of src/. It is also the only door to i18next.
+const I18N_DIR = 'i18n'
+const I18N_ONLY_PACKAGES = ['i18next', 'react-i18next']
+
+const srcPath = (file) => path.relative(SRC_DIR, file).split(path.sep).join('/')
+const isInsideI18n = (srcRelative) => srcRelative.startsWith(`${I18N_DIR}/`)
+
+export function violationsForI18nFile(file, source) {
+  return extractImports(source)
+    .filter(({ specifier }) => specifier.startsWith('.') && !isInsideI18n(toSrcRelative(file, specifier)))
+    .map(({ specifier }) => `${specifier} leaves src/i18n`)
+}
+
+describe('src/i18n boundaries', () => {
+  it('production files of src/i18n import nothing else of src', () => {
+    const files = ALL_SOURCE_FILES.filter((file) => isInsideI18n(srcPath(file)) && !isTestFile(file))
+    expect(files.length).toBeGreaterThan(0)
+    const offenders = files.flatMap((file) => (
+      violationsForI18nFile(file, readFileSync(file, 'utf8')).map((problem) => `${srcPath(file)}: ${problem}`)
+    ))
+    expect(offenders).toEqual([])
+  })
+
+  it('only src/i18n imports i18next and react-i18next', () => {
+    const offenders = ALL_SOURCE_FILES.filter((file) => !isInsideI18n(srcPath(file)) && (
+      extractImports(readFileSync(file, 'utf8')).some(({ specifier }) => I18N_ONLY_PACKAGES.includes(specifier))
+    ))
+    expect(offenders.map(srcPath)).toEqual([])
+  })
+
+  it('would flag an import that leaves the folder', () => {
+    const file = path.join(SRC_DIR, I18N_DIR, 'Fake.js')
+    expect(violationsForI18nFile(file, "import { a } from './languages.js'\nimport { b } from '../utils/b.js'")).toEqual([
+      '../utils/b.js leaves src/i18n',
     ])
   })
 })
