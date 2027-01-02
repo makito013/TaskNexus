@@ -556,7 +556,7 @@ function EditorBody({ existing, source = null, capabilities }) {
         onFocusField={focusById}
       />
 
-      <CardFlowSummary form={form} kind={kind} columns={columns} />
+      <CardFlowSummary form={form} kind={kind} agentCaps={agentCaps} columns={columns} />
 
       {openProblems.length > 0 ? (
         <ul className="v3-auto-problems" role="status" aria-label="Precisa de ajuste">
@@ -788,6 +788,7 @@ function EditorBody({ existing, source = null, capabilities }) {
         <OnFinishCard
           form={form}
           kind={kind}
+          agentCaps={agentCaps}
           hasCard={hasCard}
           columns={columns}
           problem={problemOf}

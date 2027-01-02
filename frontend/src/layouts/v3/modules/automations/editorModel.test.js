@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import {
   applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, toInput, triggerHasCard, triggerMeta, validateForm,
-  slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice, modelUnavailable, modelsOf, cloneForm, cloneName, isCloneOpenField, flowWarnings,
+  slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice, modelUnavailable, modelsOf, cloneForm, cloneName, isCloneOpenField, flowWarnings, FEATURES,
 } from './editorModel.js'
 import { onFinishPhrase, summarySentence } from './automationModel.js'
 import { CAPABILITIES, automation, eventAutomation, scheduleAutomation } from './automationsFixtures.js'
@@ -172,7 +172,7 @@ describe('editorModel', () => {
     delete phase1.on_finish
     const form = formFromAutomation(phase1)
     expect(form).toMatchObject({ retryMax: '0', triggerEvent: 'manual', triggerColumn: '' })
-    expect(form.onFinish).toEqual({ notify: false, finishMode: 'always', alwaysColumn: '', openColumn: null, noneColumn: '', failureColumn: '' })
+    expect(form.onFinish).toEqual({ notify: false, pause: false, finishMode: 'always', alwaysColumn: '', openColumn: null, noneColumn: '', failureColumn: '' })
     expect(form.startColumn).toBe('')
     expect(formFromAutomation(eventAutomation())).toMatchObject({ retryMax: '1', triggerEvent: 'entered_column', triggerColumn: 'review', enabled: false })
   })
@@ -613,5 +613,55 @@ describe('card moves of the editor (card 465)', () => {
       expect(summarySentence(automation({ on_start: { move_to_column: 'a' } }), label)).toMatch(/\{\{card\.id\}\}\. Ao começar, a automação move o card para A$/)
       expect(summarySentence(automation(), label)).toMatch(/\{\{card\.id\}\}$/)
     })
+  })
+})
+
+describe('the pause on questions (card 465)', () => {
+  const claude = caps.capabilities.claude
+  const paused = (extra = {}) => filled({
+    onFinish: { ...emptyForm(caps).onFinish, pause: true, finishMode: 'by_questions', openColumn: 'review', noneColumn: 'teste', ...extra },
+  })
+
+  afterEach(() => {
+    FEATURES.pauseOnQuestions = true
+  })
+
+  it('sends the pause without a destination for an open question, and keeps the choice in the form', () => {
+    const form = paused()
+    expect(toInput(form, caps).on_finish).toEqual({ pause_on_questions: true, move_by_questions: { none: 'teste' } })
+    const off = { ...form, onFinish: { ...form.onFinish, pause: false } }
+    expect(toInput(off, caps).on_finish).toEqual({ move_by_questions: { open: 'review', none: 'teste' } })
+  })
+
+  it('works with the destination that is always the same', () => {
+    const form = paused({ finishMode: 'always', alwaysColumn: 'teste' })
+    expect(toInput(form, caps).on_finish).toEqual({ pause_on_questions: true, move_to_column: 'teste' })
+  })
+
+  it('reopens a saved pause with the question destination still to be chosen', () => {
+    const saved = automation({ on_finish: { pause_on_questions: true, move_by_questions: { none: 'teste' } } })
+    expect(formFromAutomation(saved, caps).onFinish).toMatchObject({ pause: true, openColumn: null, noneColumn: 'teste' })
+  })
+
+  it('is not sent for an agent that cannot go on with the answers', () => {
+    const form = { ...paused(), agentId: caps.agents.find((agent) => agent.kind === 'codex').id }
+    expect(toInput(form, caps).on_finish.pause_on_questions).toBeUndefined()
+  })
+
+  it('is not sent while the feature is off', () => {
+    FEATURES.pauseOnQuestions = false
+    expect(toInput(paused(), caps).on_finish).toEqual({ move_by_questions: { open: 'review', none: 'teste' } })
+  })
+
+  it('warns that the agent may not ask, on the switch, and asks for no question destination', () => {
+    const form = paused({ openColumn: null })
+    const warnings = flowWarnings(form, { kind: 'claude', agentCaps: claude })
+    expect(warnings.map((warning) => warning.code)).not.toContain('open_destination_missing')
+    expect(warnings.find((warning) => warning.code === 'ask_not_allowed').field).toBe('on_finish.pause_on_questions')
+    expect(fieldIdFor('on_finish.pause_on_questions')).toBe('v3-auto-f-onfinish-pause')
+  })
+
+  it('says the pause in the phrase of what happens at the end', () => {
+    expect(onFinishPhrase({ pause_on_questions: true, notify: true })).toBe('pausar enquanto houver pergunta sem resposta e avisar')
   })
 })

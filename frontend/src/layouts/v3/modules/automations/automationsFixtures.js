@@ -8,7 +8,7 @@ export const CAPABILITIES = {
   capabilities: {
     claude: {
       agent_kind: 'claude', panel: 'chat', tool_allowlist: true, approve_all: true, slash_commands: true, template_mode: 'inline_data',
-      max_duration_required: false, idle_end: false, never_waits_for_approval: 'guaranteed',
+      max_duration_required: false, idle_end: false, never_waits_for_approval: 'guaranteed', answer_pause: true,
       limits: { max_duration_seconds: { min: 60, max: 21600, default: 7200 } },
     },
     codex: {
