@@ -12,6 +12,7 @@ import pytest
 import pytest_asyncio
 
 from app.automation import runner as runner_module
+from app.automation.answer_wait import REMOVED_NOTICE
 from app.automation.errors import AutomationError
 from app.automation.executors.base import Closed, StartError, TurnEnded
 from app.automation.models import TriggerContext
@@ -190,6 +191,15 @@ async def test_every_question_deleted_goes_on_and_tells_the_agent(rig):
     await advance(rig, 90)
     spec = await working(rig, run, 2)
     assert "apagadas sem resposta" in spec.resume_message
+
+
+async def test_the_agent_is_told_of_a_question_deleted_before_the_other_was_answered(rig):
+    run = await started(rig)
+    first, second = await paused_with(rig, run, "One?", "Two?")
+    await rig.cards.delete_question(run["card_id"], first)
+    await quiet(rig)
+    spec = await resumed(rig, run, second, "Blue")
+    assert REMOVED_NOTICE in spec.resume_message and "Blue" in spec.resume_message
 
 
 async def test_two_pauses_and_a_lost_chat_give_the_new_chat_every_answer(rig):
@@ -426,6 +436,97 @@ async def test_answers_that_could_not_be_recorded_are_not_sent(rig, monkeypatch)
     assert refused and row["status"] == "waiting_answers" and row["resume_priority_at"] and len(rig.executor.specs) == 1
     await advance(rig, 60)
     await working(rig, run, 2)
+
+
+def locked(rig, monkeypatch, name, run_id, before=None):
+    """`store.<name>` of this run raises while `fault["on"]`; the number of times it did is `fault["calls"]`."""
+    original, fault = getattr(rig.store, name), {"on": True, "calls": 0}
+
+    async def method(first, *args, **kwargs):
+        if first != run_id or not fault["on"]:
+            return await original(first, *args, **kwargs)
+        fault["calls"] += 1
+        if before is not None:
+            await before()
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(rig.store, name, method)
+    return fault
+
+
+@pytest.mark.parametrize("name", ["attempts_of", "insert_attempt"])
+async def test_a_resume_that_the_store_refuses_to_open_waits_a_minute_and_loses_nothing(rig, monkeypatch, name):
+    run = await started(rig)  # no retry allowed: a try lost here would end the run
+    [question] = await paused_with(rig, run)
+    paused = await rig.store.get_run(run["id"])
+    fault = locked(rig, monkeypatch, name, run["id"])
+    await answer(rig, run, question, "Blue")
+    await advance(rig, 90)
+    row = await rig.store.get_run(run["id"])
+    assert (row["status"], row["attempt_count"]) == ("waiting_answers", paused["attempt_count"])
+    assert row["resume_priority_at"] and row["next_attempt_at"] == rig.clock() + 60 and "sent" not in row["wait_state"]
+    assert fault["calls"] == 1 and len(rig.executor.specs) == 1 and not rig.runner._queues
+
+    other = await enqueue(rig, {"id": run["automation_id"]})
+    await working(rig, other)  # the others go on
+    fault["on"] = False
+    await advance(rig, 60)
+    spec = await working(rig, run, 2)
+    assert spec.resume_session_key == "chat-1" and "Blue" in spec.resume_message
+    end(rig, run)
+    await reaches(rig, run, "succeeded")
+
+
+async def test_a_retry_after_a_resume_that_the_store_refuses_to_open_keeps_its_tries(rig, monkeypatch):
+    run = await started(rig, retry_max=1)
+    [question] = await paused_with(rig, run)
+    await resumed(rig, run, question, "Blue")
+    end(rig, run, Closed(1))
+    waiting = await reaches(rig, run, "waiting_retry")
+    fault = locked(rig, monkeypatch, "insert_attempt", run["id"])
+    await advance(rig, 60)
+    row = await rig.store.get_run(run["id"])
+    assert (row["status"], row["attempt_count"], fault["calls"]) == ("waiting_retry", waiting["attempt_count"], 1)
+    fault["on"] = False
+    await advance(rig, 60)
+    assert "Blue" in (await working(rig, run, 3)).resume_message
+
+
+async def test_a_store_that_refuses_everything_is_not_asked_without_a_pause(rig, monkeypatch):
+    run = await started(rig)
+    [question] = await paused_with(rig, run)
+    rig.executor.capacity = False
+    await answer(rig, run, question, "Blue")
+    await advance(rig, 90)
+    assert await status_of(rig, run) == ["queued"]
+    faults = [locked(rig, monkeypatch, name, run["id"]) for name in ("attempts_of", "update_run")]
+    rig.executor.capacity = True
+    await quiet(rig)  # two wakes of the pump
+    assert 1 <= faults[0]["calls"] <= 2 and not rig.runner._queues
+    for fault in faults:
+        fault["on"] = False
+    rig.runner.wake()
+    assert "Blue" in (await working(rig, run, 2)).resume_message
+
+
+async def test_a_cancel_that_meets_a_resume_that_failed_to_open_wins(rig, monkeypatch):
+    run = await started(rig)
+    [question] = await paused_with(rig, run)
+    locked(rig, monkeypatch, "insert_attempt", run["id"], before=lambda: rig.runner.cancel(run["id"]))
+    await answer(rig, run, question)
+    await advance(rig, 90)
+    assert await status_of(rig, run) == ["cancelled"] and not rig.runner._queues
+
+
+async def test_a_run_that_never_paused_still_fails_when_the_store_refuses_its_attempt(rig, monkeypatch):
+    original = rig.store.insert_attempt
+
+    async def insert_attempt(*_args):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(rig.store, "insert_attempt", insert_attempt)
+    run = await enqueue(rig, await rig.automation(trigger_type="manual", on_finish=PAUSE))
+    row = await reaches(rig, run, "failed")
+    monkeypatch.setattr(rig.store, "insert_attempt", original)
+    assert row["failure_kind"] == "spawn_failed"
 
 
 # -- the server stops (CA12) ---------------------------------------------------------------------------------------

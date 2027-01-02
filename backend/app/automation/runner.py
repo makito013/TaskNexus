@@ -1009,24 +1009,20 @@ class AutomationRunner:
             raise
         except Exception:  # noqa: BLE001 - a store failure must not leave a slot held by a run nobody drives
             logger.exception("automation run %s: claiming the run failed", run_id)
-            self._queues.pop(run_id, None)
             self._tasks.pop(run_id, None)
+            if answer_wait.was_paused(run):
+                await self._retry_resume_later(run)
+                return
+            self._queues.pop(run_id, None)
             await self._fail_unclaimed(run_id)
 
     async def _open_attempt(self, run: dict, executor, queue: asyncio.Queue) -> None:
         run_id = run["id"]
         self._waiting_for_chat.discard(run_id)
         resumes, resumption, claim = answer_wait.was_paused(run), None, {}
-        try:
-            reason = await self._revalidate(run)
-            if reason is None and resumes:
-                resumption, claim = await self._prepare_resume(run)
-        except Exception:  # noqa: BLE001
-            if not resumes:
-                raise
-            logger.exception("automation run %s: its resume could not be prepared", run_id)
-            await self._retry_resume_later(run)
-            return
+        reason = await self._revalidate(run)
+        if reason is None and resumes:
+            resumption, claim = await self._prepare_resume(run)
         if reason is not None:
             await self._skip_on_open(run_id, reason)
             return
@@ -1045,18 +1041,11 @@ class AutomationRunner:
         started = self._clock()
         if not _count(run["attempt_count"]) and self._pauses(run):
             claim = {"wait_state": {"since": self._wall_clock()}}
-        try:
-            claimed = await self.store.update_run(
-                run_id, only_if=("queued",), status="running", started_at=run["started_at"] or started,
-                attempt_count=run["attempt_count"] + 1, **claim,
-            )
-        except Exception:  # noqa: BLE001 - what the agent receives is recorded before it receives it, or it does not
-            if not resumes:
-                raise
-            logger.exception("automation run %s: its resume could not be recorded", run_id)
-            await self._retry_resume_later(run)
-            return
-        if not claimed:
+        # What the agent receives is recorded before it receives it: when this write fails, nothing is sent.
+        if not await self.store.update_run(
+            run_id, only_if=("queued",), status="running", started_at=run["started_at"] or started,
+            attempt_count=run["attempt_count"] + 1, **claim,
+        ):
             self._release_slot(run_id)  # cancelled while it waited
             return
         # An abandoned try keeps its number: the next one is numbered after every attempt the run has, not after the
@@ -1085,14 +1074,21 @@ class AutomationRunner:
         return resumption, claim
 
     async def _retry_resume_later(self, run: dict) -> None:
-        """An error stopped a resume before anything was sent: look again in a minute. It keeps its place but no slot,
-        so an error that repeats never holds the queue."""
+        """An error stopped a resume before anything was sent, maybe with the run already `running`: look again in a
+        minute, with its try back. It keeps its place but no slot, so an error that repeats never holds the queue. When
+        this write fails too the error goes up and ends the pass of the pump, which looks again on its next tick: caught
+        here, a run still `queued` would be taken again at once, without end."""
+        run_id = run["id"]
         status = "waiting_answers" if run["resume_priority_at"] is not None else "waiting_retry"
-        await self.store.update_run(
-            run["id"], only_if=("queued",), status=status,
-            next_attempt_at=self._clock() + answer_wait.ERROR_RETRY_SECONDS,
-        )
-        self._release_slot(run["id"])
+        try:
+            await self.store.update_run(
+                run_id, only_if=("queued", "running"), status=status, attempt_count=run["attempt_count"],
+                wait_state=run["wait_state"], next_attempt_at=self._clock() + answer_wait.ERROR_RETRY_SECONDS,
+            )
+            await self._serve_late_cancel(run_id, status)
+        finally:
+            self._queues.pop(run_id, None)
+        self.wake()
 
     def _pauses(self, run: dict) -> bool:
         return (

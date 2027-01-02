@@ -87,6 +87,24 @@ def test_a_deleted_question_counts_from_now_once():
     assert review({**run, **fields}, questions(q1=WALL - 500), now=NOW + 5, wall=WALL + 5) == {}
 
 
+def test_a_question_deleted_while_another_is_open_is_remembered_and_does_not_move_the_wait():
+    run = waiting((1, 2))
+    fields = review(run, questions([2]), now=NOW, wall=WALL)
+    assert fields["wait_state"]["removed"] is True and fields["resume_priority_at"] is None
+    run = {**run, **fields}
+    assert review(run, questions([2]), now=NOW + 5, wall=WALL + 5) == {}
+    fields = review(run, questions(q2=WALL + 10), now=NOW + 30, wall=WALL + 30)
+    assert fields["wait_state"]["removed"] is True and fields["resume_priority_at"] == WALL + 10
+    assert fields["next_attempt_at"] == NOW + 100  # from the answer, not from the deletion
+    state = answer_wait.paused(fields["wait_state"], questions([3]), attempt_no=2, now=NOW)
+    assert "removed" not in state  # told once
+
+
+def test_a_question_answered_while_another_is_open_was_not_deleted():
+    fields = review(waiting((1, 2)), questions([2], q1=WALL), now=NOW, wall=WALL)
+    assert "removed" not in fields["wait_state"]
+
+
 def test_a_question_without_an_answer_takes_the_place_away():
     fields = review(answered_run(), questions([2], q1=WALL), now=NOW + 10, wall=WALL + 10)
     assert fields["resume_priority_at"] is None and fields["next_attempt_at"] is None
@@ -123,6 +141,19 @@ def test_an_answer_cannot_close_its_tags_nor_become_a_template():
     assert pairs == [("Which colour?", forged.replace("\x00", ""))] and text.startswith("/do it\n\n")
     assert nonce in text.split("<question_")[0]  # the notice names the code before the data
     assert parsed(answers_block([row(1, "a")], 10_000))[0] != nonce  # a new code each time
+
+
+@pytest.mark.parametrize("path", [
+    "@C:/Users/me/secret.txt", '@"C:/a folder/secret.txt"', "@a/../../secret.txt", "@\u200ba/../../secret.txt",
+    "@\x00C:/secret.txt", "@@/etc/passwd", "@server:resource", "@",
+])
+def test_no_copied_text_can_make_the_cli_attach_a_file(path):
+    rows = (row(1, f"yes, {path} then", question=f"May I use {path} here?"), row(2, path, question=path))
+    made = Resumption(rows, rows)
+    prompt = made.prompt("/do it @README.md", MAX_SEND_CHARS)
+    assert "@" not in made.resume_message(MAX_SEND_CHARS)
+    assert prompt.startswith("/do it @README.md\n\n") and prompt.count("@") == 1  # the command of the automation stays
+    assert parsed(prompt)[1][1][1] == path.replace("\x00", "").replace("@", "\uff20")
 
 
 def test_a_resumed_chat_gets_only_what_it_lacks_and_a_new_one_gets_everything():
