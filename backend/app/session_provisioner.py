@@ -175,17 +175,19 @@ async def _create_cursor_chat(agent, cwd: str) -> str:
 
     chat_id = _extract_chat_id(result.stdout)
     if chat_id is None:
-        refusal = (
-            f"Não foi possível criar um chat no Cursor: '{argv[0]} create-chat' "
-            f"não devolveu um id de chat reconhecível. "
-        )
         output = _truncate(result.stdout)
         if not output:
             raise SessionProvisioningError(
-                f"{refusal}Saída recebida: (vazia)", "agent_chat_no_output", {"command": argv[0]}
+                f"Não foi possível criar um chat no Cursor: '{argv[0]} create-chat' "
+                f"não devolveu um id de chat reconhecível. Saída recebida: (vazia)",
+                "agent_chat_no_output",
+                {"command": argv[0]},
             )
         raise SessionProvisioningError(
-            f"{refusal}Saída recebida: {output}", "agent_chat_id_missing", {"command": argv[0], "output": output}
+            f"Não foi possível criar um chat no Cursor: '{argv[0]} create-chat' "
+            f"não devolveu um id de chat reconhecível. Saída recebida: {output}",
+            "agent_chat_id_missing",
+            {"command": argv[0], "output": output},
         )
     return chat_id
 

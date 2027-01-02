@@ -30,6 +30,10 @@ PASS_INTERVAL_SECONDS = 6 * 3600
 DAY_SECONDS = 86400
 
 
+# Every code of `BoardFilesError`; the client keeps one text per code, in every language (`serverCodes.test.js`).
+BOARD_FILES_CODES = ("done_column_missing", "files_unavailable", "confirmation_required", "unsafe_instance")
+
+
 class BoardFilesError(Exception):
     """A refusal the API reports as `detail.code`; `extra` joins the same object."""
 

@@ -5,8 +5,7 @@ import { catalogKeys } from './rules.js'
 import { productionSources } from './sources.js'
 
 const NAMESPACES = Object.keys(baseCatalog)
-// Their keys are codes and names sent by the server, looked up and not written in the code (covered by serverCodes.test.js
-// once the server sends them).
+// Their keys are codes and names sent by the server, looked up and not written in the code (covered by serverCodes.test.js).
 const LOOKED_UP = ['serverErrors', 'serverCatalogs']
 // Builds `serverErrors:codes.<code>` after finding the code in the catalog.
 const BUILDS_KEYS = ['i18n/serverErrors.js']

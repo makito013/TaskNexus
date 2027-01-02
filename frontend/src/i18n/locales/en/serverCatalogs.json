@@ -1,1 +1,49 @@
-{}
+{
+  "tools": {
+    "Read": "Read files inside the folders of the project",
+    "Glob": "Find files by name in the folders of the project",
+    "Grep": "Find text in the files of the folders of the project",
+    "Write": "Create files inside the folders of the project",
+    "Edit": "Edit files inside the folders of the project",
+    "MultiEdit": "Make several edits to a file inside the folders of the project",
+    "NotebookEdit": "Edit notebooks inside the folders of the project",
+    "Bash": "Run commands in Bash",
+    "PowerShell": "Run commands in PowerShell",
+    "Monitor": "Follow the output of a command in the background",
+    "TaskStop": "Stop a background command that the run itself started",
+    "Agent": "Open subagents",
+    "Skill": "Use skills",
+    "WebFetch": "Open a web page",
+    "WebSearch": "Search the web",
+    "mcp__escritorio-cards__mover_card": "Move a card to another column of the Board",
+    "mcp__escritorio-cards__perguntar_card": "Create questions on a card for you to answer"
+  },
+  "variables": {
+    "card.title": "Card name",
+    "card.description": "Card description",
+    "card.id": "Card id",
+    "card.column": "Card column",
+    "card.type": "Card type",
+    "card.priority": "Card priority",
+    "card.due_date": "Card due date",
+    "card.project": "Card folder",
+    "card.previous_column": "Previous column of the card",
+    "trigger.date": "Date of the trigger",
+    "run.id": "Run id"
+  },
+  "commands": {
+    "model": "Change the model of the conversation",
+    "compact": "Summarize the conversation to free up context",
+    "clear": "Forget the conversation and start over",
+    "context": "Show the context usage",
+    "cost": "Show the cost of the session",
+    "config": "Open the settings",
+    "effort": "Adjust the reasoning effort",
+    "rename": "Rename the conversation",
+    "mcp": "See the MCP servers",
+    "reload-plugins": "Reload the plugins",
+    "color": "Change the color of the session",
+    "fast": "Toggle fast mode",
+    "output-style": "Choose the response style"
+  }
+}

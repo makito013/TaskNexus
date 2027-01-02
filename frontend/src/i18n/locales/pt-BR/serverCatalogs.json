@@ -1,1 +1,49 @@
-{}
+{
+  "tools": {
+    "Read": "Ler arquivos dentro das pastas do projeto",
+    "Glob": "Procurar arquivos por nome nas pastas do projeto",
+    "Grep": "Procurar texto nos arquivos das pastas do projeto",
+    "Write": "Criar arquivos dentro das pastas do projeto",
+    "Edit": "Editar arquivos dentro das pastas do projeto",
+    "MultiEdit": "Fazer várias edições num arquivo dentro das pastas do projeto",
+    "NotebookEdit": "Editar notebooks dentro das pastas do projeto",
+    "Bash": "Rodar comandos no Bash",
+    "PowerShell": "Rodar comandos no PowerShell",
+    "Monitor": "Acompanhar a saída de um comando em segundo plano",
+    "TaskStop": "Encerrar um comando em segundo plano que a própria execução abriu",
+    "Agent": "Abrir subagentes",
+    "Skill": "Usar skills",
+    "WebFetch": "Abrir uma página da web",
+    "WebSearch": "Pesquisar na web",
+    "mcp__escritorio-cards__mover_card": "Mover um card de coluna no Board",
+    "mcp__escritorio-cards__perguntar_card": "Criar perguntas num card para você responder"
+  },
+  "variables": {
+    "card.title": "Nome do card",
+    "card.description": "Descrição do card",
+    "card.id": "Id do card",
+    "card.column": "Coluna do card",
+    "card.type": "Tipo do card",
+    "card.priority": "Prioridade do card",
+    "card.due_date": "Prazo do card",
+    "card.project": "Projeto do card",
+    "card.previous_column": "Coluna anterior do card",
+    "trigger.date": "Data do disparo",
+    "run.id": "Id da execução"
+  },
+  "commands": {
+    "model": "Trocar o modelo da conversa",
+    "compact": "Resumir a conversa para liberar contexto",
+    "clear": "Esquecer a conversa e recomeçar",
+    "context": "Mostrar o uso do contexto",
+    "cost": "Mostrar o custo da sessão",
+    "config": "Abrir as configurações",
+    "effort": "Ajustar o esforço de raciocínio",
+    "rename": "Renomear a conversa",
+    "mcp": "Ver os servidores MCP",
+    "reload-plugins": "Recarregar os plugins",
+    "color": "Mudar a cor da sessão",
+    "fast": "Alternar o modo rápido",
+    "output-style": "Escolher o estilo de resposta"
+  }
+}

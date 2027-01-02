@@ -30,6 +30,21 @@ def public_last_error(last_error: dict | None) -> dict | None:
     return last_error
 
 
+# Every code a request or a command of the chat can be refused with: `HTTP_STATUS` of `api.py` plus the ones that are a plain
+# 400 or only travel over the WebSocket. The client keeps one text per code, in every language (`serverCodes.test.js`), and
+# a test of the backend refuses a code that is not here. Why a conversation did not come up (`reason`) is not one of them.
+REQUEST_CODES = (
+    "project_not_found", "agent_not_found", "session_not_found", "permission_not_found",
+    "engine_conflict", "closed_while_starting", "already_decided", "automation_running", "permission_expired",
+    "agent_not_chat_capable", "mode_not_allowed", "model_not_allowed", "first_message_too_long", "scope_not_allowed",
+    "invalid_name", "unknown_connector", "invalid_engine", "folder_unavailable", "invalid_command", "invalid_model",
+    "invalid_frame", "probe_failed", "process_error", "engine_unavailable", "capacity_exceeded",
+    "spawn_failed", "resume_failed",
+    "attachments_unsupported", "confirmation_required", "conversation_busy", "followup_unavailable", "queue_full",
+    "resume_unavailable",
+)
+
+
 class ChatError(Exception):
     """An error of the contract: `code` is a stable code of the REST/WS contracts. The HTTP status
     of a code is `api.py`'s business (`HTTP_STATUS`), never the raiser's."""
