@@ -9,7 +9,7 @@ import i18next from 'i18next'
 import { Trans, initReactI18next } from 'react-i18next'
 import { baseCatalog, loadCatalog, withManyForms } from './catalogs.js'
 import { BASE_LANGUAGE } from './languages.js'
-import { rememberLanguageForPush, writeLanguagePreference } from './languagePreference.js'
+import { applyPreviewFromAddress, rememberLanguageForPush, resolveLanguage, writeLanguagePreference } from './languagePreference.js'
 
 export { Trans }
 
@@ -73,6 +73,48 @@ export async function showLanguage(language) {
   await instance.changeLanguage(language)
   document.documentElement.lang = language
 }
+
+// How long the page may stay blank waiting for a catalog. The appearance request shares the same limit (bootV3.jsx).
+export const LANGUAGE_TIMEOUT_MS = 3000
+
+let languageBoot = { language: BASE_LANGUAGE, failed: false, elapsedMs: 0 }
+
+// How the language of this page was decided: { language (the one intended), failed, elapsedMs (spent on the catalog) }.
+// With `failed` the page is in pt-BR.
+export const getLanguageBoot = () => languageBoot
+
+async function loadInTime(language) {
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer in ${LANGUAGE_TIMEOUT_MS} ms`)), LANGUAGE_TIMEOUT_MS)
+  })
+  return Promise.race([loadCatalog(language), timeout]).finally(() => clearTimeout(timer))
+}
+
+// Opens the page in the language of this device. Called once, by the boot of the V3, before any screen loads. Never rejects:
+// a catalog that fails, or comes late, leaves the page in pt-BR and the stored choice as it was.
+export async function initLanguage() {
+  applyPreviewFromAddress()
+  const language = resolveLanguage()
+  // Not awaited: the notifications do not hold the screen. The language intended goes there even when its catalog fails.
+  rememberLanguageForPush(language)
+  const startedAt = Date.now()
+  let failed = false
+  if (language !== BASE_LANGUAGE) {
+    try {
+      installCatalog(language, await loadInTime(language))
+      await showLanguage(language)
+    } catch (error) {
+      console.warn(`[i18n] could not open in "${language}"`, error)
+      failed = true
+    }
+  }
+  languageBoot = { language, failed, elapsedMs: Date.now() - startedAt }
+  return languageBoot
+}
+
+// Back to pt-BR, for the V2, which is not translated. Neither the choice nor the language of the push changes.
+export const resetLanguage = () => showLanguage(BASE_LANGUAGE)
 
 let lastChange = 0
 

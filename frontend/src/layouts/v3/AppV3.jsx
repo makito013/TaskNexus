@@ -4,6 +4,7 @@ import { useRoute } from '../../hooks/useRoute.js'
 import Assistant from './components/Assistant/Assistant.jsx'
 import { AssistantPrefsProvider } from './components/Assistant/AssistantPrefsContext.jsx'
 import ComingSoon from './components/ComingSoon/ComingSoon.jsx'
+import LanguageBootNotice from './components/LanguageBootNotice/LanguageBootNotice.jsx'
 import ShellRail from './components/ModuleRail/ShellRail.jsx'
 import { NoticesProvider } from './components/NoticesButton/NoticesContext.jsx'
 import ScreenReportAnnouncer from './components/StatusAnnouncer/ScreenReportAnnouncer.jsx'
@@ -69,7 +70,8 @@ function PushLinkRedirect({ sessionKey, replace }) {
 // The screens tell the shell how they are through IslandContext; the one status
 // region of the shell (StatusAnnouncer) says the reports that ask for it, and the
 // floating assistant shows them with their actions.
-export default function AppV3({ initialTheme }) {
+// `failedLanguage`: the language the app should have opened in, when its texts did not load (the screen is in pt-BR).
+export default function AppV3({ initialTheme, failedLanguage = null }) {
   const { theme, setTheme, unsaved: themeUnsaved } = useV3Theme({ initialTheme })
 
   // The leave guard of a screen with unsaved work (the automation editor, card 412): { shouldAsk(), ask(proceed) }.
@@ -321,6 +323,7 @@ export default function AppV3({ initialTheme }) {
             <BoardViewProvider>
             <ArtifactsViewProvider>
             <ToastHost>
+            {failedLanguage ? <LanguageBootNotice language={failedLanguage} /> : null}
             {/* The undo of a widget that left the Dashboard works from any screen. It reads nothing until that screen opens. */}
             <DashboardProvider>
               {pendingPushKey ? <PushLinkRedirect sessionKey={pendingPushKey} replace={replace} /> : null}
