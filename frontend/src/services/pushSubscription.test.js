@@ -12,6 +12,11 @@ import {
   getExistingSubscription,
   subscribeToPush,
   unsubscribeFromPush,
+  onOpenSessionMessage,
+  getCurrentRegistration,
+  showWorkerNotification,
+  isIosOutsideInstalledApp,
+  usesServerKey,
 } from './pushSubscription.js';
 
 function fakeSubscription({
@@ -206,5 +211,97 @@ describe('unsubscribeFromPush', () => {
     });
     const registration = fakeRegistration({ existing: subscription });
     expect(await unsubscribeFromPush(registration)).toBe('https://push.example/device-a');
+  });
+});
+
+describe('onOpenSessionMessage', () => {
+  const message = (data, ports = []) => Object.assign(new Event('message'), { data, ports });
+  const openSession = (extra = {}) => ({
+    type: 'open-session', session_key: 'p::a', expires_at: Date.now() + 3000, ...extra,
+  });
+
+  it('answers before it runs the handler, and stops when asked to', () => {
+    const container = new EventTarget();
+    const order = [];
+    const port = { postMessage: () => order.push('answer') };
+    const stop = onOpenSessionMessage((key) => order.push(key), { serviceWorker: container });
+    container.dispatchEvent(message(openSession(), [port]));
+    expect(order).toEqual(['answer', 'p::a']);
+    stop();
+    container.dispatchEvent(message(openSession(), [port]));
+    expect(order).toHaveLength(2);
+  });
+
+  it('ignores a late message and any other one', () => {
+    const container = new EventTarget();
+    const handler = vi.fn();
+    onOpenSessionMessage(handler, { serviceWorker: container });
+    container.dispatchEvent(message(openSession({ expires_at: Date.now() - 1 })));
+    container.dispatchEvent(message({ type: 'other', session_key: 'p::a' }));
+    container.dispatchEvent(message(null));
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('does nothing without a service worker container that has events', () => {
+    expect(() => onOpenSessionMessage(vi.fn(), null)()).not.toThrow();
+    expect(() => onOpenSessionMessage(vi.fn(), { serviceWorker: { register: vi.fn() } })()).not.toThrow();
+  });
+});
+
+describe('getCurrentRegistration', () => {
+  it('returns the registration of the app, without waiting for `ready`', async () => {
+    const registration = fakeRegistration();
+    const getRegistration = vi.fn().mockResolvedValue(registration);
+    const nav = { serviceWorker: { getRegistration, ready: new Promise(() => {}) } };
+    expect(await getCurrentRegistration(nav)).toBe(registration);
+    expect(getRegistration).toHaveBeenCalledWith('/');
+  });
+
+  it.each([
+    ['there is no navigator', null],
+    ['the container is partial', { serviceWorker: { register: vi.fn() } }],
+    ['nothing is registered', { serviceWorker: { getRegistration: vi.fn().mockResolvedValue(undefined) } }],
+    ['the browser refuses', { serviceWorker: { getRegistration: vi.fn().mockRejectedValue(new Error('no')) } }],
+  ])('is null when %s', async (_name, nav) => {
+    expect(await getCurrentRegistration(nav)).toBeNull();
+  });
+});
+
+describe('showWorkerNotification', () => {
+  it.each([null, { active: null }])('rejects without an active worker (%o)', async (registration) => {
+    await expect(
+      showWorkerNotification({ title: 't', body: 'b', tag: 'k' }, { getRegistration: async () => registration }),
+    ).rejects.toThrow();
+  });
+});
+
+describe('isIosOutsideInstalledApp', () => {
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)';
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+  const displayed = (standalone) => ({ matchMedia: () => ({ matches: standalone }) });
+
+  it.each([
+    ['an iPhone in Safari', { userAgent: IPHONE }, displayed(false), true],
+    ['an iPad that says it is a Mac', { userAgent: MAC, maxTouchPoints: 5 }, displayed(false), true],
+    ['a Mac', { userAgent: MAC, maxTouchPoints: 0 }, displayed(false), false],
+    ['the installed app, by navigator.standalone', { userAgent: IPHONE, standalone: true }, {}, false],
+    ['the installed app, by display-mode', { userAgent: IPHONE }, displayed(true), false],
+    ['another system', { userAgent: 'Mozilla/5.0 (Windows NT 10.0)', maxTouchPoints: 10 }, displayed(false), false],
+  ])('%s', (_name, nav, win, expected) => {
+    expect(isIosOutsideInstalledApp(nav, win)).toBe(expected);
+  });
+});
+
+describe('usesServerKey', () => {
+  const withKey = (bytes) => ({ options: { applicationServerKey: new Uint8Array(bytes).buffer } });
+
+  it('compares the key of the subscription with the one of the server', () => {
+    expect(usesServerKey(withKey([1, 2, 3]), 'AQID')).toBe(true);
+    expect(usesServerKey(withKey([1, 2, 4]), 'AQID')).toBe(false);
+    expect(usesServerKey(withKey([1, 2]), 'AQID')).toBe(false);
+  });
+
+  it('trusts a subscription whose browser does not tell the key', () => {
+    expect(usesServerKey({}, 'AQID')).toBe(true);
   });
 });

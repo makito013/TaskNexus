@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../services/api.js'
 import { chatApi } from '../../../services/chatApi.js'
 import { createBrowserNotifier, installUnlockOnFirstGesture } from '../../../services/notifier.js'
-import { PUSH_SUBSCRIPTION_CHANGED_EVENT, reconcilePushSubscription } from '../../../services/pushSubscription.js'
+import {
+  PUSH_SUBSCRIPTION_CHANGED_EVENT,
+  getCurrentRegistration,
+  onOpenSessionMessage,
+  reconcilePushSubscription,
+  showWorkerNotification,
+} from '../../../services/pushSubscription.js'
 import { areNotificationsEnabled } from '../../../utils/sessionNotifications.js'
 import { commitNotifiedEvents, readNotifiedEvents } from '../../../utils/notifiedLedger.js'
 import { mergeAttentionRows, planChatNotifications } from '../../../utils/chatNotifications.js'
@@ -14,6 +20,10 @@ import { EMPTY_PROJECTS_LIVE, ProjectsSessionsContext } from './useProjectsSessi
 import { CREATED_GRACE_MS, createSessionsPoll } from './sessionsPoll.js'
 
 const NO_PTY_SESSIONS = Object.freeze({})
+// Good reads of the lists without the chat of a clicked notification before it counts as gone.
+const READS_BEFORE_GONE = 2
+// The server refused this device (too many devices, or a push service it does not accept): no push reaches it.
+const PUSH_REFUSED_STATUSES = [429, 422]
 
 export { chatPath }
 
@@ -80,18 +90,29 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
   // Whether the LAST read of the terminal sessions worked (`ptyPersisted` keeps the last good one).
   const [ptyAvailable, setPtyAvailable] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  // The last read that ended: { id, good }. `good` = both chat lists answered.
+  const [lastRead, setLastRead] = useState(null)
+  // The chat of a clicked push notification, until it is opened: { key, afterRead, misses }. Only a read numbered
+  // after `afterRead` can say that the chat is gone.
+  const [pendingOpen, setPendingOpen] = useState(null)
   const [focusedKey, setFocusedKey] = useState(null)
   const [graceKeys, setGraceKeys] = useState([])
   const mountedRef = useRef(true)
   const pollRef = useRef(null)
+  const startedReadsRef = useRef(0)
   const graceTimersRef = useRef(new Map())
 
   // Everything the notification decision reads lives in refs: it runs inside an effect of the poll
   // result and must not restart anything when one of them changes.
-  const notifierRef = useRef(null)
-  if (notifierRef.current === null) notifierRef.current = notifier || createBrowserNotifier()
   const notificationSettingsRef = useRef(null) // null = not loaded: no quiet-hours window (fail-open)
   const hasPushSubscriptionRef = useRef(false) // fail-open: false keeps the sound playing
+  const notifierRef = useRef(null)
+  if (notifierRef.current === null) {
+    notifierRef.current = notifier || createBrowserNotifier({
+      // On a device with push the notification of the tab and the push replace each other.
+      showPersistent: (content) => (hasPushSubscriptionRef.current ? showWorkerNotification(content) : null),
+    })
+  }
   const baselinedRef = useRef(false) // false = no baseline yet: the first tick only records (the shared ledger holds the "already notified" events)
   const focusedKeyRef = useRef(null)
   focusedKeyRef.current = focusedKey
@@ -123,16 +144,27 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
 
   // Whether THIS device receives Web Push (the ledger only suppresses the sound on such a device).
   useEffect(() => {
-    let cancelled = false
-    reconcilePushSubscription({ registerSubscription: api.registerPushSubscription })
-      .then((active) => { if (!cancelled) hasPushSubscriptionRef.current = active })
+    let superseded = false // unmounted, or the person turned push on or off while this was still checking
+    let refused = false
+    const registerSubscription = async (subscription) => {
+      if (superseded) return
+      try {
+        await api.registerPushSubscription(subscription)
+      } catch (error) {
+        refused = PUSH_REFUSED_STATUSES.includes(error?.status)
+        throw error
+      }
+    }
+    reconcilePushSubscription({ registerSubscription, getRegistration: getCurrentRegistration })
+      .then((active) => { if (!superseded) hasPushSubscriptionRef.current = active && !refused })
       .catch(() => { /* stays false: the sound keeps playing */ })
     const onPush = (event) => {
+      superseded = true
       hasPushSubscriptionRef.current = Boolean(event.detail?.active)
     }
     window.addEventListener(PUSH_SUBSCRIPTION_CHANGED_EVENT, onPush)
     return () => {
-      cancelled = true
+      superseded = true
       window.removeEventListener(PUSH_SUBSCRIPTION_CHANGED_EVENT, onPush)
     }
   }, [])
@@ -142,6 +174,8 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
     const graceTimers = graceTimersRef.current
     const poll = createSessionsPoll({
       run: async ({ withHealth }) => {
+        startedReadsRef.current += 1
+        const id = startedReadsRef.current
         const [live, list, hidden, terminal, healthResult] = await Promise.allSettled([
           chatApi.listLiveSessions(),
           chatApi.listSessions(),
@@ -160,7 +194,9 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
         if (healthResult.status === 'fulfilled' && healthResult.value !== undefined) {
           setHealth(healthResult.value)
         }
-        setLiveAvailable(live.status === 'fulfilled' && list.status === 'fulfilled')
+        const good = live.status === 'fulfilled' && list.status === 'fulfilled'
+        setLiveAvailable(good)
+        setLastRead({ id, good })
         setLoaded(true)
       },
     })
@@ -236,15 +272,44 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
     )
   }, [])
 
+  const isKnown = (key) =>
+    [...chats, ...hiddenChats].some((chat) => chat?.session_key === key) || Boolean(ptyPersisted?.[key])
+
   // A click on a browser notification, maybe long after it was shown: what it opens is decided then. It navigates without
   // `openChat`, which marks the chat as looked at before the "Sair sem salvar?" of an editor is answered.
   const openNotifiedRef = useRef(null)
   openNotifiedRef.current = (key) => {
-    const known = [...chats, ...hiddenChats].some((chat) => chat?.session_key === key) || Boolean(ptyPersisted?.[key])
-    const target = known ? chatPath(key) : PROJECTS_HOME_PATH
+    const target = isKnown(key) ? chatPath(key) : PROJECTS_HOME_PATH
     // The chat may be the one on the screen (it ended while the tab was hidden).
     if (window.location.pathname !== target) navigate(target)
   }
+
+  // A click on a push notification, handed over by the service worker so that the page is not reloaded.
+  useEffect(
+    () => onOpenSessionMessage((key) => {
+      setPendingOpen({ key, afterRead: startedReadsRef.current, misses: 0 })
+    }),
+    [],
+  )
+
+  // The push may be about a chat the lists do not have yet, so an unknown key asks for new reads before it opens
+  // Projetos. A failed read says nothing: the next one of the poll decides.
+  const pendingKnown = pendingOpen !== null && isKnown(pendingOpen.key)
+  useEffect(() => {
+    if (pendingOpen === null || !loaded) return undefined
+    const { key, afterRead, misses } = pendingOpen
+    if (pendingKnown || misses >= READS_BEFORE_GONE) {
+      // Not from inside the effect: leaving Projetos for a chat calls flushSync (chatOpenTransition.js).
+      const timer = setTimeout(() => {
+        setPendingOpen(null)
+        openNotifiedRef.current(key)
+      }, 0)
+      return () => clearTimeout(timer)
+    }
+    if (lastRead.id <= afterRead) void refresh()
+    else if (lastRead.good && ptyPersisted !== null) setPendingOpen({ key, afterRead: lastRead.id, misses: misses + 1 })
+    return undefined
+  }, [pendingOpen, pendingKnown, loaded, lastRead, ptyPersisted, refresh])
 
   // Channel A: runs only while the poll works (`liveAvailable` and the terminal sessions known; a
   // failed tick keeps the last rows and must not reset the baseline). A conversation the user is
@@ -266,13 +331,13 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
     commitNotifiedEvents(nextNotifiedKeys, Object.keys(attentionRows))
     if (playSound) notifierRef.current.playSound()
     for (const content of notifications) {
-      const shown = notifierRef.current.notify(content)
-      if (!shown) continue
-      shown.onclick = () => {
+      const onClick = (shown) => {
         window.focus()
         shown.close()
         openNotifiedRef.current(content.tag)
       }
+      const shown = notifierRef.current.notify(content, { onClick })
+      if (shown) shown.onclick = () => onClick(shown)
     }
   }, [liveAvailable, attentionRows])
 

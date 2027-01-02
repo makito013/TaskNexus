@@ -151,8 +151,10 @@ independentes:
    sobra quando todo o resto está bloqueado.
 2. **Som + notificação do navegador na aba aberta** — depende da permissão de
    notificação do navegador, pedida no primeiro toque/clique na página.
-3. **Web Push (navegador fechado)** — precisa ser ativado **por dispositivo**,
-   no botão "Ativar push neste dispositivo" em Configuração → Notificações.
+3. **Web Push (navegador fechado)** — precisa ser ativado **por dispositivo**:
+   na interface V3, em Configurações → Notificações → "Neste aparelho", botão
+   "Ativar neste aparelho"; na V2, em Configuração → Notificações, botão
+   "Ativar push neste dispositivo". Os dois ativam a mesma inscrição.
 
 A janela de silêncio (Configuração → Notificações) vale para os três canais de
 entrega, e usa o **relógio do servidor** — abrir o app de outro fuso horário
@@ -170,14 +172,15 @@ Service Worker e Web Push só existem em **contexto seguro**. Na prática:
 | `http://192.168.x.x` (IP de LAN, ou `deploy.ps1 -NoTls`) | ❌ não |
 
 Por IP de rede local sem TLS o navegador **nem registra o service worker**, e
-a falha é silenciosa: nenhum erro aparece na tela, o botão de ativar push só
-fica indisponível. Se o push parece não funcionar, esse é o primeiro item a
-conferir.
+a falha é silenciosa: nenhum erro aparece na tela. Na V2 o botão de ativar push
+só fica indisponível; na V3 o bloco "Neste aparelho" explica o motivo. Se o push
+parece não funcionar, esse é o primeiro item a conferir.
 
 **No iPhone/iPad há um requisito a mais:** o Safari só expõe a API de push
 para um app **instalado na Tela de Início**. Abra o TaskNexus no Safari, use
 o menu de compartilhar → "Adicionar à Tela de Início", e ative o push a partir
-do app instalado — no Safari comum a opção aparece como indisponível.
+do app instalado — no Safari comum a V2 mostra a opção como indisponível, e a
+V3 mostra estes mesmos passos.
 
 ### Como funciona por baixo
 
@@ -191,7 +194,9 @@ Endpoints que o serviço de push reporta como mortos (404/410) são removidos
 sozinhos no envio seguinte. Desativar o push num aparelho não afeta os outros.
 
 Uma sessão gera **uma** notificação por pausa (`tag = session_key`), e o
-aparelho que recebeu o push não toca o som da aba por cima — mas um navegador
+aparelho que recebeu o push não toca o som da aba por cima. Com a V3 aberta
+nesse aparelho, o aviso da aba e o push são a mesma notificação, e o clique abre
+o chat sem recarregar a página (com a V2 aberta podem aparecer dois). Um navegador
 sem push ativado continua tocando o som normalmente, então ativar push no
 celular não silencia o desktop.
 

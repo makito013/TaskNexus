@@ -50,15 +50,51 @@ function scheduleTone(audioContext, { frequency, startOffset, duration }, startA
   oscillator.stop(begin + duration + 0.02);
 }
 
+// notificationApi -> { count, pending } of the requests made on this page.
+const permissionRequests = new WeakMap();
+
+function permissionRequestCount(notificationApi) {
+  return permissionRequests.get(notificationApi)?.count ?? 0;
+}
+
+/**
+ * Asks for the notification permission. While a request is open everybody
+ * gets the same promise: the first touch on the page may be the very button
+ * that asks for it, and the person must see a single prompt.
+ *
+ * The browser is called before this returns, which is what keeps the request
+ * inside the user gesture.
+ *
+ * @returns {Promise<'granted'|'denied'|'default'>}
+ */
+export function requestNotificationPermission(
+  notificationApi = typeof Notification === 'undefined' ? null : Notification,
+) {
+  if (!notificationApi) return Promise.reject(new Error('Notification API unavailable'));
+  const previous = permissionRequests.get(notificationApi);
+  if (previous?.pending) return previous.pending;
+  const request = { count: permissionRequestCount(notificationApi) + 1, pending: null };
+  permissionRequests.set(notificationApi, request);
+  const answer = (async () => notificationApi.requestPermission())();
+  const settle = () => { request.pending = null; };
+  request.pending = answer;
+  answer.then(settle, settle);
+  return answer;
+}
+
 /**
  * @param {object} deps Injectable for tests — in production they stay at
  *   the defaults.
  * @param {typeof Notification} [deps.notificationApi]
  * @param {() => AudioContext} [deps.audioContextFactory]
+ * @param {(content: object) => Promise<any>|null} [deps.showPersistent]
+ *   Shows the notification through the service worker instead of the page, or
+ *   returns null when this device cannot right now. Only the V3 passes it.
  */
 export function createBrowserNotifier({
   notificationApi = typeof Notification === 'undefined' ? null : Notification,
   audioContextFactory = defaultAudioContextFactory,
+  showPersistent = null,
 } = {}) {
   let audioContext = null;
   let unlocked = false;
@@ -80,11 +116,28 @@ export function createBrowserNotifier({
     return audioContext;
   }
 
+  function showFromPage({ title, body, tag }) {
+    if (!enabled) return null;
+    if (!notificationApi || notificationApi.permission !== 'granted') return null;
+    try {
+      // Without `renotify`: a new notification with the same `tag`
+      // silently replaces the previous one, which is exactly the "one
+      // notification per session" requested by the PO.
+      // `requireInteraction` keeps the alert in the OS notification center
+      // until dismissed by hand (no disappearing on its own).
+      return new notificationApi(title, { body, tag, requireInteraction: true });
+    } catch (e) {
+      console.warn('[notifier] falha ao criar a Web Notification', e);
+      return null;
+    }
+  }
+
   return {
     /** Called on the user's first gesture. Idempotent. */
     async unlock() {
       if (unlocked) return;
       unlocked = true;
+      const requestsBefore = permissionRequestCount(notificationApi);
       const context = ensureAudioContext();
       if (context?.state === 'suspended') {
         try {
@@ -95,9 +148,12 @@ export function createBrowserNotifier({
       }
       // 'default' = haven't asked yet. 'denied' is irreversible from
       // JavaScript — don't insist, the badge/title remains the warning.
-      if (notificationApi?.permission === 'default') {
+      // A request made while resume() was pending came from this same touch
+      // (on the button of the settings): asking again would insist too.
+      const alreadyAsked = permissionRequestCount(notificationApi) !== requestsBefore;
+      if (notificationApi?.permission === 'default' && !alreadyAsked) {
         try {
-          await notificationApi.requestPermission();
+          await requestNotificationPermission(notificationApi);
         } catch (e) {
           console.warn('[notifier] requestPermission falhou', e);
         }
@@ -128,21 +184,24 @@ export function createBrowserNotifier({
       }
     },
 
-    /** @param {{title: string, body: string, tag: string}} content */
-    notify({ title, body, tag }) {
-      if (!enabled) return null;
-      if (!notificationApi || notificationApi.permission !== 'granted') return null;
-      try {
-        // Without `renotify`: a new notification with the same `tag`
-        // silently replaces the previous one, which is exactly the "one
-        // notification per session" requested by the PO.
-        // `requireInteraction` keeps the alert in the OS notification center
-        // until dismissed by hand (no disappearing on its own).
-        return new notificationApi(title, { body, tag, requireInteraction: true });
-      } catch (e) {
-        console.warn('[notifier] falha ao criar a Web Notification', e);
-        return null;
-      }
+    /**
+     * @param {{title: string, body: string, tag: string}} content
+     * @param {(shown: Notification) => void} [options.onClick] only for the
+     *   notification created after `showPersistent` failed, when this call has
+     *   already returned.
+     * @returns {Notification|null} null also when the service worker shows it:
+     *   there is no object then, and the click belongs to sw.js.
+     */
+    notify(content, { onClick = null } = {}) {
+      if (!enabled || notificationApi?.permission !== 'granted') return null;
+      const delivery = showPersistent?.(content);
+      if (!delivery) return showFromPage(content);
+      delivery.catch((e) => {
+        console.warn('[notifier] o service worker não mostrou a notificação — usando a da página', e);
+        const shown = showFromPage(content);
+        if (shown && onClick) shown.onclick = () => onClick(shown);
+      });
+      return null;
     },
 
     get permission() {

@@ -1,5 +1,6 @@
 import { useNotificationSettings } from '../../../../hooks/useNotificationSettings.js'
 import Panel from '../../components/Panel/Panel.jsx'
+import PushSettings from './PushSettings.jsx'
 
 // The master notifications switch, the same value the V2 edits (the hook broadcasts every save, so the sound and the
 // browser notice follow without a reload; on by default).
@@ -31,6 +32,7 @@ export default function NotificationSettings() {
         Vale para a V2 e a V3: som, aviso do navegador, push e contador da aba.
       </p>
       {error ? <p role="alert" className="v3-type-body-sm v3-settings__error">{error}</p> : null}
+      <PushSettings notificationsOff={settings?.notifications_enabled === false} />
     </Panel>
   )
 }

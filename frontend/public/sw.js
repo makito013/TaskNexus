@@ -87,10 +87,17 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(focusOrOpen(sessionKey));
 });
 
+// How long an open page has to answer that it will show the chat itself.
+const OPEN_SESSION_TIMEOUT_MS = 3000;
+
 /**
  * Focuses an already-open TaskNexus window when there is one, and only opens
  * a new one otherwise — clicking the notification must never leave the user
  * with a second copy of the app.
+ *
+ * The page is asked to switch to the clicked chat by itself, because a
+ * navigation reloads it and loses the unsent drafts. A page that does not
+ * answer (the V2, a tab older than this, an app still loading) is navigated.
  *
  * `includeUncontrolled: true` matters: a tab loaded before this worker took
  * control is not "controlled" by it, and would be invisible here.
@@ -98,23 +105,62 @@ self.addEventListener('notificationclick', (event) => {
 async function focusOrOpen(sessionKey) {
   const url = sessionKey ? '/?session=' + encodeURIComponent(sessionKey) : '/';
   const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  for (const client of clientList) {
-    if ('focus' in client) {
-      // navigate() before focus so an already-open window switches to the
-      // clicked chat instead of staying on whatever was on screen. It can
-      // reject (cross-origin, or an unsupported browser) — focusing is the
-      // part that must not be lost, so the failure is swallowed.
-      if ('navigate' in client && sessionKey) {
-        try {
-          await client.navigate(url);
-        } catch (e) {
-          /* keeps the current URL and just focuses */
-        }
-      }
-      return client.focus();
-    }
+  const client = pickAppWindow(clientList);
+  if (!client) return self.clients.openWindow(url);
+
+  // First of all: the click only allows a focus for a short while.
+  try {
+    await client.focus();
+  } catch (e) {
+    /* the window stays behind, but must still switch to the chat */
   }
-  return self.clients.openWindow(url);
+  if (!sessionKey || (await askPageToOpen(client, sessionKey))) return;
+  if (!('navigate' in client)) return;
+  try {
+    await client.navigate(url);
+  } catch (e) {
+    /* cross-origin or unsupported: the window keeps its URL, focused */
+  }
+}
+
+/**
+ * The window to reuse: the focused one, else a visible one, else any. Embedded
+ * frames and files opened in a tab of their own (served under /api/) also show
+ * up as window clients, and must not be replaced by the chat.
+ */
+function pickAppWindow(clientList) {
+  const windows = clientList.filter((client) => {
+    if (!('focus' in client) || client.frameType === 'nested') return false;
+    return !client.url || !new URL(client.url).pathname.startsWith('/api/');
+  });
+  return (
+    windows.find((client) => client.focused) ||
+    windows.find((client) => client.visibilityState === 'visible') ||
+    windows[0]
+  );
+}
+
+/**
+ * Resolves to whether the page took the chat over. The message carries its
+ * own deadline, so a page that only wakes up after it does not act on a click
+ * that already became a navigation.
+ */
+function askPageToOpen(client, sessionKey) {
+  if (!('postMessage' in client)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const channel = new self.MessageChannel();
+    const timer = setTimeout(() => finish(false), OPEN_SESSION_TIMEOUT_MS);
+    const finish = (accepted) => {
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve(accepted);
+    };
+    channel.port1.onmessage = () => finish(true);
+    client.postMessage(
+      { type: 'open-session', session_key: sessionKey, expires_at: Date.now() + OPEN_SESSION_TIMEOUT_MS },
+      [channel.port2],
+    );
+  });
 }
 
 // ─── Subscription rotation ──────────────────────────────────────────────

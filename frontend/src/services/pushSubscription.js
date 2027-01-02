@@ -74,11 +74,42 @@ export function isPushSupported(nav = typeof navigator === 'undefined' ? null : 
 }
 
 /**
+ * Whether this is an iPhone or iPad with the app open in the browser, where
+ * push does not exist: it only works from the icon on the Home Screen.
+ */
+export function isIosOutsideInstalledApp(
+  nav = typeof navigator === 'undefined' ? null : navigator,
+  win = typeof window === 'undefined' ? null : window,
+) {
+  const userAgent = nav?.userAgent ?? '';
+  const isIos = /iPad|iPhone|iPod/.test(userAgent) ||
+    // An iPad says it is a Mac by default; no Mac has a touch screen.
+    (/Macintosh/.test(userAgent) && nav.maxTouchPoints > 1);
+  if (!isIos) return false;
+  const isInstalled = nav.standalone === true ||
+    Boolean(win?.matchMedia?.('(display-mode: standalone)')?.matches);
+  return !isInstalled;
+}
+
+/**
+ * Whether the subscription was made with the key the server has now. One made
+ * with another key (the server's database was created again) receives nothing.
+ * A browser that does not tell the key gets the benefit of the doubt.
+ */
+export function usesServerKey(subscription, publicKey) {
+  const key = subscription?.options?.applicationServerKey;
+  if (!key) return true;
+  const current = new Uint8Array(key);
+  const expected = urlBase64ToUint8Array(publicKey);
+  return current.length === expected.length && current.every((byte, i) => byte === expected[i]);
+}
+
+/**
  * The active ServiceWorkerRegistration.
  *
- * boot/bootV2.jsx registers the worker when the V2 boots (the V3 boot never
- * does, ADR-04) and discards the registration, so
- * there is no registration held anywhere in the React tree — this awaits
+ * boot/bootV2.jsx registers the worker when the V2 boots, and the V3 only when
+ * the person turns push on in its settings (ADR-04). Both discard the
+ * registration, so none is held anywhere in the React tree — this awaits
  * `navigator.serviceWorker.ready` instead of threading one through. That
  * promise resolves once the worker is active and never rejects; the timeout
  * exists because it also never resolves when registration silently failed
@@ -101,6 +132,46 @@ export async function getServiceWorkerRegistration({
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * The registration this device has right now, or null. Unlike the function
+ * above it never waits: most devices that open the V3 have no worker at all,
+ * and `ready` would hold them for the whole timeout.
+ */
+export async function getCurrentRegistration(
+  nav = typeof navigator === 'undefined' ? null : navigator,
+) {
+  if (typeof nav?.serviceWorker?.getRegistration !== 'function') return null;
+  try {
+    return (await nav.serviceWorker.getRegistration('/')) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Shows a notification of the open tab through the service worker, with the
+ * same options as the `push` listener of public/sw.js. Only notifications of
+ * the same registration replace each other by `tag`, so this is what keeps the
+ * tab and the push of one chat down to a single alert.
+ *
+ * Rejects when it cannot show it: the caller has another way to.
+ */
+export async function showWorkerNotification(
+  { title, body, tag },
+  { getRegistration = getCurrentRegistration } = {},
+) {
+  const registration = await getRegistration();
+  if (!registration?.active) throw new Error('No active service worker');
+  await registration.showNotification(title, {
+    body,
+    tag,
+    data: { session_key: tag },
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    requireInteraction: true,
+  });
 }
 
 /**
@@ -189,4 +260,31 @@ export async function unsubscribeFromPush(registration) {
     // has to go, so the endpoint is returned either way.
   }
   return endpoint;
+}
+
+/**
+ * Listens to the service worker asking this page to show a chat (a click on a
+ * notification, see focusOrOpen in public/sw.js). The answer goes out before
+ * the handler runs: without it in time the worker reloads the page, and the
+ * chat may still need a read of the lists before it can open.
+ *
+ * @param {(sessionKey: string) => void} handler
+ * @returns {() => void} stops listening.
+ */
+export function onOpenSessionMessage(
+  handler,
+  nav = typeof navigator === 'undefined' ? null : navigator,
+) {
+  const container = nav?.serviceWorker;
+  if (typeof container?.addEventListener !== 'function') return () => {};
+  const onMessage = (event) => {
+    const { type, session_key: sessionKey, expires_at: expiresAt } = event.data ?? {};
+    if (type !== 'open-session' || !sessionKey) return;
+    // Too late: the worker gave up on this page and is navigating it.
+    if (Date.now() >= expiresAt) return;
+    event.ports?.[0]?.postMessage({ type: 'open-session-accepted' });
+    handler(sessionKey);
+  };
+  container.addEventListener('message', onMessage);
+  return () => container.removeEventListener('message', onMessage);
 }
