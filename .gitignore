@@ -96,7 +96,8 @@ certs/
 # runtime, não faz parte do produto. Escopo mínimo: só attachments/.
 .escritorio/attachments/
 
-# Card file attachments from the Board (real user uploads, runtime data).
+# Card files from the Board: pictures and attachments (real user uploads, runtime data).
+backend/board_uploads/
 backend/board_attachments/
 
 # Chat rollback archives (backend/scripts/revert_chat_sessions.py): raw event and
