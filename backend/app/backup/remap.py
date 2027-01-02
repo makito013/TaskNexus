@@ -240,6 +240,7 @@ def apply_mappings(conn: sqlite3.Connection, mappings: list[PathMapping]) -> Rem
         for rule in rules:
             rewritten += _write_changes(conn, table, rule.column, lambda value: _rewrite_column(value, rule, mapper))
     rewritten += _write_changes(conn, "global_agents", "env", lambda value: _rewrite_env(value, mapper))
+    _write_changes(conn, "global_agents", "cmd", lambda value: _map_network_script(value, mapper))
     _forget_network_folders_of_chats(conn)
     return RemapResult(rewritten=rewritten, discarded_folders=tuple(discarded))
 
@@ -263,12 +264,20 @@ def _check_agents(conn: sqlite3.Connection, mapper: _Mapper) -> list[dict[str, s
         if is_network_path(text) and mapper(text) is None:
             refused.add(text)
 
-    for rule in PATH_COLUMNS["global_agents"]:
-        for _rowid, value in _values(conn, "global_agents", rule.column):
-            _rewrite_column(value, rule, check)
+    for _rowid, value in _values(conn, "global_agents", "cmd"):
+        for item in (_json(value, list) or [])[:2]:  # the codex agent is `node.exe codex.js`, and both are looked at
+            check(item)
     for _rowid, value in _values(conn, "global_agents", "env"):
         _rewrite_env(value, check)
     return [_problem(PathMapping(text, ""), "unc_or_device") for text in sorted(refused)]
+
+
+def _map_network_script(value: Any, mapper: _Mapper) -> str | None:
+    """An argument is not a path to rewrite (`PATH_COLUMNS`), except for the one `_check_agents` asked a mapping for."""
+    command = _json(value, list) or []
+    if len(command) < 2 or not is_network_path(command[1]) or (script := mapper(command[1])) is None:
+        return None
+    return json.dumps([command[0], script, *command[2:]])
 
 
 def _forget_network_folders_of_chats(conn: sqlite3.Connection) -> None:
@@ -277,8 +286,10 @@ def _forget_network_folders_of_chats(conn: sqlite3.Connection) -> None:
     _write_changes(conn, "chat_sessions", "cwd", lambda value: "" if is_network_path(value) else None)
 
     def without_network(value: Any) -> str | None:
-        folders = _json(value, list) or []
-        kept = [folder for folder in folders if not is_network_path(folder)]
+        folders = _json(value, list)
+        if folders is None:
+            return "[]"  # the app would go through the keys of an object as if they were folders
+        kept = [folder for folder in folders if isinstance(folder, str) and not is_network_path(folder)]
         return json.dumps(kept) if len(kept) < len(folders) else None
 
     _write_changes(conn, "chat_sessions", "add_dirs", without_network)
@@ -372,8 +383,10 @@ def _check_folders(mapper: _Mapper, folders: list[_Folder]) -> list[dict[str, st
         mapping, path = found or (PathMapping(folder.path, ""), folder.path)
         if mapping in problems:
             continue
+        if is_network_path(path):  # by its text alone, before anything would contact it
+            problems[mapping] = _problem(mapping, "unc_or_device")
+            continue
         try:
-            # A network path is refused by its text alone, before anything would contact it.
             validate_folder_path(path, policy)
         except FolderValidationError as exc:
             code = exc.problems[0].code

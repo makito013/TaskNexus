@@ -316,7 +316,7 @@ def test_a_chat_does_not_bring_a_folder_of_the_network(conn, monkeypatch, path):
 
 
 @pytest.mark.parametrize("column, value", [
-    ("cmd", lambda path: [path, "--verbose"]), ("env", lambda path: {"CLAUDE_CONFIG_DIR": path}),
+    ("cmd", lambda path: [path, "--verbose"]), ("cmd", lambda path: ["node", path]), ("env", lambda path: {"CLAUDE_CONFIG_DIR": path}),
 ])
 @pytest.mark.parametrize("path", NETWORK_PATHS)
 def test_an_agent_on_the_network_needs_a_folder_of_this_computer(conn, monkeypatch, column, value, path):
@@ -326,6 +326,34 @@ def test_an_agent_on_the_network_needs_a_folder_of_this_computer(conn, monkeypat
     (problem,) = _refused(conn)
 
     assert (problem["from_prefix"], problem["to_prefix"], problem["code"]) == (path, "", "unc_or_device")
+
+
+@pytest.mark.parametrize("path", NETWORK_PATHS)
+def test_a_project_on_the_network_needs_a_folder_of_this_computer(conn, monkeypatch, path):
+    _without_disk(monkeypatch)
+    _store_folder(conn, path)
+
+    assert [(problem["from_prefix"], problem["code"]) for problem in _refused(conn)] == [(path, "unc_or_device")]
+
+
+@pytest.mark.parametrize("stored", [lambda path: {path: 1}, lambda path: path, lambda path: [[path], {path: 1}]])
+def test_folders_of_a_chat_in_a_form_the_app_never_writes_are_dropped(conn, stored):
+    """The app would go through the keys of an object, or through the items of an item."""
+    conn.execute("UPDATE chat_sessions SET add_dirs = ?", (json.dumps(stored(NETWORK_PATHS[0])),))
+
+    apply_mappings(conn, [])
+
+    assert conn.execute("SELECT DISTINCT add_dirs FROM chat_sessions").fetchall() == [("[]",)]
+
+
+def test_the_script_of_an_agent_on_the_network_is_mapped_and_the_other_arguments_are_kept(conn, home):
+    conn.execute("UPDATE global_agents SET cmd = ? WHERE id = 'claude-1'",
+                 (json.dumps(["node", NETWORK_PATHS[0], "/flag"]),))
+
+    apply_mappings(conn, [PathMapping(NETWORK_PATHS[0], str(home / "codex.js"))])
+
+    (cmd,) = conn.execute("SELECT cmd FROM global_agents WHERE id = 'claude-1'").fetchone()
+    assert json.loads(cmd) == ["node", str(home / "codex.js"), "/flag"]
 
 
 @pytest.mark.parametrize("path", NETWORK_PATHS[:4])
