@@ -1,0 +1,5 @@
+{
+  "network": "Could not reach the server. Try again.",
+  "generic": "Could not complete the action. Try again.",
+  "detail": "Server detail: {{message}}"
+}

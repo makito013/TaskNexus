@@ -1,0 +1,7 @@
+{
+  "languageBoot": {
+    "failed": "Não foi possível carregar {{name}}. A tela abriu em português.",
+    "failedEnglish": "Could not load {{name}}. The app opened in Portuguese.",
+    "retry": "Tentar de novo / Try again"
+  }
+}

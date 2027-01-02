@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { isComposingEvent } from '../../../../utils/imeComposition.js'
 import Button from '../../components/Button/Button.jsx'
 import Chip from '../../components/Chip/Chip.jsx'
 import Dialog, { DialogIcon } from '../../components/Dialog/Dialog.jsx'
@@ -591,7 +592,7 @@ export default function ProjectDialog({
             onChange={(event) => { setAdding(event.target.value); setAddPreview(null); previewRef.current = null }}
             onBlur={onAddBlur}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') {
+              if (event.key === 'Enter' && !isComposingEvent(event)) {
                 event.preventDefault()
                 addTyped()
               }

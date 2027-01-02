@@ -1,0 +1,7 @@
+{
+  "common:missingText": "Last resort shown in place of a text that exists in no catalog. Never a key, never empty.",
+  "shell:languageBoot.failed": "Shown in pt-BR, when the texts of the chosen language could not be downloaded at start. {{name}} is the language.",
+  "shell:languageBoot.failedEnglish": "Shown after the sentence above for people who do not read Portuguese. English in every catalog.",
+  "shell:languageBoot.retry": "Bilingual in pt-BR on purpose: the button next to the two sentences above.",
+  "serverErrors:detail": "Shown below a generic error. {{message}} is the original text of the server, in whatever language it came."
+}

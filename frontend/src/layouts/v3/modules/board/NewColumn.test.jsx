@@ -33,6 +33,17 @@ describe('NewColumn', () => {
     expect(screen.getByRole('button', { name: '+ Nova coluna' })).toBeTruthy()
   })
 
+  it('leaves Enter and Escape to an input method that is composing', () => {
+    const { onCreate } = setup()
+    open()
+    fireEvent.change(field(), { target: { value: '列' } })
+    fireEvent.keyDown(field(), { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(field(), { key: 'Enter', keyCode: 229 })
+    fireEvent.keyDown(field(), { key: 'Escape', isComposing: true })
+    expect(onCreate).not.toHaveBeenCalled()
+    expect(field().value).toBe('列')
+  })
+
   it('Escape cancels, with no request, and the focus goes back to the button', () => {
     const { onCreate } = setup()
     open()

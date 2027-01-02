@@ -1,0 +1,5 @@
+{
+  "network": "Sem conexão com o servidor. Tente de novo.",
+  "generic": "Não foi possível concluir a ação. Tente de novo.",
+  "detail": "Detalhe do servidor: {{message}}"
+}

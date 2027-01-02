@@ -58,6 +58,13 @@ describe('CardSearchSelect', () => {
     expect(onChange).toHaveBeenCalledWith({ id: 7, title: 'Write docs', column: 'Doing' })
   })
 
+  it('does not pick with the Enter of an input method', async () => {
+    const onChange = await open()
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter', keyCode: 229 })
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('closes with Esc without picking', async () => {
     const onChange = await open()
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })

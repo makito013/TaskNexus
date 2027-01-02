@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { isComposingEvent } from '../../../../utils/imeComposition.js'
 import { dashboardText } from './dashboardText.js'
 
 export const GRID_ORIGINS = ['automations', 'projects']
@@ -16,7 +17,7 @@ export function NameField({ inputRef, value, max, problem, onChange, onSubmit })
   const id = useId()
   const length = nameLength(value)
   const onKeyDown = (event) => {
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+    if (event.key !== 'Enter' || isComposingEvent(event)) return
     event.preventDefault()
     onSubmit()
   }

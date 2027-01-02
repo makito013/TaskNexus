@@ -37,6 +37,7 @@ describe('Composer', () => {
     fireEvent.keyDown(box(), { key: 'Enter', shiftKey: true })
     expect(onSend).not.toHaveBeenCalled()
     fireEvent.keyDown(box(), { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(box(), { key: 'Enter', keyCode: 229 })
     expect(onSend).not.toHaveBeenCalled()
     fireEvent.keyDown(box(), { key: 'Enter' })
     expect(onSend).toHaveBeenCalledTimes(1)
@@ -266,6 +267,25 @@ describe('Composer "/" menu', () => {
     // typing again reopens it
     type('/mod')
     expect(screen.getByRole('listbox')).toBeTruthy()
+  })
+
+  it.each([
+    ['isComposing with the menu', '/mo', { isComposing: true }],
+    ['keyCode 229 with the menu', '/mo', { keyCode: 229 }],
+    ['isComposing with no menu', 'oi', { isComposing: true }],
+    ['keyCode 229 with no menu', 'oi', { keyCode: 229 }],
+  ])('Esc of the input method never reaches the chat, where it interrupts the turn (%s)', (_, initial, composing) => {
+    const onPanelKeyDown = vi.fn()
+    render(<div onKeyDown={onPanelKeyDown}><Harness initial={initial} running /></div>)
+    fireEvent.keyDown(box(), { key: 'Escape', ...composing })
+    expect(onPanelKeyDown).not.toHaveBeenCalled()
+  })
+
+  it('a plain Esc with no menu still reaches the chat', () => {
+    const onPanelKeyDown = vi.fn()
+    render(<div onKeyDown={onPanelKeyDown}><Harness initial="oi" running /></div>)
+    fireEvent.keyDown(box(), { key: 'Escape' })
+    expect(onPanelKeyDown).toHaveBeenCalledTimes(1)
   })
 
   it('Esc with no menu is left alone', () => {
