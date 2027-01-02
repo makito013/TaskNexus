@@ -11,6 +11,9 @@ const PACKAGE_JSON = JSON.parse(
 const RUNTIME_DEPENDENCIES = Object.keys(PACKAGE_JSON.dependencies)
 // Test files inside layouts/v3 may also use the test toolchain.
 const TEST_ONLY_PACKAGES = ['vitest', '@testing-library/react', '@testing-library/dom']
+// Helpers of the tests that live beside them, without a test name: they may use the test packages too, and no production
+// file may import them (checked below). By exact path, so a new one is a decision.
+const V3_TEST_HELPERS = ['layouts/v3/modules/chat/chatTestKit.js']
 // Directories of src/ that layouts/v3 may reach into (besides itself).
 const ALLOWED_SRC_DIRS = ['services', 'hooks', 'utils', 'terminal', 'i18n']
 // Test files (never production code) may also use the shared test helpers in
@@ -58,9 +61,14 @@ function isTestFile(file) {
   return /\.test\.(js|jsx)$/.test(file)
 }
 
+function isTestHelper(file) {
+  return V3_TEST_HELPERS.includes(path.relative(SRC_DIR, file).split(path.sep).join('/'))
+}
+
 // Violations of the rules for a file that lives inside layouts/v3.
 export function violationsForV3File(file, source) {
   const problems = []
+  const usesTestPackages = isTestFile(file) || isTestHelper(file)
   for (const { specifier } of extractImports(source)) {
     if (specifier.startsWith('.')) {
       const target = toSrcRelative(file, specifier)
@@ -83,7 +91,7 @@ export function violationsForV3File(file, source) {
         : specifier.split('/')[0]
       const allowed =
         RUNTIME_DEPENDENCIES.includes(packageName) ||
-        (isTestFile(file) && TEST_ONLY_PACKAGES.includes(packageName)) ||
+        (usesTestPackages && TEST_ONLY_PACKAGES.includes(packageName)) ||
         (isTestFile(file) && specifier.startsWith('node:'))
       if (!allowed) problems.push(`${specifier} is not a listed dependency`)
     }
@@ -196,6 +204,26 @@ describe('layouts/v3 boundaries', () => {
       '../../test/fixedPositioningScan.js is outside the allowed directories',
       '../../../scripts/generate-v3-tokens.mjs is outside the allowed directories',
     ])
+  })
+
+  it('lets a listed test helper use the test packages, and nothing else a production file may not', () => {
+    const helper = path.join(SRC_DIR, V3_TEST_HELPERS[0])
+    const source = "import { within } from '@testing-library/react'"
+    expect(violationsForV3File(helper, source)).toEqual([])
+    expect(violationsForV3File(path.join(V3_DIR, 'Fake.jsx'), source)).toEqual(['@testing-library/react is not a listed dependency'])
+    expect(violationsForV3File(helper, "import lodash from 'lodash'")).toEqual(['lodash is not a listed dependency'])
+  })
+
+  it('only tests import a test helper', () => {
+    const importers = []
+    for (const file of ALL_SOURCE_FILES.filter((candidate) => !isTestFile(candidate))) {
+      for (const { specifier } of extractImports(readFileSync(file, 'utf8'))) {
+        if (specifier.startsWith('.') && V3_TEST_HELPERS.includes(toSrcRelative(file, specifier))) {
+          importers.push(path.relative(SRC_DIR, file).split(path.sep).join('/'))
+        }
+      }
+    }
+    expect(importers).toEqual([])
   })
 
   it('would flag a forbidden import', () => {
