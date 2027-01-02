@@ -63,6 +63,12 @@ export function t(key, options) {
   return instance.t(key, options)
 }
 
+// The texts of a group of a namespace, in the language on the screen ({} when there is none). For names that come from the
+// server: the caller looks one up with Object.hasOwn, never by building a key from it.
+export function textsOf(namespace, group) {
+  return instance.getResource(getLanguage(), namespace, group) ?? {}
+}
+
 // The language on the screen (which is not the one chosen when its catalog failed to load).
 export function getLanguage() {
   return instance.language
