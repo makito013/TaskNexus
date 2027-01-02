@@ -196,6 +196,35 @@ describe('who opens with the transition', () => {
     expect(document.activeElement).toBe(title())
   })
 
+  it('a push clicked over Projetos opens the chat without the transition under reduced motion, and React accepts it', async () => {
+    const worker = new EventTarget()
+    Object.defineProperty(navigator, 'serviceWorker', { value: worker, configurable: true })
+    const errors = vi.spyOn(console, 'error')
+    reducedMotion = true
+    boxes = {
+      '.v3-main-column': box(0, 800),
+      [LIST]: box(100, 600, 272),
+      '.v3-ws-chats a[href]': box(420, 40),
+      '.v3-chat-row__link[aria-current="true"]': box(700, 40, 272),
+    }
+    try {
+      await start('/projects')
+      errors.mockClear()
+      await act(async () => {
+        worker.dispatchEvent(Object.assign(new Event('message'), {
+          data: { type: 'open-session', session_key: A.session_key, expires_at: Date.now() + 3000 }, ports: [],
+        }))
+      })
+      await settle()
+    } finally {
+      delete navigator.serviceWorker
+    }
+    expect(at()).toBe(addressOf(A))
+    expect(transitions).toHaveLength(0)
+    expect(list().scrollTop).toBe(280)
+    expect(errors.mock.calls.flat().join(' ')).not.toContain('flushSync')
+  })
+
   it('a session opened inside "Gerenciar pastas" does not', async () => {
     await start('/projects')
     await press(main().getByRole('button', { name: 'Gerenciar pastas' }))

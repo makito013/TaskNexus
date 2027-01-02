@@ -15,12 +15,24 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // Resolved from the Vitest root (frontend/), not from import.meta.url: under
 // the jsdom environment import.meta.url is an http:// URL, which
 // fileURLToPath refuses.
 const SW_SOURCE = readFileSync(resolve(process.cwd(), 'public/sw.js'), 'utf-8');
+
+/** Two linked ports that deliver at once: the real ones do not follow fake
+ * timers. */
+class FakeMessageChannel {
+  constructor() {
+    const port = () => ({ onmessage: null, close: vi.fn() });
+    this.port1 = port();
+    this.port2 = port();
+    this.port1.postMessage = (data) => this.port2.onmessage?.({ data });
+    this.port2.postMessage = (data) => this.port1.onmessage?.({ data });
+  }
+}
 
 /** Minimal ServiceWorkerGlobalScope stub: captures every registered listener
  * so the tests can invoke them directly. */
@@ -43,6 +55,7 @@ function createServiceWorkerScope({ windowClients = [] } = {}) {
     atob: (value) => Buffer.from(value, 'base64').toString('binary'),
     navigator: { userAgent: 'TestBrowser/1.0' },
     Uint8Array,
+    MessageChannel: FakeMessageChannel,
   };
   // eslint-disable-next-line no-new-func
   new Function('self', 'fetch', 'Uint8Array', SW_SOURCE)(scope, scope.fetch, Uint8Array);
@@ -255,6 +268,106 @@ describe('sw.js — notificationclick listener', () => {
     await Promise.all(event.waited);
 
     expect(event.notification.close).toHaveBeenCalled();
+  });
+});
+
+describe('sw.js — notificationclick hands the chat over to the open page', () => {
+  const APP_URL = 'https://host.ts.net/projects';
+  const SESSION_URL = '/?session=p%3A%3Aa';
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** `answers`: whether the page accepts the message. */
+  function windowClient({ answers = true, ...extra } = {}) {
+    return {
+      url: APP_URL,
+      frameType: 'top-level',
+      focus: vi.fn().mockResolvedValue(undefined),
+      navigate: vi.fn().mockResolvedValue(undefined),
+      postMessage: vi.fn((message, [port]) => { if (answers) port.postMessage({}); }),
+      ...extra,
+    };
+  }
+
+  function click(windowClients, data = { session_key: 'p::a' }) {
+    const scope = createServiceWorkerScope({ windowClients });
+    const event = notificationClickEvent(data);
+    scope.listeners.notificationclick(event);
+    return { scope, done: Promise.all(event.waited) };
+  }
+
+  it('focuses first, sends the chat with its deadline, and does not reload the page that answers', async () => {
+    const client = windowClient();
+    const { scope, done } = click([client]);
+    await done;
+
+    expect(client.postMessage.mock.calls[0][0]).toEqual({
+      type: 'open-session', session_key: 'p::a', expires_at: Date.now() + 3000,
+    });
+    expect(client.focus.mock.invocationCallOrder[0]).toBeLessThan(client.postMessage.mock.invocationCallOrder[0]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(client.navigate).not.toHaveBeenCalled();
+    expect(scope.clients.openWindow).not.toHaveBeenCalled();
+  });
+
+  it('navigates only after 3 s without an answer', async () => {
+    const client = windowClient({ answers: false });
+    const { done } = click([client]);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(client.navigate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(client.navigate).toHaveBeenCalledWith(SESSION_URL);
+  });
+
+  it('an answer that arrives after the deadline changes nothing', async () => {
+    const client = windowClient({ answers: false });
+    const { done } = click([client]);
+    await vi.advanceTimersByTimeAsync(3000);
+    await done;
+    client.postMessage.mock.calls[0][1][0].postMessage({});
+    expect(client.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('still hands the chat over when focus() rejects', async () => {
+    const client = windowClient({ focus: vi.fn().mockRejectedValue(new Error('not allowed')) });
+    await click([client]).done;
+    expect(client.postMessage).toHaveBeenCalledTimes(1);
+    expect(client.navigate).not.toHaveBeenCalled();
+  });
+
+  it('only focuses when the notification carries no session key', async () => {
+    const client = windowClient();
+    await click([client], {}).done;
+    expect(client.focus).toHaveBeenCalledTimes(1);
+    expect(client.postMessage).not.toHaveBeenCalled();
+    expect(client.navigate).not.toHaveBeenCalled();
+  });
+
+  it('never reuses an embedded frame or a file opened in its own tab', async () => {
+    const frame = windowClient({ frameType: 'nested', focused: true });
+    const file = windowClient({ url: 'https://host.ts.net/api/viewer/1/f/a.pdf', focused: true });
+    const app = windowClient();
+    await click([frame, file, app]).done;
+    expect(app.postMessage).toHaveBeenCalledTimes(1);
+
+    const { scope, done } = click([frame, file]);
+    await done;
+    expect(scope.clients.openWindow).toHaveBeenCalledWith(SESSION_URL);
+    expect(frame.focus).not.toHaveBeenCalled();
+    expect(file.focus).not.toHaveBeenCalled();
+  });
+
+  it('prefers the focused window, then a visible one', async () => {
+    const hidden = windowClient({ visibilityState: 'hidden' });
+    const visible = windowClient({ visibilityState: 'visible' });
+    const focused = windowClient({ visibilityState: 'visible', focused: true });
+    await click([hidden, visible, focused]).done;
+    expect(focused.focus).toHaveBeenCalledTimes(1);
+    await click([hidden, visible]).done;
+    expect(visible.focus).toHaveBeenCalledTimes(1);
+    expect(hidden.focus).not.toHaveBeenCalled();
   });
 });
 

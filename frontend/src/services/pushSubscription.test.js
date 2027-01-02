@@ -12,6 +12,7 @@ import {
   getExistingSubscription,
   subscribeToPush,
   unsubscribeFromPush,
+  onOpenSessionMessage,
 } from './pushSubscription.js';
 
 function fakeSubscription({
@@ -206,5 +207,39 @@ describe('unsubscribeFromPush', () => {
     });
     const registration = fakeRegistration({ existing: subscription });
     expect(await unsubscribeFromPush(registration)).toBe('https://push.example/device-a');
+  });
+});
+
+describe('onOpenSessionMessage', () => {
+  const message = (data, ports = []) => Object.assign(new Event('message'), { data, ports });
+  const openSession = (extra = {}) => ({
+    type: 'open-session', session_key: 'p::a', expires_at: Date.now() + 3000, ...extra,
+  });
+
+  it('answers before it runs the handler, and stops when asked to', () => {
+    const container = new EventTarget();
+    const order = [];
+    const port = { postMessage: () => order.push('answer') };
+    const stop = onOpenSessionMessage((key) => order.push(key), { serviceWorker: container });
+    container.dispatchEvent(message(openSession(), [port]));
+    expect(order).toEqual(['answer', 'p::a']);
+    stop();
+    container.dispatchEvent(message(openSession(), [port]));
+    expect(order).toHaveLength(2);
+  });
+
+  it('ignores a late message and any other one', () => {
+    const container = new EventTarget();
+    const handler = vi.fn();
+    onOpenSessionMessage(handler, { serviceWorker: container });
+    container.dispatchEvent(message(openSession({ expires_at: Date.now() - 1 })));
+    container.dispatchEvent(message({ type: 'other', session_key: 'p::a' }));
+    container.dispatchEvent(message(null));
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('does nothing without a service worker container that has events', () => {
+    expect(() => onOpenSessionMessage(vi.fn(), null)()).not.toThrow();
+    expect(() => onOpenSessionMessage(vi.fn(), { serviceWorker: { register: vi.fn() } })()).not.toThrow();
   });
 });

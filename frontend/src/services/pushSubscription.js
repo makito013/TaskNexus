@@ -190,3 +190,30 @@ export async function unsubscribeFromPush(registration) {
   }
   return endpoint;
 }
+
+/**
+ * Listens to the service worker asking this page to show a chat (a click on a
+ * notification, see focusOrOpen in public/sw.js). The answer goes out before
+ * the handler runs: without it in time the worker reloads the page, and the
+ * chat may still need a read of the lists before it can open.
+ *
+ * @param {(sessionKey: string) => void} handler
+ * @returns {() => void} stops listening.
+ */
+export function onOpenSessionMessage(
+  handler,
+  nav = typeof navigator === 'undefined' ? null : navigator,
+) {
+  const container = nav?.serviceWorker;
+  if (typeof container?.addEventListener !== 'function') return () => {};
+  const onMessage = (event) => {
+    const { type, session_key: sessionKey, expires_at: expiresAt } = event.data ?? {};
+    if (type !== 'open-session' || !sessionKey) return;
+    // Too late: the worker gave up on this page and is navigating it.
+    if (Date.now() >= expiresAt) return;
+    event.ports?.[0]?.postMessage({ type: 'open-session-accepted' });
+    handler(sessionKey);
+  };
+  container.addEventListener('message', onMessage);
+  return () => container.removeEventListener('message', onMessage);
+}
