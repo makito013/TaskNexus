@@ -52,6 +52,9 @@ export const backupApi = {
   ),
   // { last_import: null | { imported_at, secrets_status, agents_to_reconfigure: [{ id, name }] } }
   fetchLastImport: () => request('/last-import'),
+  // pending: the confirmed import the next restart applies (or null), with what its notices need.
+  // last_error: { failed_at } when the last restart could not apply one (or null).
+  fetchImportState: () => request('/import-state'),
   // Also takes back a confirmed import, until the server restarts.
   discardImport: (stagingId) => request(`/imports/${segment(stagingId)}`, { method: 'DELETE' }),
 }

@@ -49,9 +49,23 @@ export function useBackupImport() {
   // What was checked and not confirmed holds readable tokens on the server, so it never outlives the screen. Discarding
   // also undoes a confirmed import: the id leaves this ref the moment the confirmation is asked.
   const unconfirmedRef = useRef(null)
+  const startedRef = useRef(false)
+
+  // An import confirmed earlier, on this screen or on another one, still waits for the restart: it is what to show.
+  const showPending = async ({ unless = () => false } = {}) => {
+    const { pending } = await backupApi.fetchImportState().catch(() => ({ pending: null }))
+    if (!pending || !mountedRef.current || unless()) return false
+    unconfirmedRef.current = null
+    setReview(pending)
+    setRows([])
+    setConfirmed(pending)
+    setPhase('confirmed')
+    return true
+  }
 
   useEffect(() => {
     mountedRef.current = true
+    showPending({ unless: () => startedRef.current })
     return () => {
       mountedRef.current = false
       if (unconfirmedRef.current) quietly(backupApi.discardImport(unconfirmedRef.current))
@@ -83,6 +97,7 @@ export function useBackupImport() {
   }
 
   const check = () => run('check', async () => {
+    startedRef.current = true
     // The server refuses by the announced size, without reading: to the browser that can look like a lost connection.
     if (file.size > MAX_UPLOAD_BYTES) {
       setMessage({ result: '', error: TOO_LARGE })
@@ -160,6 +175,8 @@ export function useBackupImport() {
       backToForm(wasConfirmed ? { error: NOT_PENDING } : {})
       return
     }
+    // Another import may be waiting: then "nothing was changed" would not be true for long.
+    if (await showPending()) return
     if (mountedRef.current) backToForm({ result: wasConfirmed ? 'Importação desfeita. Nada foi alterado.' : 'Importação cancelada. Nada foi alterado.' })
   })
 

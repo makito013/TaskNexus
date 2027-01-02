@@ -21,6 +21,8 @@ export const DOWNLOAD_STARTED = 'O download começou. O arquivo já não fica no
 export const REPLACE_WARNING = 'Os dados atuais deste TaskNexus serão trocados pelos do backup quando o servidor reiniciar.'
 export const REPLACE_COPY = 'Uma cópia dos dados atuais fica no servidor, na pasta de backups. O que for criado até o reinício fica só nessa cópia.'
 export const LAST_IMPORT_TITLE = 'Falta concluir a última importação.'
+export const FAILED_IMPORT_TITLE = 'A última importação não pôde ser aplicada.'
+export const FAILED_IMPORT_TEXT = 'Os dados anteriores continuam em uso. Para tentar de novo, envie o backup outra vez. A causa está no log do servidor.'
 export const RESTART_FALLBACK = 'Reinicie o servidor (deploy) para aplicar a importação.'
 export const MAPPING_HELP = 'Diga onde cada pasta fica neste computador. Em branco, o caminho continua como está no backup.'
 
@@ -73,7 +75,7 @@ export function reconfigureNotices({ secrets_status: status, agents_to_reconfigu
   if (status === 'ok') return []
   const notices = []
   if (agents?.length > 0) {
-    notices.push(`Reconfigure os tokens e as variáveis na tela de Agentes: ${agents.map((agent) => agent.name).join(', ')}.`)
+    notices.push(`Reconfigure os tokens e as variáveis na tela de Agentes, no layout V2: ${agents.map((agent) => agent.name).join(', ')}.`)
   }
   notices.push('Ative de novo as notificações em cada celular ou navegador: a chave delas muda com esta importação.')
   return notices

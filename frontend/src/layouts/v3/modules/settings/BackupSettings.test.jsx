@@ -44,6 +44,7 @@ beforeEach(() => {
   vi.spyOn(backupApi, 'stageImport').mockResolvedValue(stagedOf())
   vi.spyOn(backupApi, 'confirmImport').mockResolvedValue(CONFIRMED)
   vi.spyOn(backupApi, 'fetchLastImport').mockResolvedValue({ last_import: null })
+  vi.spyOn(backupApi, 'fetchImportState').mockResolvedValue({ pending: null, last_error: null })
   vi.spyOn(backupApi, 'discardImport').mockResolvedValue({ status: 'discarded' })
 })
 afterEach(() => {
@@ -187,11 +188,11 @@ describe('importing', () => {
     expect(backupApi.stageImport.mock.calls[0][1]).toBe('correct horse')
     const text = () => screen.getByRole('region', { name: 'Importar' }).textContent
     expect(importPart().getAllByRole('definition').map((node) => node.textContent)).toEqual(['12', '3', '1', '2', '4', '5', '6'])
-    for (const part of ['A senha não confere', 'tela de Agentes: Dev.', '2 automações com gatilho vêm desligadas', '1 execução que não tinha terminado vem encerrada', '3 arquivos de cards já não existiam', 'PROJECTS_DEPTH=2', '2 projetos, 1 chat. Não existe neste computador.']) {
+    for (const part of ['A senha não confere', 'tela de Agentes, no layout V2: Dev.', '2 automações com gatilho vêm desligadas', '1 execução que não tinha terminado vem encerrada', '3 arquivos de cards já não existiam', 'PROJECTS_DEPTH=2', '2 projetos, 1 chat. Não existe neste computador.']) {
       expect(text()).toContain(part)
     }
     await confirmReplace()
-    for (const part of ['Falta reiniciar o servidor.', CONFIRMED.restart_hint, 'tela de Agentes: Dev.', 'Ative de novo as notificações', '2 automações com gatilho vêm desligadas', '1 execução', CONFIRMED.pre_import_dir]) {
+    for (const part of ['Falta reiniciar o servidor.', CONFIRMED.restart_hint, 'tela de Agentes, no layout V2: Dev.', 'Ative de novo as notificações', '2 automações com gatilho vêm desligadas', '1 execução', CONFIRMED.pre_import_dir]) {
       expect(text()).toContain(part)
     }
     expect(document.activeElement.textContent).toBe('Importar')
@@ -268,6 +269,47 @@ describe('importing', () => {
     expect(importPart().getByRole('status').textContent).toContain('Importação desfeita')
   })
 
+  describe('with an import already waiting for the restart', () => {
+    const PENDING = {
+      staging_id: 'earlier', confirmed_at: 1798800000, secrets_status: 'wrong_password', agents_to_reconfigure: [{ id: 'a', name: 'Dev' }],
+      ended_runs: 0, disabled_automations: 2, discarded_folders: [], pre_import_dir: '/data/backups/pre-import-0',
+    }
+    const pendingIs = (pending) => backupApi.fetchImportState.mockResolvedValue({ pending, last_error: null })
+
+    it('shows it instead of the form, keeps it when leaving and can undo it', async () => {
+      pendingIs(PENDING)
+      const view = await open()
+      const text = screen.getByRole('region', { name: 'Importar' }).textContent
+      for (const part of ['Falta reiniciar o servidor.', PENDING.pre_import_dir, 'layout V2: Dev.', '2 automações com gatilho']) expect(text).toContain(part)
+      expect(screen.queryByRole('button', { name: 'Conferir backup' })).toBeNull()
+      view.unmount()
+      expect(backupApi.discardImport).not.toHaveBeenCalled()
+
+      await open()
+      pendingIs(null)
+      await click('Desfazer importação')
+      expect(backupApi.discardImport).toHaveBeenCalledWith('earlier')
+      expect(button('Conferir backup')).toBeTruthy()
+    })
+
+    it('does not say that nothing changes when another one is cancelled', async () => {
+      await openReview()
+      pendingIs(PENDING)
+      await click('Cancelar')
+      expect(backupApi.discardImport).toHaveBeenCalledWith('s1')
+      expect(screen.queryByText(/Nada foi alterado/)).toBeNull()
+      expect(button('Desfazer importação')).toBeTruthy()
+    })
+
+    it('does not take the place of a check that already started', async () => {
+      let answer
+      backupApi.fetchImportState.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+      await openReview()
+      await settle(() => answer({ pending: PENDING, last_error: null }))
+      expect(button('Importar')).toBeTruthy()
+    })
+  })
+
   describe('leaving the screen', () => {
     it('discards what was only checked', async () => {
       const view = await openReview()
@@ -306,7 +348,7 @@ describe('after the restart', () => {
   it('names the agents to configure again and asks to turn the notifications on, until it is dismissed', async () => {
     lastImportIs()
     const view = await open()
-    expect(screen.getByText(/tela de Agentes: Dev, QA\./)).toBeTruthy()
+    expect(screen.getByText(/tela de Agentes, no layout V2: Dev, QA\./)).toBeTruthy()
     expect(screen.getByText(/Ative de novo as notificações em cada celular/)).toBeTruthy()
     await click('Entendi')
     expect(screen.queryByText(/Dev, QA/)).toBeNull()
@@ -319,6 +361,18 @@ describe('after the restart', () => {
     lastImportIs({ imported_at: 1798900000 })
     await open()
     expect(screen.getByText(/Dev, QA/)).toBeTruthy()
+  })
+
+  it('says that an import could not be applied, until it is dismissed', async () => {
+    backupApi.fetchImportState.mockResolvedValue({ pending: null, last_error: { failed_at: 5 } })
+    const view = await open()
+    expect(screen.getByText(/não pôde ser aplicada/)).toBeTruthy()
+    expect(screen.getByText(/Os dados anteriores continuam em uso/)).toBeTruthy()
+    await click('Entendi')
+    expect(screen.queryByText(/não pôde ser aplicada/)).toBeNull()
+    view.unmount()
+    await open()
+    expect(screen.queryByText(/não pôde ser aplicada/)).toBeNull()
   })
 
   it('still speaks of the notifications when every agent is ready', async () => {

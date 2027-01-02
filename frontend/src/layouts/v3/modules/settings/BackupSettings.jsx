@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useBackupExport } from '../../../../hooks/useBackupExport.js'
 import { useBackupImport, useCanImport } from '../../../../hooks/useBackupImport.js'
-import { useLastImport } from '../../../../hooks/useLastImport.js'
+import { useFailedImport, useLastImport } from '../../../../hooks/useLastImport.js'
 import {
-  DOWNLOAD_STARTED, EXPORT_INTRO, EXPORT_PRIVACY, IMPORT_INTRO, IMPORT_PASSWORD_HELP, LAST_IMPORT_TITLE,
+  DOWNLOAD_STARTED, EXPORT_INTRO, EXPORT_PRIVACY, FAILED_IMPORT_TEXT, FAILED_IMPORT_TITLE, IMPORT_INTRO, IMPORT_PASSWORD_HELP, LAST_IMPORT_TITLE,
   MAPPING_HELP, REPLACE_COPY, REPLACE_WARNING, RESTART_FALLBACK, automationNotices, countRows, exportMissingText, originText,
   passwordErrors, pathItemsText, reconfigureNotices, reviewNotices,
 } from '../../../../utils/backupText.js'
@@ -333,6 +333,21 @@ function ImportSection() {
   )
 }
 
+// It goes away with its notice: the focus goes to the title of the panel.
+function DismissButton({ onDismiss }) {
+  return (
+    <Button
+      className="v3-settings__notice-button"
+      onClick={() => {
+        document.getElementById('v3-settings-backup')?.focus()
+        onDismiss()
+      }}
+    >
+      Entendi
+    </Button>
+  )
+}
+
 // After the restart: what the import could not bring.
 function LastImport() {
   const { lastImport, seen, dismiss } = useLastImport()
@@ -342,15 +357,19 @@ function LastImport() {
     <Notice>
       <p><b>{LAST_IMPORT_TITLE}</b></p>
       {notices.map((text) => <p key={text}>{text}</p>)}
-      <Button
-        className="v3-settings__notice-button"
-        onClick={() => {
-          document.getElementById('v3-settings-backup')?.focus()
-          dismiss()
-        }}
-      >
-        Entendi
-      </Button>
+      <DismissButton onDismiss={dismiss} />
+    </Notice>
+  )
+}
+
+function FailedImport() {
+  const { failed, dismiss } = useFailedImport()
+  if (!failed) return null
+  return (
+    <Notice>
+      <p><b>{FAILED_IMPORT_TITLE}</b></p>
+      <p>{FAILED_IMPORT_TEXT}</p>
+      <DismissButton onDismiss={dismiss} />
     </Notice>
   )
 }
@@ -361,6 +380,7 @@ export default function BackupSettings() {
   return (
     <Panel as="section" className="v3-settings__panel" aria-labelledby="v3-settings-backup">
       <h2 id="v3-settings-backup" tabIndex={-1} className="v3-type-title-sm v3-settings__title">Backup</h2>
+      <FailedImport />
       <LastImport />
       <ExportSection />
       {canImport ? <ImportSection /> : null}

@@ -3,9 +3,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useBackupExport } from '../hooks/useBackupExport.js';
 import { useBackupImport, useCanImport } from '../hooks/useBackupImport.js';
-import { useLastImport } from '../hooks/useLastImport.js';
+import { useFailedImport, useLastImport } from '../hooks/useLastImport.js';
 import {
-  DOWNLOAD_STARTED, EXPORT_INTRO, EXPORT_PRIVACY, IMPORT_INTRO, IMPORT_PASSWORD_HELP, LAST_IMPORT_TITLE,
+  DOWNLOAD_STARTED, EXPORT_INTRO, EXPORT_PRIVACY, FAILED_IMPORT_TEXT, FAILED_IMPORT_TITLE, IMPORT_INTRO, IMPORT_PASSWORD_HELP, LAST_IMPORT_TITLE,
   MAPPING_HELP, REPLACE_COPY, REPLACE_WARNING, RESTART_FALLBACK, automationNotices, countRows, exportMissingText, originText,
   passwordErrors, pathItemsText, reconfigureNotices, reviewNotices,
 } from '../utils/backupText.js';
@@ -232,11 +232,23 @@ function LastImport() {
   );
 }
 
+function FailedImport() {
+  const { failed, dismiss } = useFailedImport();
+  if (!failed) return null;
+  return (
+    <>
+      <Notices items={[FAILED_IMPORT_TITLE, FAILED_IMPORT_TEXT]} />
+      <button type="button" style={styles.button} onClick={dismiss}>Entendi</button>
+    </>
+  );
+}
+
 export function BackupSettings() {
   const canImport = useCanImport();
   return (
     <div style={styles.wrap}>
       <div style={styles.heading}>Backup</div>
+      <FailedImport />
       <LastImport />
       <ExportPart />
       {canImport && <ImportPart />}

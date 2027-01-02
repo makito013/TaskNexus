@@ -19,6 +19,7 @@ describe('BackupSettings (V2)', () => {
     vi.spyOn(backupApi, 'stageImport').mockResolvedValue(STAGED)
     vi.spyOn(backupApi, 'confirmImport').mockResolvedValue({ restart_hint: 'Reinicie o servidor.', pre_import_dir: '/b/pre', discarded_folders: [] })
     vi.spyOn(backupApi, 'fetchLastImport').mockResolvedValue({ last_import: null })
+    vi.spyOn(backupApi, 'fetchImportState').mockResolvedValue({ pending: null, last_error: null })
     vi.spyOn(backupApi, 'discardImport').mockResolvedValue({})
     vi.spyOn(backupApi, 'startExport').mockResolvedValue({ export_id: 'e1' })
     vi.spyOn(backupApi, 'fetchExport').mockResolvedValue({ status: 'ready', progress: 1, size_bytes: 1024, missing_files: 0 })
@@ -47,11 +48,23 @@ describe('BackupSettings (V2)', () => {
     })
     render(<BackupSettings />)
     await settle()
-    expect(screen.getByText(/tela de Agentes: Dev\./)).toBeTruthy()
+    expect(screen.getByText(/tela de Agentes, no layout V2: Dev\./)).toBeTruthy()
     expect(screen.getByText(/Ative de novo as notificações/)).toBeTruthy()
     await click('Entendi')
     expect(screen.queryByText(/tela de Agentes/)).toBeNull()
     window.localStorage.clear()
+  })
+
+  it('shows the import that waits for the restart and the one that could not be applied', async () => {
+    backupApi.fetchImportState.mockResolvedValue({
+      pending: { staging_id: 'p', secrets_status: 'ok', ended_runs: 0, disabled_automations: 0, discarded_folders: [], pre_import_dir: '/b/pre-0' },
+      last_error: { failed_at: 5 },
+    })
+    render(<BackupSettings />)
+    await settle()
+    expect(screen.getByRole('button', { name: 'Desfazer importação' })).toBeTruthy()
+    expect(screen.getByText(/\/b\/pre-0/)).toBeTruthy()
+    expect(screen.getByText(/não pôde ser aplicada/)).toBeTruthy()
   })
 
   it('imports only after the replacement is confirmed, and keeps saying what was turned off', async () => {
