@@ -85,9 +85,6 @@ _SCHEMA = (
         updated_at REAL NOT NULL,
         cancel_requested_at REAL
     )""",
-    # One active run per (automation, card): atomic, so two clicks never start two runs (RF17).
-    """CREATE UNIQUE INDEX IF NOT EXISTS ux_automation_runs_active_pair ON automation_runs(automation_id, card_id)
-       WHERE card_id IS NOT NULL AND status IN ('queued','running','waiting_retry')""",
     """CREATE UNIQUE INDEX IF NOT EXISTS ux_automation_runs_dedupe ON automation_runs(dedupe_key)
        WHERE dedupe_key IS NOT NULL""",
     "CREATE INDEX IF NOT EXISTS ix_automation_runs_status ON automation_runs(status, queued_at)",
@@ -158,6 +155,10 @@ _SCHEMA = (
         updated_at REAL NOT NULL
     )""",
 )
+# One active run per (automation, card): atomic, so two clicks never start two runs (RF17). Card 465 gave it a new name
+# because it covers one more state; `_replace_active_pair_index` creates it and drops the old one.
+_ACTIVE_PAIR_INDEX = "ux_automation_runs_active_pair_v2"
+_OLD_ACTIVE_PAIR_INDEX = "ux_automation_runs_active_pair"
 # No index on these columns goes into `_SCHEMA`: it runs before the migrations, on a database that may not have them
 # yet (contingency C71).
 _AUTOMATION_COLUMNS_PHASE3 = {
@@ -184,6 +185,9 @@ _RUN_COLUMNS_PHASE2 = {
 }
 # The column the automation last left the card in; NULL = it has not moved it (the card is expected where the run fired).
 _RUN_COLUMNS_CARD_MOVES = {"card_column": "TEXT"}
+# The pause for answers: `answer_wait.py` owns the JSON of `wait_state` (ids and times, never text). `resume_priority_at`
+# is the instant the last answer came: the run goes before every ordinary one. NULL = an ordinary run.
+_RUN_COLUMNS_ANSWER_WAIT = {"wait_state": "TEXT", "resume_priority_at": "REAL"}
 # Card 414: the user's decision about a finished run, created together with the backfill of the history, in one
 # transaction. `triage` is NULL (not decided), 'done' or 'error'; `triaged_at` is NULL too when the backfill decided.
 _TRIAGE_COLUMNS = {"triage": "TEXT", "triaged_at": "REAL"}
@@ -223,7 +227,7 @@ ENDED_RUNS_PER_KIND = 100
 
 _JSON_COLUMNS = {
     "automations": ("trigger_config", "params", "allowed_tools", "on_start", "on_finish", "card_filter"),
-    "automation_runs": ("automation_snapshot", "context", "warnings", "trigger_detail"),
+    "automation_runs": ("automation_snapshot", "context", "warnings", "trigger_detail", "wait_state"),
     "automation_run_attempts": ("permission_denials", "process_identity"),
     "monitor_layouts": ("panels", "auto_config", "removed_keys"),
 }
@@ -233,7 +237,7 @@ _BOOLEAN_COLUMNS = ("use_card_folder", "enabled", "prompt_echo_ok")
 _RUN_UPDATABLE = frozenset({
     "status", "attempt_count", "warnings", "failure_kind", "failure_detail", "started_at", "ended_at",
     "cancel_requested_at", "next_attempt_at", "queued_at", "repeat_count", "main_outcome", "on_finish_state",
-    "attention_at", "automation_snapshot", "triage", "triaged_at", "card_column",
+    "attention_at", "automation_snapshot", "triage", "triaged_at", "card_column", "wait_state", "resume_priority_at",
 })
 _ATTEMPT_UPDATABLE = frozenset({
     "status", "chat_session_key", "pty_key", "process_pid", "process_identity", "codex_thread_id", "prompt_sha256",
@@ -391,6 +395,11 @@ def _marks(values: tuple) -> str:
     return ",".join("?" for _ in values)
 
 
+def _full_automations(taken: dict[int, int]) -> str:
+    """The query of the automations whose own limit `taken` (id -> slots in use) reaches, for its `(id, count)` pairs."""
+    return f"SELECT id FROM automations WHERE {' OR '.join('(id = ? AND max_concurrent_runs <= ?)' for _ in taken)}"
+
+
 def _view_clause(view: str) -> tuple[str, tuple]:
     """The predicate of one tab of the list of runs (card 414) and its parameters: every run is in exactly one. The
     triage decides when there is one; without it, a pending notice ("Me avisar") or a status of `TRIAGE_STATUSES` waits
@@ -449,6 +458,8 @@ class AutomationStore:
         self._tx_lock = asyncio.Lock()
         # How many conversations ended in this process: how `terminal_dates` knows that a list of terminals got old.
         self.ended_conversations = 0
+        # Contingency C7 of card 465: without its index a paused run would not hold its pair, so no run pauses.
+        self.answer_pause_ready = False
 
     async def initialize(self) -> None:
         self._conn = await aiosqlite.connect(self.db_path)
@@ -464,6 +475,8 @@ class AutomationStore:
         await self._add_dedup_column_and_reset_phase1_retries()
         await self._add_missing_columns("automation_runs", _RUN_COLUMNS_PHASE2)
         await self._add_missing_columns("automation_runs", _RUN_COLUMNS_CARD_MOVES)
+        await self._add_missing_columns("automation_runs", _RUN_COLUMNS_ANSWER_WAIT)
+        await self._replace_active_pair_index()
         await self._add_triage_columns_and_backfill()  # after phase 2: the backfill reads `attention_at`
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_PHASE3)
         await self._add_missing_columns("automations", _AUTOMATION_COLUMNS_CARD_FILTER)
@@ -488,6 +501,30 @@ class AutomationStore:
         async with self._write():
             for name, ddl in missing.items():
                 await self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+
+    async def _replace_active_pair_index(self) -> None:
+        """Both steps or none. A database where the new index cannot exist (two active runs of one pair) keeps the old
+        one and no run pauses: nothing of the user is deleted to make it fit."""
+        rows = await self._query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (?, ?)",
+            (_ACTIVE_PAIR_INDEX, _OLD_ACTIVE_PAIR_INDEX),
+        )
+        if [row[0] for row in rows] != [_ACTIVE_PAIR_INDEX]:
+            try:
+                await self._swap_active_pair_index()
+            except aiosqlite.IntegrityError:
+                logger.exception("automations: the index of the active runs could not be replaced; no run will pause")
+                return
+        self.answer_pause_ready = True
+
+    async def _swap_active_pair_index(self) -> None:
+        states = ",".join(f"'{status}'" for status in ACTIVE_RUN_STATUSES)
+        async with self._write():
+            await self._conn.execute(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS {_ACTIVE_PAIR_INDEX} ON automation_runs(automation_id, card_id) "
+                f"WHERE card_id IS NOT NULL AND status IN ({states})"
+            )
+            await self._conn.execute(f"DROP INDEX IF EXISTS {_OLD_ACTIVE_PAIR_INDEX}")
 
     async def _add_dedup_column_and_reset_phase1_retries(self) -> None:
         """Decision T1 with contingency C34: the automations of phase 1 never wrote `retry_max`, so the schema default
@@ -859,8 +896,8 @@ class AutomationStore:
         """The cards that have an active run of this automation (the pair rule), whatever fired it."""
         rows = await self._query(
             "SELECT card_id FROM automation_runs WHERE automation_id = ? AND card_id IS NOT NULL "
-            "AND status IN ('queued','running','waiting_retry')",
-            (automation_id,),
+            f"AND status IN ({_marks(ACTIVE_RUN_STATUSES)})",
+            (automation_id, *ACTIVE_RUN_STATUSES),
         )
         return {row[0] for row in rows}
 
@@ -982,8 +1019,8 @@ class AutomationStore:
             else:
                 async with self._conn.execute(
                     "SELECT 1 FROM automation_runs WHERE automation_id = ? AND card_id = ? "
-                    "AND status IN ('queued','running','waiting_retry') LIMIT 1",
-                    (row["automation_id"], row["card_id"]),
+                    f"AND status IN ({_marks(ACTIVE_RUN_STATUSES)}) LIMIT 1",
+                    (row["automation_id"], row["card_id"], *ACTIVE_RUN_STATUSES),
                 ) as cursor:
                     if await cursor.fetchone() is not None:
                         return "discarded", row["id"]
@@ -1074,7 +1111,7 @@ class AutomationStore:
 
     async def last_runs_by_card(self, card_ids) -> dict[int, dict]:
         """The one run each card shows (card 424), across every automation; only the run's own `card_id` counts, never
-        the parent of the card. An active run wins (`running > queued > waiting_retry`); without one, the run that ended
+        the parent of the card. An active run wins (`running > queued > any wait`); without one, the run that ended
         last, a missing end date ordered last. A grouped refusal (`repeat_count > 0`) moves its `ended_at` on every
         repeat, so it is placed by its creation. `skipped` never counts. The active runs are read first: a run that ends
         between the two reads is then still seen by one of them."""
@@ -1204,19 +1241,21 @@ class AutomationStore:
         return rows[0][0]
 
     async def count_backlog(self, automation_id: int) -> int:
-        """Runs of the automation still waiting to run: `queued` and `waiting_retry` (the queue limit, RF07)."""
+        """Runs of the automation still waiting to run: `queued` and `waiting_retry` (the queue limit, RF07). A paused
+        run and an answered one were admitted long ago: they never keep a new card out."""
         rows = await self._query(
-            "SELECT COUNT(*) FROM automation_runs WHERE automation_id = ? AND status IN ('queued', 'waiting_retry')",
+            "SELECT COUNT(*) FROM automation_runs WHERE automation_id = ? AND status IN ('queued', 'waiting_retry') "
+            "AND resume_priority_at IS NULL",
             (automation_id,),
         )
         return rows[0][0]
 
     async def next_wake_at(self, after: float) -> float | None:
-        """The earliest `next_attempt_at` after `after` among the queued and waiting runs, else None. Only the future
-        one: an overdue run that could not start is woken by the end of a run or the tick (contingency C42)."""
+        """The earliest `next_attempt_at` after `after` among the queued, waiting and answered runs, else None. Only the
+        future one: an overdue run that could not start is woken by the end of a run or the tick (contingency C42)."""
         rows = await self._query(
-            "SELECT MIN(next_attempt_at) FROM automation_runs WHERE status IN ('queued', 'waiting_retry') "
-            "AND next_attempt_at > ?",
+            "SELECT MIN(next_attempt_at) FROM automation_runs "
+            "WHERE status IN ('queued', 'waiting_retry', 'waiting_answers') AND next_attempt_at > ?",
             (after,),
         )
         return rows[0][0]
@@ -1233,6 +1272,14 @@ class AutomationStore:
                 (self._clock(), now),
             )
             return cursor.rowcount
+
+    async def paused_runs(self) -> list[dict]:
+        """The runs waiting for the answers of their card, with only what a review of them reads."""
+        return await self._fetch(
+            "automation_runs",
+            "SELECT id, automation_id, card_id, next_attempt_at, resume_priority_at, wait_state FROM automation_runs "
+            "WHERE status = 'waiting_answers' ORDER BY rowid",
+        )
 
     async def get_run(self, run_id: str) -> dict | None:
         return await self._one("automation_runs", "SELECT * FROM automation_runs WHERE id = ?", (run_id,))
@@ -1359,20 +1406,35 @@ class AutomationStore:
             (*ACTIVE_RUN_STATUSES, since),
         )
 
-    async def next_queued(self, now: float | None = None, live_runs: dict[int, int] | None = None) -> dict | None:
-        """The oldest queued run that is due: no `next_attempt_at` (a manual run) or one that has passed (the 5 s
-        wait of an event, ADR-AUT-14). Equal `queued_at` go in insertion order (`rowid`), never by the random id.
-        `now` defaults to the store's clock.
+    async def next_queued(
+        self, now: float | None = None, live_runs: dict[int, int] | None = None,
+        reserved: dict[int, int] | None = None, free_slots: int | None = None,
+    ) -> dict | None:
+        """The next queued run that is due: no `next_attempt_at` (a manual run) or one that has passed (the 5 s
+        wait of an event, ADR-AUT-14). First the answered runs, in the order their answers were complete, then the
+        oldest queued. Equal times go in insertion order (`rowid`), never by the random id. `now` defaults to the
+        store's clock.
 
         `live_runs` (automation id -> attempts alive now) leaves out the runs of an automation that reached its
-        `max_concurrent_runs`, read from its row as it is now, so it never holds the queue of the others."""
+        `max_concurrent_runs`, read from its row as it is now, so it never holds the queue of the others.
+
+        `reserved` (automation id -> answered runs about to resume) keeps those slots from the ordinary runs of the same
+        automation, both within its own limit and within the `free_slots` of everybody."""
         query = "SELECT * FROM automation_runs WHERE status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)"
         params: list = [self._clock() if now is None else now]
         if live_runs:
-            full = " OR ".join("(id = ? AND max_concurrent_runs <= ?)" for _ in live_runs)
-            query += f" AND automation_id NOT IN (SELECT id FROM automations WHERE {full})"
+            query += f" AND automation_id NOT IN ({_full_automations(live_runs)})"
             params += [value for pair in live_runs.items() for value in pair]
-        return await self._one("automation_runs", query + " ORDER BY queued_at, rowid LIMIT 1", tuple(params))
+        if reserved:
+            taken = {key: count + (live_runs or {}).get(key, 0) for key, count in reserved.items()}
+            held = [key for key, count in reserved.items() if free_slots is not None and count >= free_slots]
+            query += (
+                f" AND (resume_priority_at IS NOT NULL OR (automation_id NOT IN ({_full_automations(taken)}) "
+                f"AND automation_id NOT IN ({_marks(held)})))"
+            )
+            params += [*(value for pair in taken.items() for value in pair), *held]
+        order = " ORDER BY resume_priority_at IS NULL, resume_priority_at, queued_at, rowid LIMIT 1"
+        return await self._one("automation_runs", query + order, tuple(params))
 
     async def cardless_run_number(self, run_id: str) -> int:
         """The position of this run among the started runs without a card of its automation, itself included. Stable:
@@ -1394,7 +1456,7 @@ class AutomationStore:
         if unknown:
             raise ValueError(f"cannot update automation_runs columns: {sorted(unknown)}")
         values = dict(fields)
-        for name in ("warnings", "automation_snapshot"):
+        for name in ("warnings", "automation_snapshot", "wait_state"):
             if name in values:
                 values[name] = _dump(values[name])
         values["updated_at"] = self._clock()

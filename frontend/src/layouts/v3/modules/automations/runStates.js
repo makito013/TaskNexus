@@ -6,6 +6,7 @@ export const RUN_STATES = {
   queued: { label: 'Na fila', accent: null, glyph: null },
   running: { label: 'Rodando', accent: 'kan', glyph: null },
   waiting_retry: { label: 'Em espera', accent: null, glyph: 'clock' },
+  waiting_answers: { label: 'Esperando respostas', accent: null, glyph: 'clock' },
   succeeded: { label: 'Concluída', accent: 'navi', glyph: null },
   succeeded_with_warnings: { label: 'Concluída com avisos', accent: 'fin', glyph: 'alert' },
   failed: { label: 'Falhou', accent: 'danger', glyph: null },
@@ -14,7 +15,7 @@ export const RUN_STATES = {
   cancelled: { label: 'Cancelada', accent: null, glyph: null },
 }
 
-export const ACTIVE_STATUSES = ['queued', 'running', 'waiting_retry']
+export const ACTIVE_STATUSES = ['queued', 'running', 'waiting_retry', 'waiting_answers']
 // What the monitor groups as "asks for attention" by the status alone: ended with a warning, failed or was cut short.
 export const ATTENTION_STATUSES = ['succeeded_with_warnings', 'failed', 'interrupted']
 

@@ -17,10 +17,11 @@ from .schedule_rules import (  # noqa: F401  (re-exported)
 )
 
 RUN_STATUSES = (
-    "queued", "running", "waiting_retry", "succeeded", "succeeded_with_warnings", "failed", "skipped",
+    "queued", "running", "waiting_retry", "waiting_answers", "succeeded", "succeeded_with_warnings", "failed", "skipped",
     "interrupted", "cancelled",
 )
-ACTIVE_RUN_STATUSES = ("queued", "running", "waiting_retry")
+# `waiting_answers` (card 465): the work paused because its card has questions without an answer. No slot, no deadline.
+ACTIVE_RUN_STATUSES = ("queued", "running", "waiting_retry", "waiting_answers")
 # Card 414: the tabs of the list of runs. A run is in exactly one of them; `store._view_clause` is the one predicate and
 # `runStates.js` mirrors it (both are tested with `runViewCases.json`).
 RUN_VIEWS = ("active", "attention", "errors", "done")
@@ -97,7 +98,8 @@ class MoveByQuestionsInput(BaseModel):
 
 class OnFinishInput(BaseModel):
     """`automations.on_finish` (contract C12). `{}` is no step. `move_to_column` ("always the same column") and
-    `move_by_questions` exclude each other; `move_on_failure` goes with either."""
+    `move_by_questions` exclude each other; `move_on_failure` goes with either. With `pause_on_questions` a run never
+    ends with an open question, so it excludes `move_by_questions.open`."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -105,6 +107,7 @@ class OnFinishInput(BaseModel):
     move_to_column: str | None = Field(default=None, max_length=80)
     move_by_questions: MoveByQuestionsInput | None = None
     move_on_failure: str | None = Field(default=None, max_length=80)
+    pause_on_questions: bool = False
 
     @field_validator("move_by_questions")
     @classmethod

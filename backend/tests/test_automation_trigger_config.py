@@ -260,7 +260,7 @@ def test_a_destination_and_a_choice_by_the_questions_are_refused_together(env):
 
 
 @pytest.mark.parametrize("override,field", [
-    ({"on_finish": {"pause_on_questions": True}}, "on_finish.pause_on_questions"),
+    ({"on_finish": {"wait_for_review": True}}, "on_finish.wait_for_review"),
     ({"on_start": {"notify": True}}, "on_start.notify"),
 ])
 def test_a_step_that_does_not_exist_is_refused(env, override, field):

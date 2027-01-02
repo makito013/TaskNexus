@@ -11,7 +11,7 @@ from app.conversation_store import ConversationStore
 
 TABLES = {"automations", "automation_runs", "automation_run_attempts", "monitor_layouts"}
 INDEXES = {
-    "ux_automation_runs_active_pair", "ux_automation_runs_dedupe", "ix_automation_runs_status",
+    "ux_automation_runs_active_pair_v2", "ux_automation_runs_dedupe", "ix_automation_runs_status",
     "ix_automation_runs_automation", "ix_automation_runs_wake", "ix_monitor_layouts_scope",
 }
 PHASE2_RUN_COLUMNS = ("trigger_detail", "repeat_count", "main_outcome", "on_finish_state", "attention_at")
@@ -350,3 +350,76 @@ async def test_an_existing_database_gains_the_columns_of_the_card_moves(tmp_path
         assert row["on_start"] == {} and row["on_finish"] == {"move_to_column": "feito"}
         assert (await store.get_run("run-1"))["card_column"] is None
         await store.close()
+
+
+# -- the pause for answers (card 465) -------------------------------------------------------------------------------
+
+OLD_PAIR_INDEX = "ux_automation_runs_active_pair"
+
+
+async def _db_before_the_pause(path, *runs) -> None:
+    """A database of the version before the pause, with these runs `(id, card_id, status)` of one automation."""
+    store = AutomationStore(db_path=path)
+    await store.initialize()
+    automation = await store.create_automation(_automation_values("old"))
+    await store.close()
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute(f"DROP INDEX {OLD_PAIR_INDEX}_v2")
+        for column in ("wait_state", "resume_priority_at"):
+            conn.execute(f"ALTER TABLE automation_runs DROP COLUMN {column}")
+        for run_id, card_id, status in runs:
+            conn.execute(
+                "INSERT INTO automation_runs (id, automation_id, automation_name, automation_snapshot, trigger_source, "
+                "project_ref, card_id, status, queued_at, created_at, updated_at) "
+                "VALUES (?, ?, 'old', '{}', 'manual', 'proj', ?, ?, 1, 1, 1)", (run_id, automation["id"], card_id, status))
+    conn.close()
+
+
+def _create_old_index(path):
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute(
+            f"CREATE UNIQUE INDEX {OLD_PAIR_INDEX} ON automation_runs(automation_id, card_id) "
+            "WHERE card_id IS NOT NULL AND status IN ('queued','running','waiting_retry')"
+        )
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_an_existing_database_gains_the_pause_and_its_index_replaces_the_old_one(tmp_path):
+    path = str(tmp_path / "sessions.db")
+    await _db_before_the_pause(path, ("live", 7, "waiting_retry"), ("over", 7, "succeeded"))
+    _create_old_index(path)
+
+    for _ in range(2):
+        store = AutomationStore(db_path=path)
+        await store.initialize()
+        assert store.answer_pause_ready
+        row = await store.get_run("live")
+        assert (row["status"], row["wait_state"], row["resume_priority_at"]) == ("waiting_retry", None, None)
+        await store.close()
+        assert {name for name in _schema(path)[1] if name.startswith(OLD_PAIR_INDEX)} == {f"{OLD_PAIR_INDEX}_v2"}
+
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute("UPDATE automation_runs SET status = 'waiting_answers' WHERE id = 'live'")
+    with pytest.raises(sqlite3.IntegrityError):  # a paused run holds its pair
+        conn.execute("UPDATE automation_runs SET status = 'queued' WHERE id = 'over'")
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_a_database_where_the_new_index_cannot_exist_keeps_the_old_one_and_every_run(tmp_path):
+    path = str(tmp_path / "sessions.db")
+    # Two active runs of one pair: only a database somebody changed by hand, or an older version ran over, has them.
+    await _db_before_the_pause(path, ("one", 7, "waiting_answers"), ("two", 7, "queued"))
+    _create_old_index(path)
+
+    for _ in range(2):
+        store = AutomationStore(db_path=path)
+        await store.initialize()
+        assert not store.answer_pause_ready
+        assert [(await store.get_run(run_id))["status"] for run_id in ("one", "two")] == ["waiting_answers", "queued"]
+        await store.close()
+        assert {name for name in _schema(path)[1] if name.startswith(OLD_PAIR_INDEX)} == {OLD_PAIR_INDEX}
