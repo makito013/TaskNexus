@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
 import { changeLanguage, getLanguage, installCatalog, showLanguage, t, Trans } from './index.js'
-import { AVAILABLE_LANGUAGES, BASE_LANGUAGE } from './languages.js'
+import { AVAILABLE_LANGUAGES, BASE_LANGUAGE, LANGUAGES } from './languages.js'
 import { loadCatalog } from './catalogs.js'
 
 const SAMPLE = {
@@ -64,6 +64,14 @@ describe('i18n core', () => {
     expect(t('board:onlyBase')).toBe('Só em português')
     expect(document.documentElement.lang).toBe('en')
   })
+})
+
+it('has one catalog per language, with the gaps filled', async () => {
+  for (const { code } of LANGUAGES.filter((language) => language.code !== BASE_LANGUAGE)) {
+    expect((await loadCatalog(code)).common.missingText).toBeTruthy()
+  }
+  expect((await loadCatalog('pt-PT')).common.missingText).toBe('Texto indisponível')
+  expect((await loadCatalog('es')).common.missingText).toBe('Text unavailable')
 })
 
 describe('changeLanguage', () => {
