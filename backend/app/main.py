@@ -24,6 +24,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pydantic import ValidationError
 from dotenv import load_dotenv
+from app.backup.api import BackupService, create_backup_router
+from app.backup.apply import apply_pending_import
+from app.backup.errors import BackupError
 from app.background_notice import is_keep_running, with_keep_running_instruction
 from app.conversation_store import ConversationStore
 from app.card_file_retention import BoardFilesError, CardFileRetention
@@ -47,6 +50,7 @@ from app.automation.service import AutomationService
 from app.automation.store import AutomationStore
 from app.automation.triggers import TriggerDispatcher
 from app.chat.api import create_chat_router
+from app.paths import AppPaths
 from app.request_guard import GuardPolicy, RequestGuardMiddleware
 from app.chat.engine import SpawnFailed
 from app.chat.errors import ChatCommandError
@@ -654,8 +658,26 @@ async def _record_schema_version() -> None:
         print(f"==> AVISO: a versão do banco não pôde ser gravada: {exc!r}", flush=True)
 
 
+async def _apply_pending_import() -> None:
+    """Put a confirmed import in place. A failure keeps the previous data and the server starts with it; only when the
+    previous data could not be put back does the boot stop, because opening a mix of the two would lose both."""
+    try:
+        result = await asyncio.to_thread(apply_pending_import, AppPaths.from_env())
+    except BackupError as exc:
+        if exc.code == "import_rollback_failed":
+            print(f"==> ERRO: {exc.message} ({exc.detail})", flush=True)
+            raise
+        print(f"==> AVISO: {exc.message}", flush=True)
+        return
+    if result is not None:
+        print(f"==> Backup importado. Os dados anteriores estão em {result.pre_import_dir}", flush=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # First of all: no store may open the database before an import replaces it.
+    await _apply_pending_import()
+    await backup_service.start()
     # A backend restarted by the agent of an automation inherits its mark (card 443): every ordinary chat and terminal
     # opened from here would carry it.
     os.environ.pop(AUTOMATION_RUN_ENV, None)
@@ -746,6 +768,7 @@ async def lifespan(app: FastAPI):
         await automation_pty_host.shutdown()
     except Exception as exc:  # noqa: BLE001
         print(f"==> AVISO: o encerramento dos terminais de automação falhou: {exc!r}", flush=True)
+    await backup_service.shutdown()
     await pty_manager.shutdown()
     await store.close()
     await task_store.close()
@@ -3947,6 +3970,8 @@ workspace_service = WorkspaceService(
 )
 app.include_router(create_workspaces_router(workspace_service))
 app.include_router(create_system_info_router())
+backup_service = BackupService()
+app.include_router(create_backup_router(backup_service))
 
 
 # -- V3 chat (track 2) ------------------------------------------------------------------------------
