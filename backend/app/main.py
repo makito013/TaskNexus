@@ -6,13 +6,14 @@ import json
 import logging
 import mimetypes
 import socket
+import sqlite3
 import sys
 import time
 import uuid
 import asyncio
 import uvicorn
 from typing import Literal, TypedDict
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager
 from fastapi import (
     FastAPI, Request, WebSocket, WebSocketDisconnect, HTTPException,
     Query, UploadFile, File,
@@ -71,6 +72,8 @@ from app.workspace_keys import (
     workspace_scope_of,
 )
 from app.workspaces_api import WorkspaceService, create_workspaces_router
+from app.system_info import create_system_info_router
+from app.version import SCHEMA_VERSION
 from app.push_store import PushSubscriptionStore, TooManySubscriptionsError
 from app.push_payload import build_push_payload
 from app.push_service import send_push_to_all
@@ -635,6 +638,22 @@ async def _configure_automation_zone() -> None:
         print(f"==> AVISO: o fuso das automações não pôde ser aplicado: {exc!r}", flush=True)
 
 
+def _stamp_schema_version(db_path: str) -> None:
+    """Record which schema this code wrote (`PRAGMA user_version`), which a backup carries so that an older app refuses
+    it. Never lowered: a database a newer version already opened keeps its number."""
+    with closing(sqlite3.connect(db_path)) as conn:
+        current = conn.execute("PRAGMA user_version").fetchone()[0]
+        if current < SCHEMA_VERSION:
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
+async def _record_schema_version() -> None:
+    try:
+        await asyncio.to_thread(_stamp_schema_version, SESSIONS_DB)
+    except Exception as exc:  # noqa: BLE001 - the number only matters to backups, never to the boot
+        print(f"==> AVISO: a versão do banco não pôde ser gravada: {exc!r}", flush=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # A backend restarted by the agent of an automation inherits its mark (card 443): every ordinary chat and terminal
@@ -652,6 +671,7 @@ async def lifespan(app: FastAPI):
     await workspace_store.initialize()
     await chat_store.initialize()
     await automation_store.initialize()
+    await _record_schema_version()
     await _configure_automation_zone()
     # Generates the VAPID keypair on the very first boot and reuses it from
     # then on (G-1). Never raises — a failure here leaves _vapid_keys as
@@ -3926,6 +3946,7 @@ workspace_service = WorkspaceService(
     get_global_agents=lambda: _global_agents_cache,
 )
 app.include_router(create_workspaces_router(workspace_service))
+app.include_router(create_system_info_router())
 
 
 # -- V3 chat (track 2) ------------------------------------------------------------------------------
