@@ -43,6 +43,7 @@ beforeEach(() => {
   vi.spyOn(backupApi, 'fetchExport').mockResolvedValue({ export_id: 'e1', status: 'building', progress: 0.5 })
   vi.spyOn(backupApi, 'stageImport').mockResolvedValue(stagedOf())
   vi.spyOn(backupApi, 'confirmImport').mockResolvedValue(CONFIRMED)
+  vi.spyOn(backupApi, 'fetchLastImport').mockResolvedValue({ last_import: null })
   vi.spyOn(backupApi, 'discardImport').mockResolvedValue({ status: 'discarded' })
 })
 afterEach(() => {
@@ -181,16 +182,16 @@ describe('importing', () => {
 
   it('shows what is in the backup and what was turned off, before and after confirming', async () => {
     await openReview({
-      secrets_status: 'wrong_password', ended_runs: 1, disabled_automations: 2, missing_files: 3, settings: { PROJECTS_DEPTH: '2' },
+      secrets_status: 'wrong_password', agents_to_reconfigure: [{ id: 'a', name: 'Dev' }], ended_runs: 1, disabled_automations: 2, missing_files: 3, settings: { PROJECTS_DEPTH: '2' },
     })
     expect(backupApi.stageImport.mock.calls[0][1]).toBe('correct horse')
     const text = () => screen.getByRole('region', { name: 'Importar' }).textContent
     expect(importPart().getAllByRole('definition').map((node) => node.textContent)).toEqual(['12', '3', '1', '2', '4', '5', '6'])
-    for (const part of ['A senha não confere', '2 automações com gatilho vêm desligadas', '1 execução que não tinha terminado vem encerrada', '3 arquivos de cards já não existiam', 'PROJECTS_DEPTH=2', '2 projetos, 1 chat. Não existe neste computador.']) {
+    for (const part of ['A senha não confere', 'tela de Agentes: Dev.', '2 automações com gatilho vêm desligadas', '1 execução que não tinha terminado vem encerrada', '3 arquivos de cards já não existiam', 'PROJECTS_DEPTH=2', '2 projetos, 1 chat. Não existe neste computador.']) {
       expect(text()).toContain(part)
     }
     await confirmReplace()
-    for (const part of ['Falta reiniciar o servidor.', CONFIRMED.restart_hint, '2 automações com gatilho vêm desligadas', '1 execução', CONFIRMED.pre_import_dir]) {
+    for (const part of ['Falta reiniciar o servidor.', CONFIRMED.restart_hint, 'tela de Agentes: Dev.', 'Ative de novo as notificações', '2 automações com gatilho vêm desligadas', '1 execução', CONFIRMED.pre_import_dir]) {
       expect(text()).toContain(part)
     }
     expect(document.activeElement.textContent).toBe('Importar')
@@ -294,5 +295,46 @@ describe('importing', () => {
       await settle(() => answer(CONFIRMED))
       expect(backupApi.discardImport).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('after the restart', () => {
+  const LAST = { imported_at: 1798800000.5, secrets_status: 'wrong_password', agents_to_reconfigure: [{ id: 'claude-1', name: 'Dev' }, { id: 'gemini-1', name: 'QA' }] }
+  const lastImportIs = (extra) => backupApi.fetchLastImport.mockResolvedValue({ last_import: { ...LAST, ...extra } })
+  afterEach(() => window.localStorage.clear())
+
+  it('names the agents to configure again and asks to turn the notifications on, until it is dismissed', async () => {
+    lastImportIs()
+    const view = await open()
+    expect(screen.getByText(/tela de Agentes: Dev, QA\./)).toBeTruthy()
+    expect(screen.getByText(/Ative de novo as notificações em cada celular/)).toBeTruthy()
+    await click('Entendi')
+    expect(screen.queryByText(/Dev, QA/)).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Backup' }))
+
+    view.unmount()
+    await open()
+    expect(screen.queryByText(/Dev, QA/)).toBeNull()
+    cleanup()
+    lastImportIs({ imported_at: 1798900000 })
+    await open()
+    expect(screen.getByText(/Dev, QA/)).toBeTruthy()
+  })
+
+  it('still speaks of the notifications when every agent is ready', async () => {
+    lastImportIs({ agents_to_reconfigure: [] })
+    await open()
+    expect(screen.queryByText(/tela de Agentes/)).toBeNull()
+    expect(screen.getByText(/Ative de novo as notificações/)).toBeTruthy()
+  })
+
+  it.each([
+    ['the secrets came', () => lastImportIs({ secrets_status: 'ok', agents_to_reconfigure: [] })],
+    ['the server did not answer', () => backupApi.fetchLastImport.mockRejectedValue(NO_ANSWER)],
+  ])('says nothing when %s', async (_name, prepare) => {
+    prepare()
+    await open()
+    expect(screen.queryByRole('button', { name: 'Entendi' })).toBeNull()
+    expect(alertText()).toBeNull()
   })
 })

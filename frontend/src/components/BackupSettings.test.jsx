@@ -18,6 +18,7 @@ describe('BackupSettings (V2)', () => {
     vi.spyOn(systemApi, 'getSystemInfo').mockResolvedValue({ admin: { import_backup: true } })
     vi.spyOn(backupApi, 'stageImport').mockResolvedValue(STAGED)
     vi.spyOn(backupApi, 'confirmImport').mockResolvedValue({ restart_hint: 'Reinicie o servidor.', pre_import_dir: '/b/pre', discarded_folders: [] })
+    vi.spyOn(backupApi, 'fetchLastImport').mockResolvedValue({ last_import: null })
     vi.spyOn(backupApi, 'discardImport').mockResolvedValue({})
     vi.spyOn(backupApi, 'startExport').mockResolvedValue({ export_id: 'e1' })
     vi.spyOn(backupApi, 'fetchExport').mockResolvedValue({ status: 'ready', progress: 1, size_bytes: 1024, missing_files: 0 })
@@ -38,6 +39,19 @@ describe('BackupSettings (V2)', () => {
     await click('Gerar backup')
     expect(backupApi.startExport).toHaveBeenCalledWith('correct horse')
     expect(screen.getByRole('button', { name: 'Baixar backup' })).toBeTruthy()
+  })
+
+  it('names the agents the last import left without tokens, until it is dismissed', async () => {
+    backupApi.fetchLastImport.mockResolvedValue({
+      last_import: { imported_at: 1, secrets_status: 'wrong_password', agents_to_reconfigure: [{ id: 'a', name: 'Dev' }] },
+    })
+    render(<BackupSettings />)
+    await settle()
+    expect(screen.getByText(/tela de Agentes: Dev\./)).toBeTruthy()
+    expect(screen.getByText(/Ative de novo as notificações/)).toBeTruthy()
+    await click('Entendi')
+    expect(screen.queryByText(/tela de Agentes/)).toBeNull()
+    window.localStorage.clear()
   })
 
   it('imports only after the replacement is confirmed, and keeps saying what was turned off', async () => {

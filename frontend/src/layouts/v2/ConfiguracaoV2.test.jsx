@@ -14,6 +14,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { ConfiguracaoV2 } from './ConfiguracaoV2.jsx';
 import { api } from '../../services/api.js';
+import { backupApi } from '../../services/backupApi.js';
 
 const mockUseAgentSettings = vi.fn();
 vi.mock('../../hooks/useAgentSettings.js', () => ({
@@ -72,6 +73,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 describe('ConfiguracaoV2 — grid de agentes globais', () => {
+  it('marks the agents whose variables the last import did not bring, until they have some', async () => {
+    vi.spyOn(backupApi, 'fetchLastImport').mockResolvedValue({
+      last_import: { imported_at: 1, secrets_status: 'wrong_password', agents_to_reconfigure: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] },
+    });
+    hookState({ agents: [{ ...AGENT, id: 'a', env: {} }, { ...AGENT, id: 'b', env: { TOKEN: 'x' } }, { ...AGENT, id: 'c', env: {} }] });
+    render(<ConfiguracaoV2 />);
+    await waitFor(() => expect(within(screen.getByTestId('agentes-v2-card-a')).getByText('reconfigurar')).toBeTruthy());
+    expect(screen.getAllByText('reconfigurar')).toHaveLength(1);
+  });
+
   it('shows a loading state', () => {
     hookState({ loading: true });
     render(<ConfiguracaoV2 />);

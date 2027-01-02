@@ -20,6 +20,7 @@ export const IMPORT_PASSWORD_HELP = 'Sem a senha certa, tudo é importado menos 
 export const DOWNLOAD_STARTED = 'O download começou. O arquivo já não fica no servidor; para baixar de novo, gere outro backup.'
 export const REPLACE_WARNING = 'Os dados atuais deste TaskNexus serão trocados pelos do backup quando o servidor reiniciar.'
 export const REPLACE_COPY = 'Uma cópia dos dados atuais fica no servidor, na pasta de backups. O que for criado até o reinício fica só nessa cópia.'
+export const LAST_IMPORT_TITLE = 'Falta concluir a última importação.'
 export const RESTART_FALLBACK = 'Reinicie o servidor (deploy) para aplicar a importação.'
 export const MAPPING_HELP = 'Diga onde cada pasta fica neste computador. Em branco, o caminho continua como está no backup.'
 
@@ -67,6 +68,17 @@ export function automationNotices({ ended_runs: runs, disabled_automations: disa
   return notices
 }
 
+// What is left to do by hand when the secrets did not come: in the review, after confirming and after the restart.
+export function reconfigureNotices({ secrets_status: status, agents_to_reconfigure: agents }) {
+  if (status === 'ok') return []
+  const notices = []
+  if (agents?.length > 0) {
+    notices.push(`Reconfigure os tokens e as variáveis na tela de Agentes: ${agents.map((agent) => agent.name).join(', ')}.`)
+  }
+  notices.push('Ative de novo as notificações em cada celular ou navegador: a chave delas muda com esta importação.')
+  return notices
+}
+
 // Everything to know before confirming, the most important first.
 export function reviewNotices(review) {
   const notices = []
@@ -74,7 +86,7 @@ export function reviewNotices(review) {
     notices.push('A senha não confere: os tokens dos agentes não serão importados. Volte para tentar outra senha, ou siga e reconfigure os agentes depois.')
   }
   if (review.secrets_status === 'absent') notices.push('Este backup não tem tokens de agentes.')
-  notices.push(...automationNotices(review))
+  notices.push(...reconfigureNotices(review), ...automationNotices(review))
   if (review.missing_files > 0) {
     notices.push(`${plural(review.missing_files, 'arquivo de card já não existia', 'arquivos de cards já não existiam')} na origem.`)
   }

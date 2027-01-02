@@ -28,6 +28,7 @@
 
 import { useState } from 'react';
 import { useAgentSettings } from '../../hooks/useAgentSettings.js';
+import { useLastImport } from '../../hooks/useLastImport.js';
 import { AgentForm } from '../../components/AgentForm.jsx';
 import { ProjectsRootSetting } from '../../components/ProjectsRootSetting.jsx';
 import { BackupSettings } from '../../components/BackupSettings.jsx';
@@ -187,6 +188,10 @@ const styles = {
  * chat até um reload manual. */
 export function ConfiguracaoV2({ onAgentsChanged }) {
   const { agents, loading, createAgent, updateAgent, deleteAgent } = useAgentSettings();
+  const { lastImport } = useLastImport();
+  // An agent whose variables the last import could not bring, until it has any again.
+  const needsSetup = (agent) => Object.keys(agent.env ?? {}).length === 0
+    && Boolean(lastImport?.agents_to_reconfigure?.some(({ id }) => id === agent.id));
   // null = lista | 'new' = criando | objeto do agente = editando.
   // UM formulário montado por vez (AgentForm usa ids de DOM fixos).
   const [formTarget, setFormTarget] = useState(null);
@@ -305,6 +310,11 @@ export function ConfiguracaoV2({ onAgentsChanged }) {
 
             <div style={styles.tags}>
               <span style={styles.tag}>{agent.ia}</span>
+              {needsSetup(agent) && (
+                <span style={{ ...styles.tag, color: 'var(--v2-danger)' }} title="Os tokens deste agente não vieram na última importação de backup.">
+                  reconfigurar
+                </span>
+              )}
             </div>
 
             <div style={styles.cardActions}>

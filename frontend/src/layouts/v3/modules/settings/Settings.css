@@ -101,8 +101,10 @@
 }
 
 /* ---- Board ---- */
+/* Some of these texts hold folders, which have no spaces to break at. */
 .v3-settings__text {
   max-width: 70ch;
+  overflow-wrap: anywhere;
   margin: 0;
 }
 
@@ -214,6 +216,10 @@
   gap: var(--v3-space-2);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.v3-settings__notice-button {
+  align-self: flex-start;
 }
 
 .v3-settings__counts {

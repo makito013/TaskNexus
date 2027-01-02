@@ -3,10 +3,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useBackupExport } from '../hooks/useBackupExport.js';
 import { useBackupImport, useCanImport } from '../hooks/useBackupImport.js';
+import { useLastImport } from '../hooks/useLastImport.js';
 import {
-  DOWNLOAD_STARTED, EXPORT_INTRO, EXPORT_PRIVACY, IMPORT_INTRO, IMPORT_PASSWORD_HELP, MAPPING_HELP, REPLACE_COPY,
-  REPLACE_WARNING, RESTART_FALLBACK, automationNotices, countRows, exportMissingText, originText, passwordErrors,
-  pathItemsText, reviewNotices,
+  DOWNLOAD_STARTED, EXPORT_INTRO, EXPORT_PRIVACY, IMPORT_INTRO, IMPORT_PASSWORD_HELP, LAST_IMPORT_TITLE,
+  MAPPING_HELP, REPLACE_COPY, REPLACE_WARNING, RESTART_FALLBACK, automationNotices, countRows, exportMissingText, originText,
+  passwordErrors, pathItemsText, reconfigureNotices, reviewNotices,
 } from '../utils/backupText.js';
 import { formatBytes } from '../features/viewer/viewerPaths.js';
 
@@ -189,7 +190,7 @@ function ImportConfirmed({ flow }) {
   const discarded = confirmed.discarded_folders ?? [];
   return (
     <>
-      <Notices items={['Falta reiniciar o servidor.', confirmed.restart_hint ?? RESTART_FALLBACK, ...automationNotices(review)]} />
+      <Notices items={['Falta reiniciar o servidor.', confirmed.restart_hint ?? RESTART_FALLBACK, ...reconfigureNotices(review), ...automationNotices(review)]} />
       {confirmed.pre_import_dir && <div style={styles.text}>{`Cópia dos dados atuais: ${confirmed.pre_import_dir}`}</div>}
       {discarded.length > 0 && (
         <div style={styles.text}>{`Pastas repetidas no mesmo projeto, descartadas: ${discarded.join(', ')}`}</div>
@@ -218,11 +219,25 @@ function ImportPart() {
   );
 }
 
+// After the restart: what the import could not bring.
+function LastImport() {
+  const { lastImport, seen, dismiss } = useLastImport();
+  const notices = lastImport && !seen ? reconfigureNotices(lastImport) : [];
+  if (notices.length === 0) return null;
+  return (
+    <>
+      <Notices items={[LAST_IMPORT_TITLE, ...notices]} />
+      <button type="button" style={styles.button} onClick={dismiss}>Entendi</button>
+    </>
+  );
+}
+
 export function BackupSettings() {
   const canImport = useCanImport();
   return (
     <div style={styles.wrap}>
       <div style={styles.heading}>Backup</div>
+      <LastImport />
       <ExportPart />
       {canImport && <ImportPart />}
     </div>

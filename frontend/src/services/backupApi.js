@@ -50,6 +50,8 @@ export const backupApi = {
   confirmImport: (stagingId, mappings, confirmReplace) => request(
     `/imports/${segment(stagingId)}/confirm`, postJson({ path_mappings: mappings, confirm_replace: confirmReplace }),
   ),
+  // { last_import: null | { imported_at, secrets_status, agents_to_reconfigure: [{ id, name }] } }
+  fetchLastImport: () => request('/last-import'),
   // Also takes back a confirmed import, until the server restarts.
   discardImport: (stagingId) => request(`/imports/${segment(stagingId)}`, { method: 'DELETE' }),
 }

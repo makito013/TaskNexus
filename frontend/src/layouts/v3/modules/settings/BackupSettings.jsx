@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useBackupExport } from '../../../../hooks/useBackupExport.js'
 import { useBackupImport, useCanImport } from '../../../../hooks/useBackupImport.js'
+import { useLastImport } from '../../../../hooks/useLastImport.js'
 import {
-  DOWNLOAD_STARTED, EXPORT_INTRO, EXPORT_PRIVACY, IMPORT_INTRO, IMPORT_PASSWORD_HELP, MAPPING_HELP, REPLACE_COPY,
-  REPLACE_WARNING, RESTART_FALLBACK, automationNotices, countRows, exportMissingText, originText, passwordErrors,
-  pathItemsText, reviewNotices,
+  DOWNLOAD_STARTED, EXPORT_INTRO, EXPORT_PRIVACY, IMPORT_INTRO, IMPORT_PASSWORD_HELP, LAST_IMPORT_TITLE,
+  MAPPING_HELP, REPLACE_COPY, REPLACE_WARNING, RESTART_FALLBACK, automationNotices, countRows, exportMissingText, originText,
+  passwordErrors, pathItemsText, reconfigureNotices, reviewNotices,
 } from '../../../../utils/backupText.js'
 import { formatBytes } from '../../../../utils/viewerPaths.js'
 import Button from '../../components/Button/Button.jsx'
@@ -285,7 +286,7 @@ function ImportConfirmed({ flow }) {
       <Notice>
         <p><b>Falta reiniciar o servidor.</b></p>
         <p>{confirmed.restart_hint ?? RESTART_FALLBACK}</p>
-        {automationNotices(review).map((text) => <p key={text}>{text}</p>)}
+        {[...reconfigureNotices(review), ...automationNotices(review)].map((text) => <p key={text}>{text}</p>)}
       </Notice>
       {confirmed.pre_import_dir ? (
         <p className={HELP}>{'Cópia dos dados atuais: '}<code>{confirmed.pre_import_dir}</code></p>
@@ -332,12 +333,35 @@ function ImportSection() {
   )
 }
 
+// After the restart: what the import could not bring.
+function LastImport() {
+  const { lastImport, seen, dismiss } = useLastImport()
+  const notices = lastImport && !seen ? reconfigureNotices(lastImport) : []
+  if (notices.length === 0) return null
+  return (
+    <Notice>
+      <p><b>{LAST_IMPORT_TITLE}</b></p>
+      {notices.map((text) => <p key={text}>{text}</p>)}
+      <Button
+        className="v3-settings__notice-button"
+        onClick={() => {
+          document.getElementById('v3-settings-backup')?.focus()
+          dismiss()
+        }}
+      >
+        Entendi
+      </Button>
+    </Notice>
+  )
+}
+
 // The backup of the whole server (card 469): a file to take away and the import of one, which the next start applies.
 export default function BackupSettings() {
   const canImport = useCanImport()
   return (
     <Panel as="section" className="v3-settings__panel" aria-labelledby="v3-settings-backup">
-      <h2 id="v3-settings-backup" className="v3-type-title-sm v3-settings__title">Backup</h2>
+      <h2 id="v3-settings-backup" tabIndex={-1} className="v3-type-title-sm v3-settings__title">Backup</h2>
+      <LastImport />
       <ExportSection />
       {canImport ? <ImportSection /> : null}
     </Panel>
