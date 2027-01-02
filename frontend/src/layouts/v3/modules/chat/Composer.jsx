@@ -136,7 +136,11 @@ const Composer = forwardRef(function Composer(
   }
 
   const onKeyDown = (event) => {
-    if (isComposingEvent(event)) return
+    if (isComposingEvent(event)) {
+      // The input method takes the key. Its Escape must not reach the chat either, where it interrupts the turn.
+      event.stopPropagation()
+      return
+    }
     if (open) {
       if (event.key === 'Escape') {
         event.preventDefault()
