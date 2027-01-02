@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
 import { api } from '../../../services/api.js'
 import { chatApi } from '../../../services/chatApi.js'
+import { broadcastPushSubscriptionChange } from '../../../services/pushSubscription.js'
 import { resetNotifiedLedger } from '../../../utils/notifiedLedger.js'
 import ProjectsSessionsProvider from './ProjectsSessionsProvider.jsx'
 
@@ -172,5 +173,122 @@ describe('a click on a push notification, handed over by the service worker', ()
     clickPush(OTHER)
     await flush()
     expect(navigate.mock.calls).toEqual([[pathOf(OTHER)]])
+  })
+})
+
+describe('the notification of the open tab on a device with push', () => {
+  const ENDPOINT = 'https://push.example/device'
+  const finished = (extra = {}) => row(KEY, { needs_attention: true, attention_kind: 'finished', push_notified: true, ...extra })
+  const httpError = (status) => Object.assign(new Error('refused'), { status })
+  let registration
+  let subscription
+  let PageNotification
+
+  beforeEach(() => {
+    vi.spyOn(window, 'focus').mockImplementation(() => {})
+    PageNotification = vi.fn(function PageNotificationStub() { this.close = vi.fn() })
+    PageNotification.permission = 'granted'
+    vi.stubGlobal('Notification', PageNotification)
+    subscription = { endpoint: ENDPOINT, toJSON: () => ({ endpoint: ENDPOINT, keys: { p256dh: 'p', auth: 'a' } }) }
+    registration = {
+      active: {},
+      showNotification: vi.fn().mockResolvedValue(undefined),
+      pushManager: { getSubscription: vi.fn(async () => subscription) },
+    }
+    container.getRegistration = vi.fn(async () => registration)
+    vi.spyOn(api, 'registerPushSubscription').mockResolvedValue({})
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  // The real notifier, except for the sound.
+  const openWithRealNotifier = async () => {
+    notifier = null
+    mount()
+    await flush()
+  }
+  const finishChat = async () => {
+    rows = [finished()]
+    await pollOnce()
+  }
+  const sounds = () => notifier.playSound.mock.calls.length
+
+  it('goes through the service worker, with the tag of the push', async () => {
+    await openWithRealNotifier()
+    await finishChat()
+    expect(registration.showNotification).toHaveBeenCalledTimes(1)
+    expect(registration.showNotification.mock.calls[0][1]).toMatchObject({ tag: KEY, data: { session_key: KEY } })
+    expect(PageNotification).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['there is no subscription', () => { subscription = null }],
+    ['there is no service worker', () => { registration = undefined }],
+    ['the server refused it for having too many devices', () => { api.registerPushSubscription.mockRejectedValue(httpError(429)) }],
+    ['the worker is not active', () => { registration.active = null }],
+  ])('comes from the page when %s', async (_name, prepare) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { showNotification } = registration
+    prepare()
+    await openWithRealNotifier()
+    await finishChat()
+    expect(PageNotification).toHaveBeenCalledTimes(1)
+    expect(showNotification).not.toHaveBeenCalled()
+  })
+
+  it('when the worker fails, the one of the page opens the chat on a click', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    registration.showNotification.mockRejectedValue(new Error('no'))
+    await openWithRealNotifier()
+    await finishChat()
+    expect(PageNotification).toHaveBeenCalledTimes(1)
+    act(() => PageNotification.mock.instances[0].onclick())
+    expect(navigate.mock.calls).toEqual([[pathOf(KEY)]])
+  })
+
+  it('still shows when another tab turned push off: this one only loses the sound', async () => {
+    mount()
+    await flush()
+    subscription = null
+    await finishChat()
+    expect(sounds()).toBe(0)
+    expect(notifier.notify).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['429', () => httpError(429), 1],
+    ['422', () => httpError(422), 1],
+    ['503', () => httpError(503), 0],
+    ['no network', () => new TypeError('Failed to fetch'), 0],
+  ])('the sound when the server answers the boot registration with %s', async (_name, failure, expected) => {
+    api.registerPushSubscription.mockRejectedValue(failure())
+    mount()
+    await flush()
+    await finishChat()
+    expect(sounds()).toBe(expected)
+  })
+
+  it('turning push off while the page is still checking wins, and the device is not registered again', async () => {
+    let answer
+    registration.pushManager.getSubscription = () => new Promise((resolve) => { answer = resolve })
+    mount()
+    await flush()
+    act(() => broadcastPushSubscriptionChange(false))
+    answer(subscription)
+    await flush()
+    await finishChat()
+    expect(api.registerPushSubscription).not.toHaveBeenCalled()
+    expect(sounds()).toBe(1)
+  })
+
+  it('turning push on while the page is still checking wins over a late "no subscription"', async () => {
+    let answer
+    registration.pushManager.getSubscription = () => new Promise((resolve) => { answer = resolve })
+    mount()
+    await flush()
+    act(() => broadcastPushSubscriptionChange(true))
+    answer(null)
+    await flush()
+    await finishChat()
+    expect(sounds()).toBe(0)
   })
 })

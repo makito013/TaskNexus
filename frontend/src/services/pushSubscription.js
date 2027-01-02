@@ -104,6 +104,46 @@ export async function getServiceWorkerRegistration({
 }
 
 /**
+ * The registration this device has right now, or null. Unlike the function
+ * above it never waits: most devices that open the V3 have no worker at all,
+ * and `ready` would hold them for the whole timeout.
+ */
+export async function getCurrentRegistration(
+  nav = typeof navigator === 'undefined' ? null : navigator,
+) {
+  if (typeof nav?.serviceWorker?.getRegistration !== 'function') return null;
+  try {
+    return (await nav.serviceWorker.getRegistration('/')) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Shows a notification of the open tab through the service worker, with the
+ * same options as the `push` listener of public/sw.js. Only notifications of
+ * the same registration replace each other by `tag`, so this is what keeps the
+ * tab and the push of one chat down to a single alert.
+ *
+ * Rejects when it cannot show it: the caller has another way to.
+ */
+export async function showWorkerNotification(
+  { title, body, tag },
+  { getRegistration = getCurrentRegistration } = {},
+) {
+  const registration = await getRegistration();
+  if (!registration?.active) throw new Error('No active service worker');
+  await registration.showNotification(title, {
+    body,
+    tag,
+    data: { session_key: tag },
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    requireInteraction: true,
+  });
+}
+
+/**
  * The subscription this device already has, if any. Used to show the current
  * state in Settings without asking the browser for permission again.
  */

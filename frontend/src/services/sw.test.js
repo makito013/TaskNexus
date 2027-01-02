@@ -16,6 +16,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { showWorkerNotification } from './pushSubscription.js';
 
 // Resolved from the Vitest root (frontend/), not from import.meta.url: under
 // the jsdom environment import.meta.url is an http:// URL, which
@@ -146,6 +147,17 @@ describe('sw.js — push listener', () => {
 
     const [, options] = scope.registration.showNotification.mock.calls[0];
     expect(options.data).toEqual({ session_key: 'p::a' });
+  });
+
+  it('shows the same notification as the open tab does for the same chat', async () => {
+    const content = { title: 'claude terminou', body: 'Projeto p', tag: 'p::a' };
+    const event = pushEvent({ ...content, data: { session_key: 'p::a' } });
+    scope.listeners.push(event);
+    await Promise.all(event.waited);
+
+    const registration = { active: {}, showNotification: vi.fn().mockResolvedValue(undefined) };
+    await showWorkerNotification(content, { getRegistration: async () => registration });
+    expect(registration.showNotification.mock.calls).toEqual(scope.registration.showNotification.mock.calls);
   });
 
   it('calls waitUntil so the worker is not killed before the notification shows', () => {

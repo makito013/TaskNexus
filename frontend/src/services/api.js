@@ -17,6 +17,13 @@ async function boardFilesError(response, fallback) {
   return error
 }
 
+// The screen that turns push on tells the refusals of these routes apart by `status`; a network failure has none.
+function pushError(message, response) {
+  const error = new Error(message)
+  error.status = response.status
+  return error
+}
+
 export const api = {
   async fetchProjects() {
     const r = await fetch(`${BASE}/projects`)
@@ -568,7 +575,7 @@ export const api = {
     // provisioned a keypair (dependency missing), which the UI shows as
     // "push unavailable" instead of treating it as a request failure.
     const r = await fetch(`${BASE}/push/vapid-public-key`)
-    if (!r.ok) throw new Error('Falha ao buscar a chave pública de push')
+    if (!r.ok) throw pushError('Falha ao buscar a chave pública de push', r)
     return r.json()
   },
 
@@ -582,7 +589,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...subscription, user_agent: navigator?.userAgent ?? null }),
     })
-    if (!r.ok) throw new Error('Falha ao registrar este dispositivo para push')
+    if (!r.ok) throw pushError('Falha ao registrar este dispositivo para push', r)
     return r.json()
   },
 
@@ -594,7 +601,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ endpoint }),
     })
-    if (!r.ok) throw new Error('Falha ao remover este dispositivo do push')
+    if (!r.ok) throw pushError('Falha ao remover este dispositivo do push', r)
     return r.json()
   },
 

@@ -13,6 +13,8 @@ import {
   subscribeToPush,
   unsubscribeFromPush,
   onOpenSessionMessage,
+  getCurrentRegistration,
+  showWorkerNotification,
 } from './pushSubscription.js';
 
 function fakeSubscription({
@@ -241,5 +243,32 @@ describe('onOpenSessionMessage', () => {
   it('does nothing without a service worker container that has events', () => {
     expect(() => onOpenSessionMessage(vi.fn(), null)()).not.toThrow();
     expect(() => onOpenSessionMessage(vi.fn(), { serviceWorker: { register: vi.fn() } })()).not.toThrow();
+  });
+});
+
+describe('getCurrentRegistration', () => {
+  it('returns the registration of the app, without waiting for `ready`', async () => {
+    const registration = fakeRegistration();
+    const getRegistration = vi.fn().mockResolvedValue(registration);
+    const nav = { serviceWorker: { getRegistration, ready: new Promise(() => {}) } };
+    expect(await getCurrentRegistration(nav)).toBe(registration);
+    expect(getRegistration).toHaveBeenCalledWith('/');
+  });
+
+  it.each([
+    ['there is no navigator', null],
+    ['the container is partial', { serviceWorker: { register: vi.fn() } }],
+    ['nothing is registered', { serviceWorker: { getRegistration: vi.fn().mockResolvedValue(undefined) } }],
+    ['the browser refuses', { serviceWorker: { getRegistration: vi.fn().mockRejectedValue(new Error('no')) } }],
+  ])('is null when %s', async (_name, nav) => {
+    expect(await getCurrentRegistration(nav)).toBeNull();
+  });
+});
+
+describe('showWorkerNotification', () => {
+  it.each([null, { active: null }])('rejects without an active worker (%o)', async (registration) => {
+    await expect(
+      showWorkerNotification({ title: 't', body: 'b', tag: 'k' }, { getRegistration: async () => registration }),
+    ).rejects.toThrow();
   });
 });

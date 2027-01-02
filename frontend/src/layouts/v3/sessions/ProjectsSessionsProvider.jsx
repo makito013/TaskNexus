@@ -4,8 +4,10 @@ import { chatApi } from '../../../services/chatApi.js'
 import { createBrowserNotifier, installUnlockOnFirstGesture } from '../../../services/notifier.js'
 import {
   PUSH_SUBSCRIPTION_CHANGED_EVENT,
+  getCurrentRegistration,
   onOpenSessionMessage,
   reconcilePushSubscription,
+  showWorkerNotification,
 } from '../../../services/pushSubscription.js'
 import { areNotificationsEnabled } from '../../../utils/sessionNotifications.js'
 import { commitNotifiedEvents, readNotifiedEvents } from '../../../utils/notifiedLedger.js'
@@ -20,6 +22,8 @@ import { CREATED_GRACE_MS, createSessionsPoll } from './sessionsPoll.js'
 const NO_PTY_SESSIONS = Object.freeze({})
 // Good reads of the lists without the chat of a clicked notification before it counts as gone.
 const READS_BEFORE_GONE = 2
+// The server refused this device (too many devices, or a push service it does not accept): no push reaches it.
+const PUSH_REFUSED_STATUSES = [429, 422]
 
 export { chatPath }
 
@@ -100,10 +104,15 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
 
   // Everything the notification decision reads lives in refs: it runs inside an effect of the poll
   // result and must not restart anything when one of them changes.
-  const notifierRef = useRef(null)
-  if (notifierRef.current === null) notifierRef.current = notifier || createBrowserNotifier()
   const notificationSettingsRef = useRef(null) // null = not loaded: no quiet-hours window (fail-open)
   const hasPushSubscriptionRef = useRef(false) // fail-open: false keeps the sound playing
+  const notifierRef = useRef(null)
+  if (notifierRef.current === null) {
+    notifierRef.current = notifier || createBrowserNotifier({
+      // On a device with push the notification of the tab and the push replace each other.
+      showPersistent: (content) => (hasPushSubscriptionRef.current ? showWorkerNotification(content) : null),
+    })
+  }
   const baselinedRef = useRef(false) // false = no baseline yet: the first tick only records (the shared ledger holds the "already notified" events)
   const focusedKeyRef = useRef(null)
   focusedKeyRef.current = focusedKey
@@ -135,16 +144,27 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
 
   // Whether THIS device receives Web Push (the ledger only suppresses the sound on such a device).
   useEffect(() => {
-    let cancelled = false
-    reconcilePushSubscription({ registerSubscription: api.registerPushSubscription })
-      .then((active) => { if (!cancelled) hasPushSubscriptionRef.current = active })
+    let superseded = false // unmounted, or the person turned push on or off while this was still checking
+    let refused = false
+    const registerSubscription = async (subscription) => {
+      if (superseded) return
+      try {
+        await api.registerPushSubscription(subscription)
+      } catch (error) {
+        refused = PUSH_REFUSED_STATUSES.includes(error?.status)
+        throw error
+      }
+    }
+    reconcilePushSubscription({ registerSubscription, getRegistration: getCurrentRegistration })
+      .then((active) => { if (!superseded) hasPushSubscriptionRef.current = active && !refused })
       .catch(() => { /* stays false: the sound keeps playing */ })
     const onPush = (event) => {
+      superseded = true
       hasPushSubscriptionRef.current = Boolean(event.detail?.active)
     }
     window.addEventListener(PUSH_SUBSCRIPTION_CHANGED_EVENT, onPush)
     return () => {
-      cancelled = true
+      superseded = true
       window.removeEventListener(PUSH_SUBSCRIPTION_CHANGED_EVENT, onPush)
     }
   }, [])
@@ -311,13 +331,13 @@ export default function ProjectsSessionsProvider({ navigate, notifier = null, ch
     commitNotifiedEvents(nextNotifiedKeys, Object.keys(attentionRows))
     if (playSound) notifierRef.current.playSound()
     for (const content of notifications) {
-      const shown = notifierRef.current.notify(content)
-      if (!shown) continue
-      shown.onclick = () => {
+      const onClick = (shown) => {
         window.focus()
         shown.close()
         openNotifiedRef.current(content.tag)
       }
+      const shown = notifierRef.current.notify(content, { onClick })
+      if (shown) shown.onclick = () => onClick(shown)
     }
   }, [liveAvailable, attentionRows])
 
