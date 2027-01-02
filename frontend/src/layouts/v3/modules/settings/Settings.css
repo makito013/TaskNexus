@@ -218,7 +218,7 @@
 
 .v3-settings__counts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   gap: var(--v3-space-3);
   margin: 0;
 }
