@@ -65,6 +65,9 @@ def _canon(path: str) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
+canonical_folder_path = _canon  # the value of `project_folders.canonical_path`, for who writes that column elsewhere
+
+
 def is_or_inside(canonical: str, base_canonical: str) -> bool:
     """True when `canonical` is `base_canonical` or a descendant of it."""
     path = os.path.normcase(canonical)

@@ -46,6 +46,16 @@ class AppPaths:
             config_env=_find_config_env(),
         )
 
+    def shares_folders_of_default_db(self) -> bool:
+        """A second instance (a copy of the database) left with the card folders of the default database: replacing
+        them would take the files away from the other server. The same case `CardFileRetention.is_unsafe_instance`
+        refuses, except that a default database that does not exist owns nothing."""
+        default_db = (_BACKEND_DIR / "sessions.db").resolve()
+        if self.db == default_db or not default_db.is_file() or default_db.stat().st_size == 0:
+            return False
+        defaults = {(_BACKEND_DIR / name).resolve() for name in ("board_uploads", "board_attachments")}
+        return bool(defaults & {self.board_uploads, self.board_attachments})
+
 
 def _find_config_env() -> Path | None:
     """The `.env` that `load_dotenv()` finds from `backend/app/` upwards, or None.
