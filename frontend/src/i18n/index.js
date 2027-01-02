@@ -165,7 +165,8 @@ export async function changeLanguage(language, { beforeReload, reload = () => wi
   }
   // Without the stored choice the reload would come back in the old language.
   if (!writeLanguagePreference(language)) return { ok: false, reason: 'not_saved' }
-  await rememberLanguageForPush(language)
+  // Not awaited: while a slow cache held the reload another choice could come, and the next boot writes this entry again.
+  rememberLanguageForPush(language)
   if (reloading) reload()
   return { ok: true, reloading }
 }

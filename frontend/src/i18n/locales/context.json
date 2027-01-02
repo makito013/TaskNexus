@@ -3,5 +3,8 @@
   "shell:languageBoot.failed": "Shown in pt-BR, when the texts of the chosen language could not be downloaded at start. {{name}} is the language.",
   "shell:languageBoot.failedEnglish": "Shown after the sentence above for people who do not read Portuguese. English in every catalog.",
   "shell:languageBoot.retry": "Bilingual in pt-BR on purpose: the button next to the two sentences above.",
-  "serverErrors:detail": "Shown below a generic error. {{message}} is the original text of the server, in whatever language it came."
+  "serverErrors:detail": "Shown below a generic error. {{message}} is the original text of the server, in whatever language it came.",
+  "settings:language.loading": "{{name}} is the name of a language, in that language. Never translated. The same holds for {{current}} in the texts below.",
+  "settings:language.reload": "Button that reloads the page, after the texts of a language failed to load twice.",
+  "settings:language.changed": "Read by screen readers only, in the new language, after the page reloads."
 }

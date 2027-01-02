@@ -18,6 +18,7 @@ afterEach(async () => {
   cleanup()
   await showLanguage(BASE_LANGUAGE)
   window.localStorage.clear()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -128,6 +129,25 @@ describe('changeLanguage', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
     const reload = vi.fn()
     expect(await changeLanguage('en', { reload })).toEqual({ ok: false, reason: 'not_saved' })
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('does not wait for a slow cache: the page reloads in the choice it stored', async () => {
+    vi.stubGlobal('caches', { open: async () => ({ put: () => new Promise(() => {}) }) })
+    const reload = vi.fn()
+    expect(await changeLanguage('en', { reload })).toEqual({ ok: true, reloading: true })
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves nothing to come back to when the choice that replaces another one fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal('caches', { open: () => new Promise(() => {}) })
+    const reload = vi.fn()
+    const first = changeLanguage('en', { reload })
+    const second = changeLanguage('xx', { reload })
+    expect(await first).toEqual({ ok: false, reason: 'superseded' })
+    expect(await second).toEqual({ ok: false, reason: 'load_failed' })
+    expect(window.localStorage.getItem('tasknexus.language')).toBeNull()
     expect(reload).not.toHaveBeenCalled()
   })
 

@@ -1,1 +1,11 @@
-{}
+{
+  "language": {
+    "title": "Idioma",
+    "loading": "Carregando <1>{{name}}</1>…",
+    "failed": "Não foi possível carregar <1>{{name}}</1>. A tela continua em <2>{{current}}</2>.",
+    "notSaved": "Este navegador não salvou a escolha. A tela continua em <1>{{current}}</1>.",
+    "retry": "Tentar de novo",
+    "reload": "Recarregar",
+    "changed": "Idioma alterado para {{name}}."
+  }
+}

@@ -1,1 +1,11 @@
-{}
+{
+  "language": {
+    "title": "Language",
+    "loading": "Loading <1>{{name}}</1>…",
+    "failed": "Could not load <1>{{name}}</1>. The screen stays in <2>{{current}}</2>.",
+    "notSaved": "This browser did not save the choice. The screen stays in <1>{{current}}</1>.",
+    "retry": "Try again",
+    "reload": "Reload",
+    "changed": "Language changed to {{name}}."
+  }
+}
