@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
 import { api } from '../../services/api.js'
 import { APPEARANCE_TIMEOUT_MS, bootV3 } from './bootV3.jsx'
+import { restoredChatDrafts } from './modules/chat/chatDraftStorage.js'
 
 async function flush() {
   await act(async () => {
@@ -34,6 +35,16 @@ describe('bootV3', () => {
     const root = document.getElementById('root')
     expect(root.querySelector('nav[aria-label="Módulos"]')).toBeTruthy()
     expect(root.querySelector('.v3-status-announcer[role="status"]')).toBeTruthy()
+  })
+
+  it('reads the chat drafts of the page before once, and leaves no copy', async () => {
+    window.sessionStorage.setItem('tasknexus.v3.chatDrafts', JSON.stringify([['a::claude::1', 'olá']]))
+    vi.spyOn(api, 'fetchAppearance').mockResolvedValue({ theme_mode: 'light' })
+    await act(async () => {
+      await bootV3()
+    })
+    expect(window.sessionStorage.getItem('tasknexus.v3.chatDrafts')).toBeNull()
+    expect([...restoredChatDrafts()]).toEqual([['a::claude::1', 'olá']])
   })
 
   it('prefers the stored v3 theme over the server appearance', async () => {

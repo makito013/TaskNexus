@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import AppV3 from './AppV3.jsx'
 import { getLanguageBoot } from '../../i18n/index.js'
 import { api } from '../../services/api.js'
+import { loadChatDraftsOnBoot } from './modules/chat/chatDraftStorage.js'
 import { readStoredTheme, resolveTheme } from './theme/useV3Theme.js'
 import './theme/fonts.css'
 import './theme/tokens.css'
@@ -39,6 +40,7 @@ export async function bootV3() {
   const theme = resolveTheme(appearanceTheme)
   const { language, failed } = getLanguageBoot()
 
+  loadChatDraftsOnBoot()
   document.documentElement.dataset.layout = 'v3'
   document.documentElement.dataset.theme = theme
 

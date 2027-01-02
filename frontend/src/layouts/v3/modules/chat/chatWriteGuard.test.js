@@ -44,7 +44,8 @@ export const READ_ONLY_SOCKET_FILES = ['useChatPanelFeed.js']
 // E-5: the files allowed to touch web storage (the Projeto chosen per screen, and whether the chats panel is shown). Same per-file permission as E-1 of readOnlyGuard.test.js; every other file
 // stays banned.
 // Phase F: monitorPrefs.js keeps the "Painéis por linha" of this device.
-export const WEB_STORAGE_FILES = ['projectScopeStorage.js', 'chatPanelStorage.js', 'monitorPrefs.js']
+// Card 440: chatDraftStorage.js keeps the drafts across the reload of a language change.
+export const WEB_STORAGE_FILES = ['projectScopeStorage.js', 'chatPanelStorage.js', 'monitorPrefs.js', 'chatDraftStorage.js']
 
 const CHAT_API_MODULE = /(?:^|\/)services\/chatApi(?:\.js)?$/
 const CHAT_SOCKET_MODULE = /(?:^|\/)services\/chatSocket(?:\.js)?$/
@@ -209,7 +210,7 @@ describe('scanChatSource (fixtures prove the detector goes red)', () => {
     const storage = "window.localStorage.setItem('tasknexus.v3.projectScope.projects', 'Estudos')"
     expect(scan(storage, 'Some.jsx').join(' ')).toMatch(/web storage/)
     expect(scan(storage, 'useChatSession.js').join(' ')).toMatch(/web storage/)
-    expect(WEB_STORAGE_FILES).toEqual(['projectScopeStorage.js', 'chatPanelStorage.js', 'monitorPrefs.js'])
+    expect(WEB_STORAGE_FILES).toEqual(['projectScopeStorage.js', 'chatPanelStorage.js', 'monitorPrefs.js', 'chatDraftStorage.js'])
   })
 
   it('allows web storage in projectScopeStorage.js, and still bans the other writes there (E-5)', () => {
@@ -222,6 +223,12 @@ describe('scanChatSource (fixtures prove the detector goes red)', () => {
     expect(scan("window.localStorage.setItem('tasknexus.v3.chatPanel.open', '1')", 'chatPanelStorage.js')).toEqual([])
     expect(scan("await fetch('/x')", 'chatPanelStorage.js')).not.toEqual([])
     expect(scan('chatApi.terminateSession(k)', 'chatPanelStorage.js')).not.toEqual([])
+  })
+
+  it('allows web storage in chatDraftStorage.js, and still bans the other writes there (card 440)', () => {
+    expect(scan("window.sessionStorage.setItem('tasknexus.v3.chatDrafts', '[]')", 'chatDraftStorage.js')).toEqual([])
+    expect(scan("await fetch('/x')", 'chatDraftStorage.js')).not.toEqual([])
+    expect(scan('chatApi.terminateSession(k)', 'chatDraftStorage.js')).not.toEqual([])
   })
 
   it('keeps web storage banned in the chat screen and header', () => {

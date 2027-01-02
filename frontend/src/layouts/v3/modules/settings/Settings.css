@@ -100,6 +100,64 @@
   border: 0;
 }
 
+/* ---- Geral: language ---- */
+.v3-settings__language-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--v3-space-2);
+  padding: 0;
+}
+
+/* Looks like the radios of the theme, but it is a button: choosing reloads the page, and the arrows of a radio group
+   would choose at every step. */
+.v3-settings__language-option {
+  display: flex;
+  align-items: center;
+  gap: var(--v3-space-3);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--v3-control);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+/* The circle of a radio. Only borders and outlines, so it also shows with forced colours. */
+.v3-settings__language-option::before {
+  content: "";
+  box-sizing: border-box;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--v3-ink-muted);
+  border-radius: var(--v3-radius-pill);
+}
+
+.v3-settings__language-option[aria-pressed="true"]::before {
+  width: 12px;
+  height: 12px;
+  margin: 4px;
+  border: 6px solid var(--v3-action);
+  outline: 1px solid var(--v3-action);
+  outline-offset: 3px;
+}
+
+.v3-settings__language-name {
+  min-width: 0;
+}
+
+.v3-settings__language-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--v3-space-2);
+  margin-top: var(--v3-space-2);
+}
+
 /* ---- Board ---- */
 .v3-settings__text {
   max-width: 70ch;
