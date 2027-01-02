@@ -332,6 +332,7 @@ export default function RunsTab({ search = '', replace = null, unseenErrors = 0,
       onUntriage={undoTriage}
       triageError={triageErrors[run.id] ?? null}
       findRun={findRun}
+      tabRuns={tab.runs}
       onChanged={tab.refetch}
     />
   )

@@ -13,13 +13,13 @@ const pausedRun = (extra = {}) => run({
 })
 const question = (id, answer = null) => ({ id, question: `Pergunta ${id}?`, answer })
 
-function setup(item, { otherRuns = [], continueRun = vi.fn().mockResolvedValue({}) } = {}) {
+function setup(item, { otherRuns = [], tabRuns = [], continueRun = vi.fn().mockResolvedValue({}) } = {}) {
   const data = {
     automations: { automations: [automation()] },
     runs: { cancel: vi.fn().mockResolvedValue({}), continueRun, refetch: vi.fn(), ack: vi.fn(), runs: [item, ...otherRuns] },
     go: vi.fn(), openRunNow: vi.fn(), toast: { push: vi.fn() },
   }
-  render(<AutomationsProvider value={data}><ul><RunRow run={item} /></ul></AutomationsProvider>)
+  render(<AutomationsProvider value={data}><ul><RunRow run={item} tabRuns={tabRuns} /></ul></AutomationsProvider>)
   return data
 }
 const held = () => screen.findByRole('list', { name: 'Perguntas que seguram esta execução' })
@@ -54,6 +54,20 @@ describe('RunRow, paused run', () => {
     expect(screen.getByText(/A automação Documentar também está pausada neste card\./)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Ver a execução' }))
     expect(data.go).toHaveBeenCalledWith('/automations/runs?run=p2')
+  })
+
+  it('finds another pause that only the list of the tab holds', () => {
+    setup(pausedRun(), { tabRuns: [pausedRun({ id: 'old', automation_name: 'Documentar' })] })
+    expect(screen.getByText(/A automação Documentar também está pausada neste card\./)).toBeTruthy()
+  })
+
+  it.each([
+    ['resumed', { status: 'running', resumed_at: 1765300300 }, /Pausada em.*Retomada em/],
+    ['cancelled while paused', { status: 'cancelled', ended_at: 1765300400 }, /Pausada em.*Fim/],
+  ])('keeps the pause in the timeline of a run %s', (_label, extra, expected) => {
+    setup(pausedRun({ pause: null, paused_at: 1765300200, ...extra }))
+    fireEvent.click(screen.getByRole('button', { name: 'Detalhes' }))
+    expect(screen.getByLabelText('Linha do tempo').textContent).toMatch(expected)
   })
 
   it('offers "Continuar agora" only with no question left', async () => {

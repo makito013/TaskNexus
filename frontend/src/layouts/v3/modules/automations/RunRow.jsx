@@ -163,11 +163,12 @@ function rowName(run) {
 //   triageMode: 'attention' offers the two choices of the triage in place of "Marcar como vista"
 //   autoAck: whether opening the detail, the chat or the Dashboard counts as seeing the notice
 //   onTriage(run, outcome), onUntriage(run), triageError: see Triage; extraActions: more controls of that group
+//   tabRuns: the runs of the list on screen
 //   findRun(id): a run already loaded, or undefined (the parent of a chain); without it, only the newest runs are looked at
 //   onChanged(): an action changed the run on the server (or found it changed), so the list is stale
 export default function RunRow({
   run, marked = false, columnLabel = (slug) => slug, triageMode = null, autoAck = true, onTriage = null, onUntriage = null,
-  triageError = null, extraActions = null, findRun = null, onChanged = null,
+  triageError = null, extraActions = null, findRun = null, onChanged = null, tabRuns = [],
 }) {
   const { automations, runs: allRuns, go, openRunNow, toast, capabilities, projectName } = useAutomationsData()
   const asking = triageMode === 'attention'
@@ -236,7 +237,9 @@ export default function RunRow({
   const finishRows = onFinishRows(run, run.on_finish, columnLabel)
   const paused = run.status === 'waiting_answers'
   const otherPaused = paused && run.card_id != null
-    ? (allRuns.runs ?? []).filter((item) => item.id !== run.id && item.card_id === run.card_id && item.status === 'waiting_answers')
+    // A pause has no deadline: the other one may be older than the newest page, and still in the list of the tab.
+    ? [...new Map([...tabRuns, ...(allRuns.runs ?? [])].map((item) => [item.id, item])).values()]
+      .filter((item) => item.id !== run.id && item.card_id === run.card_id && item.status === 'waiting_answers')
     : []
   const timeline = pauseTimeline(run)
 
@@ -443,12 +446,13 @@ function withChangeNotice(runs, onChanged) {
 
 // The instants of a run that paused, in order, from what the run already carries (card 465). Empty for the others.
 function pauseTimeline(run) {
-  if (!run.pause && !run.resumed_at) return []
+  const pausedAt = run.paused_at ?? run.pause?.paused_at
+  if (!pausedAt && !run.resumed_at) return []
   const moments = [
     ['Na fila', run.queued_at],
     ['Início', run.started_at],
     ...(run.attempts ?? []).map((attempt, index) => [`Tentativa ${index + 1}`, attempt.started_at]),
-    ['Pausada desde', run.pause?.paused_at],
+    [run.status === 'waiting_answers' ? 'Pausada desde' : 'Pausada em', pausedAt],
     ['Retomada em', run.resumed_at],
     ['Fim', run.ended_at],
   ]

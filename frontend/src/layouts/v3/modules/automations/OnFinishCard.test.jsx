@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import OnFinishCard from './OnFinishCard.jsx'
 import { BOARD_COLUMNS, CAPABILITIES } from './automationsFixtures.js'
@@ -138,8 +138,12 @@ describe('OnFinishCard, the pause on questions (card 465)', () => {
     return onChange
   }
 
-  afterEach(() => {
+  const shipped = FEATURES.pauseOnQuestions
+  beforeEach(() => {
     FEATURES.pauseOnQuestions = true
+  })
+  afterEach(() => {
+    FEATURES.pauseOnQuestions = shipped
   })
 
   it('keeps the question destination while off and turns the pause on', () => {

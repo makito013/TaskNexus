@@ -938,7 +938,8 @@ class AutomationService:
                 "paused_at": state.get("paused_at"), "resume_at": run["next_attempt_at"] if answered else None,
                 "pending_count": len(state.get("question_ids") or ()),
             } if run["status"] == "waiting_answers" else None,
-            "resumed_at": state.get("resumed_at"),
+            # `paused_at` outlives the pause, for the history of the run.
+            "paused_at": state.get("paused_at"), "resumed_at": state.get("resumed_at"),
             "resumes_next": answered and run["status"] in ("queued", "waiting_retry", "waiting_answers"),
         }
 

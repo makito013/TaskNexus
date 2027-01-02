@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
   applyAgentChange, applyTrigger, emptyForm, fieldIdFor, formFromAutomation, lossesOnAgentChange, toInput, triggerHasCard, triggerMeta, validateForm,
   slashCommandError, slashCommandFolder, slashCommandMode, slashCommandNotice, modelUnavailable, modelsOf, cloneForm, cloneName, isCloneOpenField, flowWarnings, FEATURES,
@@ -622,8 +622,12 @@ describe('the pause on questions (card 465)', () => {
     onFinish: { ...emptyForm(caps).onFinish, pause: true, finishMode: 'by_questions', openColumn: 'review', noneColumn: 'teste', ...extra },
   })
 
-  afterEach(() => {
+  const shipped = FEATURES.pauseOnQuestions
+  beforeEach(() => {
     FEATURES.pauseOnQuestions = true
+  })
+  afterEach(() => {
+    FEATURES.pauseOnQuestions = shipped
   })
 
   it('sends the pause without a destination for an open question, and keeps the choice in the form', () => {
