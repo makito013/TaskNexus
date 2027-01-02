@@ -149,6 +149,19 @@ export function formattingOutside(source) {
 // Everything of src/i18n whose answer depends on the language.
 const readsLanguage = (specifier) => /(^|\/)i18n\/(index|formatters|serverErrors|serverCatalogs)\.js$/.test(specifier)
 
+const RUNS_ITS_CALLBACK = new Set([
+  'map', 'flatMap', 'forEach', 'filter', 'reduce', 'reduceRight', 'some', 'every', 'find', 'findIndex', 'findLast',
+  'findLastIndex', 'sort', 'toSorted', 'replace', 'replaceAll',
+])
+
+// An IIFE, or the callback of a method that calls it before returning. `parent` is { node, key } of the function.
+function runsAtOnce(parent) {
+  if (!/^(Optional)?CallExpression$/.test(parent.node.type)) return false
+  if (parent.key === 'callee') return true
+  const { object, property } = parent.node.callee
+  return parent.key === 'arguments' && (RUNS_ITS_CALLBACK.has(property?.name) || (object?.name === 'Array' && property?.name === 'from'))
+}
+
 // The V3 may load a shared module before it falls back to the V2, which needs it in pt-BR: a text read at module scope would
 // stay in the language of the V3.
 export function textAtModuleScope(source) {
@@ -159,8 +172,9 @@ export function textAtModuleScope(source) {
       const name = node.type === 'CallExpression' ? node.callee.name ?? node.callee.object?.name
         : node.type === 'JSXOpeningElement' ? node.name.name : null
       if (!names.has(name)) return
-      const runsLater = ancestors.some(({ node: ancestor, key }) => (
-        isFunction(ancestor) || (ancestor.type === 'ClassProperty' && !ancestor.static && key === 'value')
+      const runsLater = ancestors.some(({ node: ancestor, key }, index) => (
+        (isFunction(ancestor) && !runsAtOnce(ancestors[index + 1]))
+        || (ancestor.type === 'ClassProperty' && !ancestor.static && key === 'value')
       ))
       if (!runsLater) report(node, `${name}() at module scope`)
     })
